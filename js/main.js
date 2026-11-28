@@ -21,7 +21,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.15.0';
+const VERSION = 'v1.15.1';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -1649,8 +1649,10 @@ cv.addEventListener('pointerdown', e => {
   painted = new Set(); warned = ''; hideTip();
   cv.classList.toggle('drag', mode !== 'paint');
   if (mode === 'pan') view.startDrag();
-  if (mode === 'paint') { if (drag.wait) aimAt(e); else paintAt(e); }
+  if (mode === 'paint') { if (drag.wait) aimAt(e); else { minimizeSeed(); paintAt(e); } }
 });
+// a world click with a seed in hand folds the Plant drawer away (the crop stays held, its slim panel shows); the Plant tab brings it back
+function minimizeSeed() { if (menuOpen && tab === 'crops' && S.cropById[tool]) openMenu(false); }
 cv.addEventListener('pointermove', e => {
   if (!view) return;
   if (pts.has(e.pointerId)) pts.set(e.pointerId, {x: e.clientX, y: e.clientY});
@@ -1674,7 +1676,7 @@ cv.addEventListener('pointermove', e => {
     if (drag.mode === 'orbit') view.orbit(dx, dy); else if (drag.mode === 'pan') view.pan(dx, dy);
     else if (drag.wait) {   // touch with a tool: a building or the net waits for the lift; other tools start painting
       aimAt(e);
-      if (drag.far >= TAP_PX.touch && !buildKind(tool) && tool !== 'net') { drag.wait = false; paintAt({clientX: drag.x0, clientY: drag.y0}); paintAt(e); }
+      if (drag.far >= TAP_PX.touch && !buildKind(tool) && tool !== 'net') { drag.wait = false; minimizeSeed(); paintAt({clientX: drag.x0, clientY: drag.y0}); paintAt(e); }
       return;
     } else paintAt(e);
     showUI(tip, false); view.setCursor(null); return;
@@ -1748,7 +1750,7 @@ function endPointer(e) {
   const tap = isTap(drag);
   if (tap && e.button === 2 && moveId(tool) != null) { setTool(null); A.ui('click'); }   // right-click puts a held building back
   else if (drag.wait) {   // touch with a tool, never started painting: it acts where the finger lifts
-    if (tap || ghostKind(tool)) paintAt(e);
+    if (tap || ghostKind(tool)) { if (tap) minimizeSeed(); paintAt(e); }
     view.setCursor(null); view.setGhost(null);
   } else if (drag.touch && drag.mode === 'paint') view.setCursor(null);
   if (tap && drag.agent) {
