@@ -1,6 +1,6 @@
 // Milestones and collection log pages, with one-time rewards. Ids are saved (s.claimed['g:<id>'] / ['log:<id>']):
 // never rename or reuse one. Texts fit the NEXT chip on a phone (about 22 characters). Order in GOALS is the order the "NEXT" hint walks through; a goal can be done out of order.
-import {CROPS, FISH, ITEMS, PETS, CRITTERS, CRITTER_ORDER, BUILDINGS} from './data.js';
+import {CROPS, ORCHARD, FISH, ITEMS, PETS, CRITTERS, CRITTER_ORDER, BUILDINGS} from './data.js';
 import * as S from './sim.js';
 
 const lv = (s, k) => S.levelOf(s, k);
@@ -88,7 +88,7 @@ export const nextGoals = (s, n = 1) => { const out = []; for (const g of GOALS) 
 export const LOG_PAGES = [
   {id: 'crops', name: 'Crops', ids: CROPS.map(c => c.id), reward: c(400)},
   {id: 'fish', name: 'Fish', ids: FISH.map(f => f.id), reward: c(300)},
-  {id: 'forage', name: 'Forage', ids: Object.keys(ITEMS).filter(id => ['forage', 'wood', 'fungus', 'bee'].includes(ITEMS[id].kind)), reward: c(400)},
+  {id: 'forage', name: 'Forage', ids: Object.keys(ITEMS).filter(id => ['forage', 'wood', 'fungus', 'bee'].includes(ITEMS[id].kind) && !ORCHARD.some(o => o.honey === id && o.ord > 1)), reward: c(400)},   // the 7 orchard honeys are not on this page (the top one needs Beekeeping 20)
   {id: 'ores', name: 'Ores and gems', ids: Object.keys(ITEMS).filter(id => ['ore', 'gem'].includes(ITEMS[id].kind)), reward: c(400)},
   {id: 'made', name: 'Made', ids: Object.keys(ITEMS).filter(id => ['made', 'brew'].includes(ITEMS[id].kind)), reward: c(300)},
   {id: 'critters', name: 'Critters', ids: CRITTER_ORDER.map(k => 'c:' + k), reward: c(500)},

@@ -2,11 +2,11 @@
 // The world is a grid of cells grouped in 10x10 chunks; you own some chunks and buy more next to them.
 // Buildings stand on cells and build themselves over time; workers walk the grid around them.
 // Saves are versioned (SAVE_VERSION): old saves walk up through MIGRATIONS, then normalize() repairs anything odd.
-import {CHUNK, HOE_COST, BUILDINGS, CROPS, FISH, ITEMS, RECIPES, SKILLS, SKILL_ORDER, PERKS, MAX_LEVEL, xpToNext, PET_XP, WET_FOR,
+import {CHUNK, HOE_COST, BUILDINGS, CROPS, ORCHARD, FISH, ITEMS, RECIPES, SKILLS, SKILL_ORDER, PERKS, MAX_LEVEL, xpToNext, PET_XP, WET_FOR,
   PETS, PET_AFFINITY, WORKS, WORK_SUBS, FARMER_WORKS, EGG_GROWTH, HATCH_TIME, BABY_TRIPS, BABY_SPEED, REST_TIME, TRAIN, FARMER, START, PET_NAMES,
   FOOD_PRICE, UPGRADES, FISHING, SELL_RATE, LANDS, landAt, LAND_SPAWN, FEATURES, TREE_STAGE, TREE_YIELD, BUSHES, ORES,
   ROCK_STONE, TOOL_ORDER, TIERS, STATIONS, recipesFor, USES, ORDERS, EXPEDITIONS, MAX_CREW, PET_LV, HIT_TIME, CHARM, HIVE,
-  CRITTERS, CRITTER_ORDER, CATCH, FLOWER_COST, ROAD, isNight, PLOT_YIELD, UNLOCKS, FARM_XP,
+  CRITTERS, CRITTER_ORDER, CATCH, FLOWER_COST, CLEAR_COST,ROAD, isNight, PLOT_YIELD, UNLOCKS, FARM_XP,
   REGROW_G, NIGHT_GROW, DAY_GROW, BEE_PER, BEE_MAX, LUCKY_MUL,
   GRADES, LUCK, MUTATION, MUTATIONS, MUTATION_ORDER, GREENHOUSE, QUICK_GROW, HARDY_WET, TWIN_G, GIANT_N, HEARTY_FOOD, GOLDEN_MUL, GLOW_XP,
   STAT_ORDER, STATS, MOOD, PLAY, TRAITS, TRAIT_POOL, SOIL} from './data.js';
@@ -15,8 +15,8 @@ import {PET_BATTLE, MOVES, HELD, movesAt} from './battle-data.js';
 import {RIBBON_STALL} from './route-data.js';
 import {mods as badgeMods, newBattleSave, normalizeBattleSave, validMoves} from './voyage.js';   // voyage.js also imports sim.js: only functions, used after both have loaded
 
-export const SAVE_VERSION = 25;
-export const cropById = Object.fromEntries(CROPS.map(c => [c.id, c]));
+export const SAVE_VERSION = 26;
+export const cropById = Object.fromEntries([...CROPS, ...ORCHARD].map(c => [c.id, c]));   // plants of both kinds; CROPS alone is the 50 plants of the seed list and the Journal
 export const fishById = Object.fromEntries(FISH.map(f => [f.id, f]));
 const CS = CHUNK.size;
 export {CHUNK};   // tests read the chunk size from here
@@ -95,8 +95,8 @@ function roadChanged(s) { s._brev = (s._brev | 0) + 1; }
 export const plotAt = (s, x, z) => { const t = tileAt(s, x & ~1, z & ~1); return t && t.soil ? t : null; };
 export const plotCells = (s, x, z) => [[0, 0], [1, 0], [0, 1], [1, 1]].map(([i, j]) => tileAt(s, (x & ~1) + i, (z & ~1) + j));
 export const plots = s => s._soil || (s._soil = s.tiles.filter(t => t.soil && !(t.x & 1) && !(t.z & 1)));
-// grass that may become part of a plot (a road, a building, a tree, rock, bush or flower, or stone land can't)
-const tillable = (s, t) => !!t && !t.soil && !t.b && !t.n && !t.road && LANDS[landOf(s, t.x, t.z)].soil;
+// grass that may become part of a plot (a road, a building, a tree, rock or bush, or stone land can't; wild flowers are tilled over)
+const tillable = (s, t) => !!t && !t.soil && !t.b && (!t.n || t.n.k === 'flower') && !t.road && LANDS[landOf(s, t.x, t.z)].soil;
 export const canTill = (s, x, z) => plotCells(s, x, z).every(t => tillable(s, t));
 export const featTiles = s => s._feat || (s._feat = s.tiles.filter(t => t.n));
 function addChunk(s, cx, cz, land) {
@@ -673,17 +673,17 @@ export function paintTile(s, t, tool) {
   if (tool === 'hoe') {
     if (!canTill(s, t.x, t.z)) return false;
     if (!pay(s, {coins: hoeCost(s)})) return 'poor';
-    for (const c of plotCells(s, t.x, t.z)) { c.soil = true; c.sl = 0; }
+    for (const c of plotCells(s, t.x, t.z)) { c.soil = true; c.sl = 0; if (c.n) { c.n = null; s._feat = null; ev(s, {type: 'feat', x: c.x, z: c.z}); } }   // wild flowers are tilled under
     s._soil = null; ev(s, {type: 'tile', x: t.x & ~1, z: t.z & ~1, what: 'till'}); return true;
   }
   if (tool === 'clear' && t.n) {
-    // bushes and flowers come out; stumps and rubble too unless marked (a marked one is meant to grow back)
+    // bushes, flowers, stumps and rubble come out free; a living tree or a rock costs coins and goes for good (grass, no wood or stone)
     const n = t.n;
-    if ((n.k === 'tree' || n.k === 'rock') && (n.mark || featStage(n) > (n.k === 'tree' ? 1 : 0))) return false;
     if (t.res) return false;
+    if ((n.k === 'tree' || n.k === 'rock') && featStage(n) > 0 && !pay(s, {coins: CLEAR_COST[n.k]})) return 'poor';
     t.n = null; s._feat = null; blockChanged(s); ev(s, {type: 'feat', x: t.x, z: t.z}); return true;
   }
-  if (tool === 'flower') {   // wild flowers on grass: pretty, and food for bees
+  if (tool === 'flower') {   // wild flowers on grass: pretty (decoration only; bees need orchard plants)
     if (t.soil || t.n || t.road || !LANDS[landOf(s, t.x, t.z)].soil) return false;
     if (!pay(s, {coins: FLOWER_COST})) return 'poor';
     t.n = {k: 'flower', g: 1, v: Math.floor(rand(s) * 4), mark: false}; s._feat = null;
@@ -754,17 +754,19 @@ export function buyUpgrade(s, id) {
   const u = UPGRADES[id]; if (!u || s.upgrades[id] || !pay(s, u.cost)) return false;
   s.upgrades[id] = true; return true;
 }
-export const cropLocked = (s, c) => levelOf(s, 'farming') < c.lvl;
+export const cropLocked = (s, c) => c.orchard ? !isUnlocked(s, 'build:hive') : levelOf(s, 'farming') < c.lvl;   // an orchard plant opens with the Beehive (Farm level)
 // lifetime items picked of one crop (the Almanac's PICKED count; a Twin counts 2)
 export const pickedOf = (s, id) => (s.almanac[id] && s.almanac[id].n) || 0;
 // the harvest goal of a crop (data.js c.goal) with progress: [{id, n, have, done}], [] when it has none
 export const cropGoal = (s, c) => (c.goal || []).map(([id, n]) => { const have = pickedOf(s, id); return {id, n, have: Math.min(have, n), done: have >= n}; });
 // can the player have this crop now? {ok, reason}: reason is null, 'rare' (find the seed on an expedition), 'level' (Farming level),
-// 'land' (own a chunk of its land) or 'harvest' (pick enough of the earlier plants first; goal = cropGoal)
+// 'land' (own a chunk of its land), 'harvest' (pick enough of the earlier plants first; goal = cropGoal) or, for an orchard plant,
+// 'skill' (its Beekeeping level; 'level' is then the Farm level of the Beehive)
 export function cropAvailable(s, c) {
   if (s.crops.includes(c.id)) return {ok: true, reason: null};
   if (c.rare) return {ok: false, reason: 'rare'};
   if (cropLocked(s, c)) return {ok: false, reason: 'level'};
+  if (c.orchard && levelOf(s, 'beekeeping') < c.bk) return {ok: false, reason: 'skill'};
   if (c.land && !Object.values(s.lands).includes(c.land)) return {ok: false, reason: 'land'};
   const goal = cropGoal(s, c); if (goal.some(g => !g.done)) return {ok: false, reason: 'harvest', goal};
   return {ok: true, reason: null};
@@ -1073,27 +1075,28 @@ export function claim(s, key, reward) {
 }
 
 // ---------- beehives ----------
-// flowers within HIVE.reach cells: wild flowers and flower pots 1 each, each cell of a plot in bloom (half grown) half.
-// Cached 5 s.
-export function hiveFlowers(s, b) {
+// What feeds a hive: every MATURE orchard plant (g = 1) with a plot cell within HIVE.reach of the hive gives its `nectar`; the best
+// one (highest tier) sets the honey type. Wild flowers and flower pots do not count. Bee flower crops (growing or ripe) add
+// 10% each to the speed, up to +40%. Cached 5 s: {n: nectar, honey: honey item id, plant: the best plant or null, bee}.
+export function hiveFeed(s, b) {
   const c = (s._hf || (s._hf = new Map())).get(b.id);
-  if (c && s.time - c.t < 5 && c.t <= s.time) return c.n;
-  let n = 0; const plots4 = new Set();
+  if (c && s.time - c.t < 5 && c.t <= s.time) return c;
+  let n = 0, best = null, bees = 0; const seen = new Set();
   for (let dx = -HIVE.reach; dx <= HIVE.reach; dx++) for (let dz = -HIVE.reach; dz <= HIVE.reach; dz++) {
-    const t = tileAt(s, b.x + dx, b.z + dz); if (!t) continue;
-    if (t.n && t.n.k === 'flower' && t.n.g >= 1) n++;
-    else if (t.soil) {
-      const p = plotAt(s, t.x, t.z); if (p && p.crop && p.crop.g >= 0.5) n += 0.5;
-      if (p && p.crop && cropById[p.crop.id].bee) plots4.add(p);   // a growing or ripe bee flower
-    }
-    else if (t.b && t.b !== b.id) { const o = buildingAt(s, t.x, t.z); if (o && o.kind === 'fpot' && ready(o)) n++; }
+    const t = tileAt(s, b.x + dx, b.z + dz); if (!t || !t.soil) continue;
+    const p = plotAt(s, t.x, t.z); if (!p || !p.crop || seen.has(p)) continue;
+    seen.add(p); const C = cropById[p.crop.id];
+    if (C.orchard && p.crop.g >= 1) { n += C.nectar; if (!best || C.ord > best.ord) best = C; }
+    else if (C.bee) bees++;   // a growing or ripe bee flower
   }
-  s._hf.set(b.id, {n, t: s.time, bee: Math.min(BEE_MAX, BEE_PER * plots4.size)}); return n;
+  const r = {n, honey: best ? best.honey : 'honey', plant: best, bee: Math.min(BEE_MAX, BEE_PER * bees), t: s.time};
+  s._hf.set(b.id, r); return r;
 }
-// Bee flowers: each growing or ripe bee-flower plot within reach adds 10% to the hive's speed, up to +40%
-export const hiveBee = (s, b) => { hiveFlowers(s, b); return s._hf.get(b.id).bee; };
-// jars per second for a hive
-export const hiveRate = (s, b) => (HIVE.base + HIVE.per * Math.min(HIVE.flowers, hiveFlowers(s, b))) / HIVE.jar * (hasPerk(s, 'beekeeping', 0) ? 1.25 : 1) * (1 + hiveBee(s, b));
+export const hiveNectar = (s, b) => hiveFeed(s, b).n;
+export const hiveBee = (s, b) => hiveFeed(s, b).bee;
+export const hiveHoney = (s, b) => hiveFeed(s, b).honey;
+// jars per second for a hive: nothing without a mature orchard plant in reach
+export const hiveRate = (s, b) => { const f = hiveFeed(s, b); return f.n > 0 ? (HIVE.base + HIVE.per * Math.min(HIVE.flowers, f.n)) / HIVE.jar * (hasPerk(s, 'beekeeping', 0) ? 1.25 : 1) * (1 + f.bee) : 0; };
 function stepHives(s, dt) {
   for (const b of readyOf(s, 'hive')) {
     if (b.honey >= HIVE.max) continue;
@@ -1106,6 +1109,7 @@ function stepHives(s, dt) {
 // Critters flutter around while the game runs. They are never saved (a reload starts with a quiet sky). Each sits at
 // a spot, hops to a new one now and then, and flies off after a while. Click one with the bug net: the farmer goes.
 export const crittersOf = s => s._crit || (s._crit = []);
+const orchardPlots = s => plots(s).filter(t => t.crop && cropById[t.crop.id].orchard && t.crop.g >= 1);   // mature orchard plants (they feed hives, and bees come to them)
 // not on the island's rim: a critter there hangs over the edge (and is hard to reach with the net)
 const inland = (s, t) => tileAt(s, t.x - 1, t.z) && tileAt(s, t.x + 1, t.z) && tileAt(s, t.x, t.z - 1) && tileAt(s, t.x, t.z + 1);
 const critterOk = (s, C, t) => !!t && !blocked(t) && !t.b && C.lands.includes(landOf(s, t.x, t.z)) && !!inland(s, t);   // not inside a building's model
@@ -1132,7 +1136,8 @@ function stepCritters(s, dt) {
   if (s._critT < CATCH.every || list.length >= CATCH.max + (hasPerk(s, 'catching', 1) ? 1 : 0)) return;
   s._critT = 0;
   const lv = levelOf(s, 'catching'), owned = new Set(Object.values(s.lands));
-  const pool = CRITTER_ORDER.filter(k => { const C = CRITTERS[k]; return C.lvl <= lv && (C.when === 'night') === night && C.lands.some(l => owned.has(l)); });
+  const orch = orchardPlots(s);   // bees come by day to mature orchard plants (C.orchard)
+  const pool = CRITTER_ORDER.filter(k => { const C = CRITTERS[k]; return C.lvl <= lv && (C.when === 'night') === night && C.lands.some(l => owned.has(l)) && (!C.orchard || orch.length > 0); });
   const fq = forced(s, 'critter');
   if (!pool.length && fq === undefined) return;
   spawnCritter(s, fq !== undefined ? fq : pickW(s, pool, k => CRITTERS[k].w));
@@ -1140,7 +1145,8 @@ function stepCritters(s, dt) {
 // a critter of kind k appears on a random fitting cell (or on `at` = a cell {x, z}); null if it has no cell. Night critters leave by day.
 export function spawnCritter(s, k, at) {
   const C = CRITTERS[k], list = crittersOf(s);
-  const cells = at ? [tileAt(s, at.x, at.z)].filter(t => critterOk(s, C, t)) : s.tiles.filter(t => critterOk(s, C, t)); if (!cells.length) return null;
+  const orch = C.orchard && !at ? orchardPlots(s) : null;   // a bee lands within 4 cells of a mature orchard plant
+  const cells = at ? [tileAt(s, at.x, at.z)].filter(t => critterOk(s, C, t)) : s.tiles.filter(t => critterOk(s, C, t) && (!orch || orch.some(p => Math.abs(t.x - p.x - 0.5) <= 4 && Math.abs(t.z - p.z - 0.5) <= 4))); if (!cells.length) return null;
   const t = at ? cells[0] : cells[Math.floor(rand(s) * cells.length)];
   s._cid = (s._cid | 0) + 1;
   list.push({id: s._cid, k, x: t.x + 0.2 + rand(s) * 0.6, z: t.z + 0.2 + rand(s) * 0.6, t: 0,
@@ -1182,7 +1188,9 @@ function nearPlot(s, a, list, kind) {
   return best;
 }
 const dry = t => t.crop && t.crop.g < 1 && t.crop.wet <= 0 && !t.res && !cropById[t.crop.id].dry;   // a Dry crop never needs water
-const ripe = t => t.crop && t.crop.g >= 1 && !t.res;
+// ripe = ready to pick: a crop that is grown, an orchard plant whose fruit is ripe (it is mature once g is 1, then its fruit timer f runs)
+export const cropRipe = c => c.g >= 1 && (!cropById[c.id].orchard || c.f >= 1);
+const ripe = t => t.crop && cropRipe(t.crop) && !t.res;
 // If you are broke and nothing grows, seeds are free so the farm can never stall.
 const broke = s => !plots(s).some(t => t.crop) && !s.agents.some(a => a.carry.length) && storedCount(s) === 0 && s.coins < Math.min(...s.crops.map(id => seedCost(s, cropById[id])));
 const canSeed = (s, c) => s.coins >= seedCost(s, c) || broke(s);
@@ -1226,13 +1234,14 @@ const JOBS = {
         if (t) {
           t.res = a.id; go(a, t.x + 1, t.z + 1); this.picked += PLOT_YIELD;
           act(a, 0.45, () => {
-            t.res = null; t._need = null; if (!t.crop || t.crop.g < 1) return;
+            t.res = null; t._need = null; if (!t.crop || !cropRipe(t.crop)) return;
             const c = cropById[t.crop.id], v = harvestValue(s, t), n = v.items;
-            const cr = t.crop; t.crop = null;
+            const cr = t.crop; if (c.orchard) cr.f = 0; else t.crop = null;   // an orchard plant stays and ripens its next fruit
             for (let i = 0; i < n; i++) a.carry.push(c.id);
             for (let i = 0; i < v.treats; i++) a.carry.push('treat');
             s.cropsFound[c.id] = true;
-            if (c.regrow && (cr.hv | 0) < c.regrow - 1) t.crop = {id: cr.id, g: REGROW_G, wet: 0, q: cr.q | 0, m: cr.m.slice(), r: cr.r | 3, tw: 0, hv: (cr.hv | 0) + 1};   // Regrows: the crop stays at 60% for 3 harvests in all
+            if (c.orchard) { /* stays as it is */ }
+            else if (c.regrow && (cr.hv | 0) < c.regrow - 1) t.crop = {id: cr.id, g: REGROW_G, wet: 0, q: cr.q | 0, m: cr.m.slice(), r: cr.r | 3, tw: 0, hv: (cr.hv | 0) + 1};   // Regrows: the crop stays at 60% for 3 harvests in all
             else if (hasMut(cr, 'twin') && !cr.tw) t.crop ={id: cr.id, g: TWIN_G, wet: 0, q: cr.q | 0, m: cr.m.slice(), r: 1, tw: 1};   // Twin: regrows once
             a._last = c.id;
             t.sign = t.crop || canReplant(s) ? c.id : null;   // Seed Shed: the plot keeps its crop for the planters
@@ -1322,7 +1331,7 @@ const JOBS = {
         const n = Math.min(Math.floor(b.honey), Math.max(1, carryCap(a) - a.carry.length));
         if (n <= 0 || !s.buildings.includes(b)) return;
         b.honey -= n; const at = [b.x + 0.5, b.z + 0.5];
-        gain(s, a, 'honey', n, 'beekeeping', HIVE.xp * n, at);
+        gain(s, a, hiveHoney(s, b), n, 'beekeeping', HIVE.xp * n, at);   // the honey of the best orchard plant in reach now
         let wax = 0; for (let i = 0; i < n; i++) if (rand(s) < HIVE.wax * (hasPerk(s, 'beekeeping', 1) ? 2 : 1)) wax++;
         if (wax) gain(s, a, 'wax', wax, 'beekeeping', 0, at);
         s.stats.honey = (s.stats.honey || 0) + n; ev(s, {type: 'hive', id: b.id});
@@ -1772,7 +1781,8 @@ function rollGrade(s, t, a) {
   const L = luckOf(s, t, a).total, r = rand(s), p3 = GRADES[3].p, p2 = p3 + GRADES[2].p, p1 = p2 + GRADES[1].p;
   return Math.min(r < p3 * L ? 3 : r < p2 * L ? 2 : r < p1 * L ? 1 : 0, best);
 }
-const newCrop = (s, t, c, a) => ({id: c.id, g: 0, wet: 0, q: rollGrade(s, t, a), m: [], r: 0});
+// an orchard plant has no grade or mutations (q 0) and `f` = its fruit timer 0..1 (ripe at 1, once it is mature)
+const newCrop = (s, t, c, a) => c.orchard ? {id: c.id, g: 0, wet: 0, q: 0, m: [], r: 0, f: 0} : {id: c.id, g: 0, wet: 0, q: rollGrade(s, t, a), m: [], r: 0};
 // how long a watering lasts; the Ripple Badge's wetMul applies here (s is optional: the dev tools call it with the crop only)
 export const wetFor = (c, s) => cropById[c.id].grow * WET_FOR * (cropById[c.id].wetMul ?? 1) *(hasMut(c, 'hardy') ? HARDY_WET : 1) * (s ? badgeMods(s).wetMul : 1);
 // the 25% / 50% / 75% rolls: each checkpoint once, each empty slot rolls once
@@ -1808,6 +1818,7 @@ const nightMul = (s, C) => C.night ? (isNight(s.time) ? NIGHT_GROW : DAY_GROW) :
 // seconds of watered growth still needed
 export function timeLeft(s, t) {
   const c = t.crop, C = cropById[c.id], rate = growRate(s) * nightMul(s, C) *(t.fert > 0 ? USES.fertilizer.boost : 1) * (hasMut(c, 'quick') ? QUICK_GROW : 1);
+  if (C.orchard) return c.g < 1 ? (1 - c.g) * C.grow / rate : (1 - c.f) * C.fruitEvery / rate;   // to mature, then to the next ripe fruit
   return (1 - c.g) * C.grow / rate;
 }
 export function step(s, dt) {
@@ -1816,8 +1827,16 @@ export function step(s, dt) {
   syncCaps(s);
   const grow = growRate(s);
   if (on('crops')) for (const t of plots(s)) {
-    const c = t.crop; if (!c || c.g >= 1) continue;
+    const c = t.crop; if (!c) continue;
     const C = cropById[c.id];
+    if (C.orchard) {   // no water: it grows to mature (g = 1), then its fruit timer f runs to 1 and waits for a pick
+      if (c.g >= 1 && c.f >= 1) continue;
+      const k = dt * grow * (t.fert > 0 ? USES.fertilizer.boost : 1);
+      if (c.g < 1) { c.g = Math.min(1, c.g + k / C.grow); if (c.g >= 1) ev(s, {type: 'tile', x: t.x, z: t.z, what: 'grow'}); }
+      else { c.f = Math.min(1, c.f + k / C.fruitEvery); if (c.f >= 1) ev(s, {type: 'tile', x: t.x, z: t.z, what: 'grow'}); }
+      continue;
+    }
+    if (c.g >= 1) continue;
     if (c.wet > 0 || C.dry) {   // a Dry crop grows without water
       const was = c.g; if (!C.dry) c.wet -= dt; c.g = Math.min(1, c.g + dt * grow * nightMul(s, C) * (t.fert > 0 ? USES.fertilizer.boost : 1) * (hasMut(c, 'quick') ? QUICK_GROW : 1) / C.grow);
       if (c.q > 0) rollMutations(s, t, c);
@@ -1837,7 +1856,7 @@ export function step(s, dt) {
   // a sprinkler takes one plot space (2x2) and waters the 8 plots around it whenever a crop dries
   if (on('sprinklers')) for (const b of readyOf(s, 'sprinkler')) for (const [dx, dz] of DIR8) {
     const t = plotAt(s, b.x + 2 * dx, b.z + 2 * dz);
-    if (t && t.crop && t.crop.g < 1 && t.crop.wet <= 0) { t.crop.wet = wetFor(t.crop, s); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'sprinkle'}); ev(s, {type: 'spray', id: b.id}); }
+    if (t && t.crop && t.crop.g < 1 && t.crop.wet <= 0 && !cropById[t.crop.id].orchard) { t.crop.wet = wetFor(t.crop, s); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'sprinkle'}); ev(s, {type: 'spray', id: b.id}); }
   }
   if (on('orders')) stepOrders(s, dt);
   if (s.trip && on('trips')) { s.trip.t += dt; if (s.trip.t >= EXPEDITIONS[s.trip.to].time) landTrip(s); }
@@ -1989,6 +2008,16 @@ export const MIGRATIONS = {
       for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) tileAt(s, b.x + i, b.z + j).b = b.id;
     }
     s.v = 25;
+  },
+  25(s) {
+    // v1.23: hives are fed by orchard plants, not flowers. A farm that owns a hive gets the Dewberry bush (the first orchard plant) as
+    // an owned seed, so its hives can work again; s._news (not saved) carries the message the game shows once after loading.
+    if ((s.buildings || []).some(b => b && b.kind === 'hive')) {
+      s.crops = Array.isArray(s.crops) ? s.crops : [];
+      if (!s.crops.includes('dewberry')) s.crops.push('dewberry');
+      s._news = ['Bees now need orchard plants: Dewberry bush is yours.'];
+    }
+    s.v = 26;
   },
   17(s) {
     // v1.13: the farmer has a work list too: catching, farming, hauling, foraging, mining, fishing, all on
@@ -2234,6 +2263,7 @@ export function normalize(s) {
     if (t.crop) {
       t.crop.g = num(t.crop.g, 0, 0); t.crop.wet = num(t.crop.wet, 0); t.crop.q = Math.min(3, Math.floor(num(t.crop.q, 0, 0))); t.crop.r = num(t.crop.r, 0, 0) & 7;
       const m = arr(t.crop.m).filter((id, i, l) => MUTATIONS[id] && l.indexOf(id) === i); t.crop.m = m.slice(0, t.crop.q); t.crop.tw = t.crop.tw ? 1 : 0; t.crop.hv = Math.min(2, Math.floor(num(t.crop.hv, 0, 0)));
+      if (cropById[t.crop.id].orchard) { t.crop.q = 0; t.crop.m = []; t.crop.f = Math.min(1, num(t.crop.f, 0, 0)); if (t.crop.g < 1) t.crop.f = 0; } else delete t.crop.f;   // orchard: no grade, a fruit timer once mature
     }
     t.lg = Math.min(3, Math.floor(num(t.lg, 0, 0)));
     if (t.sign && !cropById[t.sign]) t.sign = null;

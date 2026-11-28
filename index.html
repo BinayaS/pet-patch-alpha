@@ -7,8 +7,8 @@
 <style>
 /* THE PIXEL RULE (UI): one UI pixel = 2 CSS px. Icons draw at 2 CSS px per art pixel, our Bramble fonts (art/font) at 16px
    (one font pixel = 2 CSS px), borders and outlines in 2px steps. Bramble = mixed-case text, Bramble Small = caps labels. */
-@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.22.0) format('woff2');font-display:block}
-@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.22.0) format('woff2');font-display:block}
+@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.23.0) format('woff2');font-display:block}
+@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.23.0) format('woff2');font-display:block}
 /* UI look (v1.4): the farm's own palette and shape language (Hades: UI drawn in the world's art) as a Stardew-style
    hotbar. Cream paper, wood edges, a dark brown outline, leaf green = can afford / done, soft red = can't. */
 :root{--u:2px;--hb:60px;
@@ -185,7 +185,6 @@ html:not(.mq-narrow):not(.mq-land) #bottom{overflow:visible}
 html:not(.mq-narrow):not(.mq-land) .tab{min-width:0;width:48px;height:48px;padding:0}
 .tab .tl{pointer-events:none}
 html:not(.mq-narrow):not(.mq-land) .tab .tl{position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);padding:2px 6px 4px;background:var(--cream);box-shadow:0 0 0 2px var(--wood),0 0 0 4px var(--line);display:none}
-html:not(.mq-narrow):not(.mq-land) .tab:hover .tl{display:block}
 .tab .new{font-size:0;line-height:0;width:10px;height:10px;padding:0;right:-4px;top:-4px}
 .new{position:absolute;right:-4px;top:-8px;z-index:1;font:16px/16px var(--f-small);font-style:normal;color:#fff;background:var(--berry);padding:0 4px 2px;box-shadow:0 0 0 2px var(--line);pointer-events:none}
 .new[hidden]{display:none}
@@ -628,6 +627,7 @@ html.mq-narrow .tgl{flex:0 0 100%}
 #goal span{overflow:hidden;text-overflow:ellipsis}
 #goal .rw{color:var(--soft)}
 #tip{position:fixed;pointer-events:none;background:var(--dark);color:var(--paper);padding:4px 8px;display:none;white-space:nowrap;z-index:5;box-shadow:0 0 0 2px var(--line)}
+#utip{position:fixed;left:0;top:0;pointer-events:none;background:var(--dark);color:var(--paper);padding:4px 8px;display:none;max-width:320px;z-index:30;box-shadow:0 0 0 2px var(--line);font:16px/16px var(--f-small)}#utip.on{display:block}
 /* messages sit under the status plate, out of the way of the farm */
 #toast{position:fixed;left:16px;top:122px;background:var(--dark);color:var(--paper);padding:8px 14px;display:none;max-width:min(340px,calc(100% - 32px));z-index:6;--ax:-16px;--ay:0;box-shadow:0 0 0 2px var(--wood);cursor:pointer}
 /* the Farm level card: centred, never pauses the game */
@@ -832,16 +832,16 @@ applyUI();
   <div class="arc-scr"><canvas id="arcCv" width="160" height="120"></canvas><div class="arc-pane" id="arcPane"></div></div>
   <div class="arc-pad" id="arcPad"></div>
 </div></div>
-<div id="tip"></div>
+<div id="tip"></div><div id="utip"></div>
 <div id="toast" class="pf"></div>
 <div id="err">The 3D library did not load. Reload the page to try again.</div>
 <script src="vendor/three.min.js"></script>
 <!-- the version tag on every game file: bump it on each release so browsers fetch fresh copies (sprites follow it too) -->
-<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.22.0", "./js/view.js": "./js/view.js?v=1.22.0", "./js/sim.js": "./js/sim.js?v=1.22.0",
-  "./js/data.js": "./js/data.js?v=1.22.0", "./js/models.js": "./js/models.js?v=1.22.0", "./js/goals.js": "./js/goals.js?v=1.22.0", "./js/dev.js": "./js/dev.js?v=1.22.0", "./js/audio.js": "./js/audio.js?v=1.22.0", "./js/font.js": "./js/font.js?v=1.22.0",
-  "./js/arcade.js": "./js/arcade.js?v=1.22.0", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.22.0", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.22.0", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.22.0", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.22.0", "./js/frame_clock.js": "./js/frame_clock.js?v=1.22.0",
-  "./js/battle.js": "./js/battle.js?v=1.22.0", "./js/battle-data.js": "./js/battle-data.js?v=1.22.0", "./js/battle-ui.js": "./js/battle-ui.js?v=1.22.0", "./js/arena.js": "./js/arena.js?v=1.22.0",
-  "./js/voyage.js": "./js/voyage.js?v=1.22.0", "./js/route-ui.js": "./js/route-ui.js?v=1.22.0", "./js/route.js": "./js/route.js?v=1.22.0", "./js/route-data.js": "./js/route-data.js?v=1.22.0"}}</script>
+<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.23.0", "./js/view.js": "./js/view.js?v=1.23.0", "./js/sim.js": "./js/sim.js?v=1.23.0",
+  "./js/data.js": "./js/data.js?v=1.23.0", "./js/models.js": "./js/models.js?v=1.23.0", "./js/goals.js": "./js/goals.js?v=1.23.0", "./js/dev.js": "./js/dev.js?v=1.23.0", "./js/audio.js": "./js/audio.js?v=1.23.0", "./js/font.js": "./js/font.js?v=1.23.0",
+  "./js/arcade.js": "./js/arcade.js?v=1.23.0", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.23.0", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.23.0", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.23.0", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.23.0", "./js/frame_clock.js": "./js/frame_clock.js?v=1.23.0",
+  "./js/battle.js": "./js/battle.js?v=1.23.0", "./js/battle-data.js": "./js/battle-data.js?v=1.23.0", "./js/battle-ui.js": "./js/battle-ui.js?v=1.23.0", "./js/arena.js": "./js/arena.js?v=1.23.0",
+  "./js/voyage.js": "./js/voyage.js?v=1.23.0", "./js/route-ui.js": "./js/route-ui.js?v=1.23.0", "./js/route.js": "./js/route.js?v=1.23.0", "./js/route-data.js": "./js/route-data.js?v=1.23.0"}}</script>
 <script type="module">import './js/main.js';</script>
 </body>
 </html>

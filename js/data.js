@@ -3,7 +3,7 @@ import {onPhase4} from './route-data.js';
 import {HELD, TYPES} from './battle-data.js';   // pure data: the held items a pet can carry into a Sky Route battle
 
 // Sprite cells: [sheet, cell size, col, row]. One sprite pixel = one ground texel (a tile is 8 px).
-export const SHEETS = ['farmer8', 'pets8', 'crops8', 'crops8t', 'items8', 'farmenv8', 'farmprops16', 'farmdeco8', 'fish8', 'goods8', 'wild8', 'deco8', 'arcade16'];
+export const SHEETS = ['farmer8', 'pets8', 'crops8', 'crops8t', 'items8', 'farmenv8', 'farmprops16', 'farmdeco8', 'fish8', 'goods8', 'wild8', 'deco8', 'arcade16', 'orchard16', 'orchard8'];
 const G = (c, r) => ['goods8', 8, c, r], W = (c, r) => ['wild8', 8, c, r], D = c => ['deco8', 8, c, 0], A = c => ['arcade16', 16, c, 0];
 // goods8 rows 8-10: battle gear icons (art/goods8/gen_battle.py): [col, row] per item id
 const BATTLE_CELL = {iron_shell: [0, 8], wind_chime: [1, 8], clover_pin: [2, 8], fossil_charm: [3, 8], brew_heal: [4, 8], brew_pep: [5, 8], brew_cure: [6, 8],
@@ -119,7 +119,7 @@ export const BUILDINGS = {
   greenhouse: {label: 'Greenhouse', art: ['farmprops16', 16, 1, 3], fw: 2, fd: 2, cost: n => ({coins: grow(900, 1.8)(n), items: {plank: 6 + 4 * n, stone: 4 + 2 * n}}), time: grow(45, 1.25), range: GREENHOUSE.range,
            blurb: 'Plots within 4 cells grow better crops: +0.5 luck, and only here can a Special crop grow.'},
   hive:   {label: 'Beehive', art: D(0), fw: 1, fd: 1, cost: n => scaled(600, 1.6, n, {plank: 3}), time: () => 30, hive: true,
-           blurb: 'Bees make honey, and sometimes wax, from the flowers nearby: wild flowers, flower pots and crops in bloom.'},
+           blurb: 'Bees make honey, and sometimes wax, from the orchard plants nearby. Better plants give better honey. Bee flower crops make them faster.'},
   // decor: no work, just charm (see CHARM). Every decor costs coins and the materials it is made of (Binaya, 2026-11-28: one rule for all).
   fence:  {label: 'Fence', art: D(1), fw: 1, fd: 1, cost: n => scaled(12, 1.08, n, {plank: 1}), time: () => 4, decor: 1, blurb: 'A bit of fence.'},
   fpot:   {label: 'Flower pot', art: D(3), fw: 1, fd: 1, cost: n => scaled(40, 1.5, n, {stone: 1}), time: () => 6, decor: 2, blurb: 'Pretty flowers in a pot. Bees like them too.'},
@@ -212,7 +212,8 @@ export const TRAITS = {
 export const TRAIT_POOL = ['foodie', 'social', 'homebody', 'playful', 'tireless', 'sunny', 'nightowl', 'greenpaw'];
 // Charm: the decor you have. Every `per` charm gives every pet 1 more trip before it rests (up to `max`).
 export const CHARM = {per: 10, max: 3};
-// Beehives: jars per second = (base + per x flowers nearby, up to `flowers`) / jar. Crops in bloom count half.
+// Beehives: jars per second = (base + per x nectar nearby, up to `flowers` nectar) / jar. Nectar comes only from mature orchard plants
+// (ORCHARD below) with a plot cell within `reach` of the hive; with none in reach the hive makes nothing.
 export const HIVE = {max: 5, reach: 3, base: 0.2, per: 0.12, flowers: 10, jar: 60, wax: 0.25, xp: 6};
 // One-off upgrades bought in the Farm tab: {label, cost, art, blurb}. None yet.
 export const UPGRADES = {};
@@ -394,7 +395,28 @@ export const GOAL_PLANTS = {
   frostberry: ['starbean', 'fizzberry'], kingcap: ['velvetcap', 'snowcap'],
 };
 for (const c of CROPS) if (GOAL_PLANTS[c.id]) c.goal = GOAL_PLANTS[c.id].map(id => [id, goalCount(c.lvl)]);
-// Sky fish. lvl = Fishing level needed, w = how common, value = coins when caught, xp = Fishing XP.
+// ---- the orchard (Binaya, 2026-11-28; plan: claude_BEES_PLAN.md): 8 fruit bushes and trees that feed the beehives ----
+// They are planted on a tilled plot like crops (unlock + sapling cost), never need water and are never removed by a harvest.
+// A plant grows `grow` s to mature (blossoms: it feeds hives), then ripens fruit every `fruitEvery` s; a pick gives PLOT_YIELD fruit
+// and starts the timer again. One formula of the tier t = 1..8 makes every number. Item ids: the fruit item has the plant's id;
+// the honey ids are in `honey` (tier 1 is the plain `honey` that the recipes use). Art: orchard16.png (plants), orchard8.png (icons).
+// bk = Beekeeping level needed (after Farm level `lvl`, the level of 'build:hive'). nectar = what a mature plant gives a hive.
+const ORCHARD_BK = [1, 3, 5, 7, 10, 13, 16, 20];
+export const ORCHARD = [
+  ['dewberry', 'Dewberry bush', 'Dewberries', 'honey', 'Honey', 'A low bush with white blossoms and small blue dewberries.'],
+  ['russetapple', 'Russet apple', 'Russet apples', 'blossomhoney', 'Blossom honey', 'A round tree with pink blossoms and red-brown apples.'],
+  ['sunpeach', 'Sunpeach', 'Sunpeaches', 'peachhoney', 'Peach honey', 'A tree with soft pink flowers and gold-orange peaches.'],
+  ['pearlgrape', 'Pearl grape', 'Pearl grapes', 'grapehoney', 'Grape honey', 'A vine bush hung with bunches of pale green grapes.'],
+  ['cherrybell', 'Cherrybell', 'Cherrybells', 'cherryhoney', 'Cherry honey', 'A tree with white blossoms and pairs of dark red cherries.'],
+  ['honeylemon', 'Honeylemon', 'Honeylemons', 'citrushoney', 'Citrus honey', 'A glossy tree with sweet white flowers and yellow lemons.'],
+  ['starplum', 'Starplum', 'Starplums', 'starhoney', 'Star honey', 'A tree with star-shaped blossoms and violet plums with star spots.'],
+  ['moonpear', 'Moonpear', 'Moonpears', 'moonhoney', 'Moon honey', 'A silver tree whose pale pears glow softly.'],
+].map(([id, name, fruit, honey, honeyName, desc], i) => {
+  const t = i + 1, sell = Math.round(8 * 1.3 ** t);
+  return {id, name, fruit, honey, honeyName, desc, group: 'orchard', family: 'orchard', trait: 'orchard', arg: null, orchard: true, dry: true, tm: 1, ord: t,
+    lvl: UNLOCKS['build:hive'], bk: ORCHARD_BK[i], grow: 180 + 60 * t, fruitEvery: 80 + 15 * t, sell, food: 2 + t, xp: 8 + 4 * t,
+    seed: sell * PLOT_YIELD * 2, unlock: round2(2000 * 1.9 ** i), nectar: 1 + 0.25 * (t - 1), honeyValue: Math.round(12 * 1.35 ** (t - 1)), art: ['orchard8', 8, 0, i]};
+});// Sky fish. lvl = Fishing level needed, w = how common, value = coins when caught, xp = Fishing XP.
 export const FISH = [
   {id: 'minnow',  name: 'Cloud minnow', lvl: 1,  w: 10, value: 6,  xp: 6,  food: 1, desc: 'A tiny silver fish that drifts along the clouds.', art: ['fish8', 8, 0, 0]},
   {id: 'puffer',  name: 'Puff fish',    lvl: 3,  w: 7,  value: 12, xp: 10, food: 2, desc: 'A round fish that puffs up when startled.', art: ['fish8', 8, 1, 0]},
@@ -520,7 +542,8 @@ export const QUICK_GROW = 1.3, HARDY_WET = 2, TWIN_G = 0.4, GIANT_N = 1, HEARTY_
 // crops8 columns: 0 sprout, 1 young, 2 grown, 3 ripe, 4 produce (icon)
 // Tall plants (TALL_CROPS, art/lib/tall.py): young, grown and ripe come from crops8t.png, cells 8 px wide x 16 px tall (same row as in crops8).
 export const TALL_CROPS = new Set(['puffcorn', 'thistlecorn', 'butterleek', 'candystalk', 'sunwheel', 'prismcorn', 'bramblerose', 'kingcap', 'inkcap', 'thunderbloom']);
-export const cropStage = (c, col) => [TALL_CROPS.has(c.id) && col >= 1 && col <= 3 ? 'crops8t' : 'crops8', 8, col, c.art[3]];
+// Orchard plants (ORCHARD): columns 0 sapling, 1 young, 2 mature (blossoms), 3 fruiting come from orchard16.png (16 x 24 px, one row per plant); col 4 is the fruit icon (orchard8.png).
+export const cropStage = (c, col) => c.orchard ? (col >= 4 ? ['orchard8', 8, 0, c.art[3]] : ['orchard16', 16, Math.min(3, col), c.art[3]]) : [TALL_CROPS.has(c.id) && col >= 1 && col <= 3 ? 'crops8t' : 'crops8', 8, col, c.art[3]];
 export const produceArt = c => cropStage(c, 4);
 // items8: row 0 eggs, row 1 hatching eggs (same order), row 2 icons
 export const EGG_COL = {frog: 0, raccoon: 1, hedgehog: 2, snail: 3, mole: 4, beetle: 5, sparrow: 6, salamander: 7};
@@ -609,6 +632,9 @@ const GOODS = [
 ];
 export const ITEMS = Object.fromEntries([
   ...CROPS.map(c => [c.id, {id: c.id, name: c.name, kind: 'crop', value: c.sell, food: c.food, rare: !!c.rare, art: ['crops8', 8, 4, c.art[3]]}]),
+  // orchard fruit (item id = plant id, art orchard8 col 0) and the 7 new honeys (kind 'bee', art orchard8 col 1; `honey` itself is tier 1 and keeps its goods8 icon)
+  ...ORCHARD.map(c => [c.id, {id: c.id, name: c.fruit, kind: 'crop', value: c.sell, food: c.food, rare: false, art: ['orchard8', 8, 0, c.art[3]]}]),
+  ...ORCHARD.slice(1).map(c => [c.honey, {id: c.honey, name: c.honeyName, kind: 'bee', value: c.honeyValue, food: 2, art: ['orchard8', 8, 1, c.art[3]]}]),
   ...FISH.map(f => [f.id, {id: f.id, name: f.name, kind: 'fish', value: f.value, food: f.food, art: f.art}]),
   ...GOODS.map(([id, name, kind, value, food, art]) => [id, {id, name, kind, value, food, art}]),
 ]);
@@ -622,6 +648,8 @@ export const USES = {
 // One line about each stored thing: what it is. Crops and fish bring their own.
 export const ITEM_DESC = {
   ...Object.fromEntries(CROPS.map(c => [c.id, c.desc])), ...Object.fromEntries(FISH.map(f => [f.id, f.desc])),
+  ...Object.fromEntries(ORCHARD.map(c => [c.id, `Fruit of the ${c.name.toLowerCase()}.`])),
+  ...Object.fromEntries(ORCHARD.slice(1).map(c => [c.honey, `Honey the bees make from the ${c.name.toLowerCase()}. It sells for more than plain honey.`])),
   wood: 'Rough logs from the farm trees, still smelling of sap.',
   plank: 'Smooth boards sawn at the Workbench. Buildings and better tools are made of them.',
   berry: 'A small sweet berry from the bushes. Berry mash is made from it.',
@@ -690,7 +718,7 @@ export const isNight = t => nightness(t) > 0.5;
 export const CRITTERS = {
   butterfly: {name: 'Orange butterfly', art: [W(0, 2), W(1, 2)], when: 'day',   lands: ['meadow', 'flowers'], lvl: 1, w: 5, coins: 15, xp: 8},
   ladybug:   {name: 'Ladybug',          art: [W(4, 2), W(5, 2)], when: 'day',   lands: ['meadow', 'woods', 'flowers'], lvl: 1, w: 4, coins: 12, xp: 6, walk: true},
-  bee:       {name: 'Honeybee',         art: [W(6, 2), W(7, 2)], when: 'day',   lands: ['flowers'], lvl: 2, w: 4, coins: 18, xp: 9},
+  bee:       {name: 'Honeybee',         art: [W(6, 2), W(7, 2)], when: 'day',   lands: ['meadow', 'woods', 'flowers'], orchard: true, lvl: 2, w: 4, coins: 18, xp: 9},
   bluefly:   {name: 'Blue butterfly',   art: [W(2, 2), W(3, 2)], when: 'day',   lands: ['flowers', 'woods'], lvl: 3, w: 3, coins: 25, xp: 12},
   dragonfly: {name: 'Dragonfly',        art: [W(4, 3), W(5, 3)], when: 'day',   lands: ['meadow', 'stone'], lvl: 6, w: 2, coins: 40, xp: 18},
   firefly:   {name: 'Firefly',          art: [W(0, 3), W(1, 3)], when: 'night', lands: ['meadow', 'woods', 'flowers'], lvl: 1, w: 5, coins: 20, xp: 10, glow: true},
@@ -700,4 +728,5 @@ export const CRITTER_ORDER = Object.keys(CRITTERS);
 // max = critters flying at once; every = seconds between new ones; life and hop (seconds between moves) ranges.
 export const CATCH = {max: 4, every: 12, life: [50, 90], hop: [4, 9], swing: 0.6, chance: lv => Math.min(0.95, 0.55 + 0.03 * (lv - 1))};
 export const FLOWER_COST = 6;
+export const CLEAR_COST = {tree: 25, rock: 25};   // coins for the Clear tool to remove a living tree or a rock for good (no wood or stone, nothing grows back)
 export const NET_ART = G(5, 3), FLOWER_ART = G(7, 2);   // Tools tab icons   // coins to plant a clump of wild flowers on grass (Tools tab)

@@ -1,9 +1,9 @@
 // Wires the model, the view and the UI together. The sim runs while the game is open (in front or in a background
 // tab), never while it is closed. The UI copies the layout of Rusty's Retirement: a 3D farm diorama on the "desktop", a
 // blue wallet bar, a right-docked menu with a stamped tab column, a vertical tab label, a grid of slots and a dark INFO panel.
-import {SHEETS, CROPS, FISH, PETS, TRAIN, ICON, produceArt, EGG_COL, BUILDINGS, BUILD_ORDER, UPGRADES, FOOD_PRICE, WET_FOR,
+import {SHEETS, CROPS, ORCHARD, FISH, PETS, TRAIN, ICON, produceArt, EGG_COL, BUILDINGS, BUILD_ORDER, UPGRADES, FOOD_PRICE, WET_FOR,
   MAX_GAP, ITEMS, SKILLS, SKILL_ORDER, PERKS, RECIPES, WORKS, WORK_LABELS, SUB_LABELS, FARMER, LANDS, TOOLS, TOOL_ORDER, TIERS, toolArt, USES, ITEM_DESC, EXPEDITIONS,
-  EXPEDITION_ORDER, MAX_CREW, PET_LV, recipesFor, ORES, BUSHES, FEATURES, CRITTERS, CRITTER_ORDER, DECOR_ORDER, CHARM, HIVE, FLOWER_COST,
+  EXPEDITION_ORDER, MAX_CREW, PET_LV, recipesFor, ORES, BUSHES, FEATURES, CRITTERS, CRITTER_ORDER, DECOR_ORDER, CHARM, HIVE, FLOWER_COST, CLEAR_COST,
   NET_ART, FLOWER_ART, DAY, nightness, isNight, ROAD, PLOT_YIELD, CHUNK, UNLOCKS, GRADES, MUTATIONS, MUTATION_ORDER, GREENHOUSE, SOIL, MOOD, STATS, STAT_ORDER, TRAITS, REGROW_G} from './data.js';
 import {GOALS, LOG_PAGES, logEntry, checkGoals, goalDone, pageDone, nextGoals} from './goals.js';
 import * as S from './sim.js';
@@ -25,7 +25,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.22.0';
+const VERSION = 'v1.23.0';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -125,6 +125,8 @@ function load() {
       if (src === OLD) { if (!ls.get(OLD_BAK)) ls.set(OLD_BAK, txt); toast('Your farm moved to the new version. Crops now go into storage, and buildings build themselves.', 8000); }
       if (src === BAK) { if (cur) ls.set(BROKEN, cur); toast('Your last save could not be read, so the backup from a few minutes earlier was loaded.', 8000); }
       if (src === KEY) ls.set(BAK, txt);   // it loaded fine: keep it as the backup
+      for (const msg of st._news || []) toast(msg, 9000, 2);   // what a migration wants said once (the Dewberry bush for hive farms)
+      delete st._news;
       return st;
     } catch (e) {
       if (e.code === 'newer') {
@@ -289,10 +291,31 @@ function uiSheet() {
 const UI = {lock: ['ui8', 8, 0, 0], gear: ['ui8', 8, 1, 0], wrench: ['ui8', 8, 2, 0], clock: ['ui8', 8, 3, 0], menu: ['ui8', 8, 4, 0], arrow: ['ui8', 8, 5, 0],
   box: ['ui8', 8, 6, 0], star: ['ui8', 8, 7, 0], page: ['ui8', 8, 8, 0], grip: ['ui8', 8, 9, 0], grip2: ['ui8', 8, 10, 0]};
 const icoMemo = new Map();
-function ico(art, css = 32, outline = true) {
+// icon names for the hover tooltip: art key -> name, filled once from the data tables (the first name set for a key wins, so hand names come first)
+const artNames = new Map();
+function artName(art) {
+  if (!artNames.size) {
+    const add = (a, n) => { if (a && n) { const k = a.join(','); if (!artNames.has(k)) artNames.set(k, n); } };
+    for (const [k, n] of Object.entries({coin: 'Coins', food: 'Pet food', drop: 'Water', seeds: 'Seeds', sign: 'Clear', heart: 'Mood', star: 'Star'})) add(ICON[k], n);
+    for (const [k, n] of Object.entries({lock: 'Locked', gear: 'Settings', wrench: 'Tools', clock: 'Time', box: 'Storage', star: 'Skills', page: 'Journal'})) add(UI[k], n);
+    add(LAND_ART, 'Land'); add(PATH_ART, 'Path'); add(SOIL_ART, 'Plot'); add(FLOWER_ART, 'Flowers'); add(NET_ART, 'Bug net');
+    for (const t of TOOL_ORDER) TIERS.forEach((tr, i) => add(toolArt(t, i), tr + ' ' + TOOLS[t].name.toLowerCase()));
+    for (const b of Object.values(BUILDINGS)) add(b.art, b.label);
+    for (const m of Object.values(MUTATIONS)) add(m.art, m.name);
+    for (const it of Object.values(ITEMS)) add(it.art, it.name);
+    for (const [k, d] of Object.entries(PETS)) { add(d.art, d.name); add([d.art[0], d.art[1], d.art[2], d.art[3] + 1], 'Baby ' + d.name.toLowerCase()); add(['items8', 8, EGG_COL[k], 0], d.name + ' egg'); add(['items8', 8, EGG_COL[k], 1], d.name + ' egg'); }
+    add(FARMER.art, 'Farmer');
+    for (const c of Object.values(CRITTERS)) c.art.forEach(a => add(a, c.name));
+    for (const sk of Object.values(SKILLS)) add(sk.icon, sk.name);
+  }
+  return artNames.get(art.join(',')) || '';
+}
+const tipAttr = n => n ? ' data-tip="' + String(n).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;') + '"' : '';
+// name: the tooltip text; left out, the art key is looked up; '' shows none
+function ico(art, css = 32, outline = true, name) {
   const k = art.join(',') + '|' + css + outline + '|' + (window.uiPxDev || 0) + '|' + (window.devicePixelRatio || 1); let u = icoMemo.get(k);   // the key holds the UI pixel size and dpr, so a new UI size or screen rebuilds the icons sharp
   if (!u) { const c = iconCanvas(art, css, outline); u = {src: c.toDataURL(), w: c.style.width}; icoMemo.set(k, u); }
-  return `<img class="px" alt="" src="${u.src}" style="width:${u.w};height:${u.w}">`;
+  return `<img class="px" alt=""${tipAttr(name === undefined ? artName(art) : name)} src="${u.src}" style="width:${u.w};height:${u.w}">`;
 }
 const coinI = () => ico(ICON.coin, 18), foodI = () => ico(ICON.food, 18);
 // each part (icon + number) is one .cp piece, so a long cost wraps between parts, never inside one
@@ -332,7 +355,7 @@ function toolInfo(t) {
   if (t === 'land') return [LAND_ART, 'BUY LAND', '', ''];
   if (t === 'flower') return [FLOWER_ART, 'FLOWER', '', `<span>${coinI()}${FLOWER_COST}</span>`];
   if (t === 'net') return [NET_ART, 'BUG NET', '', ''];
-  return [ICON.sign, 'CLEAR', '', ''];
+  return [ICON.sign, 'CLEAR', '', `<span>TREE ${coinI()}${CLEAR_COST.tree}</span><span>ROCK ${coinI()}${CLEAR_COST.rock}</span>`];
 }
 // the panel's pieces are built once; changing tools or numbers patches text and icons in place (a tap is never lost to a re-render)
 const chip = $('toolchip');
@@ -415,7 +438,7 @@ function openMenu(open, t) {
   const wasOpen = menuOpen; if (wasOpen && t && t !== tab) { clearNew(tab); if (tab === 'pets' && selCard && /^(pet|farmer):/.test(selCard)) selected = null; }
   menuOpen = open; if (t) tab = t;
   if (!open && wasOpen) { clearNew(tab); if (tab === 'pets' && selCard && /^(pet|farmer):/.test(selCard)) selected = null; }
-  if (open !== wasOpen) A.ui(open ? 'open' : 'close');
+  if (open !== wasOpen) { A.ui(open ? 'open' : 'close'); utipHide(); }
   // the drawer slides in and out of the hotbar; the hotbar stays and closes it again
   const m = $('menu'); clearTimeout(openMenu.t);
   if (menuOpen) { m.classList.remove('closing'); m.classList.add('open'); }
@@ -426,7 +449,7 @@ function openMenu(open, t) {
   menuKey = ''; infoKey = ''; tabsKey = ''; renderMenu(); renderInfo(); updateTabs(); syncChip(); gridMore();
 }
 function buildTabs() {
-  $('tabs').innerHTML = TABS.map(t => `<button class="tab${t.id === 'settings' ? ' gear' : ''}" data-tab="${t.id}" title="${t.label}" aria-label="${t.label}"><span class="ti">${ico(t.icon(), 30, false)}</span>${t.bar ? `<span class="tl">${t.bar}</span>` : ''}<i class="new" hidden>NEW</i></button>`).join('');
+  $('tabs').innerHTML = TABS.map(t => `<button class="tab${t.id === 'settings' ? ' gear' : ''}" data-tab="${t.id}" data-tip="${t.label}" aria-label="${t.label}"><span class="ti">${ico(t.icon(), 30, false, '')}</span>${t.bar ? `<span class="tl">${t.bar}</span>` : ''}<i class="new" hidden>NEW</i></button>`).join('');
 }
 // patch the hotbar in place: which tabs are open, which is on, which carry a NEW badge
 let tabsKey = '';
@@ -442,7 +465,7 @@ function updateTabs() {
 // one card of the drawer: icon, name, price or state. sub = price / state html; lvb = a small count at the right edge
 function card({id, icon, name, sub = '', bar = null, state = '', act = false, lvb = '', title = '', extra = ''}) {
   const u = id.startsWith('tease:') ? null : id;
-  return `<button class="card${state ? ' ' + state : ''}${selCard === id ? ' sel' : ''}${act ? ' act' : ''}" data-slot="${id}" title="${title}">
+  return `<button class="card${state ? ' ' + state : ''}${selCard === id ? ' sel' : ''}${act ? ' act' : ''}" data-slot="${id}"${tipAttr(title)}>
     <span class="ic">${icon}</span><span class="nm">${name}</span>${lvb !== '' ? `<i class="lvb">${lvb}</i>` : ''}${bar === null ? '' : `<span class="cbar"><i style="width:${Math.round(Math.min(1, Math.max(0, bar)) * 100)}%"></i></span>`}<span class="sub">${sub}</span>${extra}${u && newCard.has(u) ? '<i class="new">NEW</i>' : ''}</button>`;
 }
 let newCard = new Set();   // slot ids that show a NEW badge in the open tab (filled by renderMenu from newSet)
@@ -463,16 +486,17 @@ function renderMenu() {
   }
   if (tab === 'crops') {
     const {m, soil} = plantedCounts();
-    key = JSON.stringify([tab, tool, s.crops, m, lv('farming'), fl, selCard, CROPS.map(c => S.canPay(s, {coins: c.unlock})), plantFilter, plantSort, Object.keys(s.cropsFound), Object.values(s.lands), CROPS.map(c => S.cropAvailable(s, c).reason), s.coins >= S.hoeCost(s), s.coins >= ROAD.cost, s.coins >= FLOWER_COST, s.tools, Object.keys(USES).map(id => s.items[id] || 0), nk]);
+    const ALL = [...CROPS, ...ORCHARD];   // the orchard plants follow the 50 crops (one list, the ORCHARD tab filters it)
+    key = JSON.stringify([tab, tool, s.crops, m, lv('farming'), lv('beekeeping'), fl, selCard, ALL.map(c => S.canPay(s, {coins: c.unlock})), plantFilter, plantSort, Object.keys(s.cropsFound), Object.values(s.lands), ALL.map(c => S.cropAvailable(s, c).reason), s.coins >= S.hoeCost(s), s.coins >= ROAD.cost, s.coins >= FLOWER_COST, s.tools, Object.keys(USES).map(id => s.items[id] || 0), nk]);
     if (key === menuKey) { patchGoals(); return; }
     html += hd('SEEDS');
     // the plants the player can plant or unlock now (rare seeds once found, land crops once that land is owned); a locked one only teases
-    const inList = c => s.crops.includes(c.id) || !c.rare, cat = c => c.group;
-    const tabsOn = ['shop', 'woods', 'flowers', 'rare'].filter(g => CROPS.some(c => cat(c) === g && (inList(c) || s.cropsFound[c.id])));
+    const inList = c => c.orchard ? S.isUnlocked(s, 'build:hive') : s.crops.includes(c.id) || !c.rare, cat = c => c.group;   // the orchard shows once bees open
+    const tabsOn = ['shop', 'woods', 'flowers', 'rare', 'orchard'].filter(g => ALL.some(c => cat(c) === g && (inList(c) || s.cropsFound[c.id])));
     if (plantFilter !== 'all' && plantFilter !== 'new' && !tabsOn.includes(plantFilter)) plantFilter = 'all';
     html += `<div class="cfil">${[['all', 'ALL'], ['new', 'NEW'], ...tabsOn.map(g => [g, g.toUpperCase()])].map(([v, n]) => `<button class="sb${plantFilter === v ? ' on' : ''}" data-act="cfilter" data-v="${v}">${n}</button>`).join('')}<button class="sb" data-act="csort">SORT: ${plantSort.toUpperCase()}</button></div>`;
-    const lvOf = c => c.tier ?? c.lvl, shown = c => plantFilter === 'all' || (plantFilter === 'new' ? !s.cropsFound[c.id] : cat(c) === plantFilter);
-    const list = CROPS.filter(c => inList(c) && shown(c)).sort((a, b) => plantSort === 'value' ? b.sell - a.sell || lvOf(a) - lvOf(b) : lvOf(a) - lvOf(b) || CROPS.indexOf(a) - CROPS.indexOf(b));
+    const lvOf = c => c.orchard ? c.lvl + c.ord / 10 : c.tier ?? c.lvl, shown = c => plantFilter === 'all' || (plantFilter === 'new' ? !s.cropsFound[c.id] : cat(c) === plantFilter);
+    const list = ALL.filter(c => inList(c) && shown(c)).sort((a, b) => plantSort === 'value' ? b.sell - a.sell || lvOf(a) - lvOf(b) : lvOf(a) - lvOf(b) || ALL.indexOf(a) - ALL.indexOf(b));
     // every plant shows; one not bought yet is greyed, and one that cannot be bought now has a lock beside its reason (a harvest goal line starts with the lock)
     for (const c of list) {
       const have = s.crops.includes(c.id), tr = `<span class="tr">${traitWord(c)}</span>`, why = have ? null : S.cropAvailable(s, c).reason;
@@ -486,7 +510,7 @@ function renderMenu() {
     const T = (t, id, icon, name, sub, title) => { if (S.toolUnlocked(s, t)) html += card({id, icon, name, sub, act: tool === t, title}); };
     T('hoe', 'tool:hoe', ico(hoeArt(), 32), 'HOE', priceSub({coins: S.hoeCost(s)}), 'Tills grass into plots');
     T('road', 'tool:road', ico(PATH_ART, 32), 'PATH', priceSub({coins: ROAD.cost}), 'Lay paths: everyone walks faster on them');
-    T('clear', 'tool:clear', ico(ICON.sign, 32), 'CLEAR', 'FREE', 'Clears crops, plots, paths, bushes and flowers');
+    T('clear', 'tool:clear', ico(ICON.sign, 32), 'CLEAR', 'FREE', `Clears crops, plots, paths, bushes and flowers. Trees and rocks go for ${CLEAR_COST.tree} coins`);
     T('axe', 'tool:axe', ico(toolArt('axe', s.tools.axe), 32), 'AXE', TIERS[s.tools.axe].toUpperCase(), 'Marks trees for chopping');
     T('pick', 'tool:pick', ico(toolArt('pick', s.tools.pick), 32), 'PICKAXE', TIERS[s.tools.pick].toUpperCase(), 'Marks rocks for mining');
     T('flower', 'tool:flower', ico(FLOWER_ART, 32), 'FLOWERS', priceSub({coins: FLOWER_COST}), 'Wild flowers for the grass');
@@ -513,7 +537,7 @@ function renderMenu() {
     for (const k of SKILL_ORDER) {
       if (!S.isUnlocked(s, 'skill:' + k)) continue;
       const [L, xp, need] = S.levelInfo(s, k);
-      html += card({id: 'skill:' + k, icon: ico(SKILLS[k].icon, 32), name: SKILLS[k].name.toUpperCase(), sub: 'LV ' + L, bar: need ? xp / need : 1, title: SKILLS[k].about});
+      html += card({id: 'skill:' + k, icon: ico(SKILLS[k].icon, 32, true, SKILLS[k].name), name: SKILLS[k].name.toUpperCase(), sub: 'LV ' + L, bar: need ? xp / need : 1, title: SKILLS[k].about});
     }
     const tz = teaserId(id => id.startsWith('skill:')); if (tz) html += teaserCard(tz);
   } else if (tab === 'pets') {
@@ -581,17 +605,27 @@ function renderMenu() {
     for (const p of LOG_PAGES) {
       const got = p.ids.filter(id => s.log[id]).length, full = !!s.claimed['log:' + p.id] || pageDone(s, p);
       if (!got && !pageOpen[p.id]) continue;
-      html += `<button class="hd" data-slot="page:${p.id}" title="A full page pays ${rewardText(p.reward)}"><span>${openPage === p.id ? '- ' : '+ '}${p.name.toUpperCase()} ${got}/${p.ids.length}</span>${bar(got / p.ids.length)}<span>${full ? 'DONE' : rewardHtml(p.reward)}</span></button>`;
+      html += `<button class="hd" data-slot="page:${p.id}" data-tip="A full page pays ${rewardText(p.reward)}"><span>${openPage === p.id ? '- ' : '+ '}${p.name.toUpperCase()} ${got}/${p.ids.length}</span>${bar(got / p.ids.length)}<span>${full ? 'DONE' : rewardHtml(p.reward)}</span></button>`;
       if (openPage === p.id) for (const id of p.ids) { const e = logEntry(id);
         html += card({id: 'log:' + id, icon: s.log[id] ? ico(e.art, 32) : ico(UI.lock, 20, false), name: s.log[id] ? e.name.toUpperCase() : '???', lvb: s.log[id] ? fmt(s.log[id]) : '', state: s.log[id] ? '' : 'dim', title: s.log[id] ? e.name : 'Not found yet'}); }
     }
     // PLANTS n/50: every plant in roster order; the ones not picked yet are a dark shape with a ?
     const nFound = S.plantsFound(s);
-    html += `<button class="hd" data-slot="page:plants" title="Every plant you have picked"><span>${openPage === 'plants' ? '- ' : '+ '}PLANTS ${nFound}/${CROPS.length}</span>${bar(nFound / CROPS.length)}</button>`;
+    html += `<button class="hd" data-slot="page:plants" data-tip="Every plant you have picked"><span>${openPage === 'plants' ? '- ' : '+ '}PLANTS ${nFound}/${CROPS.length}</span>${bar(nFound / CROPS.length)}</button>`;
     if (openPage === 'plants') for (const c of CROPS) {
       const got = !!s.cropsFound[c.id];
       html += card({id: 'plant:' + c.id, icon: ico(produceArt(c), 32) + (got ? '' : '<i class="qm">?</i>'), name: got ? c.name.toUpperCase() : '???', state: got ? '' : 'locked',
         sub: got ? `<span class="tr">${traitWord(c)}</span><span class="tr">${CWHERE[c.group]}</span><span>${coinI()}${fmt(c.sell)}</span>` : '', title: got ? `${c.name}: ${c.desc}` : 'Not picked yet'});
+    }
+    // ORCHARD n/8: the orchard plants whose fruit has been picked once (shown once bees open)
+    if (S.isUnlocked(s, 'build:hive')) {
+      const nOrch = ORCHARD.filter(c => s.cropsFound[c.id]).length;
+      html += `<button class="hd" data-slot="page:orchard" title="Every orchard plant you have picked"><span>${openPage === 'orchard' ? '- ' : '+ '}ORCHARD ${nOrch}/${ORCHARD.length}</span>${bar(nOrch / ORCHARD.length)}</button>`;
+      if (openPage === 'orchard') for (const c of ORCHARD) {
+        const got = !!s.cropsFound[c.id];
+        html += card({id: 'plant:' + c.id, icon: ico(produceArt(c), 32) + (got ? '' : '<i class="qm">?</i>'), name: got ? c.name.toUpperCase() : '???', state: got ? '' : 'locked',
+          sub: got ? `<span class="tr">${itemIco(c.honey, 18)}${ITEMS[c.honey].name.toUpperCase()}</span><span>${coinI()}${fmt(c.sell)}</span>` : '', title: got ? `${c.name}: ${c.desc}` : 'Not picked yet'});
+      }
     }
     html += jr.html;   // Sky Routes: Badges and Field Guide
   } else {
@@ -620,11 +654,11 @@ function renderMenu() {
 }
 let openPage = null;   // Journal: the collection page whose cards are showing
 let plantFilter = 'all', plantSort = 'level';   // the seed drawer: group tab and sort
-const CWHERE = {shop: 'SEED SHOP', woods: 'MOSSY WOODS', flowers: 'FLOWER MEADOW', rare: 'EXPEDITIONS'};
-const TRAIT_WORD = {classic: 'CLASSIC', fast: 'FAST', big: 'SLOW AND BIG', regrows: 'REGROWS', night: 'NIGHT BLOOM', thirsty: 'THIRSTY', dry: 'DRY', bee: 'BEE FLOWER', pet: 'PET TREAT'};
+const CWHERE = {shop: 'SEED SHOP', woods: 'MOSSY WOODS', flowers: 'FLOWER MEADOW', rare: 'EXPEDITIONS', orchard: 'ORCHARD'};
+const TRAIT_WORD = {orchard: 'NO WATER', classic: 'CLASSIC', fast: 'FAST', big: 'SLOW AND BIG', regrows: 'REGROWS', night: 'NIGHT BLOOM', thirsty: 'THIRSTY', dry: 'DRY', bee: 'BEE FLOWER', pet: 'PET TREAT'};
 // cards are narrow: a key plant says INGREDIENT there, and the info pane names the recipe (long)
 const traitWord = (c, long) => c.trait === 'lucky' ? 'LUCKY ' + MUTATIONS[c.arg].name.toUpperCase() : c.trait === 'key' ? (long ? 'INGREDIENT OF ' + RECIPES[c.arg].name.toUpperCase() : 'INGREDIENT') : TRAIT_WORD[c.trait];
-const lockText = c => { const r = S.cropAvailable(s, c).reason; return r === 'level' ? 'FARMING ' + c.lvl : r === 'land' ? 'NEEDS ' + LANDS[c.land].label : r === 'rare' ? 'EXPEDITIONS' : ''; };
+const lockText = c => { const r = S.cropAvailable(s, c).reason; return r === 'skill' ? 'BEEKEEPING ' + c.bk : r === 'level' ? (c.orchard ? 'FARM LV ' : 'FARMING ') + c.lvl : r === 'land' ? 'NEEDS ' + LANDS[c.land].label : r === 'rare' ? 'EXPEDITIONS' : ''; };
 // harvest goals of a locked plant: one line each, "HARVEST 20 DEWPEA 12/20" with that plant's produce icon. Progress is patched in place (patchGoals).
 const goalText = g => `HARVEST ${g.n} ${S.cropById[g.id].name.toUpperCase()} ${g.have}/${g.n}`;
 const goalSub = (c, lock = false) => S.cropGoal(s, c).map(g => `<span class="gl ${g.done ? 'ok' : 'no'}" data-gl="${c.id}:${g.id}">${lock && !g.done ? ico(UI.lock, 20, false) : ico(produceArt(S.cropById[g.id]), 18)}<span>${goalText(g)}</span></span>`).join('');
@@ -646,6 +680,7 @@ function syncVol() {
 function unlocksOf(k) {
   const out = PERKS[k].map(([L, text]) => [L, text.split(':')[0], 'perk', text]);
   if (k === 'farming') for (const c of CROPS) if (c.lvl > 1 && !c.rare) out.push([c.lvl, c.name, 'crop', `New crop: ${c.name}`]);
+  if (k === 'beekeeping') for (const c of ORCHARD) if (c.bk > 1) out.push([c.bk, c.name, 'crop', `New orchard plant: ${c.name}`]);
   if (k === 'fishing') for (const f of FISH) if (f.lvl > 1) out.push([f.lvl, f.name, 'fish', `New fish: ${f.name}`]);
   if (k === 'foraging') { for (const B of Object.values(BUSHES)) { if (B.lvl > 1) out.push([B.lvl, ITEMS[B.item].name, 'item', `Pick ${ITEMS[B.item].name.toLowerCase()}s`]); if (B.rare) out.push([B.rare.lvl, ITEMS[B.rare.item].name, 'item', `Rare find: ${ITEMS[B.rare.item].name}`]); } }
   if (k === 'mining') for (const o of ORES) if (o.lvl > 1) out.push([o.lvl, ITEMS[o.id].name, 'item', `Rocks can hold ${ITEMS[o.id].name.toLowerCase()}`]);
@@ -840,11 +875,11 @@ function buildingBody(b) {
       <div class="itext small">Pets with the Fishing job always fish. The farmer fishes when there is no farm work to do.</div>`;
   }
   if (d.hive) {
-    const fl = S.hiveFlowers(s, b), rate = S.hiveRate(s, b), jars = Math.floor(b.honey), left = jars >= HIVE.max ? 0 : (Math.ceil(b.honey + 1e-9) - b.honey) / rate;
-    return [b.id, jars, Math.round(fl * 2), Math.round(left / 5)].join() + `|${head}${d.blurb}</div>
-      <div class="irow"><span>${itemIco('honey', 18)}</span>${bar(b.honey / HIVE.max)}</div>
-      <div class="cells"><span class="w">JARS ${jars}/${HIVE.max}</span><span class="w">FLOWERS NEAR: ${fl}</span><span class="w">${jars >= HIVE.max ? 'FULL' : 'NEXT JAR IN ' + secs(left)}</span></div>
-      <div class="itext small">More flowers nearby fill it faster (up to ${HIVE.flowers}); flower pots count too. The farmer, or a pet on Foraging, collects the jars.</div>`;
+    const fd = S.hiveFeed(s, b), rate = S.hiveRate(s, b), jars = Math.floor(b.honey), none = fd.n <= 0, hid = fd.honey, left = jars >= HIVE.max || none ? 0 : (Math.ceil(b.honey + 1e-9) - b.honey) / rate;
+    return [b.id, jars, Math.round(fd.n * 4), hid, Math.round(left / 5)].join() + `|${head}${d.blurb}</div>
+      <div class="irow"><span>${itemIco(hid, 18)}</span>${bar(b.honey / HIVE.max)}</div>
+      <div class="cells"><span class="w">${none ? 'NO ORCHARD IN REACH' : jars >= HIVE.max ? 'FULL' : 'NEXT JAR IN ' + secs(left)}</span><span class="w">${itemIco(hid, 16)}${ITEMS[hid].name.toUpperCase()}</span><span class="w">JARS ${jars}/${HIVE.max}</span></div>
+      <div class="itext small">${none ? `Plant an orchard plant on a plot within ${HIVE.reach} cells (Plant tab, ORCHARD). Bees only work on mature plants.` : `Mature orchard plants nearby feed it: more and better plants fill it faster, and the best one sets the honey (nectar ${+fd.n.toFixed(2)}, up to ${HIVE.flowers}).`} The farmer, or a pet on Foraging, collects the jars.</div>`;
   }
   if (d.decor) return [b.id, S.charmOf(s)].join() + `|${head}${d.blurb}</div>
     <div class="cells"><span class="w">CHARM +${d.decor}</span><span class="w">FARM CHARM ${S.charmOf(s)}</span><span class="w">PETS +${S.charmBonus(s)} WORK</span></div>
@@ -867,7 +902,16 @@ function infoFor(id) {
   if (id.startsWith('tease:')) { const u = id.slice(6), a = unlockInfo(u); return [id, S.farmLevel(s)].join() + `|<div class="itext"><b>${ico(UI.lock, 20, false)}${a.name.toUpperCase()}</b>Opens at Farm level ${S.unlockLevel(u)} (you are ${S.farmLevel(s)}). All skill XP fills the Farm level bar.</div>`; }
   const [kind, v] = id.split(':');
   if (kind === 'crop' || (kind === 'plant' && s.cropsFound[v])) {
-    const c = S.cropById[v], have = s.crops.includes(v), lvLock = S.cropLocked(s, c), gl = !have && !lvLock ? S.cropAvailable(s, c) : null, gLock = !!gl && gl.reason === 'harvest', landLock = !!gl && gl.reason === 'land';
+    const c = S.cropById[v], have = s.crops.includes(v), lvLock = S.cropLocked(s, c), gl = !have && !lvLock ? S.cropAvailable(s, c) : null;
+    if (c.orchard) {   // an orchard plant: grows, then fruits on a timer, never watered; its honey type is its own
+      const bkLock = !!gl && gl.reason === 'skill';
+      return [id, have, tool === v, S.canPay(s, {coins: c.unlock}), lvLock, bkLock, lv('beekeeping'), S.canReplant(s)].join() + `|<div class="itext"><b>${ico(produceArt(c), 24)}${c.name.toUpperCase()} · ORCHARD</b>${c.desc} Feeds hives when mature.${have ? '' : lvLock ? ` Opens at Farm level ${c.lvl}.` : bkLock ? ` Needs Beekeeping level ${c.bk} (you are ${lv('beekeeping')}).` : ` Seeds unlock for ${fmt(c.unlock)} coins.`}</div><div class="stl">
+        <span>${ico(UI.clock, 18, false)}GROWS IN</span><b>${clock(c.grow)}</b><span>${ico(UI.clock, 18, false)}FRUIT EVERY</span><b>${clock(c.fruitEvery)}</b>
+        <span>${ico(ICON.drop, 18)}WATERING</span><b>NONE</b><span>${itemIco(c.honey, 18)}HONEY</span><b>${ITEMS[c.honey].name.toUpperCase()}</b>
+        <span>${ico(ICON.seeds, 18)}SEED COST</span><b>${S.seedCost(s, c) || 'FREE'}</b><span>${ico(produceArt(c), 18)}PICK GIVES</span><b>x${PLOT_YIELD}</b>
+        ${have && !S.canReplant(s) ? `<span>${ico(ICON.sign, 18)}REPLANTING</span><b>SEED SHED</b>` : ''}<span>${coinI()}SELLS FOR</span><b>${c.sell} each</b><span>${ico(UI.star, 18, false)}FARMING XP</span><b>${c.xp}</b><span>${foodI()}PET FOOD</span><b>${c.food}</b></div>`;
+    }
+    const gLock = !!gl && gl.reason === 'harvest', landLock = !!gl && gl.reason === 'land';
     const n = c.regrow || 1, cyc = c.grow * (1 + (n - 1) * (1 - REGROW_G)), cpm = Math.round((c.sell * PLOT_YIELD * n - (S.seedCost(s, c) || 0)) / cyc * 60);   // a plot's coins a minute: n harvests (a regrower regrows from 60%) minus one seed
     const top = `<div class="itext"><b>${ico(produceArt(c), 24)}${c.name.toUpperCase()} · ${traitWord(c, true)}</b>${c.desc}${c.land ? ` Grows only in the ${LANDS[c.land].name.toLowerCase()}.` : ''}${have ? '' : lvLock ? ` Needs Farming level ${c.lvl} (you are ${lv('farming')}).` : gLock ? ' Harvest ' + gl.goal.map(g => `${g.n} ${S.cropById[g.id].name}`).join(' and ') + ' first.' : landLock ? ` Needs the ${LANDS[c.land].name.toLowerCase()} land.` : gl && gl.reason === 'rare' ? ' Found on expeditions.' : ` Seeds unlock for ${fmt(c.unlock)} coins.`}</div>`;
     return [id, have, tool === v, S.canPay(s, {coins: c.unlock}), lvLock, gLock && gl.goal.map(g => g.have).join('/'), S.canReplant(s)].join() + '|' + top + `<div class="stl">
@@ -882,10 +926,10 @@ function infoFor(id) {
   if (kind === 'use') return [id, s.items[v] || 0].join() + `|<div class="itext"><b>${itemIco(v, 24)}${USES[v].name.toUpperCase()} x${fmt(s.items[v] || 0)}</b>${USES[v].about}</div>`;
   if (kind === 'tool') return id + (v === 'hoe' ? `|<div class="itext"><b>${ico(hoeArt(), 24)}HOE</b>Turns grass on your land into plots: 2×2 cells of soil, one crop each, giving ${PLOT_YIELD} when picked. ${S.hoeCost(s)} coins a plot. Stone land can't be tilled.</div>`
     : v === 'road' ? `|<div class="itext"><b>${ico(PATH_ART, 24)}PATH</b>Packed earth over empty grass or stone, ${ROAD.cost} coins a cell. Everyone walks ${ROAD.speed}x as fast on paths and takes them when that's quicker, so paths between fields, storage and wells pay off. Plots stay clear of them. The Clear tool removes a path.</div>`
-    : v === 'flower' ? `|<div class="itext"><b>${ico(FLOWER_ART, 24)}FLOWERS</b>Wild flowers for the grass, ${FLOWER_COST} coins a cell. They are pretty, pets walk over them, and bees make honey from them. They do not grow on stone land or plots.</div>`
+    : v === 'flower' ? `|<div class="itext"><b>${ico(FLOWER_ART, 24)}FLOWERS</b>Wild flowers for the grass, ${FLOWER_COST} coins a cell. They are pretty and pets walk over them. They do not grow on stone land or plots, and the hoe tills over them.</div>`
     : v === 'net' ? `|<div class="itext"><b>${ico(NET_ART, 24)}BUG NET</b>Critters flutter around your farm while the game runs. When one is netted, the farmer walks over and swings. Catches pay coins and go in the Log. Catching ${lv('catching')}: some critters need a higher level, and some only come out at night.</div>`
     : v === 'land' ? `|<div class="itext"><b>${ico(LAND_ART, 24)}LAND</b>Your farm grows in ${CHUNK.size}×${CHUNK.size} chunks. The faded land next to yours is for sale, and land further out costs more.</div>`
-    : `|<div class="itext"><b>${ico(ICON.sign, 24)}CLEAR</b>Takes the crop off a plot; an empty plot goes back to grass. Also clears paths, bushes, flowers, and stumps and rubble that are not marked.</div>`);
+    : `|<div class="itext"><b>${ico(ICON.sign, 24)}CLEAR</b>Takes the crop off a plot; an empty plot goes back to grass. Also clears paths, bushes, flowers, stumps and rubble. Trees and rocks cost ${CLEAR_COST.tree} coins and go for good: no wood or stone, and they do not grow back.</div>`);
   if (kind === 'build') {
     const d = BUILDINGS[v], n = S.buildingsOf(s, v).length;
     return [id, n, S.canPay(s, S.buildCost(s, v))].join() + `|<div class="itext"><b>${ico(d.art, 28)}${d.label.toUpperCase()}</b>${d.blurb}</div>
@@ -971,6 +1015,7 @@ function infoFor(id) {
 function plotInfo(key) {
   const [x, z] = key.split(',').map(Number), t = S.tileAt(s, x, z);
   if (!t || !t.crop) return null;
+  if (S.cropById[t.crop.id].orchard) return orchardInfo(key, t);
   const c = t.crop, C = S.cropById[c.id], q = c.q | 0, G = GRADES[q], m = c.m || [], v = S.harvestValue(s, t), L = S.luckOf(s, t), ripe = c.g >= 1, pct = Math.floor(c.g * 100);
   const sl = S.soilOf(t), soilRow = S.isUnlocked(s, 'sys:soil') ? (sl >= SOIL.max ? `<div class="itext small">SOIL Lv ${sl} (best)</div>` : `<button class="sb soilb${s.coins >= S.soilCost(sl) ? '' : ' dim'}" data-soil="${key}"><span>SOIL LV ${sl} -> ${Math.min(SOIL.max, sl + Math.floor(V.mods(s).soilMul))}</span><span>${coinI()}${fmt(S.soilCost(sl))}</span></button>`) : '';
   const left = S.timeLeft(s, t), lg = S.canReplant(s) ? t.lg | 0 : 0;
@@ -984,6 +1029,15 @@ function plotInfo(key) {
     <div class="itext"><b>IF PICKED NOW</b></div><div class="stl"><span>${ico(produceArt(C), 18)}CROPS</span><b>x${v.items}</b><span>${coinI()}COINS</span><b>${fmt(v.coins)}</b><span>${ico(UI.star, 18, false)}FARMING XP</span><b>${v.xp}</b>${v.food ? `<span>${foodI()}PET FOOD</span><b>+${v.food}</b>` : ''}${v.treats ? `<span>${itemIco('treat', 18)}TREATS</span><b>+${v.treats}</b>` : ''}</div>
     ${soilRow}
     <div class="itext small">Picking pays crop price x${+v.coinMul.toFixed(2)} (grade${v.soilMul > 1 ? ', Soil +' + Math.round((v.soilMul - 1) * 100) + '%' : ''}${m.includes('golden') ? ', Golden' : ''}${S.arcadeCoinMul(s) > 1 ? ', ' + ARCADE_BONUS.cab_reels.part + ' +' + Math.round((S.arcadeCoinMul(s) - 1) * 100) + '%' : ''}${v.almanacMul > 1 ? ', Almanac complete +' + Math.round((v.almanacMul - 1) * 100) + '%' : ''}) and Farming XP x${+v.xpMul.toFixed(2)}.</div>`;
+}
+// an orchard plant's panel: growing to mature, then the fruit timer; no water, no grade
+function orchardInfo(key, t) {
+  const c = t.crop, C = S.cropById[c.id], mature = c.g >= 1, ripe = S.cropRipe(c), prog = mature ? c.f : c.g, left = S.timeLeft(s, t);
+  return [key, c.id, Math.floor(prog * 100), mature, ripe, Math.ceil(left / 5)].join() + `|<div class="itext"><b>${ico(produceArt(C), 28)}${C.name.toUpperCase()}</b>${!mature ? 'growing' : ripe ? 'fruit ripe, ready to pick' : 'mature: it feeds hives. The next fruit is growing'}</div>
+    <div class="irow"><span>${ico(UI.clock, 18, false)}</span>${bar(prog)}</div>
+    <div class="cells"><span class="w">${Math.floor(prog * 100)}%${ripe ? '' : ' · ' + secs(left) + ' LEFT'}</span><span class="w">${ico(ICON.drop, 18)} NO WATER NEEDED</span></div>
+    <div class="stl"><span>${itemIco(C.honey, 18)}HONEY</span><b>${ITEMS[C.honey].name.toUpperCase()}</b><span>${ico(produceArt(C), 18)}PICK GIVES</span><b>x${PLOT_YIELD}</b><span>${coinI()}FRUIT SELLS</span><b>${C.sell} each</b></div>
+    <div class="itext small">It stays after every pick and ripens its next fruit. Hives within ${HIVE.reach} cells make honey from it once it is mature.</div>`;
 }
 // a tap on a planted plot (no tool in hand) opens its plant panel
 function plotTap(e) {
@@ -1009,12 +1063,12 @@ function lgRows() {
   if (lgPage === 'fields') {
     for (const t of S.plots(s)) {
       if (!t.crop) continue;
-      const c = t.crop, C = S.cropById[c.id], q = c.q | 0, m = c.m || [], v = S.harvestValue(s, t), ripe = c.g >= 1, left = ripe ? 0 : S.timeLeft(s, t);
+      const c = t.crop, C = S.cropById[c.id], q = c.q | 0, m = c.m || [], v = S.harvestValue(s, t), ripe = S.cropRipe(c), left = ripe ? 0 : S.timeLeft(s, t), gp = C.orchard && c.g >= 1 ? c.f : c.g;   // an orchard plant: its fruit timer once mature
       out.push({key: t.x + ',' + t.z, cells: {
         crop: cropCell(C), grade: q ? `${gemI(q)}<b class="gn">${GRADES[q].name.toUpperCase()}</b>` : '<b class="dim">-</b>',
         mut: q ? Array.from({length: q}, (_, i) => m[i] ? ico(MUTATIONS[m[i]].art, 18, false) : '<i class="slot"></i>').join('') : '<b class="dim">-</b>',
-        grow: ripe ? 'RIPE' : Math.floor(c.g * 100) + '%', water: ripe ? '-' : c.wet > 0 ? secs(c.wet) : 'DRY', time: ripe ? '-' : secs(left), value: `${coinI()}${fmt(v.coins)}`, soil: S.soilOf(t) ? '<i class="sl-l">SOIL </i>' + S.soilOf(t) : '<b class="dim">-</b>'},
-        sort: {crop: C.name, grade: q, mut: m.length, grow: c.g, water: ripe ? -1 : c.wet, time: left, value: v.coins, soil: S.soilOf(t)}});
+        grow: ripe ? 'RIPE' : Math.floor(gp * 100) + '%', water: ripe || C.orchard ? '-' : c.wet > 0 ? secs(c.wet) : 'DRY', time: ripe ? '-' : secs(left), value: `${coinI()}${fmt(v.coins)}`, soil: S.soilOf(t) ? '<i class="sl-l">SOIL </i>' + S.soilOf(t) : '<b class="dim">-</b>'},
+        sort: {crop: C.name, grade: q, mut: m.length, grow: gp, water: ripe ? -1 : c.wet, time: left, value: v.coins, soil: S.soilOf(t)}});
     }
   } else if (lgPage === 'arcade') {
     CABS.forEach((c, i) => {
@@ -1282,7 +1336,7 @@ function taskRowHtml(a) {
   const then = a.works.filter(e => e.on && e !== main && e.subs.length < 2).map(e => WORK_LABELS[e.w].toUpperCase());
   const l2 = groups + (then.length ? `<div class="tgrp"><span class="tgl">THEN</span><span class="tth">${then.join(', ')}</span></div>` : '');
   return `<div class="trow${selCard === id ? ' sel' : ''}${taskOpen === a.id ? ' open' : ''}" data-pid="${a.id}"><div class="tl1">
-    <button class="tname" data-slot="${id}" title="${me ? 'You, the farmer' : a.name}">${ico(petArt(a), 32)}<span>${me ? 'YOU' : a.name.toUpperCase()}</span>${me ? '' : `<b data-tlv>LV ${S.petLevel(a)}</b>`}</button>
+    <button class="tname" data-slot="${id}" data-tip="${me ? 'You, the farmer' : a.name}">${ico(petArt(a), 32)}<span>${me ? 'YOU' : a.name.toUpperCase()}</span>${me ? '' : `<b data-tlv>LV ${S.petLevel(a)}</b>`}</button>
     ${me ? '<span class="ten"></span>' : `<div class="ten">${bar(Math.max(0, a.energy) / S.cyclesOf(a, s))}</div>`}
     <button class="tbtn twk${taskPick === a.id ? ' on' : ''}" data-act="topen" data-id="${a.id}" ${away ? 'disabled' : ''} aria-label="Change work"><span data-twk>${workLabel(a).toUpperCase()}</span></button>
     <span class="tst" data-tst>${statusOf(a)}</span>${l2 ? `<button class="tbtn tmore${taskOpen === a.id ? ' on' : ''}" data-act="tmore" data-id="${a.id}" aria-expanded="${taskOpen === a.id}">TASKS</button>` : ''}</div>${opts}${l2 ? `<div class="tl2">${l2}</div>` : ''}</div>`;
@@ -1342,7 +1396,8 @@ function pickSlot(id, sure) {
   if (kind === 'crop') {
     const c = S.cropById[v];
     if (s.crops.includes(v)) { setTool(tool === v ? null : v); A.ui('select'); }
-    else if (S.cropLocked(s, c)) { toast(`${c.name} needs Farming level ${c.lvl}.`); A.ui('deny'); }
+    else if (S.cropLocked(s, c)) { toast(c.orchard ? `${c.name} opens at Farm level ${c.lvl}.` : `${c.name} needs Farming level ${c.lvl}.`); A.ui('deny'); }
+    else if (S.cropAvailable(s, c).reason === 'skill') { toast(`${c.name} needs Beekeeping level ${c.bk}.`); A.ui('deny'); }
     else if (S.cropAvailable(s, c).reason === 'land') { toast(`${c.name} needs the ${LANDS[c.land].name.toLowerCase()}.`); A.ui('deny'); }
     else if (S.cropAvailable(s, c).reason === 'rare') { toast(`${c.name} seeds come from expeditions.`); A.ui('deny'); }
     else if (S.cropAvailable(s, c).reason === 'harvest') { toast(`Harvest more ${S.cropAvailable(s, c).goal.filter(g => !g.done).map(g => S.cropById[g.id].name).join(' and ')} first.`); A.ui('deny'); }
@@ -1704,6 +1759,49 @@ function onResize() {
   mq.addEventListener('change', () => { onResize(); watchDpr(); }, {once: true});
 })();
 
+// ---------- icon tooltips ----------
+// One delegated handler: a mouse resting ~250 ms on an element with data-tip shows its text in #utip (below right of the pointer, never on the
+// element). A native title= is turned into data-tip on the first hover, so the browser's own tooltip never shows. Touch shows none. The farm's
+// own hover text (#tip) is for the canvas; over the canvas this one stays hidden.
+var utip = null, utipEl = null, utipT = 0, utipX = 0, utipY = 0;   // var: openMenu may call utipHide before this line runs
+function utipHide() { clearTimeout(utipT); utipEl = null; if (!utip) utip = $('utip'); showUI(utip, false); }
+function utipPlace() {
+  const z = uiZ(), w = utip.offsetWidth, h = utip.offsetHeight, W = scrW(), H = innerHeight / z, r = utipEl.getBoundingClientRect();
+  const R = {l: r.left / z, t: r.top / z, r: r.right / z, b: r.bottom / z}, cx = utipX / z, cy = utipY / z;
+  let x = cx + 16, y = cy + 24;
+  if (x + w > W - 8) x = cx - 16 - w;
+  if (y + h > H - 8) y = cy - 12 - h;
+  if (x < R.r + 4 && x + w > R.l - 4 && y < R.b + 4 && y + h > R.t - 4) {   // would sit on the element: put it just below it, or above at the bottom edge
+    if (R.b + 4 + h <= H - 8) y = R.b + 4; else y = R.t - 4 - h;
+  }
+  utip.style.left = g2(Math.max(4, x)) + 'px'; utip.style.top = g2(Math.max(4, y)) + 'px';
+}
+function utipShow() {
+  if (!utipEl || !utipEl.isConnected) { utipHide(); return; }
+  const t = utipEl.dataset.tip; if (!t) { utipHide(); return; }
+  utip.textContent = t.toUpperCase(); showUI(utip, true); utipPlace();
+}
+document.addEventListener('pointerover', e => {
+  if (e.pointerType !== 'mouse') return;
+  let el = e.target.closest ? e.target.closest('[title],[data-tip]') : null;
+  if (e.target === $('view')) el = null;
+  if (el && el.hasAttribute('title')) { const t = el.getAttribute('title'); el.removeAttribute('title'); if (t) el.dataset.tip = t; }
+  if (el && !el.dataset.tip) el = null;
+  utipX = e.clientX; utipY = e.clientY;
+  if (el === utipEl) return;
+  utipHide(); utipEl = el;
+  if (el) utipT = setTimeout(utipShow, 250);
+});
+document.addEventListener('pointermove', e => {
+  if (e.pointerType !== 'mouse' || !utipEl) return;
+  utipX = e.clientX; utipY = e.clientY;
+  if (shownUI(utip)) { if (utipEl.isConnected && utipEl.dataset.tip) { const t = utipEl.dataset.tip.toUpperCase(); if (utip.textContent !== t) utip.textContent = t; utipPlace(); } else utipHide(); }
+});
+document.addEventListener('pointerout', e => { if (!e.relatedTarget) utipHide(); });
+document.addEventListener('pointerdown', utipHide, true);
+document.addEventListener('wheel', utipHide, {passive: true, capture: true});
+document.addEventListener('scroll', utipHide, true);
+
 // ---------- pointer on the farm ----------
 const cv = $('view'), tip = $('tip');
 let drag = null, painted = new Set();
@@ -1742,6 +1840,7 @@ function tileInfo(tile, t) {
   if (!c) return S.cropById[tool] ? `Empty plot: ready for ${S.cropById[tool].name}` : p.sign ? (S.canReplant(s) ? `Empty: ${S.cropById[p.sign].name} gets replanted here` : `Empty: replanting ${S.cropById[p.sign].name} needs a Seed Shed`) : 'Empty plot';
   const cr = S.cropById[c.id];
   const fert = p.fert > 0 ? ` · fertilized (${p.fert})` : '';
+  if (cr.orchard) return c.g < 1 ? `${cr.name}: growing ${Math.round(c.g * 100)}% · no water needed` : S.cropRipe(c) ? `${cr.name}: fruit ripe! (${PLOT_YIELD} for ${cr.sell * PLOT_YIELD} coins)` : `${cr.name}: mature, feeds hives · fruit ${Math.round(c.f * 100)}%`;
   if (c.g >= 1) return `${cr.name}: ripe! (${PLOT_YIELD} for ${cr.sell * PLOT_YIELD} coins)`;
   return `${cr.name}: ${Math.round(c.g * 100)}% · ${c.wet > 0 ? 'watered' : 'needs water'}${fert}`;
 }
@@ -1753,14 +1852,14 @@ function tillWhy(t) {
   if (cells.some(c => c.b)) return 'A plot is 2×2 cells: a building is in the way';
   if (cells.some(c => c.road)) return 'A plot is 2×2 cells: a path is in the way';
   if (cells.some(c => c.n && c.n.k === 'bush')) return 'A plot is 2×2 cells: a bush is in the way';
-  if (cells.some(c => c.n && c.n.k === 'flower')) return 'A plot is 2×2 cells: flowers are in the way';
-  if (cells.some(c => c.n)) return 'A plot is 2×2 cells: a tree or rock is in the way';
+  if (cells.some(c => c.n && c.n.k !== 'flower')) return 'A plot is 2×2 cells: a tree or rock is in the way';
   return 'Stone land can\'t be tilled';
 }
 const PLACE_TEXT = {locked: 'Not open yet: it needs a higher Farm level', land: 'This land is not bought yet', busy: 'Needs empty grass (no plot, path, building, bush or tree)', tree: 'Too close to a tree or rock',
   soil: 'A sprinkler needs a plot next to it', grid: 'A sprinkler takes one plot space: it goes on the plot grid'};
 const placeText = (bk, why) => PLACE_TEXT[why] || 'Needs empty grass here';
 function featText(t) {
+  if (tool === 'clear' && (t.n.k === 'tree' || t.n.k === 'rock') && S.featStage(t.n) > 0) return `${t.n.k === 'tree' ? 'Tree' : 'Rock'}: clear it for ${CLEAR_COST[t.n.k]} coins`;
   const n = t.n, st = S.featStage(n), mark = n.mark ? ' · marked' : '';
   if (n.k === 'tree') return ['Tree stump', 'Sapling', 'Young tree', 'Tree'][S.treeStage(n)] + mark + (st >= 3 ? (n.mark ? ': workers will chop it' : ': ready for the axe') : ': growing');
   if (n.k === 'rock') return (st ? `Rock (${ITEMS[n.v] ? ITEMS[n.v].name.toLowerCase() : 'stone'})` : 'Rubble') + mark + (st ? (n.mark ? ': workers will mine it' : ': ready for the pickaxe') : ': a rock forms here again');
@@ -1828,9 +1927,9 @@ function paintAt(e) {
   const r = S.paintTile(s, t, tool);
   if (tool === 'road') { if (r === 'poor') warnOnce('Not enough coins for a path.'); else if (!r && painted.size === 1 && !t.road) warnOnce(t.soil ? 'Paths don\'t go on plots: clear the plot first.' : 'Paths go on empty grass or stone.'); return; }
   if (tool === 'flower') { if (r === 'poor') warnOnce('Not enough coins for flowers.'); else if (!r && painted.size === 1) warnOnce(!LANDS[S.landOf(s, t.x, t.z)].soil ? 'Flowers don\'t grow on stone.' : 'Flowers go on empty grass.'); return; }
-  if (r === 'poor') warnOnce(tool === 'hoe' ? 'Not enough coins to till.' : 'Not enough coins for that seed.');
+  if (r === 'poor') warnOnce(tool === 'clear' ? 'Not enough coins to clear that.' : tool === 'hoe' ? 'Not enough coins to till.' : 'Not enough coins for that seed.');
   else if (!r && tool === 'hoe' && !t.soil && !t.b && painted.size === 1) warnOnce(tillWhy(t) + '.');
-  else if (!r && tool === 'clear' && t.n) warnOnce(t.n.mark ? 'Unmark it first.' : 'Grown trees and rocks are chopped or mined, not cleared: mark them.');
+  else if (!r && tool === 'clear' && t.n && t.res) warnOnce('A pet is working on it.');
   else if (!r && S.cropById[tool] && !t.soil && !t.b) warnOnce('Seeds need a plot. Use the hoe (Plant tab) on grass first.');
   if (r === true && S.cropById[tool] && s.tut < 2) { s.tut = 2; toast('Planted! Your farmer waters it and picks it when ripe: coins right away, and the crops go into storage.', 7500); }
 }
@@ -1945,7 +2044,7 @@ function hoverCell(tile, building) {   // (a building that sits on the plot grid
   if (!t || tool === 'land') { view.setCursor(null); return; }
   const uk = useKind(tool), soilLand = LANDS[S.landOf(s, t.x, t.z)].soil, p = S.plotAt(s, t.x, t.z);
   const empty = !t.soil && !t.b && !t.n && !t.road;
-  const ok = !tool ? true : tool === 'hoe' ? S.canTill(s, t.x, t.z) : tool === 'road' ? empty : tool === 'clear' ? !!p || !!t.road || (!!t.n && (t.n.k === 'bush' || t.n.k === 'flower'))
+  const ok = !tool ? true : tool === 'hoe' ? S.canTill(s, t.x, t.z) : tool === 'road' ? empty : tool === 'clear' ? !!p || !!t.road || !!t.n
     : tool === 'axe' ? !!t.n && t.n.k === 'tree' : tool === 'pick' ? !!t.n && t.n.k === 'rock'
     : uk === 'fertilizer' ? !!p && !(p.fert >= USES.fertilizer.fert) : uk === 'tonic' ? !!(p && p.crop && p.crop.g < 1) || !!(t.n && t.n.k === 'tree' && t.n.g < 1)
     : uk === 'sapling' ? empty && soilLand : tool === 'flower' ? empty && soilLand : tool === 'net' ? true : !!p && !p.crop;
@@ -1996,7 +2095,7 @@ function endPointer(e) {
         if (lock === 'soon') toast(`${L.name} land comes in a later version.`);
         else if (lock) toast(`${L.name} land needs Farm level ${lock} (you are ${S.farmLevel(s)}). All skill XP fills the Farm level bar.`);
         else if (S.buyChunk(s, cx, cz)) {
-          toast(land === 'woods' ? 'Mossy woods! Mark trees with the axe (Plant tab) and workers chop them for wood.' : land === 'stone' ? 'Stone land! Mark rocks with the pickaxe (Plant tab) for stone and ore.' : land === 'flowers' ? 'Flower meadow! Build a Beehive here (Build tab) and look out for critters.' : 'New land! Till it with the hoe and plant.', 6000);
+          toast(land === 'woods' ? 'Mossy woods! Mark trees with the axe (Plant tab) and workers chop them for wood.' : land === 'stone' ? 'Stone land! Mark rocks with the pickaxe (Plant tab) for stone and ore.' : land === 'flowers' ? 'Flower meadow! Wild flowers grow here, and the hoe tills over them. Look out for critters.' : 'New land! Till it with the hoe and plant.', 6000);
           view.redrawGround(s); view.landRise(s, cx, cz, A.fx); setTool(null); showUI(tip, false);
         } else toast(`This land costs ${fmt(S.chunkCost(cx, cz).coins)} coins.`);
       }

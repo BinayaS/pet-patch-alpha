@@ -151,7 +151,7 @@ function outlined(src, out, glow) {
   ox.drawImage(lc, 0, 0); ox.drawImage(src, 0, 0); return oc;
 }
 // One cell -> canvas at `up` px per sprite px, pad 2 sprite px, optional outline.
-const TALL_SHEETS = {crops8t: 16};   // sheets whose cells are `cell` wide and this many px tall (tall plants)
+const TALL_SHEETS = {crops8t: 16, orchard16: 24};   // sheets whose cells are `cell` wide and this many px tall (tall plants; orchard plants: 16 x 24, one fills a 2x2 plot)
 const cellH = (sheet, cell) => TALL_SHEETS[sheet] || cell;
 const frameCache = new Map();
 export function cellCanvas(sheet, cell, col, row, flip = false, up = 1, outline = true, out = 1, glow = true) {
@@ -1417,8 +1417,8 @@ vec4 cropFx() {
       tileWas.set(i, {id: c ? c.id : null, ripe: !!(c && c.g >= 1), wet});
       let sp = cropSp.get(i), sg = signSp.get(i);
       if (c) {
-        const crop = cropById[c.id], ripe = c.g >= 1;
-        const art = cropStage(crop, ripe ? 3 : c.g < 0.2 ? 0 : c.g < 0.55 ? 1 : 2);
+        const crop = cropById[c.id], orch = !!crop.orchard, ripe = c.g >= 1 && (!orch || c.f >= 1);   // an orchard plant is ripe when its fruit is
+        const art = cropStage(crop, orch ? (ripe ? 3 : c.g >= 1 ? 2 : c.g < 0.4 ? 0 : 1) : ripe ? 3 : c.g < 0.2 ? 0 : c.g < 0.55 ? 1 : 2);   // orchard: sapling, young, mature (blossoms), fruiting
         if (!sp) { sp = makeSprite(art, undefined, false, PX, true); root.add(sp); cropSp.set(i, sp); }
         swapArt(sp, art); cropFxApply(sp, c, i); show(sp, true, false);   // v1.3: a new stage pops (planting pops below)
         sp.position.set(cx, 0, cz);
@@ -1428,7 +1428,7 @@ vec4 cropFx() {
         if (k >= 1 && pt !== undefined) popT.delete(i);
         const f = k < 1 ? 0.3 + 0.7 * k + 0.3 * Math.sin(k * Math.PI) : 1;
         sp.scale.set(sp.userData.w * f, sp.userData.h * f, 1);
-        const hr = ripe ? (now / 1000 + (i % 97) * 0.37) % 3.5 : 9;   // ripe: two hops of one art pixel in 0.25 s every 3.5 s (a whole-pixel hop, no turning)
+        const hr = ripe && !orch ? (now / 1000 + (i % 97) * 0.37) % 3.5 : 9;   // ripe: two hops of one art pixel in 0.25 s every 3.5 s (a whole-pixel hop, no turning)
         sp.position.y = hr < 0.1 || (hr >= 0.15 && hr < 0.25) ? PX : 0;
       } else if (sp) show(sp, false);   // picked or cleared: shrinks away
       if (!c && t.sign) {
@@ -1437,7 +1437,7 @@ vec4 cropFx() {
         swapArt(sg, art); show(sg, true); sg.position.set(cx, 0, cz);
       } else if (sg) show(sg, false);
       let dp = dropSp.get(i);
-      const dry = c && c.g < 1 && c.wet <= 0;
+      const dry = c && c.g < 1 && c.wet <= 0 && !cropById[c.id].orchard;   // an orchard plant never needs water
       if (dry && !dp) { dp = makeSprite(STATUS.drop, undefined, true, UI); dp.material.transparent = true; dp.visible = false; root.add(dp); dropSp.set(i, dp); }
       if (dp) {
         show(dp, !!dry);

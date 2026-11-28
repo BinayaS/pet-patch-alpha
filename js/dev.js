@@ -198,8 +198,8 @@ export function startDev(pp) {
       redraw(); return n;
     },
     place(kind, x, z, free = true) { return S.placeBuilding(s(), kind, x, z, free); },
-    grow() {   // crops and bushes/flowers ripe; trees keep the sim's rules (they may not wall anyone in)
-      for (const t of s().tiles) { if (t.crop) t.crop.g = 1; if (t.n && t.n.k !== 'tree' && t.n.g < 1) t.n.g = 1; }
+    grow() {   // crops and bushes/flowers ripe (orchard plants: mature, fruit ripe); trees keep the sim's rules (they may not wall anyone in)
+      for (const t of s().tiles) { if (t.crop) { t.crop.g = 1; if (S.cropById[t.crop.id].orchard) t.crop.f = 1; } if (t.n && t.n.k !== 'tree' && t.n.g < 1) t.n.g = 1; }
       S.blockChanged(s()); redraw();   // rubble became rock: routes again
     },
     build() { for (const b of s().buildings) if (b.build) b.build.t = b.build.need; },
@@ -237,11 +237,25 @@ export function startDev(pp) {
       const st = s(); st.coins = Math.max(st.coins, 1e6); st.food = Math.max(st.food, 500); st.tut = 2;
       dev.unlockAll();   // every building, tool, egg and item open
       for (const k of ['farming', 'cooking', 'catching']) if (st.skills[k]) st.skills[k].xp = Math.max(st.skills[k].xp, 2000);
+      if (st.skills.beekeeping) st.skills.beekeeping.xp = Math.max(st.skills.beekeeping.xp, 4000);   // the orchard plants open with Beekeeping levels
       for (const [cx, cz] of [[-1, 0], [1, 0], [0, 1]]) if (!st.chunks.includes(cx + ',' + cz)) S.buyChunk(st, cx, cz);
       dev.items({plank: 30, stone: 40, copper: 6});
       const free = k => st.tiles.filter(t => S.canPlace(st, k, t.x, t.z));
       for (const k of ['shed', 'hive', 'lamp', 'fpot', 'seat', 'statue', 'pond', 'lamp']) { const f = free(k); const t = f[Math.floor(f.length / 2)]; if (t) S.placeBuilding(st, k, t.x, t.z); }
-      dev.build(); redraw();
+      dev.build();
+      // an orchard example: four orchard plants (sapling, young, mature, fruiting) on plots next to the hive, with their seeds owned
+      const hv = st.buildings.find(b => b.kind === 'hive');
+      if (hv) {
+        const ids = ['dewberry', 'russetapple', 'sunpeach', 'cherrybell'], stages = [[0.2, 0], [0.6, 0], [1, 0.3], [1, 1]];
+        for (const id of ids) if (!st.crops.includes(id)) st.crops.push(id);
+        const spots = []; for (let ax = (hv.x & ~1) - 6; ax <= (hv.x & ~1) + 6; ax += 2) for (let az = (hv.z & ~1) - 6; az <= (hv.z & ~1) + 6; az += 2) if (S.canTill(st, ax, az)) spots.push([ax, az]);
+        spots.sort((a, b) => Math.hypot(a[0] - hv.x, a[1] - hv.z) - Math.hypot(b[0] - hv.x, b[1] - hv.z));
+        ids.forEach((id, i) => {
+          const sp = spots[i]; if (!sp || S.paintTile(st, tile(sp[0], sp[1]), 'hoe') !== true || S.paintTile(st, tile(sp[0], sp[1]), id) !== true) return;
+          const c = S.plotAt(st, sp[0], sp[1]).crop; [c.g, c.f] = stages[i];
+        });
+      }
+      redraw();
     },
     // ---- read ----
     battle() { return pp.bt && pp.bt.on ? pp.bt.state() : null; },   // the live battle state (plain JSON, js/battle.js), or null
