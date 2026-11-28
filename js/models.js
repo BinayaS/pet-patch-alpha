@@ -599,29 +599,18 @@ export const WIND_GLSL = `
     float f = 0.5 + 0.5 * sin(t * 2.3 + p.x * 0.8 + p.y * 0.6);
     return uWindK * (0.3 + 0.55 * w + 0.15 * f * w + 1.2 * g * (0.4 + 0.6 * w));
   }`;
-// Marks a feature mesh (trees and rocks of a chunk) as one that sways: only its tree parts move, rocks stay.
-export function windy(grp) { grp.traverse(o => { if (o.isMesh) o.material.userData.wind = true; }); return grp; }
 function ppMaterial(ao) {   // ao: {tex, org, dim, cols, size} | 'ground' | null
   const mat = new THREE.MeshBasicMaterial({vertexColors: true});
   mat.onBeforeCompile = sh => {
-    const A = atlas(), U = sh.uniforms, vol = ao && ao.tex ? ao : null, wind = !!mat.userData.wind;
+    const A = atlas(), U = sh.uniforms, vol = ao && ao.tex ? ao : null;
     U.uAtlas = {value: A.tex}; U.uAtlasSize = {value: [A.w, A.h]}; U.uLut = {value: A.lut};
     U.uAO = {value: vol ? 1 : ao === 'ground' ? 2 : 0}; U.uVol = {value: vol ? vol.tex : A.lut};
     U.uVolOrg = {value: vol ? [vol.org[0], vol.org[1], vol.org[2], vol.cols] : [0, 0, 0, 1]};
     U.uVolDim = {value: vol ? vol.dim : [0, 0, 0]}; U.uVolSize = {value: vol ? vol.size : [1, 1]};
-    let decl = '', bend = '';
-    if (wind) {   // trees lean with the wind, about height squared, so the foot stays put; the texture lookups use the un-moved vMp
-      const rocks = []; for (const t of Object.values(TILES)) if (/^(rock|ore)/.test(t.name)) rocks.push(t.x, t.y);
-      U.uWindT = WIND.time; U.uWindK = WIND.k; U.uRock = {value: new Float32Array(rocks)};
-      decl = WIND_GLSL + `\nuniform vec2 uRock[${rocks.length / 2}];`;
-      bend = `\n{ float rk = 0.0; for (int i = 0; i < ${rocks.length / 2}; i++) if (abs(ftile.x - uRock[i].x) < 0.5 && abs(ftile.y - uRock[i].y) < 0.5) rk = 1.0;
-        float hn = transformed.y / 2.375, a = windAmp(transformed.xz, uWindT) * 0.16 * hn * hn * (1.0 - rk);
-        transformed.xz += WDIR * a + vec2(-WDIR.y, WDIR.x) * a * 0.15 * sin(uWindT * 1.7 + transformed.x); }`;
-    }
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 fpx, ftile; attribute float fgr, fhi; varying vec3 vMp, vN; varying vec4 vFpx, vTile; varying float vGr, vHi;' + decl).replace('#include <begin_vertex>', PP_VERT + bend);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 fpx, ftile; attribute float fgr, fhi; varying vec3 vMp, vN; varying vec4 vFpx, vTile; varying float vGr, vHi;').replace('#include <begin_vertex>', PP_VERT);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>' + PP_DECL).replace('#include <map_fragment>', PP_FRAG);
   };
-  mat.customProgramCacheKey = () => mat.userData.wind ? 'ppTex4w' : 'ppTex4';
+  mat.customProgramCacheKey = () => 'ppTex4';
   return mat;
 }
 // A model under construction: parts merged into one mesh.
@@ -1068,11 +1057,8 @@ function cabinet(k, body, trim, scr, mq, stick, btn) {   // one arcade cabinet, 
   k.box(mq, 1, 14, 1, 6, 2, 6);                                   // the marquee
   k.box(trim, 0, 3, 2, 1, 1, 4); k.box(trim, 7, 3, 2, 1, 1, 4); k.box(trim, 0, 10, 2, 1, 1, 3); k.box(trim, 7, 10, 2, 1, 1, 3);   // side stripes
 }
-// where a rock shows its ore: little nuggets on its faces (px, from the cell corner)
-const ORE_SPOTS = [[2, 2, 7], [5, 1, 7], [7, 2, 3], [3, 5, 6], [5, 3, 7]];
-const ORE_TEX = {copper: 'oreCopper', iron: 'oreIron', gem: 'oreGem', fossil: 'oreFossil'};
-// All the trees and rocks of one chunk as one merged mesh: cheap to draw however many there are.
-// list: [{k: 'tree' | 'rock', stage, v, x, z}] with x, z the cell. Returns a Group.
+// Trees and rocks as one merged mesh. The farm draws them as sprites now (trees16); only the battle arena still uses these models.
+// list: [{k: 'tree' | 'rock', stage, x, z, j}] with x, z the cell. Returns a Group.
 export function buildFeatures(list) {
   const k = new Kit(); k.noAO = true;
   for (const f of list) {
@@ -1081,7 +1067,6 @@ export function buildFeatures(list) {
     k.seed = (f.x * 7 + f.z * 13) & 255;
     k.xf = geo => geo.translate(ox + R(j * 0.8) * S8, 0, oz + R(((j * 7) % 5 - 2) * 0.32) * S8);
     def.make(k);
-    if (f.k === 'rock' && f.stage === 1 && ORE_TEX[f.v]) for (const [x, y, z] of ORE_SPOTS.slice(0, f.v === 'gem' || f.v === 'fossil' ? 2 : 4)) k.box(ORE_TEX[f.v], x, y, z, 1, 1, 1);
   }
   k.xf = null; return k.build({ao: 'ground'});
 }

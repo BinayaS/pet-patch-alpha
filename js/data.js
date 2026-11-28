@@ -3,7 +3,7 @@ import {onPhase4} from './route-data.js';
 import {HELD, TYPES} from './battle-data.js';   // pure data: the held items a pet can carry into a Sky Route battle
 
 // Sprite cells: [sheet, cell size, col, row]. One sprite pixel = one ground texel (a tile is 8 px).
-export const SHEETS = ['farmer8', 'pets8', 'crops8', 'crops8t', 'items8', 'farmenv8', 'farmprops16', 'farmdeco8', 'fish8', 'goods8', 'wild8', 'deco8', 'arcade16', 'orchard16', 'orchard8', 'trade8'];
+export const SHEETS = ['farmer8', 'pets8', 'crops8', 'crops8t', 'items8', 'farmenv8', 'farmprops16', 'farmdeco8', 'fish8', 'goods8', 'wild8', 'deco8', 'arcade16', 'orchard16', 'orchard8', 'trade8', 'bees8', 'trees16'];
 const TR = (c, r) => ['trade8', 8, c, r];   // trade8: rows 0-3 = the goods of mill, jamhouse, press, loom; r0c6 empty star, r0c7 star, r1c6 gold star, r1c7 mastery seal
 const G = (c, r) => ['goods8', 8, c, r], W = (c, r) => ['wild8', 8, c, r], D = c => ['deco8', 8, c, 0], A = c => ['arcade16', 16, c, 0];
 // goods8 rows 8-10: battle gear icons (art/goods8/gen_battle.py): [col, row] per item id
@@ -153,7 +153,7 @@ export const BUILDINGS = {
   // workshops (Part 7b): stations with a queue and a level. station 'workshop' = the generic station code runs them; recipes are in RECIPES (ws: true).
   mill:     {label: 'Mill', art: TR(0, 0), fw: 2, fd: 2, cost: n => scaled(6000, 1.8, n, {plank: 10, stone: 8}), time: grow(60, 1.25), station: 'workshop', workshop: true,
              blurb: 'Grinds crops in bulk into meal, flour and sugar. Haulers bring the crops and carry the goods away.'},
-  jamhouse: {label: 'Preserve house', art: TR(0, 1), fw: 2, fd: 2, cost: n => scaled(12000, 1.8, n, {plank: 14, stone: 10, brick: 4}), time: grow(75, 1.25), station: 'workshop', workshop: true,
+  jamhouse: {label: 'Jam house', art: TR(0, 1), fw: 2, fd: 2, cost: n => scaled(12000, 1.8, n, {plank: 14, stone: 10, brick: 4}), time: grow(75, 1.25), station: 'workshop', workshop: true,
              blurb: 'Boils fruit and sugar into jams, butters and jellies.'},
   press:    {label: 'Press', art: TR(0, 2), fw: 2, fd: 2, cost: n => scaled(24000, 1.8, n, {plank: 18, brick: 8}), time: grow(90, 1.25), station: 'workshop', workshop: true,
              blurb: 'Squeezes fruit and seeds into juice, cordial and oil.'},
@@ -169,6 +169,18 @@ export const BUILDINGS = {
 };
 export const BUILD_ORDER = ['crate', 'well', 'pot', 'kennel', 'playmat', 'shed', 'nest', 'bench', 'fishpond', 'board', 'cauldron', 'sprinkler', 'balloon', 'yard', 'greenhouse', 'quarry', 'hive', 'mill', 'jamhouse', 'press', 'loom', 'wagon', 'cab_drop', 'cab_reels', 'cab_hilo'];
 export const DECOR_ORDER = ['fence', 'fpot', 'lamp', 'seat', 'statue', 'pond', 'gnome', 'birdbath', 'sundial', 'topiary', 'arch', 'fountain', 'windmill', 'gazebo', 'msign', 'msign_gold'];
+// Build drawer tabs: every id of BUILD_ORDER and DECOR_ORDER is in exactly one (a sim test fails if one is missing).
+// A kind with no entry still shows, in the first tab.
+export const BUILD_TABS = [['farm', 'FARM'], ['pets', 'PETS'], ['make', 'MAKE'], ['gather', 'GATHER'], ['fun', 'FUN'], ['decor', 'DECOR']];
+export const BUILD_CAT = {
+  crate: 'farm', well: 'farm', shed: 'farm', sprinkler: 'farm', greenhouse: 'farm', board: 'farm', balloon: 'farm', yard: 'farm',
+  kennel: 'pets', playmat: 'pets', nest: 'pets', pot: 'pets',
+  bench: 'make', cauldron: 'make', mill: 'make', jamhouse: 'make', press: 'make', loom: 'make', wagon: 'make',
+  fishpond: 'gather', hive: 'gather', quarry: 'gather',
+  cab_drop: 'fun', cab_reels: 'fun', cab_hilo: 'fun',
+  ...Object.fromEntries(DECOR_ORDER.map(k => [k, 'decor'])),
+};
+export const buildCat = k => BUILD_CAT[k] || BUILD_TABS[0][0];
 // ---------- unlock ladder (v1.4) ----------
 // What the player sees opens up one Farm level at a time, so a new farm starts small: plant, pick, sell. Farm level =
 // 1 + every level gained in any skill. Anything not listed here is open from the start (level 1). Locked things are
@@ -768,6 +780,11 @@ export const ITEMS = Object.fromEntries([
   ...GOODS.map(([id, name, kind, value, food, art]) => [id, {id, name, kind, value, food, art}]),
   ...TRADE.map(g => [g.id, {id: g.id, name: g.name, kind: 'trade', value: g.value, food: 0, art: g.art}]),
 ]);
+// Storage drawer tabs: every ITEMS kind maps to one (a sim test fails if a kind has none); orchard fruit is kind 'crop' but sits with the honey.
+export const ITEM_TABS = [['crops', 'CROPS'], ['orchard', 'ORCHARD'], ['goods', 'GOODS'], ['mat', 'MATERIALS'], ['catch', 'CATCH'], ['other', 'OTHER']];
+export const ITEM_TAB_OF_KIND = {crop: 'crops', bee: 'orchard', trade: 'goods', meal: 'goods', treat: 'goods', brew: 'goods', wood: 'mat', made: 'mat', ore: 'mat', gem: 'mat', fish: 'catch', forage: 'catch', fungus: 'catch', gear: 'other'};
+const ORCHARD_IDS = new Set(ORCHARD.map(c => c.id));
+export const itemTab = id => ORCHARD_IDS.has(id) ? 'orchard' : ITEM_TAB_OF_KIND[ITEMS[id] && ITEMS[id].kind] || 'other';
 export const SELL_RATE = 0.5;   // stored items sell for half: you already got their full value when they were picked
 // Items that act on the world from the Plant tab.
 export const USES = {

@@ -97,7 +97,7 @@ function panel(s) {
     h += `<div class="hd"><span>HEAT</span></div><div class="vy-heat">` + Array.from({length: heatOpen + 1}, (_, i) => btn(`data-vheat="${i}"`, `<span>${i}</span>`, {on: U.pick.heat === i})).join('') + '</div>'
       + '<div class="itext small">Each Heat level makes the foes 2 levels stronger and adds an elite rival. The route pays 20% more Acorns, and the Keeper gives 1 more Ribbon.</div>';
   }
-  h += '<div class="jobs">' + (cands.map(c => btn(`data-vpet="${c.id}"`, `<span>${crit(c.kind)}${esc(c.name.toUpperCase())} LV ${c.level}</span>`
+  h += '<div class="jobs">' + (cands.map(c => btn(`data-vpet="${c.id}"`, `<span>${crit(c.kind)}${esc(c.name.toUpperCase())} FIGHT LV ${c.level}</span>`
     + (c.why === 'sore' ? `<span class="c">SORE ${C.secs(c.sore)}</span>` : c.why ? '<span class="c">BUSY</span>' : ''), {on: U.pick.party.includes(c.id), dis: !c.can})).join('') || '<div class="itext">No pets that can fight yet.</div>') + '</div>';
   h += bagHtml(s);
   const why = pr || (!U.pick.party.length ? 'party' : null) || V.startProblem(s, {route: ROUTE_ALIAS[U.pick.route] || U.pick.route, petIds: U.pick.party, bag: U.pick.bag, meal: U.pick.meal});
@@ -144,8 +144,9 @@ function pet(s, a) {
   const pb = PET_BATTLE[a.kind]; if (!pb) return {key: 'x', html: ''};
   const held = Object.keys(HELD).filter(id => (s.items[id] || 0) > 0 && id !== a.hold);
   const c = V.candidates(s).find(x => x.id === a.id), mv = c ? c.moves : [];
-  const key = [a.hold, held.map(id => id + s.items[id]).join(), mv.join(), a.mode === 'away'].join('~');
-  let h = '<div class="hd"><span>HELD</span></div>';
+  const [cl, cx, cn] = C.S.combatLevelInfo(a);
+  const key = [cl, Math.floor(cx), a.hold, held.map(id => id + s.items[id]).join(), mv.join(), a.mode === 'away'].join('~');
+  let h = `<div class="hd"><span>FIGHT LV ${cl}</span></div><div class="irow"><span>${ui(IC.pep, false)}</span>${bar(cn ? cx / cn : 1)}</div><div class="hd"><span>HELD</span></div>`;
   if (a.hold) h += `<div class="itext small">${esc(heldFact(a.hold))}</div>` + btn(`data-vhold="-" data-id="${a.id}"`, `<span>${C.itemIco(a.hold, 20)}${esc(HELD[a.hold].name.toUpperCase())}</span><span class="c">TAKE OFF</span>`, {on: true, dis: a.mode === 'away'});
   else h += '<div class="itext small">Holds nothing.</div>';
   if (held.length) h += '<div class="vy-routes">' + held.map(id => btn(`data-vhold="${id}" data-id="${a.id}"`, `<span>${C.itemIco(id, 20)}${esc(HELD[id].name.toUpperCase())} ${s.items[id]}</span><span class="c">${a.hold ? 'SWAP' : 'GIVE'}</span>`, {dis: a.mode === 'away'})).join('') + '</div>';
@@ -343,7 +344,7 @@ function endHtml() {
   const title = e.won ? 'ROUTE CLEARED' : e.flew ? 'BACK HOME' : 'WIPED OUT', cls = e.won ? 'win' : e.flew ? 'fly' : 'lose';
   const rows = [];
   if (e.badge) rows.push(`<div class="rt-badge">${badgeI(e.badge)}<span><b>${esc(BADGES[e.badge].name.toUpperCase())}</b><em>${esc(BADGES[e.badge].text)}.</em></span></div>`);
-  for (const id in e.xp) rows.push(`<div class="bt-rr">${crit((e.party.find(p => p.id === Number(id)) || {}).kind || 'frog')}<span class="n">${nm(id)}</span><span class="x">+${e.xp[id]} XP${lv(id) ? ' · LV ' + lv(id).to : ''}</span></div>`);
+  for (const id in e.xp) rows.push(`<div class="bt-rr">${crit((e.party.find(p => p.id === Number(id)) || {}).kind || 'frog')}<span class="n">${nm(id)}</span><span class="x">+${e.xp[id]} XP${lv(id) ? ' · FIGHT LV ' + lv(id).to : ''}</span></div>`);
   rows.push(`<div class="bt-rr loot">${ui(IC.ribbon)}<span class="n">RIBBONS</span><span class="x">+${e.ribbons}</span></div>`);
   const loot = {}; for (const id of e.loot) loot[id] = (loot[id] || 0) + 1;
   for (const id in loot) rows.push(`<div class="bt-rr loot">${C.itemIco(id)}<span class="n">${esc(C.itemName(id))}</span><span class="x">x${loot[id]}</span></div>`);

@@ -16,7 +16,7 @@ import {PET_BATTLE, MOVES, HELD, movesAt} from './battle-data.js';
 import {RIBBON_STALL} from './route-data.js';
 import {mods as badgeMods, newBattleSave, normalizeBattleSave, validMoves} from './voyage.js';   // voyage.js also imports sim.js: only functions, used after both have loaded
 
-export const SAVE_VERSION = 29;
+export const SAVE_VERSION = 30;
 export const cropById = Object.fromEntries([...CROPS, ...ORCHARD].map(c => [c.id, c]));   // plants of both kinds; CROPS alone is the 50 plants of the seed list and the Journal
 export const fishById = Object.fromEntries(FISH.map(f => [f.id, f]));
 const CS = CHUNK.size;
@@ -33,7 +33,7 @@ export function newGame(seed) {
     skills: Object.fromEntries(Object.keys(SKILLS).map(k => [k, {xp: 0}])),
     stats: {harvested: 0, earned: 0, cooked: 0, caught: 0}, orphans: {},
     tools: Object.fromEntries(TOOL_ORDER.map(t => [t, 0])), orders: [], orderT: 0, trip: null,
-    found: {}, cropsFound: {}, freeEggs: {}, log: {}, sell: {}, claimed: {}, seenFL: 1, almanac: {}, cuts: [],
+    found: {}, cropsFound: {}, log: {}, sell: {}, claimed: {}, seenFL: 1, almanac: {}, cuts: [],
     arcade: newArcade(), battle: newBattleSave(),
     mastery: {seen: {}}, wagon: {c: [], gap: 0, n: 0, credit: {}},
   };
@@ -670,23 +670,34 @@ function stepStats(s, dt) {
 // a pet with low Fun goes to a free Play mat
 function freeMat(s, a) { return nearestB(a, readyOf(s, 'playmat').filter(m => !m.res || m.res === a.id)); }
 const wantsPlay = (s, a) => a.st && s._funOn && a.st.fun < PLAY.below && enabledWorks(a).length > 0 && !!freeMat(s, a);
-// pet level from its pet XP: [level, xp into it, xp it needs]
-// The cap is PET_LV.max + 5 for every Badge (design section 5.3). a._cap is set from it every tick (and on load), so the level
-// functions that only get a pet still know it. XP over the cap is kept in a.xp and counts once the cap rises.
+// Two levels per pet (v30). FARM level: from a.xp (farm work only), cap PET_LV.max. COMBAT level: from a.cxp (battles only),
+// cap PET_LV.max + 5 for every Badge (design section 5.3). a._cap is set from it every tick (and on load), so the level
+// functions that only get a pet still know it. XP over the cap is kept and counts once the cap rises.
 export const levelCap = s => PET_LV.max + PET_LV.badgeCap * ((s.battle && s.battle.badges.length) || 0);
 export function syncCaps(s) { const cap = levelCap(s); for (const a of s.agents) a._cap = cap; }
-export function petLevelInfo(a) {
-  let xp = a.xp || 0, L = 1; const cap = a._cap || PET_LV.max;
+function levelFrom(xp, cap) {
+  let L = 1;
   while (L < cap && xp >= PET_LV.xp(L)) { xp -= PET_LV.xp(L); L++; }
   return L >= cap ? [L, 0, 0] : [L, xp, PET_LV.xp(L)];
 }
+// farm level: [level, xp into it, xp it needs]
+export const petLevelInfo = a => levelFrom(a.xp || 0, PET_LV.max);
 export const petLevel = a => a.kind === 'farmer' ? 1 : petLevelInfo(a)[0];
+// combat level (battles only): same shape, its own XP and the badge-raised cap
+export const combatLevelInfo = a => levelFrom(a.cxp || 0, a._cap || PET_LV.max);
+export const combatLevel = a => a.kind === 'farmer' ? 1 : combatLevelInfo(a)[0];
 const petPerk = (a, i) => petLevel(a) >= PET_LV.perks[i][0];
 function petXP(s, a, n) {
   if (a.kind === 'farmer') return;
   const before = petLevel(a); a.xp = (a.xp || 0) + n * (1 + (a._mt ? MOOD.tiers[a._mt].xp : 0) + arcadeXpBonus(s));
   if (petLevel(a) > before) ev(s, {type: 'float', x: a.x, z: a.z, text: 'LV ' + petLevel(a) + '!', color: '#9be564'});
   if (petLevel(a) >= 10 && a.traits && a.traits.length < 2) a.traits.push(rollTrait(s, a.traits));   // a second trait at pet level 10
+}
+// battle XP: only a.cxp (the same mood and arcade bonuses as farm XP). Returns the combat level it reached.
+export function combatXP(s, a, n) {
+  if (a.kind === 'farmer') return 1;
+  a.cxp = (a.cxp || 0) + n * (1 + (a._mt ? MOOD.tiers[a._mt].xp : 0) + arcadeXpBonus(s));
+  return combatLevel(a);
 }
 export function speedOf(a) {
   if (a.kind === 'farmer') return FARMER.speed;
@@ -716,7 +727,6 @@ export function eggLocked(s, kind) {
   return !!f && !s.found[kind] && levelOf(s, f[0]) < f[1];
 }
 export function eggCost(s, kind) {
-  if (s.freeEggs[kind] > 0) return {coins: 0, food: 0};
   const n = s.eggsBought[kind] || 0, e = PETS[kind].egg, m = Math.pow(EGG_GROWTH, n);
   return {coins: Math.round(e.coins * m), food: Math.round(e.food * m)};
 }
@@ -849,7 +859,7 @@ export function eggProblem(s, kind) {
 }
 export function buyEgg(s, kind) {
   if (eggProblem(s, kind) || !pay(s, eggCost(s, kind))) return false;
-  if (s.freeEggs[kind] > 0) s.freeEggs[kind]--; else s.eggsBought[kind] = (s.eggsBought[kind] || 0) + 1;
+  s.eggsBought[kind] = (s.eggsBought[kind] || 0) + 1;
   const nests = builtOf(s, 'nest'), cnt = n => s.eggs.filter(e => e.nest === n.id).length;
   const nest = freeNests(s)[0] || nests.reduce((a, b) => cnt(b) < cnt(a) ? b : a), k = cnt(nest);   // a free nest: one home, one occupant
   s.eggs.push({kind, t: 0, x: nest.x + nest.fw / 2 + (k % 3 - 1) * 0.45, z: nest.z + nest.fd / 2 + 0.1 + Math.floor(k / 3) * 0.2, nest: nest.id});
@@ -1132,8 +1142,9 @@ function completeOrder(s, o) {
 }
 
 // ---------- expeditions ----------
-// pets that can go: grown up, not resting, not already away
-export const canCrew = a => a.kind !== 'farmer' && !a.baby && a.mode !== 'rest' && a.mode !== 'hungry' && a.mode !== 'tohome' && a.mode !== 'away';
+// pets that can go: grown up and not already away. A busy pet (working, resting, hungry, going home) drops what it does
+// and goes (Binaya, 2026-11-28: "pets even when busy can go on expeditions and fight").
+export const canCrew = a => a.kind !== 'farmer' && !a.baby && a.mode !== 'away';
 export function tripProblem(s, to, ids) {
   const e = EXPEDITIONS[to], bl = readyOf(s, 'balloon')[0];
   if (!e || !bl) return 'balloon';
@@ -1171,7 +1182,11 @@ function landTrip(s) {
         const c = id.slice(5);
         if (!s.crops.includes(c)) { s.crops.push(c); s.found['seed:' + c] = true; add(id, 1); }
         else { const v = cropById[c].sell * 3; s.coins += v; s.stats.earned += v; add('coins', v); }   // already have it: sold
-      } else if (id.startsWith('egg:')) { const k = id.slice(4); s.found[k] = true; s.freeEggs[k] = (s.freeEggs[k] || 0) + 1; add(id, 1); }
+      } else if (id.startsWith('egg:')) {   // a new kind unlocks its egg; one already found pays coins (half the egg's price now), never a free egg
+        const k = id.slice(4);
+        if (!s.found[k]) { s.found[k] = true; add(id, 1); }
+        else { const v = Math.max(1, Math.round(eggCost(s, k).coins / 2)); s.coins += v; s.stats.earned += v; add('coins', v); }
+      }
       else if (ITEMS[id]) { if (bl.out) for (let k = 0; k < n; k++) bl.out.push(id); else putItem(s, id, n); logItem(s, id, n); add(id, n); }
     }
   }
@@ -2413,6 +2428,17 @@ export const MIGRATIONS = {
     for (const b of s.buildings || []) if (b) b.r = 0;
     s.v = 29;
   },
+  29(s) {
+    // v1.27: two levels per pet. Combat XP (cxp) starts equal to the farm XP, so nobody loses a level on either side.
+    // Eggs are never free: a saved free egg turns into half its coin price.
+    for (const a of s.agents || []) if (a && a.kind !== 'farmer') a.cxp = a.xp || 0;
+    for (const k in s.freeEggs || {}) {
+      const e = PETS[k] && PETS[k].egg, n = Math.max(0, Math.floor(Number(s.freeEggs[k]) || 0));
+      if (e && n) s.coins = (s.coins || 0) + n * Math.max(1, Math.round(e.coins * Math.pow(EGG_GROWTH, (s.eggsBought || {})[k] || 0) / 2));
+    }
+    delete s.freeEggs;
+    s.v = 30;
+  },
   17(s) {
     // v1.13: the farmer has a work list too: catching, farming, hauling, foraging, mining, fishing, all on
     for (const a of s.agents || []) if (a.kind === 'farmer') a.works = makeFarmerWorks();
@@ -2644,7 +2670,7 @@ export function normalize(s) {
   s.log = obj(s.log); for (const k in s.log) { s.log[k] = Math.floor(num(s.log[k], 0, 0)); if (!s.log[k]) delete s.log[k]; }
   s.found = obj(s.found); for (const k in s.found) s.found[k] = !!s.found[k];
   s.cropsFound = obj(s.cropsFound); for (const k in s.cropsFound) if (!cropById[k] || !s.cropsFound[k]) delete s.cropsFound[k]; else s.cropsFound[k] = true;
-  s.freeEggs = obj(s.freeEggs); for (const k in s.freeEggs) { s.freeEggs[k] = Math.floor(num(s.freeEggs[k], 0, 0)); if (!PETS[k] || !s.freeEggs[k]) delete s.freeEggs[k]; }
+  delete s.freeEggs;   // v30: eggs are never free
   s.sell = obj(s.sell); for (const k in s.sell) if (!ITEMS[k] || !s.sell[k]) delete s.sell[k];
   s.claimed = obj(s.claimed); for (const k in s.claimed) if (s.claimed[k]) s.claimed[k] = true; else delete s.claimed[k];
   // Plant Mastery (stars already paid) and the market wagon (contracts, wait, prize credits)
@@ -2756,17 +2782,18 @@ export function normalize(s) {
   for (const a of s.agents) {
     if (!Number.isFinite(a.id)) a.id = s.nextId++;
     a._cap = levelCap(s);
+    a.cxp = num(a.cxp, 0, 0);
     if (a.kind !== 'farmer') {   // stats and traits (v1.7): repaired without drawing random numbers
       const st = obj(a.st); a.st = {};
       for (const k of ['belly', 'comfort', 'fun', 'social']) a.st[k] = Math.min(100, num(st[k], MOOD.start, 0));
       const tr = [];
       for (const t of arr(a.traits)) if (TRAITS[t] && !tr.includes(t) && tr.length < 2) tr.push(t);
       a.traits = tr.length ? tr : [TRAIT_POOL[Math.abs(a.id) % TRAIT_POOL.length]];
-      a.moves = PET_BATTLE[a.kind] ? (validMoves(a.kind, a.moves) ? a.moves.slice() : movesAt(a.kind, petLevel(a))) : [];   // battle (v21)
+      a.moves = PET_BATTLE[a.kind] ? (validMoves(a.kind, a.moves) ? a.moves.slice() : movesAt(a.kind, combatLevel(a))) : [];   // battle (v21)
       a.hold = typeof a.hold === 'string' && HELD[a.hold] ? a.hold : null; a.sore = num(a.sore, 0, 0);
     } else { delete a.st; delete a.traits; delete a.moves; delete a.hold; delete a.sore; }
     a.carry = itemList(a.carry); a.steps = []; a.job = null; a.held = null; a.idleT = 0; a.lookT = 0;
-    a.water = num(a.water, 0, 0); a.xp = num(a.xp, 0, 0);
+    a.water = num(a.water, 0, 0); a.xp = num(a.xp, 0, 0); a.cxp = num(a.cxp, 0, 0);
     a.trips = num(a.trips, 0, 0); a.speedLv = num(a.speedLv, 0, 0); a.carryLv = num(a.carryLv, 0, 0); a.restT = num(a.restT, 0);
     a.energy = num(a.energy, a.kind === 'farmer' ? 0 : cyclesOf(a, s), 0);
     a.facing = a.facing === -1 ? -1 : 1; a.baby = !!a.baby; a.anim = 'stand';

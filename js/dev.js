@@ -69,7 +69,7 @@ export function startDev(pp) {
     hatch: ['{kind?}: a free egg of that pet kind is laid in a nest and hatches now', (o, st) => {
       const k = o.kind || Object.keys(PETS)[0]; need(PETS[k], 'pet kinds: ' + Object.keys(PETS).join(', '));
       const why = S.eggProblem(st, k); need(!why, `cannot get a ${k} egg: ${why}`);
-      st.freeEggs[k] = (st.freeEggs[k] || 0) + 1; need(S.buyEgg(st, k), 'egg not bought');
+      { const c = S.eggCost(st, k); st.coins += c.coins; st.food += c.food; } need(S.buyEgg(st, k), 'egg not bought');
       st.eggs.at(-1).t = HATCH_TIME; nudge(['eggs'], {}); return {pet: st.agents.at(-1).id, kind: k};
     }, 'hatch'],
     catch: ['{fish?: fish id|treasure, pet?: agent id}: a cast ends now; the farmer (or that pet) gets the catch', (o, st) => {
@@ -154,7 +154,7 @@ export function startDev(pp) {
       // v: the edge; base: the nearest ancestor's edge that is on the device grid (the layout's 1/64 px steps add up down a long panel, so the place is judged from there)
       const off = (v, arc, base) => { if (fr(v) <= 0.15) return false; if (arc) return fr(v) > 0.45; const c = (v - base) / rz, k = Math.round(c); return Math.abs(c - k) > 0.3 || (k * n) % 2 !== 0; };
       const baseOf = (e, side) => { for (let p = e.parentElement; p; p = p.parentElement) { const q = p.getBoundingClientRect()[side]; if (fr(q) <= 0.15) return q; } return 0; };
-      for (const e of document.querySelectorAll('#hud *, #wallet *, #goal *, #toolchip *, #menu *, #tabs *, #bottom *, #info *, #arc canvas, .arc-cab *')) {
+      for (const e of document.querySelectorAll('#hud *, #wallet *, #goal *, #toolchip *, #menu *, #tabs *, #bottom *, #info *, #guide .gin img, #guide .gtab img, #arc canvas, .arc-cab *')) {
         if (!['IMG', 'CANVAS', 'svg'].includes(e.tagName)) continue;
         const r = e.getBoundingClientRect(); if (!r.width || !r.height || r.bottom < 0 || r.right < 0 || r.top > innerHeight || r.left > innerWidth) continue;
         const cs = getComputedStyle(e); if (cs.visibility === 'hidden' || cs.display === 'none') continue;

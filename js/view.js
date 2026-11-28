@@ -1,10 +1,10 @@
 // Three.js 3D view of the farm, drawn like the "Sprite scenes" artifact: a perspective camera looking down at a
 // steep angle, unlit pixel textures and camera-facing sprites with soft round shadows. The land is a grid of 10x10 chunks.
 // The camera eases toward where you steer it, so panning, turning and zooming are smooth. Reads the model; never changes it.
-import {CHUNK, BUILDINGS, CROPS, PETS, FARMER, HATCH_TIME, RECIPES, ITEMS, SKILLS, LANDS, BUSHES, FLOWERS, EXPEDITIONS, CRITTERS, nightness, cropStage, produceArt, toolArt, EGG_COL, ICON, GRADES, MUTATION_ORDER} from './data.js';
+import {CHUNK, HIVE, BUILDINGS, CROPS, PETS, FARMER, HATCH_TIME, RECIPES, ITEMS, SKILLS, LANDS, BUSHES, FLOWERS, EXPEDITIONS, CRITTERS, nightness, cropStage, produceArt, toolArt, EGG_COL, ICON, GRADES, MUTATION_ORDER} from './data.js';
 import {cropById, buyableChunks, chunkCost, chunkLand, chunkLock, bounds, tileAt, plotAt, plots, recipeCount, buildingAt, footprint, landOf, needLack, featTiles, featStage, isStation, crittersOf, isUnlocked} from './sim.js';
 import {measure, drawText} from './font.js';
-import {buildModel, buildScaffold, buildFeatures, modelHeight, setOpacity, setClip, disposeModel, WIND, WIND_GLSL, windy} from './models.js';
+import {buildModel, buildScaffold, modelHeight, setOpacity, setClip, disposeModel, WIND, WIND_GLSL} from './models.js';
 
 // THE PIXEL RULE (CLAUDE.md, Rule 1: crisp, consistent pixels): art pixels come in a fixed set of sizes, nothing in between.
 //   PX   = 1/8 of a grid cell: world art (a ground tile is 8x8 px, an 8x8 sprite is one cell wide)
@@ -162,7 +162,7 @@ function outlined(src, out, glow) {
   ox.drawImage(lc, 0, 0); ox.drawImage(src, 0, 0); return oc;
 }
 // One cell -> canvas at `up` px per sprite px, pad 2 sprite px, optional outline.
-const TALL_SHEETS = {crops8t: 16, orchard16: 24};   // sheets whose cells are `cell` wide and this many px tall (tall plants; orchard plants: 16 x 24, one fills a 2x2 plot)
+const TALL_SHEETS = {crops8t: 16, orchard16: 24, trees16: 32};   // sheets whose cells are `cell` wide and this many px tall (tall plants; orchard plants: 16 x 24, one fills a 2x2 plot)
 const cellH = (sheet, cell) => TALL_SHEETS[sheet] || cell;
 const frameCache = new Map();
 export function cellCanvas(sheet, cell, col, row, flip = false, up = 1, outline = true, out = 1, glow = true) {
@@ -672,6 +672,7 @@ export function createView(canvas) {
   const decoMats = {};
   function decoMaterial(sheet = 'farmdeco8') {   // one per sheet; time and tilt are shared
     if (decoMats[sheet]) return decoMats[sheet];
+    if (sheet === 'feat16') featSheet();
     const u = {time: decoU.time, uWindT: WIND.time, uWindK: WIND.k, spriteTilt, map: {value: aa(new THREE.Texture(imgs[sheet]))}, fogColor: {value: new THREE.Color()}, fogNear: {value: 1}, fogFar: {value: 2}}; u.map.value.needsUpdate = true;
     return decoMats[sheet] = new THREE.ShaderMaterial({
       uniforms: u, fog: true,
@@ -696,13 +697,20 @@ export function createView(canvas) {
         }`,
     });
   }
-  // a merged mesh of ground-standing cards: items [{art, x, z, sway, flip}] (cells of one sheet)
-  function cardMesh(sheet, items) {
-    const W = imgs[sheet].width, H = imgs[sheet].height, pos = [], cor = [], uv = [], sw = [], idx = [];
+  // One sheet for every wild thing standing in a chunk, so a chunk draws them in one call: trees16 on top, wild8 (bushes, flowers) below it.
+  function featSheet() {
+    if (imgs.feat16) return imgs.feat16;
+    const a = imgs.trees16, b = imgs.wild8, c = document.createElement('canvas'); c.width = Math.max(a.width, b.width); c.height = a.height + b.height;
+    const g = c.getContext('2d'); g.drawImage(a, 0, 0); g.drawImage(b, 0, a.height); return imgs.feat16 = c;
+  }
+  const featRect = art => art[0] === 'trees16' ? [art[2] * 16, art[3] * 32, 16, 32] : [art[2] * 8, imgs.trees16.height + art[3] * 8, 8, 8];   // the cell of a feature's art on the feat16 sheet (x, y, w, h in px)
+  // a merged mesh of ground-standing cards on the feat16 sheet: items [{art, x, z, sway, flip, h}] (h: draw only the bottom h px of a tall cell)
+  function cardMesh(items) {
+    const W = featSheet().width, H = imgs.feat16.height, pos = [], cor = [], uv = [], sw = [], idx = [];
     for (const it of items) {
-      const [, cell, col, row] = it.art, i = pos.length / 3, hw = cell / 2 * PX;
-      const u0 = col * cell / W, u1 = (col + 1) * cell / W, v1 = 1 - row * cell / H, v0 = 1 - (row + 1) * cell / H, f = it.flip;
-      for (const [cxo, cyo, uu, vv] of [[-hw, 0, f ? u1 : u0, v0], [hw, 0, f ? u0 : u1, v0], [hw, cell * PX, f ? u0 : u1, v1], [-hw, cell * PX, f ? u1 : u0, v1]]) {
+      const [rx, ry, rw, rh] = featRect(it.art), vis = it.h || rh, i = pos.length / 3, hw = rw / 2 * PX;
+      const u0 = rx / W, u1 = (rx + rw) / W, v1 = 1 - (ry + rh - vis) / H, v0 = 1 - (ry + rh) / H, f = it.flip;
+      for (const [cxo, cyo, uu, vv] of [[-hw, 0, f ? u1 : u0, v0], [hw, 0, f ? u0 : u1, v0], [hw, vis * PX, f ? u0 : u1, v1], [-hw, vis * PX, f ? u1 : u0, v1]]) {
         pos.push(it.x, 0, it.z); cor.push(cxo, cyo); uv.push(uu, vv); sw.push(it.sway || 0);
       }
       idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
@@ -711,7 +719,7 @@ export function createView(canvas) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('corner', new THREE.Float32BufferAttribute(cor, 2));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('sway', new THREE.Float32BufferAttribute(sw, 1)); g.setIndex(idx);
-    const m = new THREE.Mesh(g, decoMaterial(sheet)); cullSphere(g); return m;
+    const m = new THREE.Mesh(g, decoMaterial('feat16')); cullSphere(g); return m;
   }
   // The quads stand up and lean in view space, so the sphere of the feet is made 5 cells wider (a card is 2 cells tall at most, a rising chunk drops 4)
   function cullSphere(g) { g.computeBoundingSphere(); g.boundingSphere.radius += 5; }
@@ -777,22 +785,28 @@ export function createView(canvas) {
     trailU.uDim.value = 1 - 0.6 * nightK;
   }
 
-  // ---------- natural features: trees and rocks as merged 3D models, bushes and flowers as cards, per chunk ----------
+  // ---------- natural features: trees and rocks (trees16) and bushes and flowers (wild8) as sprite cards, per chunk ----------
   // Rebuilt only when something in the chunk changes (a stage, a mark, a pick), checked a few times a second.
-  const featV = new Map();   // chunk key -> {key, grp, cards}
+  const ROCK_COL = {stone: 1, copper: 2, iron: 3, gem: 4, fossil: 5};   // trees16 row 3: column 0 is the empty rock (rubble)
+  const TREE_PX = [[5, 11, 20, 25], [5, 11, 24, 30], [5, 11, 22, 29]];   // art px drawn per species (oak, pine, birch) by stage: stump, sapling, young, mature
+  const featV = new Map();   // chunk key -> {key, cards, sh, hits}
   const featArt = n => {
     if (n.k === 'bush') { const B = BUSHES[n.v]; if (!B) return null; return n.g >= 1 ? (n.o && B.rare && B.rare.item === n.o ? B.rare.art : B.art[1]) : B.art[0]; }
     if (n.k === 'flower') return n.g >= 1 ? ['wild8', 8, Math.max(0, FLOWERS.indexOf(n.v)), 1] : null;
+    if (n.k === 'tree') return ['trees16', 16, featStage(n), (n.v | 0) % 3];
+    if (n.k === 'rock') return ['trees16', 16, featStage(n) ? ROCK_COL[n.v] || 1 : 0, 3];
     return null;
   };
+  // height of a tree or rock in art px (a tool mark sits on top of it; picking uses it too)
+  const featPx = n => n.k === 'tree' ? TREE_PX[(n.v | 0) % 3][featStage(n)] : featStage(n) ? (n.v === 'gem' ? 12 : 10) : 5;
+  const featJit = (x, z) => { const j = hash(x, z) % 5 - 2; return [Math.round(j * 0.8) * PX, Math.round(((j * 7) % 5 - 2) * 0.32) * PX]; };   // a little offset inside the cell (whole art pixels) so a grove isn't a grid
   // v1.3: a cell whose feature changed (grew a stage, chopped, mined, cleared, sprouted) is drawn on its own while it
   // animates: the old look shrinks away and the new one grows in, then it joins its chunk's merged mesh again.
   const featTr = new Map();   // cell key -> {obj, until}
   const markSp = new Map();   // cell key -> the tool mark sprite over a marked tree or rock
   const featLook = t => {
-    const solid = t.n.k === 'tree' || t.n.k === 'rock', stage = featStage(t.n), art = solid ? null : featArt(t.n);
-    return {solid, art, k: t.n.k, stage, v: t.n.v, x: t.x, z: t.z, j: hash(t.x, t.z) % 5 - 2, flip: hash(t.x, t.z) & 1,
-      sig: t.n.k + stage + (t.n.k === 'rock' ? t.n.v : '') + (art ? art.join() : '')};
+    const art = featArt(t.n);
+    return {art, k: t.n.k, x: t.x, z: t.z, flip: t.n.k === 'flower' || t.n.k === 'bush' ? hash(t.x, t.z) & 1 : 0, sig: t.n.k + (art ? art.join() : '')};
   };
   // Soft round shadows under the trees and rocks of a chunk, one merged mesh (one draw call); the size follows the crown or
   // the stone. Same soft round look as the farmer's and the pets' shadows (Binaya, 2026-11-27: "fix the shadows on trees and rocks").
@@ -805,24 +819,25 @@ export function createView(canvas) {
     x.fillStyle = g; x.fillRect(0, 0, 64, 64); return featShTex = new THREE.CanvasTexture(c);
   }
   let featShMat = null;
-  function featShadows(list, own) {   // own: its own material (a feature drawn alone fades in and out, and is disposed with its model)
+  function featShadows(list) {   // list: [{k, stage, x, z}]; null when there is nothing to shade
     const pos = [], uv = [], idx = [];
     for (const f of list) {
       const r = (FEAT_SH[f.k + f.stage] || 0) / 2; if (!r) continue;
-      const cx = f.x + 0.5 + Math.round(f.j * 0.8) * PX, cz = f.z + 0.5 + Math.round(((f.j * 7) % 5 - 2) * 0.32) * PX, n = pos.length / 3;
+      const [jx, jz] = featJit(f.x, f.z), cx = f.x + 0.5 + jx, cz = f.z + 0.5 + jz, n = pos.length / 3;
       pos.push(cx - r, 0.012, cz - r, cx + r, 0.012, cz - r, cx + r, 0.012, cz + r, cx - r, 0.012, cz + r); uv.push(0, 0, 1, 0, 1, 1, 0, 1);
       idx.push(n, n + 2, n + 1, n, n + 3, n + 2);
     }
+    if (!idx.length) return null;
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
-    const mk = () => new THREE.MeshBasicMaterial({map: featShadowTex(), transparent: true, depthWrite: false});
-    const m = new THREE.Mesh(g, own ? mk() : featShMat || (featShMat = mk())); m.renderOrder = 1; m.userData.sh = 1; return m;
+    const m = new THREE.Mesh(g, featShMat || (featShMat = new THREE.MeshBasicMaterial({map: featShadowTex(), transparent: true, depthWrite: false}))); m.renderOrder = 1; return m;
   }
-  function featObj(f) {   // one feature on its own: a model, or a sprite drawn like its card
-    if (f.solid) { const g = windy(buildFeatures([f])), sh = featShadows([f], true); g.add(sh); return g; }
+  function featObj(f) {   // one feature on its own while it changes: a sprite drawn like its card
     if (!f.art) return null;
-    const sp = makeSprite(f.art); setArt(sp, f.art, undefined, !!f.flip); sp.position.set(f.x + 0.5, 0, f.z + 0.55); return sp;
+    const sp = makeSprite(f.art); setArt(sp, f.art, undefined, !!f.flip);
+    const [jx, jz] = f.k === 'tree' || f.k === 'rock' ? featJit(f.x, f.z) : [0, 0];
+    sp.position.set(f.x + 0.5 + jx, 0, f.z + 0.55 + jz); return sp;
   }
-  const dropFeatObj = o => { root.remove(o); if (o.isSprite) o.material.dispose(); else disposeModel(o); };
+  const dropFeatObj = o => { root.remove(o); o.material.dispose(); };
   function syncFeatures(s, now = vt) {
     const done = [];   // transitions that are over: their objects go once the chunk mesh holds the cell again
     for (const [c, tr] of featTr) if (now >= tr.until) { done.push(tr.obj); featTr.delete(c); featDirty.add(tr.k); }
@@ -843,15 +858,21 @@ export function createView(canvas) {
       if (!tiles.length) { if (v) { dropFeat(v); featV.delete(k); } }
       else {
         const list = tiles.filter(t => !featTr.has(t.x + ',' + t.z));   // cells still animating are drawn on their own
-        const sig = list.map(t => t.x + ':' + t.z + t.n.k[0] + featStage(t.n) + (t.n.o ? 'o' : '') + (t.n.k === 'rock' ? t.n.v : '')).join(',');
+        const sig = list.map(t => t.x + ':' + t.z + t.n.k[0] + featStage(t.n) + (t.n.o ? 'o' : '') + (t.n.k === 'rock' || t.n.k === 'tree' ? t.n.v : '')).join(',');
         if (!v || v.key !== sig) {
           if (v) dropFeat(v);
-          v = {key: sig}; featV.set(k, v);
-          const solid = list.filter(t => t.n.k === 'tree' || t.n.k === 'rock').map(t => ({k: t.n.k, stage: featStage(t.n), v: t.n.v, x: t.x, z: t.z, j: hash(t.x, t.z) % 5 - 2}));
-          if (solid.length) { v.grp = windy(buildFeatures(solid)); v.grp.traverse(o => { if (o.isMesh) o.userData.feat = true; }); root.add(v.grp); v.sh = featShadows(solid); root.add(v.sh); }
+          v = {key: sig, hits: []}; featV.set(k, v);
           const cards = [];
-          for (const t of list) { const a = featArt(t.n); if (a) cards.push({art: a, x: t.x + 0.5, z: t.z + 0.55, sway: t.n.k === 'flower' ? 1 : t.n.k === 'bush' ? 0.4 : 0, flip: hash(t.x, t.z) & 1}); }
-          v.cards = cards.length ? cardMesh('wild8', cards) : null; if (v.cards) root.add(v.cards);
+          for (const t of list) {
+            const a = featArt(t.n); if (!a) continue;
+            if (t.n.k === 'tree' || t.n.k === 'rock') {
+              const [jx, jz] = featJit(t.x, t.z), st = featStage(t.n), tree = t.n.k === 'tree', x = t.x + 0.5 + jx, z = t.z + 0.55 + jz;
+              cards.push({art: a, x, z, sway: tree ? [0, 0.3, 0.45, 0.55][st] : 0, h: tree ? 0 : 16});
+              v.hits.push({x, z, tx: t.x, tz: t.z, w: (tree && st > 1 ? 10 : 8) * PX, h: featPx(t.n) * PX});
+            } else cards.push({art: a, x: t.x + 0.5, z: t.z + 0.55, sway: t.n.k === 'flower' ? 1 : t.n.k === 'bush' ? 0.4 : 0, flip: hash(t.x, t.z) & 1});
+          }
+          v.cards = cardMesh(cards); if (v.cards) root.add(v.cards);
+          v.sh = featShadows(tiles.filter(t => t.n.k === 'tree' || t.n.k === 'rock').map(t => ({k: t.n.k, stage: featStage(t.n), x: t.x, z: t.z}))); if (v.sh) root.add(v.sh);
         }
       }
       // marked trees and rocks wear the tool that will work them; a mark pops on and off
@@ -860,14 +881,13 @@ export function createView(canvas) {
         const c = t.x + ',' + t.z, tool = t.n.k === 'tree' ? 'axe' : 'pick', art = toolArt(tool, s.tools[tool] || 0); marked.add(c);
         let sp = markSp.get(c);
         if (!sp) { sp = makeSprite(art, undefined, true, UI); sp.userData.ck = k; root.add(sp); markSp.set(c, sp); appear(sp); } else swapArt(sp, art);
-        sp.userData.at = [t.x + 0.5, t.z + 0.5, modelHeight(t.n.k + featStage(t.n))];   // sits on top of the model
+        sp.userData.at = [t.x + 0.5, t.z + 0.5, featPx(t.n) * PX];   // sits on top of the tree or rock
       }
       for (const [c, sp] of markSp) if (sp.userData.ck === k && !marked.has(c)) { markSp.delete(c); vanish(sp, () => unroot(sp)); }
     }
     for (const o of done) dropFeatObj(o);
   }
   function dropFeat(v) {
-    if (v.grp) { root.remove(v.grp); disposeModel(v.grp); }
     if (v.sh) { root.remove(v.sh); v.sh.geometry.dispose(); }
     if (v.cards) { root.remove(v.cards); v.cards.geometry.dispose(); }
   }
@@ -1233,9 +1253,9 @@ export function createView(canvas) {
     root.add(v.barBg, v.bar);
     v.barY = top + 0.8; v.barBg.visible = v.bar.visible = false;
     const d = BUILDINGS[b.kind];
-    if (d.hive) {   // a honey jar over a hive with a full jar, and three bees (one art pixel each) buzzing round it
+    if (d.hive) {   // a honey jar over a hive with a full jar (its bees are the ambient bees, see stepBees)
       v.jar = makeSprite(ITEMS.honey.art, undefined, true, UI); v.jar.position.set(cx, top + 0.1, b.z + 0.6); v.jar.visible = false; root.add(v.jar);
-      v.bees = [0, 1, 2].map(i => { const sp = new THREE.Sprite(new THREE.SpriteMaterial({color: i === 1 ? 0x2a2026 : 0xf2c14e})); sp.scale.set(PX, PX, 1); sp.visible = false; sp.userData.am = 'fade'; root.add(sp); return sp; });
+      v.hive = true; v.b = b;
     }
     if (b.kind === 'msign' && b.plant && cropById[b.plant]) {   // a Mastery sign shows the plant it honours
       v.plantSp = makeSprite(produceArt(cropById[b.plant]), undefined, true, UI); v.plantSp.position.set(cx, top + 0.1, b.z + 0.5); v.plantSp.visible = false; root.add(v.plantSp);
@@ -1275,9 +1295,131 @@ export function createView(canvas) {
     pinBoxes.push({x0: cx - hw, x1: cx + hw, y0: (pinV.y * 0.5 + 0.5) * SCR.size.value.y / u, y1: (pinV.y * 0.5 + 0.5) * SCR.size.value.y / u + y});
   }
   function dropBldView(v) {
+    v.gone = true;
     if (v.fb) v.fb.material.dispose();
     root.remove(v.grp); disposeModel(v.model); if (v.scaf) disposeModel(v.scaf);
     for (const o of [...(v.icons || []), ...(v.bees || []), v.bar, v.barBg, v.jar, v.plantSp, v.outSp, v.glow, v.bulb]) if (o) { root.remove(o); o.material.dispose(); }
+  }
+  // ---------- ambient bees (view only, never saved) ----------
+  // Each finished hive has bees that leave it by day, fly a curved path to a mature orchard plant in reach (now and then a wild tree
+  // or flower), hover round it, fly back and go in. One instanced quad batch draws them all (one draw call): a 4 px bee in an 8x8 cell,
+  // 2 drawn wing frames swapped by the shader, flipped by the flight direction, never scaled. Bees stay in at night.
+  const BEE_MAX = 96, BEE_HIVE = 8, BEE_IN = 0, BEE_GO = 1, BEE_HOVER = 2, BEE_BACK = 3, BEE_CIRC = 4;
+  const beePool = [], beeAct = [];   // free bee records, bees in use (records are reused: no allocation per frame)
+  for (let i = 0; i < BEE_MAX; i++) beePool.push({v: null, st: 0, t: 0, u: 0, dur: 1, x: 0, y: 0, z: 0, x0: 0, y0: 0, z0: 0, cx: 0, cy: 0, cz: 0, x1: 0, y1: 0, z1: 0, nx: 0, tx: 0, ty: 0, tz: 0, r: 0, a: 0, w: 0, ph: 0, dx: 1, dz: 0, tt: 0, vis: false, off: 0});
+  // the slim three build has no instancing: one geometry of BEE_MAX quads (4 corners each, a draw range for the bees out), still one draw call
+  const beeGeo = new THREE.BufferGeometry(), beeIdx = new Uint16Array(BEE_MAX * 6), beeC = new Float32Array(BEE_MAX * 12), beeUv = new Float32Array(BEE_MAX * 8);
+  for (let i = 0; i < BEE_MAX; i++) {
+    beeIdx.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 2, i * 4 + 1, i * 4 + 3], i * 6);
+    for (let c = 0; c < 4; c++) { beeC[i * 12 + c * 3] = (c & 1) - 0.5; beeC[i * 12 + c * 3 + 1] = 0.5 - (c >> 1); beeUv[i * 8 + c * 2] = c & 1; beeUv[i * 8 + c * 2 + 1] = 1 - (c >> 1); }
+  }
+  const beeP = new THREE.BufferAttribute(new Float32Array(BEE_MAX * 12), 3).setUsage(35048);
+  const beeD = new THREE.BufferAttribute(new Float32Array(BEE_MAX * 12), 3).setUsage(35048);   // x, z = flight direction, y = wing phase
+  beeGeo.setIndex(new THREE.BufferAttribute(beeIdx, 1)); beeGeo.setAttribute('position', new THREE.BufferAttribute(beeC, 3)); beeGeo.setAttribute('uv', new THREE.BufferAttribute(beeUv, 2));
+  beeGeo.setAttribute('aPos', beeP); beeGeo.setAttribute('aDir', beeD); beeGeo.setDrawRange(0, 0);
+  const beeU = {uTime: {value: 0}, uMap: {value: null}, spriteTilt};
+  const beeMesh = new THREE.Mesh(beeGeo, new THREE.ShaderMaterial({uniforms: beeU, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    vertexShader: `attribute vec3 aPos; attribute vec3 aDir; uniform float uTime; uniform float spriteTilt; varying vec2 vUv;
+      void main() {
+        vec3 rightW = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+        float fl = dot(vec3(aDir.x, 0.0, aDir.z), rightW) < 0.0 ? 1.0 : 0.0, fr = mod(floor(uTime * 18.0 + aDir.y), 2.0);   // facing, and the wing frame (drawn frames, ~9 flaps a second)
+        vUv = vec2(((fl > 0.5 ? 1.0 - uv.x : uv.x) + fr) * 0.5, uv.y);
+        vec4 mvPosition = viewMatrix * vec4(aPos, 1.0); mvPosition.xy += position.xy;   // an 8 px cell = 1 world unit, always facing the camera
+        gl_Position = projectionMatrix * mvPosition;
+        float z0 = mvPosition.z; vec4 tp = mvPosition; tp.z = min(z0 + (aPos.y + 0.3) * spriteTilt, z0 * 0.3); tp.xy *= tp.z / z0;
+        vec4 tc = projectionMatrix * tp; gl_Position.z = clamp(tc.z / tc.w, -1.0, 1.0) * gl_Position.w;
+      }`,
+    fragmentShader: AA_GLSL + `uniform sampler2D uMap; varying vec2 vUv;
+      void main() { vec4 c = aaTex(uMap, vUv); if (c.a < 0.02) discard; gl_FragColor = c; }`}));
+  beeMesh.frustumCulled = false; beeMesh.visible = false; beeMesh.renderOrder = 4; root.add(beeMesh);
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  // where a hive's bees can go: its mature orchard plants in reach (the same rule as the honey), plus wild trees and flowers (cached 5 s of view time)
+  function beeTargets(v, b, now) {
+    if (v.bt && now - v.btT < 5000) return v.bt;
+    const R = HIVE.reach, pl = [], wild = [], seenP = new Set(); v.btT = now;
+    for (let dx = -R; dx <= R; dx++) for (let dz = -R; dz <= R; dz++) {
+      const t = tileAt(curS, b.x + dx, b.z + dz); if (!t) continue;
+      if (t.soil) {
+        const p = plotAt(curS, t.x, t.z);
+        if (p && p.crop && !seenP.has(p) && p.crop.g >= 1 && cropById[p.crop.id].orchard) { seenP.add(p); pl.push([(p.x & ~1) + 1, 1.7, (p.z & ~1) + 1]); }
+      } else if (t.n && t.n.k === 'tree') wild.push([t.x + 0.5, 1.4, t.z + 0.5]);
+      else if (t.n && t.n.k === 'flower') wild.push([t.x + 0.5, 0.35, t.z + 0.5]);
+    }
+    v.bt = {pl, wild}; return v.bt;
+  }
+  function beeGo(b, x1, y1, z1, nx) {   // start a curved flight from where the bee is to (x1, y1, z1)
+    b.x0 = b.x; b.y0 = b.y; b.z0 = b.z; b.x1 = x1; b.y1 = y1; b.z1 = z1; b.nx = nx; b.u = 0;
+    const dx = x1 - b.x, dz = z1 - b.z, d = Math.hypot(dx, dz) + Math.abs(y1 - b.y), side = rnd(-0.35, 0.35) * d;   // the bend sits to one side and a bit above the line
+    b.cx = (b.x + x1) / 2 - dz / (d + 1e-3) * side; b.cz = (b.z + z1) / 2 + dx / (d + 1e-3) * side; b.cy = (b.y + y1) / 2 + rnd(0.1, 0.5) + d * 0.08;
+    b.dur = Math.max(0.9, d / rnd(1.0, 1.5));
+  }
+  function beeFree(b) { const i = beeAct.indexOf(b); if (i >= 0) beeAct.splice(i, 1); b.v = null; beePool.push(b); }
+  function stepBees(s, now, dt) {
+    if (clockLock !== null) dt = 0;   // dev: a frozen clock freezes the bees too (repeatable shots)
+    dt = Math.min(dt, 0.1);
+    if (!beeU.uMap.value && imgs.bees8) beeU.uMap.value = aa(new THREE.CanvasTexture(imgs.bees8));
+    if (!beeU.uMap.value) return;
+    const out = nightK < 0.6 && !calmMQ.matches;
+    for (const v of bldV.values()) {   // hives with a view: bring each one's bee count to what its plants feed
+      if (!v.hive) continue;
+      const b = v.b;
+      if (!v.hiveOk) { if (v.bees2) { for (const e of v.bees2) e.v = null; v.bees2.length = 0; } continue; }
+      const tg = beeTargets(v, b, now), want = tg.pl.length ? Math.min(BEE_HIVE, 2 + tg.pl.length) : 2;
+      const have = v.bees2 || (v.bees2 = []);
+      while (have.length < want && beePool.length) { const e = beePool.pop(); e.v = v; e.st = BEE_IN; e.t = rnd(0.2, 3); e.ph = rnd(0, 6.28); e.vis = false; e.off = 0; e.dx = 1; e.dz = 0; e.tt = rnd(0, 100); have.push(e); beeAct.push(e); }
+      while (have.length > want) { const e = have.pop(); if (e.st === BEE_IN) beeFree(e); else e.off = 1; }   // a bee that is out finishes its trip, then goes
+    }
+    let n = 0;
+    for (let i = beeAct.length - 1; i >= 0; i--) {
+      const e = beeAct[i], v = e.v;
+      if (!v || v.gone) { beeFree(e); continue; }
+      const b = v.b, tg = v.bt, cx = b.x + b.fw / 2, cz = b.z + b.fd / 2, cy = Math.min(v.top, 0.9) * 0.85;
+      e.t -= dt; e.tt += dt;
+      const px = e.x, pz = e.z;
+      if (e.st === BEE_IN) {
+        e.vis = false; e.x = cx; e.y = cy; e.z = cz;
+        if (e.t <= 0) {
+          if (e.off) { beeFree(e); continue; }
+          if (!out) e.t = rnd(0.5, 2);
+          else if (tg && tg.pl.length) {   // a mature orchard plant most of the time, a wild tree or flowers now and then
+            const wild = tg.wild.length && Math.random() < 0.2, L = wild ? tg.wild : tg.pl, T = L[Math.floor(Math.random() * L.length)];
+            e.tx = T[0]; e.ty = T[1]; e.tz = T[2]; e.r = rnd(0.2, 0.4); e.a = rnd(0, 6.28); e.w = rnd(1.6, 2.6) * (Math.random() < 0.5 ? -1 : 1);
+            beeGo(e, e.tx + Math.cos(e.a) * e.r, e.ty, e.tz + Math.sin(e.a) * e.r, BEE_HOVER);
+            e.st = BEE_GO; e.vis = true;
+          } else {   // no plant in reach: just circle the hive for a while
+            e.r = rnd(0.45, 0.8); e.a = rnd(0, 6.28); e.w = rnd(1.2, 2) * (Math.random() < 0.5 ? -1 : 1);
+            beeGo(e, cx + Math.cos(e.a) * e.r, 0.9 + rnd(0, 0.3), cz + Math.sin(e.a) * e.r, BEE_CIRC); e.tx = cx; e.ty = 0.9; e.tz = cz;
+            e.st = BEE_GO; e.vis = true;
+          }
+        }
+      } else if (e.st === BEE_GO || e.st === BEE_BACK) {
+        e.u += dt / e.dur; const u = Math.min(1, e.u), k = u * u * (3 - 2 * u), m = 1 - k;
+        e.x = m * m * e.x0 + 2 * m * k * e.cx + k * k * e.x1; e.y = m * m * e.y0 + 2 * m * k * e.cy + k * k * e.y1; e.z = m * m * e.z0 + 2 * m * k * e.cz + k * k * e.z1;
+        e.x += Math.sin(e.tt * 5.1 + e.ph) * 0.05; e.z += Math.cos(e.tt * 4.3 + e.ph * 2) * 0.05; e.y += Math.sin(e.tt * 7.3 + e.ph * 1.7) * 0.05;   // a little wobble
+        e.vis = !(e.st === BEE_BACK && u > 0.94);
+        if (e.u >= 1) {
+          if (e.st === BEE_BACK) { e.st = BEE_IN; e.t = rnd(1, 5); }
+          else if (e.nx === BEE_HOVER) { e.st = BEE_HOVER; e.t = rnd(1.5, 3.5); }
+          else { e.st = BEE_CIRC; e.t = rnd(5, 9); }
+        }
+      } else {   // hovering round the blossoms (or circling the hive)
+        e.a += e.w * dt;
+        const circ = e.st === BEE_CIRC, r = e.r * (1 + 0.25 * Math.sin(e.tt * 1.7 + e.ph));
+        e.x = e.tx + Math.cos(e.a) * r + Math.sin(e.tt * 5.1 + e.ph) * 0.05; e.z = e.tz + Math.sin(e.a) * r + Math.cos(e.tt * 4.3 + e.ph * 2) * 0.05;
+        e.y = e.ty + (circ ? 0 : 0.12 * Math.sin(e.tt * 2.3 + e.ph)) + Math.sin(e.tt * 7.3 + e.ph * 1.7) * 0.05;
+        if (e.t <= 0) { beeGo(e, cx, cy, cz, 0); e.st = BEE_BACK; }
+      }
+      if (dt > 1e-4 && e.vis) {   // facing follows the flight, smoothed
+        const k = 1 - Math.exp(-10 * dt), vx = (e.x - px) / dt, vz = (e.z - pz) / dt;
+        if (Math.hypot(vx, vz) > 0.05) { e.dx += (vx - e.dx) * k; e.dz += (vz - e.dz) * k; }
+      }
+      if (e.vis && n < BEE_MAX) {
+        for (let c = 0, o = n * 12; c < 4; c++, o += 3) { beeP.array[o] = e.x; beeP.array[o + 1] = e.y; beeP.array[o + 2] = e.z; beeD.array[o] = e.dx; beeD.array[o + 1] = e.ph * 2.9; beeD.array[o + 2] = e.dz; }
+        n++;
+      }
+    }
+    beeMesh.visible = n > 0; beeGeo.setDrawRange(0, n * 6);
+    if (n) { beeP.needsUpdate = beeD.needsUpdate = true; beeU.uTime.value = now / 1000; }
   }
   function syncBuildings(s, now, dt) {
     const seen = new Set();
@@ -1384,12 +1526,7 @@ export function createView(canvas) {
       if (v.jar) {
         const full = !b.build && b.honey >= 1; show(an.honey, full);
         show(v.jar, full); v.jar.position.y = h + 0.1 + Math.sin(now / 500 + b.id) * 0.04;
-        const out = !b.build && nightK < 0.6;   // bees stay in at night
-        v.bees.forEach((sp, i) => {
-          show(sp, out); if (!out) return;
-          const a = now / (600 + i * 170) + i * 2.1, r = 0.45 + 0.2 * Math.sin(now / 900 + i);
-          sp.position.set(b.x + 0.5 + Math.cos(a) * r, 0.75 + 0.25 * Math.sin(now / 310 + i * 1.7), b.z + 0.5 + Math.sin(a * 1.3) * r);
-        });
+        v.hiveOk = !b.build && !b.rb; v.top = h; v.b = b;
       }
       if (v.plantSp) show(v.plantSp, !b.build);
       pinBuilding(v, b, h, now);
@@ -2077,7 +2214,7 @@ vec4 cropFx() {
     an.skirt.attributes.position.needsUpdate = true;
     const c = chunkV.get(k), fv = featV.get(k), whole = geo => liftGeo(geo, 0, geo.attributes.position ? geo.attributes.position.count : 0, an, T, true);
     if (c && c.deco) whole(c.deco.geometry);
-    if (fv) { if (fv.grp) fv.grp.traverse(o => { if (o.isMesh) whole(o.geometry); }); if (fv.cards) whole(fv.cards.geometry); }
+    if (fv) { if (fv.cards) whole(fv.cards.geometry); }
     for (const P of islandParts) { const r = P.ranges.get(k); if (r) for (const [a, b] of r) liftGeo(P.geo, a, b, an, T, false); }
   }
   function landRise(s, cx, cz, sound) {
@@ -2202,6 +2339,16 @@ vec4 cropFx() {
   }
   let dragging = false, lastPan = [0, 0, 0];
   const ray = new THREE.Raycaster(), mv = new THREE.Vector2(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit = new THREE.Vector3();
+  const fpV = new THREE.Vector3();
+  function featHit(nx, ny) {   // the nearest tree or rock sprite under the pointer (NDC), or null
+    camera.updateMatrixWorld(); let best = null;
+    for (const v of featV.values()) for (const h of v.hits) {
+      fpV.set(h.x, 0, h.z).applyMatrix4(camera.matrixWorldInverse); const d = -fpV.z; if (d < 0.2 || (best && d >= best.d)) continue;
+      const k = 1 / (d * sTan), fy = fpV.y * k;   // k: NDC height of one world unit at this depth; fy: the feet
+      if (Math.abs(nx - fpV.x * k / camera.aspect) <= h.w / 2 * k / camera.aspect && ny >= fy - 0.01 && ny <= fy + h.h * k) best = {d, tx: h.tx, tz: h.tz};
+    }
+    return best;
+  }
   function pick(clientX, clientY) {
     const r = canvas.getBoundingClientRect();
     mv.set((clientX - r.left) / r.width * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(mv, camera);
@@ -2210,14 +2357,9 @@ vec4 cropFx() {
     const bh = ray.intersectObjects([...bldV.values()].map(v => v.model), true)[0];
     const onGround = ray.ray.intersectPlane(plane, hit), pt = onGround ? {x: hit.x, z: hit.z} : null;
     let tile = onGround ? {x: Math.floor(hit.x), z: Math.floor(hit.z)} : null;
-    // a tree or rock in front of the ground: its own cell (the model may hang a pixel over the next cell)
-    const fh = ray.intersectObjects([...featV.values()].filter(v => v.grp).map(v => v.grp).concat([...featTr.values()].map(tr => tr.obj).filter(o => !o.isSprite)), true)[0];
-    if (fh && (!bh || fh.distance < bh.distance)) {
-      const fx = Math.floor(fh.point.x), fz = Math.floor(fh.point.z);
-      let best = null;
-      for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) { const t = curS && tileAt(curS, fx + dx, fz + dz); if (t && t.n && (t.n.k === 'tree' || t.n.k === 'rock')) { best = t; break; } }
-      if (best) tile = {x: best.x, z: best.z};
-    }
+    // a tree or rock in front of the ground: its own cell. The sprite stands up in view space, so its box is tested on the screen.
+    const fh = featHit(mv.x, mv.y);
+    if (fh && (!bh || fh.d < bh.distance)) tile = {x: fh.tx, z: fh.tz};
     // the nearer of a pet and a building wins; a roof in front of the ground hides the cell behind it
     const agent = ah && (!bh || ah.distance <= bh.distance + 0.3) ? ah.object.userData.agent : null;
     return {agent, building: !agent && bh ? bh.object.userData.bld : null, tile, pt, critter: ch ? ch.object.userData.critter : null};
@@ -2297,7 +2439,8 @@ vec4 cropFx() {
     stepDown() { if (gfxPref !== 'auto') return null; const i = GFX_TIERS.indexOf(gfxTier); if (i <= 0) return null; gfxCeil = gfxTier = GFX_TIERS[i - 1]; applyGfx(); return gfxTier; },
     get gfxCap() { return GQ().cap; },
     get gfx() { const G = GQ(); return {pref: gfxPref, tier: gfxTier, detected: gfxDetected, cap: G.cap, light: G.light, pixelRatio: renderer.getPixelRatio(), parts: G.parts, clouds: clouds.filter(c => c.visible).length, trails: G.trails}; },
-    setNight(on) { nightOn = on; }, get night() { return nightK; }, get drawCalls() { return renderer.info.render.calls; },
+    setNight(on) { nightOn = on; }, get night() { return nightK; }, get drawCalls() { return renderer.info.render.calls; }, get triangles() { return renderer.info.render.triangles; },
+    get bees() { return {all: beeAct.length, out: beeGeo.drawRange.count / 6}; },   // dev: ambient bees in use / drawn now
     // where a critter is drawn right now (its sprite glides between the spots the model gives)
     // the readable markers placed last frame, in css px of the canvas (dev: for crops and checks)
     get markerBoxes() { const u = SCR.px.value, pr = renderer.getPixelRatio(); return dcPlaced.filter(Boolean).map(b => ({kind: b.kind, x0: b.x0 * u / pr, x1: b.x1 * u / pr, y0: (SCR.size.value.y - b.y1 * u) / pr, y1: (SCR.size.value.y - b.y0 * u) / pr})); },
@@ -2323,7 +2466,7 @@ vec4 cropFx() {
         tintFor(nightK); const c = skyEl ? rgbs : SKY.day[0], n = nightK > 0.002;
         scene.fog.color.setRGB(Math.min(1, c[0] / 255 / (n ? sky.r : 1)), Math.min(1, c[1] / 255 / (n ? sky.g : 1)), Math.min(1, c[2] / 255 / (n ? sky.b : 1)));
       }
-      syncTiles(s, now); syncBuildings(s, now, dt); syncEggs(s, now); syncAgents(s, now, selected); syncCritters(s, now, dt); stepMarks(now); declutter(); stepFloats(dt); stepParts(dt); stepAnims(now); stepLand(dt); warm = true;
+      syncTiles(s, now); syncBuildings(s, now, dt); syncEggs(s, now); syncAgents(s, now, selected); syncCritters(s, now, dt); stepBees(s, now, dt); stepMarks(now); declutter(); stepFloats(dt); stepParts(dt); stepAnims(now); stepLand(dt); warm = true;
       if (!draw) return;   // test mode steps many frames and draws only the last
       renderer.autoClear = false; renderer.clear();
       camera.layers.set(0); renderer.render(scene, camera);
@@ -2337,12 +2480,13 @@ vec4 cropFx() {
 // THE PIXEL RULE (UI): every icon draws at UI_PX CSS px per art pixel, whatever its cell size, with a 1 art pixel
 // outline. `cssPx` is ignored (kept so old calls still work): an 8x8 icon is always 20 CSS px, a 16x16 one 36.
 export const UI_PX = 2;
-export function iconCanvas(art, cssPx, outline = true) {
-  const dpr = window.devicePixelRatio || 1, cell = art[1], up = window.uiPxDev || Math.max(1, Math.round(UI_PX * dpr));   // device px per art px = one UI pixel
+// k: one art pixel is k UI pixels wide (1 = a normal icon; 2 = a hero icon, such as a picture in the Guide). Always a whole number.
+export function iconCanvas(art, cssPx, outline = true, k = 1) {
+  const dpr = window.devicePixelRatio || 1, cell = art[1], up = (window.uiPxDev || Math.max(1, Math.round(UI_PX * dpr))) * k;   // device px per art px = k UI pixels
   const src = cellCanvas(art[0], cell, art[2], art[3], false, up, outline, up, false);   // cellCanvas caches by `up`, so a new uiPxDev builds new canvases
-  const c = document.createElement('canvas'); c.width = c.height = (cell + 2) * up;
+  const ch = cellH(art[0], cell), c = document.createElement('canvas'); c.width = (cell + 2) * up; c.height = (ch + 2) * up;   // a tall sheet (tall plants, orchard plants) is taller than wide
   c.getContext('2d').drawImage(src, up, up, c.width, c.height, 0, 0, c.width, c.height);
-  c.style.width = c.style.height = ((cell + 2) * UI_PX) + 'px'; c.style.imageRendering = 'pixelated'; return c;
+  c.style.width = ((cell + 2) * UI_PX * k) + 'px'; c.style.height = ((ch + 2) * UI_PX * k) + 'px'; c.style.imageRendering = 'pixelated'; return c;
 }
 
 

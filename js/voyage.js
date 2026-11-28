@@ -71,7 +71,7 @@ const moodOf = a => BMOOD[a._mt] ? a._mt : 'okay';
 // the pets the party picker lists: {id, name, kind, level, moves, hold, sore (seconds left), can, why: null | 'sore' | 'busy'}
 export function candidates(s) {
   return petAgents(s).map(a => {
-    const sore = soreLeft(s, a), can = S.canCrew(a) && !sore, level = S.petLevel(a);
+    const sore = soreLeft(s, a), can = S.canCrew(a) && !sore, level = S.combatLevel(a);
     return {id: a.id, name: a.name, kind: a.kind, level, moves: movesOf(a, level), hold: a.hold || null, sore, can, why: can ? null : sore ? 'sore' : 'busy'};
   });
 }
@@ -127,7 +127,7 @@ export function startRun(s, opts) {
   const seed = opts.seed !== undefined ? opts.seed : Math.floor(S.rand(s) * 2 ** 31);
   const hpMax = {};
   for (const id of petIds) {
-    const a = s.agents.find(a => a.id === id), level = S.petLevel(a);
+    const a = s.agents.find(a => a.id === id), level = S.combatLevel(a);
     pets[id] = {kind: a.kind, name: a.name, level, moves: movesOf(a, level), hold: a.hold || null, traits: (a.traits || []).slice(), mood: moodOf(a)};
     hpMax[id] = maxHp(a.kind, level, (MEALS[meal] && MEALS[meal].mod.hpMul) || 1);
   }
@@ -212,7 +212,7 @@ export const flyHome = s => !!runOf(s) && !runOf(s).B && RT.flyHome(runOf(s).R);
 // Change a pet's 4 moves: only moves its kind has learned at its level. In a run only at a camp.
 export function setMoves(s, petId, moves) {
   const a = s.agents.find(a => a.id === petId); if (!a || !PET_BATTLE[a.kind] || !validMoves(a.kind, moves)) return false;
-  const level = (s.battle.run && s.battle.run.pets[petId]) ? s.battle.run.pets[petId].level : S.petLevel(a);
+  const level = (s.battle.run && s.battle.run.pets[petId]) ? s.battle.run.pets[petId].level : S.combatLevel(a);
   const known = PET_BATTLE[a.kind].learn.filter(([l]) => l <= level).map(([, id]) => id);
   if (!moves.every(id => known.includes(id))) return false;
   const run = s.battle.run;
@@ -248,10 +248,9 @@ export function endRun(s) {
   const out = {...res, levels: [], badge: res.firstBadge};
   S.landPets(s, run.ids);
   for (const b of run.R.bag) if (BREW_ITEMS[b.id]) S.putItem(s, b.id);   // farm brews that were not used go back to storage (a meal is eaten)
-  for (const key in res.xp) {   // the shared pet XP: the same field the farm uses (mood and arcade XP bonuses apply as on the farm)
+  for (const key in res.xp) {   // combat XP (a.cxp): separate from the farm XP (mood and arcade XP bonuses apply as on the farm)
     const a = s.agents.find(a => a.id === Number(key)); if (!a || !res.xp[key]) continue;
-    const before = S.petLevel(a); S.petXP(s, a, res.xp[key]);
-    const after = S.petLevel(a);
+    const before = S.combatLevel(a), after = S.combatXP(s, a, res.xp[key]);
     if (after > before) { out.levels.push({id: a.id, name: a.name, from: before, to: after}); S.pushEvent(s, {type: 'level', id: a.id, name: a.name, level: after}); }
   }
   // beating the Keeper on the highest Heat level opened so far opens the next one (up to RUN.heatMax)
