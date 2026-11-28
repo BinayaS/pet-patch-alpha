@@ -18,6 +18,7 @@ let RUI = null;   // Sky Routes (js/route-ui.js): the Battle Ring's VOYAGE secti
 import {initArcadeUI} from './arcade-ui.js';
 import {createFrameClock} from './frame_clock.js';
 import {CHANGELOG} from './changelog.js';
+import {initLandMap} from './landmap.js';
 
 if (typeof THREE === 'undefined') { document.getElementById('err').style.display = 'block'; throw new Error('three.js missing'); }
 
@@ -27,7 +28,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.28.0';
+const VERSION = 'v1.29.0';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -77,7 +78,7 @@ const KEYBINDS = [
   {id: 'zin', name: 'ZOOM IN', def: ['=', '+']}, {id: 'zout', name: 'ZOOM OUT', def: ['-', '_']},
   {id: 'hoe', name: 'HOE', def: ['h', '']}, {id: 'axe', name: 'AXE', def: ['x', '']}, {id: 'pick', name: 'PICKAXE', def: ['p', '']},
   {id: 'net', name: 'NET', def: ['n', '']}, {id: 'flower', name: 'FLOWERS', def: ['f', '']}, {id: 'road', name: 'ROAD', def: ['t', '']},
-  {id: 'look', name: 'LOOK', def: ['l', '']},
+  {id: 'look', name: 'LOOK', def: ['l', '']}, {id: 'map', name: 'LAND MAP', def: ['k', '']},
 ];
 const KEY_DIR = {up: 'w', down: 's', left: 'a', right: 'd'};   // the names view.js reads in view.keys
 const KEY_TOOL = ['hoe', 'axe', 'pick', 'net', 'flower', 'road', 'look'];
@@ -337,6 +338,7 @@ const UI_CELLS = [
   ['........', '........', '...g.g..', '........', '...g.g..', '........', '...g.g..', '........'],   // 10 small grip (sub-task cards)
   ['.kkkkkk.', 'kdooooyk', 'kdoyyoyk', 'kdooooyk', 'kdoyyoyk', 'kdooooyk', '.kkkkkk.', '........'],   // 11 book (the Guide)
   ['..kkkk..', '.kbbbbk.', '.kbhbbk.', '.kbbbbk.', '..kkkkk.', '.....kdk', '......kk', '........'],   // 12 magnifier (the LOOK tool)
+  ['kkkkkkkk', 'kyydydyk', 'kybdydyk', 'kbbdydyk', 'kybdyoyk', 'kyydyoyk', 'kyydydyk', 'kkkkkkkk'],   // 13 folded map (the land map)
 ];
 const UI_PAL = {b: '#8ed0e8', h: '#ffffff', k: '#3b3435', o: '#ec8b2e', d: '#9c4a1c', g: '#6f6861', y: '#f2c14e', w: '#4b4446'};
 function uiSheet() {
@@ -345,7 +347,7 @@ function uiSheet() {
   return c;
 }
 const UI = {lock: ['ui8', 8, 0, 0], gear: ['ui8', 8, 1, 0], wrench: ['ui8', 8, 2, 0], clock: ['ui8', 8, 3, 0], menu: ['ui8', 8, 4, 0], arrow: ['ui8', 8, 5, 0],
-  box: ['ui8', 8, 6, 0], star: ['ui8', 8, 7, 0], page: ['ui8', 8, 8, 0], grip: ['ui8', 8, 9, 0], grip2: ['ui8', 8, 10, 0], book: ['ui8', 8, 11, 0], mag: ['ui8', 8, 12, 0]};
+  box: ['ui8', 8, 6, 0], star: ['ui8', 8, 7, 0], page: ['ui8', 8, 8, 0], grip: ['ui8', 8, 9, 0], grip2: ['ui8', 8, 10, 0], book: ['ui8', 8, 11, 0], mag: ['ui8', 8, 12, 0], map: ['ui8', 8, 13, 0]};
 const icoMemo = new Map();
 // icon names for the hover tooltip: art key -> name, filled once from the data tables (the first name set for a key wins, so hand names come first)
 const artNames = new Map();
@@ -353,7 +355,7 @@ function artName(art) {
   if (!artNames.size) {
     const add = (a, n) => { if (a && n) { const k = a.join(','); if (!artNames.has(k)) artNames.set(k, n); } };
     for (const [k, n] of Object.entries({coin: 'Coins', food: 'Pet food', drop: 'Water', seeds: 'Seeds', sign: 'Clear', heart: 'Mood', star: 'Star'})) add(ICON[k], n);
-    for (const [k, n] of Object.entries({lock: 'Locked', gear: 'Settings', wrench: 'Tools', clock: 'Time', box: 'Storage', star: 'Skills', page: 'Journal', book: 'Guide'})) add(UI[k], n);
+    for (const [k, n] of Object.entries({lock: 'Locked', gear: 'Settings', wrench: 'Tools', clock: 'Time', box: 'Storage', star: 'Skills', page: 'Journal', book: 'Guide', mag: 'Look', map: 'Land map'})) add(UI[k], n);
     add(LAND_ART, 'Land'); add(PATH_ART, 'Path'); add(SOIL_ART, 'Plot'); add(FLOWER_ART, 'Flowers'); add(NET_ART, 'Bug net');
     for (const t of TOOL_ORDER) TIERS.forEach((tr, i) => add(toolArt(t, i), tr + ' ' + TOOLS[t].name.toLowerCase()));
     for (const b of Object.values(BUILDINGS)) add(b.art, b.label);
@@ -486,11 +488,12 @@ const TABS = [
   {id: 'farm', label: 'Build', bar: 'BUILD', icon: () => ['farmprops16', 16, 0, 0]},
   {id: 'ledger', label: 'Ledger', bar: 'LEDGER', icon: () => ['goods8', 8, 3, 1]},
   {id: 'log', label: 'Journal', bar: 'JOURNAL', icon: () => UI.page},
+  {id: 'map', label: 'Land map', bar: 'MAP', icon: () => UI.map},   // not a drawer tab: it opens the land map (js/landmap.js)
   {id: 'guide', label: 'Guide', bar: 'GUIDE', icon: () => UI.book},   // not a drawer tab: it opens the Guide book (js/guide.js)
   {id: 'look', label: 'Magnifier', bar: 'LOOK', icon: () => UI.mag},   // not a drawer tab: it picks the LOOK tool (hover or tap a thing to read its popup)
   {id: 'settings', label: 'Settings', bar: '', icon: () => UI.gear},
 ];
-const tabOpen = id => id === 'settings' || id === 'guide' || id === 'look' || !s || S.isUnlocked(s, 'tab:' + id);
+const tabOpen = id => id === 'settings' || id === 'guide' || id === 'look' || !s || (id === 'map' ? S.isUnlocked(s, 'build:land') : S.isUnlocked(s, 'tab:' + id));
 // ids (as in UNLOCKS) that just opened: they carry a NEW badge until their tab has been looked at (in memory only)
 const newSet = new Set();
 const tabOfId = id => { const [k, v] = id.split(':'); return k === 'tab' ? v : k === 'skill' ? 'skills' : k === 'build' || k === 'rec' || k === 'ws' ? 'farm' : k === 'egg' ? 'pets' : k === 'sys' ? (['mood', 'fun', 'traits'].includes(v) ? 'pets' : ['mastery', 'prizes', 'gold'].includes(v) ? 'log' : 'ledger') : 'crops'; };
@@ -1601,11 +1604,15 @@ function guideFor(id) {
 const guideBtn = id => { const g = guideFor(id); return g ? `<button class="gbk" data-guide="${g}" data-tip="Open in the Guide" aria-label="Open in the Guide">${ico(UI.book, 20, false, '')}</button>` : ''; };
 
 // ---------- menu input ----------
+// the land map: one pixel canvas of chunks; a click on a chunk moves the camera there (js/landmap.js)
+const LM = initLandMap({$, S, A, show: showUI, get: {s: () => s, view: () => view}, isDot: b => buildCat(b.kind) !== 'decor', onOpen: () => { utipHide(); }, onClose: () => { utipHide(); }});
 $('menuX').onclick = () => { A.ui('click'); openMenu(false); };
 $('bottom').addEventListener('click', e => {
   const b = e.target.closest('.tab'); if (!b) return;
   A.ui('click'); const id = b.dataset.tab;
   if (id === 'guide') { guideOpen(); return; }
+  if (id === 'map') { if (!LM.on) openMenu(false); LM.toggle(); return; }
+  LM.close(true);
   if (id === 'look') { setTool(tool === 'look' ? null : 'look'); if (tool && scrW() < 700) openMenu(false); return; }
   if (menuOpen && tab === id) openMenu(false); else openMenu(true, id);
 });
@@ -2388,12 +2395,14 @@ const heldKeys = new Set();   // movement keys now down; view.keys[w/a/s/d] is o
 const moveOn = id => kbNow[id].some(k => k && heldKeys.has(k));
 addEventListener('keydown', e => {
   if (kbWait || !view || e.target.closest('input,textarea') || (RUI && RUI.on) || (GUI && GUI.on)) return;
+  if (e.key === 'Escape' && LM.on) { e.preventDefault(); e.stopPropagation(); LM.close(); return; }
   if (e.key === 'Escape' && shownUI($('wnew'))) { e.preventDefault(); e.stopPropagation(); closeLog(); return; }
   if (titled) { if (e.key === 'Escape' && !menuOpen && $('tCard').classList.contains('pick')) setPick(false); if (e.key !== 'Escape') return; }
   const k = e.key.toLowerCase(), act = keyMap.get(k);
   if (KEY_DIR[act]) { heldKeys.add(k); view.keys[KEY_DIR[act]] = true; e.preventDefault(); }
   if (e.key === 'Escape') { if (tool) setTool(null); else if (shownUI($('tasks'))) { tasksPop = false; pref.set('tasks', ''); infoKey = ''; renderInfo(); } else if (selB || selP || (selected && !menuOpen)) { selB = null; selP = null; selected = null; infoKey = ''; renderInfo(); } else if (menuOpen) openMenu(false); }
   if (act === 'menu') openMenu(!menuOpen);
+  if (act === 'map' && S.isUnlocked(s, 'build:land')) { if (!LM.on) openMenu(false); LM.toggle(); }
   if (act === 'rotate') { if (ghostKind(tool)) rotateHeld(); else view.reset(); }
   if (act === 'zin') view.zoomBy(0.85);
   if (act === 'zout') view.zoomBy(1 / 0.85);
@@ -2563,7 +2572,7 @@ Promise.all([loadSheets([...SHEETS, 'battleui8', 'battle16', 'battle32']), docum
   buildTabs(); setTool(null); openMenu(false);
   // sound starts on the first click, tap or key (browsers block it before); ?mute never starts it, so tests stay silent
   if (!new URLSearchParams(location.search).has('mute')) { const go = () => { removeEventListener('pointerdown', go, true); removeEventListener('keydown', go, true); A.init(); }; addEventListener('pointerdown', go, true); addEventListener('keydown', go, true); }
-  window.__pp = {get s() { return s; }, view, rt: RUI, guideOpen, get guide() { return GUI; }, guideFor, V, openMenu, dtab(d, v) { dtabSet(d, v); renderMenu(); }, setTool, get tool() { return tool; }, save, S, selB(id) { selB = id; infoKey = ''; renderInfo(); }, selA(id) { selected = id; selB = null; selP = null; infoKey = ''; renderInfo(); },
+  window.__pp = {get s() { return s; }, view, rt: RUI, lm: () => LM, guideOpen, get guide() { return GUI; }, guideFor, V, openMenu, dtab(d, v) { dtabSet(d, v); renderMenu(); }, setTool, get tool() { return tool; }, save, S, selB(id) { selB = id; infoKey = ''; renderInfo(); }, selA(id) { selected = id; selB = null; selP = null; infoKey = ''; renderInfo(); },
     cine(on) { cineForce = !!on; cinePref = !!on; return {title: titled, pref: cinePref}; },   // dev: switch the cinematic orbit on (also lets it run in a ?test page)
     get titled() { return titled; }, beginPlay,
     replace(txt) { saveBlocked = true; ls.set(KEY, txt); location.reload(); }};   // dev: load another save

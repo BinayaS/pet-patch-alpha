@@ -1,6 +1,11 @@
 // What's new: one entry per released version, newest first. Written for players: plain short sentences.
 // To add a release, put a new entry on top (v, date, title, 2-6 items).
 export const CHANGELOG = [
+  {v: '1.29.0', date: '2026-11-28', title: 'Land map', items: [
+    'A new LAND MAP shows all your land. Click a piece of land to jump there.',
+    'Open it with the MAP button or the K key (you can change the key in Settings).',
+    'The axe and pickaxe marks now sit right on top of the trees and rocks they belong to.',
+  ]},
   {v: '1.28.0', date: '2026-11-28', title: 'Glow, chains and cosy nests', items: [
     'Uncommon, rare and special crops now shine with a soft glow.',
     'Seeds unlock one at a time: grow and pick the last seed to open the next one.',

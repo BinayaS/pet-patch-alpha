@@ -881,7 +881,7 @@ export function createView(canvas) {
         const c = t.x + ',' + t.z, tool = t.n.k === 'tree' ? 'axe' : 'pick', art = toolArt(tool, s.tools[tool] || 0); marked.add(c);
         let sp = markSp.get(c);
         if (!sp) { sp = makeSprite(art, undefined, true, UI); sp.userData.ck = k; root.add(sp); markSp.set(c, sp); appear(sp); } else swapArt(sp, art);
-        sp.userData.at = [t.x + 0.5, t.z + 0.5, featPx(t.n) * PX];   // sits on top of the tree or rock
+        const [jx, jz] = featJit(t.x, t.z); sp.userData.at = [t.x + 0.5 + jx, t.z + 0.55 + jz, featPx(t.n) * PX];   // where its card stands, and the card's height
       }
       for (const [c, sp] of markSp) if (sp.userData.ck === k && !marked.has(c)) { markSp.delete(c); vanish(sp, () => unroot(sp)); }
     }
@@ -893,7 +893,9 @@ export function createView(canvas) {
   }
   function stepMarks(now) {
     for (const sp of markSp.values()) {
-      const [x, z, h] = sp.userData.at; sp.position.set(x, h, z).addScaledVector(camUp, 0.1 + Math.sin(now / 300 + x + z) * 0.05);
+      // a tree or rock is a card facing the camera, so its top is its height along the camera's up, not straight up in the world
+      // (Binaya, 2026-11-28: "Icons for things like logging are not in the right position"); the mark sits 1-3 UI px above it
+      const [x, z, h] = sp.userData.at; sp.position.set(x, 0, z).addScaledVector(camUp, h); sp.material.userData.off.value.y = 1 + Math.round(Math.sin(now / 300 + x + z));
     }
   }
   // the four neighbours of a cell: N, W, S, E (index k = bit k of a tuft's blocked mask; yaw 0 looks north, so N is behind)
