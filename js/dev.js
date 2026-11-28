@@ -103,9 +103,9 @@ export function startDev(pp) {
       const bad = S.arcadeStart(st, cab, o.heat || 0); need(!bad, bad);
       if (o.end) need(S.arcadeAct(st, 'giveup'), 'could not end the run'); return {cab};
     }, 'arcade'],
-    spray: ['{}: a sprinkler waters a dry, growing crop in the 8 plots around it', (o, st) => {
-      for (const b of S.readyOf(st, 'sprinkler')) for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
-        const p = S.plotAt(st, b.x + 2 * dx, b.z + 2 * dz); if (p && p.crop && p.crop.g < 1) { p.crop.wet = 0; nudge(['sprinklers'], {}); return {x: p.x, z: p.z}; }
+    spray: ['{}: a sprinkler waters a dry, growing crop in the plots around it', (o, st) => {
+      for (const b of S.readyOf(st, 'sprinkler')) for (const p of S.sprinklerPlots(st, b.x, b.z)) {
+        if (p.crop && p.crop.g < 1) { p.crop.wet = 0; nudge(['sprinklers'], {}); return {x: p.x, z: p.z}; }
       }
       throw new Error('no built sprinkler next to a growing crop');
     }, 'spray'],
@@ -249,7 +249,7 @@ export function startDev(pp) {
       if (hv) {
         const ids = ['dewberry', 'russetapple', 'sunpeach', 'cherrybell'], stages = [[0.2, 0], [0.6, 0], [1, 0.3], [1, 1]];
         for (const id of ids) if (!st.crops.includes(id)) st.crops.push(id);
-        const spots = []; for (let ax = (hv.x & ~1) - 6; ax <= (hv.x & ~1) + 6; ax += 2) for (let az = (hv.z & ~1) - 6; az <= (hv.z & ~1) + 6; az += 2) if (S.plotCells(st, ax, az).every(c => c && !c.soil && !c.b && !c.n && !c.road)) spots.push([ax, az]);
+        const spots = []; for (let ax = hv.x - 6; ax <= hv.x + 6; ax += 2) for (let az = hv.z - 6; az <= hv.z + 6; az += 2) if (S.plotCells(st, ax, az).every(c => c && !c.soil && !c.b && !c.n && !c.road)) spots.push([ax, az]);
         spots.sort((a, b) => Math.hypot(a[0] - hv.x, a[1] - hv.z) - Math.hypot(b[0] - hv.x, b[1] - hv.z));
         ids.forEach((id, i) => {
           const sp = spots[i]; if (!sp || S.paintTile(st, tile(sp[0], sp[1]), id) !== true) return;
@@ -308,7 +308,7 @@ export function startDev(pp) {
       return {day: Math.floor(st.time / DAY) + 1, dayPart: +((st.time % DAY) / DAY).toFixed(2), coins: st.coins, food: st.food, items: {...st.items},
         chunks: [...st.chunks], buildings: st.buildings.map(b => ({kind: b.kind, x: b.x, z: b.z, site: !!b.build})),
         agents: st.agents.map(a => ({kind: a.kind, name: a.name, x: +a.x.toFixed(1), z: +a.z.toFixed(1), mode: a.mode})),
-        plots: S.plots(st).map(t => [t.x, t.z, t.crop ? t.crop.id + ':' + t.crop.g.toFixed(2) : null]),   // 2x2, by their even corner cell
+        plots: S.plots(st).map(t => [t.x, t.z, t.crop ? t.crop.id + ':' + t.crop.g.toFixed(2) : null]),   // 2x2, by their north-west cell
         roads: st.tiles.filter(t => t.road).map(t => [t.x, t.z]),
         levels: Object.fromEntries(Object.keys(st.skills).map(k => [k, S.levelOf(st, k)])), cam: {...cam}};
     },
@@ -317,6 +317,8 @@ export function startDev(pp) {
     save() { return S.serialize(s()); },
     load(txt) { pp.replace(txt); },   // reloads the page with that save (the running farm is not saved over it)
     fresh() { pp.replace(S.serialize(S.newGame())); },
+    // ---- sound (needs a click first: browsers block sound before a gesture) ----
+    music(name) { return import('./audio.js').then(A => (name ? A.musicPlay(name) : null, A.musicInfo())); },
   };
   const DOC = {
     'cam(...names)': 'camera angles, applied in order: ' + Object.keys(ANGLES).join(', ') + ' (e.g. cam("top","near"))',
@@ -326,9 +328,10 @@ export function startDev(pp) {
     'menu(tab)': 'open the menu on a tab (crops, storage, skills, eggs, pets, farm, settings); no tab closes it',
     'time(part)': 'jump forward to ' + Object.keys(TIMES).join(', '), 'run(seconds)': 'run the sim that many seconds now',
     'speed(n)': 'keep the game running n times as fast (1 = normal)',
+    'music(name?)': 'promise of the farm music now {name, loop, passes, left, gain}; with a track name ("~seed-song" = a loop track) it ends the current one and plays that now',
     'step(frames=1, dt=1/60) advance(seconds)': 'test mode (?dev&test) only: advance the game exactly, drawing the last frame',
     'coins(n) food(n)': 'add coins / pet food', 'items({id:n})': 'add items to storage', 'level(skill?, n?)': 'level up one or every skill',
-    'till(x,z) plant(crop,x,z)': 'act on a cell like a player (the hoe tills the 2x2 plot holding it)', 'road(x0,z0,x1?,z1?)': 'lay paths over a rectangle (pays like a player)', 'place(kind,x,z,free=true)': 'place a building site',
+    'till(x,z) plant(crop,x,z)': 'act on a cell like a player (till makes a 2x2 plot with that cell as its north-west corner, on any cell; plant goes on the plot holding the cell)', 'road(x0,z0,x1?,z1?)': 'lay paths over a rectangle (pays like a player)', 'place(kind,x,z,free=true)': 'place a building site',
     'grow()': 'ripen crops, bushes, flowers', 'build()': 'finish every building site', 'critter()': 'spawn a critter soon',
     'unlockAll()': 'raise the Farm level to the top of the unlock ladder (everything open, no level-up cards)',
     'stress(n, {fill})': 'own n chunks (spiral, no limit, free), optionally tilled and planted ~30%; returns counts. For tools/claude_stress.cjs',

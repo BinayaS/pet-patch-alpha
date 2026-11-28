@@ -16,7 +16,7 @@ import {PET_BATTLE, MOVES, HELD, movesAt} from './battle-data.js';
 import {RIBBON_STALL} from './route-data.js';
 import {mods as badgeMods, newBattleSave, normalizeBattleSave, validMoves} from './voyage.js';   // voyage.js also imports sim.js: only functions, used after both have loaded
 
-export const SAVE_VERSION = 32;
+export const SAVE_VERSION = 33;
 export const cropById = Object.fromEntries([...CROPS, ...ORCHARD].map(c => [c.id, c]));   // plants of both kinds; CROPS alone is the 50 plants of the seed list and the Journal
 export const fishById = Object.fromEntries(FISH.map(f => [f.id, f]));
 const CS = CHUNK.size;
@@ -106,11 +106,17 @@ function gridDirty(s, x, z) {
   const g = s._grid; if (!g) return;
   if (x === undefined) g.all = true; else (g.dirty || (g.dirty = new Set())).add(Math.floor(x / CS) + ',' + Math.floor(z / CS));
 }
-// Soil comes in plots: 2x2 cells on even coordinates (so a plot never crosses a chunk edge). All 4 cells are soil;
-// the plot's crop, sign, fertilizer and reservation live on its anchor, the cell with even x and z.
-export const plotAt = (s, x, z) => { const t = tileAt(s, x & ~1, z & ~1); return t && t.soil ? t : null; };
-export const plotCells = (s, x, z) => [[0, 0], [1, 0], [0, 1], [1, 1]].map(([i, j]) => tileAt(s, (x & ~1) + i, (z & ~1) + j));
-export const plots = s => s._soil || (s._soil = s.tiles.filter(t => t.soil && !(t.x & 1) && !(t.z & 1)));
+// Soil comes in plots: 2x2 cells whose north-west cell (the origin) can be any cell (v33; before that, only even cells). All 4 cells
+// are soil; each knows its corner in its plot, t.po (0..3: bit 0 = one cell east of the origin, bit 1 = one cell south). A soil cell
+// with no po is on the old even grid (po from its coordinates). The plot's crop, sign, fertilizer and reservation live on its origin.
+export const poOf = t => t.po === undefined ? (t.x & 1) | ((t.z & 1) << 1) : t.po;
+// the origin cell of the plot that covers cell x, z (null: no soil there)
+export const plotAt = (s, x, z) => { const c = tileAt(s, x, z); if (!c || !c.soil) return null; const po = poOf(c); return po ? tileAt(s, x - (po & 1), z - (po >> 1)) : c; };
+// the 4 cells of the plot whose origin is x, z (a cell is null where the land is not bought)
+export const plotCells = (s, x, z) => [[0, 0], [1, 0], [0, 1], [1, 1]].map(([i, j]) => tileAt(s, x + i, z + j));
+export const plots = s => s._soil || (s._soil = s.tiles.filter(t => t.soil && !poOf(t)));
+// make (soil = true) or unmake (false) the 4 cells of the plot at x, z; the origin must be passed in as cells[0]
+const setPlotSoil = (cells, on) => cells.forEach((c, k) => { c.soil = on; if (on) c.po = k; else delete c.po; });   // cells = plotCells(s, x, z)
 // grass that may become part of a plot (a road, a building, a tree, rock or bush, or stone land can't; wild flowers are tilled over)
 const tillable = (s, t) => !!t && !t.soil && !t.b && (!t.n || t.n.k === 'flower') && !t.road;
 export const canTill = (s, x, z) => plotCells(s, x, z).every(t => tillable(s, t));
@@ -224,7 +230,7 @@ export function scatterChunk(s, cx, cz) {
     const tier = span(SCATTER.orchardTier), C = ORCHARD[tier - 1];
     const a = anchors.find(([x, z]) => [0, 1].every(i => [0, 1].every(j => { const t = tileAt(s, x + i, z + j); return t && !t.b && !t.n && !t.soil; })));
     if (a) {
-      for (const t of plotCells(s, a[0], a[1])) { t.soil = true; t.gr = true; t.sl = 0; }
+      const cells = plotCells(s, a[0], a[1]); setPlotSoil(cells, true); for (const t of cells) { t.gr = true; t.sl = 0; }
       tileAt(s, a[0], a[1]).crop = {id: C.id, g: 1, wet: 0, q: 0, m: [], r: 0, f: rng()};
       s._soil = null;
     } else find = null;
@@ -266,6 +272,7 @@ function cellDiff(s, t, sd) {
   let d = null; const set = (k, v) => { (d || (d = {}))[k] = v; };
   if (!!t.soil !== !!(sd && sd.soil)) set('soil', !!t.soil);
   if (!!t.gr !== !!(sd && sd.gr)) set('gr', !!t.gr);
+  if (t.soil && poOf(t) !== ((t.x & 1) | ((t.z & 1) << 1))) set('po', poOf(t));   // the corner of its plot, saved only when it is not the old even grid's (v33)
   if ((t.sl | 0) !== ((sd && sd.sl) | 0)) set('sl', t.sl | 0);
   if (t.road) set('road', true);
   if (t.lg) set('lg', t.lg | 0);
@@ -298,6 +305,7 @@ function expandChunk(s, cx, cz, list) {
       const v = d[k];
       if (k === 'soil') t.soil = !!v; else if (k === 'gr') { if (v) t.gr = true; else delete t.gr; } else if (k === 'road') { if (v) t.road = true; }
       else if (k === 'sl' || k === 'lg' || k === 'fert') t[k] = Number.isFinite(v) ? v : 0;
+      else if (k === 'po') { if (v === 1 || v === 2 || v === 3 || v === 0) t.po = v; }
       else if (k === 'sign') t.sign = typeof v === 'string' ? v : null;
       else if (k === 'n' || k === 'crop') t[k] = v && typeof v === 'object' ? v : null;
     }
@@ -515,7 +523,6 @@ export function placeProblem(s, kind, x, z, r = 0) {
   if (!isUnlocked(s, 'build:' + kind)) return 'locked';
   if (kind === 'msign' && !nextSignPlant(s)) return 'nosign';   // every mastered plant already has its sign
   if (kind === 'msign_gold' && !masteryPerk(s, 'gold')) return 'nosign';
-  if (d.onGrid && ((x | 0) & 1 || (z | 0) & 1)) return 'grid';
   for (let i = 0; i < fw; i++) for (let j = 0; j < fd; j++) {
     const t = tileAt(s, x + i, z + j);
     if (!t) return 'land';
@@ -523,10 +530,20 @@ export function placeProblem(s, kind, x, z, r = 0) {
     // a cell apart from trees and rocks: their crowns would poke through the model
     for (const [dx, dz] of DIR8) if (canBlock(tileAt(s, t.x + dx, t.z + dz))) return 'tree';
   }
-  if (d.nearSoil && !DIR8.some(([dx, dz]) => plotAt(s, x + 2 * dx, z + 2 * dz))) return 'soil';
+  if (d.nearSoil && !sprinklerPlots(s, x, z).length) return 'soil';
   return null;
 }
 export const canPlace = (s, kind, x, z, r = 0) => !placeProblem(s, kind, x, z, r);
+// The plots a sprinkler at x, z (its 2x2 footprint's north-west cell) waters: every plot whose middle is at most 3 cells
+// from the sprinkler's middle each way. On the plot grid that is the 8 plots around it; one cell off it (v1.29.2: a
+// sprinkler stands on any cell, Binaya 2026-11-28) it is the plots around it with at most one cell between (up to 10).
+export function sprinklerPlots(s, x, z) {   // (both middles are 1 cell from their north-west cells, so the rule is: origins at most 3 cells apart each way)
+  const out = [];
+  for (let px = x - 3; px <= x + 3; px++) for (let pz = z - 3; pz <= z + 3; pz++) {
+    const t = tileAt(s, px, pz); if (t && t.soil && !poOf(t)) out.push(t);
+  }
+  return out;
+}
 export function placeBuilding(s, kind, x, z, free = false, r = 0) {
   const d = BUILDINGS[kind];
   r = Number.isInteger(r) ? ((r % 4) + 4) % 4 : 0;
@@ -893,8 +910,8 @@ export {ev as pushEvent, petXP, putItem, takeItem};   // for voyage.js (Sky Rout
 
 // ---------- player actions ----------
 export const hoeCost = s => Math.max(0, HOE_COST - 2 * s.tools.hoe);
-// returns true if the tile changed, 'poor' if you can't afford it. The hoe, seeds and clearing soil work on the whole
-// plot under the cell (the hoe tills the 2x2 block on even cells that holds it).
+// returns true if the tile changed, 'poor' if you can't afford it. Seeds and clearing soil work on the whole plot under the cell;
+// the hoe (and an orchard plant on grass) makes a 2x2 plot with the cell as its north-west corner, on any cell.
 export function paintTile(s, t, tool) {
   if (!t || t.b || !toolUnlocked(s, tool)) return false;
   if (tool === 'road') {   // a path on empty grass or stone land: nothing on it, never on soil
@@ -906,8 +923,9 @@ export function paintTile(s, t, tool) {
   if (tool === 'hoe') {
     if (!canTill(s, t.x, t.z)) return false;
     if (!pay(s, {coins: hoeCost(s)})) return 'poor';
-    for (const c of plotCells(s, t.x, t.z)) { c.soil = true; c.sl = 0; if (c.n) { c.n = null; s._feat = null; ev(s, {type: 'feat', x: c.x, z: c.z}); } }   // wild flowers are tilled under
-    s._soil = null; ev(s, {type: 'tile', x: t.x & ~1, z: t.z & ~1, what: 'till'}); return true;
+    const cells = plotCells(s, t.x, t.z); setPlotSoil(cells, true);
+    for (const c of cells) { c.sl = 0; if (c.n) { c.n = null; s._feat = null; ev(s, {type: 'feat', x: c.x, z: c.z}); } }   // wild flowers are tilled under
+    s._soil = null; ev(s, {type: 'tile', x: t.x, z: t.z, what: 'till'}); return true;
   }
   if (tool === 'clear' && t.n) {
     // bushes, flowers, stumps and rubble come out free; a living tree or a rock costs coins and goes for good (grass, no wood or stone)
@@ -929,7 +947,8 @@ export function paintTile(s, t, tool) {
     if (!cells.every(u => tillable(s, u)) || cells.some(u => u.res)) return false;
     if (!canSeed(s, c)) return 'poor';
     s.coins = Math.max(0, s.coins - seedCost(s, c));
-    for (const u of cells) { u.soil = true; u.gr = true; u.sl = 0; if (u.n) { u.n = null; s._feat = null; ev(s, {type: 'feat', x: u.x, z: u.z}); } }   // wild flowers go under
+    setPlotSoil(cells, true);
+    for (const u of cells) { u.gr = true; u.sl = 0; if (u.n) { u.n = null; s._feat = null; ev(s, {type: 'feat', x: u.x, z: u.z}); } }   // wild flowers go under
     const p = cells[0]; p.crop = newCrop(s, p, c); p.order = null; p.sign = canReplant(s) ? c.id : null; s._soil = null; s._hf = null;
     s.stats.planted = (s.stats.planted || 0) + 1; addXP(s, 'farming', 1, null);
     ev(s, {type: 'tile', x: p.x, z: p.z, what: 'plant'}); return true;
@@ -939,12 +958,12 @@ export function paintTile(s, t, tool) {
   if (tool === 'clear') {
     if (p.gr) {   // an orchard plant on grass: clearing it takes the plant and leaves plain grass
       if (p.res) return false;
-      for (const c of plotCells(s, p.x, p.z)) { c.soil = false; c.gr = false; c.fert = 0; c.sl = 0; }
+      const cells = plotCells(s, p.x, p.z); setPlotSoil(cells, false); for (const c of cells) { c.gr = false; c.fert = 0; c.sl = 0; }
       p.crop = null; p.sign = null; p.lg = 0; p.order = null; s._soil = null; s._hf = null; ev(s, {type: 'tile', x: p.x, z: p.z, what: 'clear'}); return true;
     }
     if (p.sign || p.crop) { p.sign = null; p.crop = null; p.lg = 0; p.order = null; ev(s, {type: 'tile', x: p.x, z: p.z, what: 'clear'}); return true; }
     if (p.res) return false;
-    for (const c of plotCells(s, p.x, p.z)) { c.soil = false; c.fert = 0; c.sl = 0; }   // an empty plot goes back to grass
+    const cells = plotCells(s, p.x, p.z); setPlotSoil(cells, false); for (const c of cells) { c.fert = 0; c.sl = 0; }   // an empty plot goes back to grass
     s._soil = null; ev(s, {type: 'tile', x: p.x, z: p.z, what: 'clear'}); return true;
   }
   // a seed in your hand plants the crop right away; with a Seed Shed the plot remembers it for the workers
@@ -1065,7 +1084,7 @@ export function cropAvailable(s, c) {
 // needs wild flowers, a flower pot, a beehive or a mature orchard plant within 3 cells. Measured from the plot's edge. It is
 // asked fresh when planting; while growing it is cached for 2 s per plot (`cached`).
 function needScan(s, p, c) {
-  const N = NEEDS[c.need], x0 = p.x & ~1, z0 = p.z & ~1;
+  const N = NEEDS[c.need], x0 = p.x, z0 = p.z;
   for (let x = x0 - N.r; x <= x0 + 1 + N.r; x++) for (let z = z0 - N.r; z <= z0 + 1 + N.r; z++) {
     const t = tileAt(s, x, z); if (!t) continue;
     if (c.need === 'shade') { if (t.n && t.n.k === 'tree' && t.n.g >= TREE_STAGE[1]) return true; continue; }
@@ -1729,13 +1748,18 @@ const fast = (s, skill, i) => hasPerk(s, skill, i) ? 0.75 : 1;
 // farmer has no zone. zoneOf gives the zone as [cx0, cz0, cx1, cz1] in chunks, or null when there is no filtering to do (the farmer, or
 // all the land lies inside the zone: a small farm, where every list stays exactly what it was). The plots and features of a zone come
 // from per-chunk lists, so a big farm costs the same as a small one.
+export const zoneRect = h => { const hx = Math.floor(h.x / CS), hz = Math.floor(h.z / CS); return [hx - PET_ZONE, hz - PET_ZONE, hx + PET_ZONE, hz + PET_ZONE]; };   // the zone square (in chunks) of a home at h
+export function areaHomes(s) {   // the home buildings that have at least one pet (the farmer has none): each is one work area
+  const out = new Map(); for (const a of s.agents) if (a.kind !== 'farmer') { const h = homeOf(s, a); if (h && !out.has(h.id)) out.set(h.id, h); }
+  return [...out.values()];
+}
 export function zoneOf(s, a) {
   if (a.kind === 'farmer') return null;
   const m = a._zn; if (m && m.t === s.time && m.n === s.buildings.length && m.c === s.chunks.length) return m.z;
   const h = homeOf(s, a); let z = null;
   if (h) {
-    const hx = Math.floor(h.x / CS), hz = Math.floor(h.z / CS), b = bounds(s);
-    z = [hx - PET_ZONE, hz - PET_ZONE, hx + PET_ZONE, hz + PET_ZONE];
+    const b = bounds(s);
+    z = zoneRect(h);
     if (z[0] * CS <= b[0] && z[1] * CS <= b[1] && (z[2] + 1) * CS >= b[2] && (z[3] + 1) * CS >= b[3]) z = null;
   }
   a._zn = {t: s.time, n: s.buildings.length, c: s.chunks.length, z}; return z;
@@ -2436,10 +2460,9 @@ export function step(s, dt) {
   if (on('stations')) for (const b of stationsOf(s)) stepStation(s, b, dt);
   if (on('hives')) stepHives(s, dt);
   if (on('critters')) stepCritters(s, dt);
-  // a sprinkler takes one plot space (2x2) and waters the 8 plots around it whenever a crop dries
-  if (on('sprinklers')) for (const b of readyOf(s, 'sprinkler')) for (const [dx, dz] of DIR8) {
-    const t = plotAt(s, b.x + 2 * dx, b.z + 2 * dz);
-    if (t && t.crop && t.crop.g < 1 && t.crop.wet <= 0 && !cropById[t.crop.id].orchard) { t.crop.wet = wetFor(t.crop, s); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'sprinkle'}); ev(s, {type: 'spray', id: b.id}); }
+  // a sprinkler takes the room of one plot (2x2) and waters the plots around it whenever a crop dries
+  if (on('sprinklers')) for (const b of readyOf(s, 'sprinkler')) for (const t of sprinklerPlots(s, b.x, b.z)) {
+    if (t.crop && t.crop.g < 1 && t.crop.wet <= 0 && !cropById[t.crop.id].orchard) { t.crop.wet = wetFor(t.crop, s); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'sprinkle'}); ev(s, {type: 'spray', id: b.id}); }
   }
   if (on('orders')) stepOrders(s, dt);
   if (on('wagon')) stepWagon(s, dt);
@@ -2540,6 +2563,12 @@ function giveRing(s) {
   const c = BUILDINGS.ring.cost().coins; s.coins += c; s.notice.ring = c;
 }
 export const MIGRATIONS = {
+  32(s) {
+    // v33: a plot's cells know their corner (t.po), so a plot can start on any cell. Every older plot is on the even grid, and a soil
+    // cell with no po is read as that (sparse saves have none to rewrite); a save with every cell listed gets its po written out.
+    for (const t of Array.isArray(s.tiles) ? s.tiles : []) if (t && t.soil) t.po = (t.x & 1) | ((t.z & 1) << 1);
+    s.v = 33;
+  },
   26(s) {
     // v1.24 (one land type): every chunk is meadow; trees, rocks, bushes, flowers, plots and paths stay where they are, and what was
     // stone land can be tilled now. An orchard plant on a plot keeps growing and its plot turns into grass under the plant (t.gr on its
@@ -2857,21 +2886,25 @@ function growBuildingV2(s, b) {
 // Soil only comes in whole plots: a broken one (some cells not soil, or a building or feature on it) is finished if
 // its other cells are free grass, else it goes back to grass. Crops, signs and fertilizer off a plot's anchor move
 // onto it (the most grown crop stays); what can't stay is set aside in s.orphans.
+// A soil cell belongs to the plot its po points at (cells of another plot are left alone).
 function fixPlots(s, orphan) {
   const seen = new Set();
   for (const t of s.tiles) {
-    if (!t.soil || seen.has(key(t.x & ~1, t.z & ~1))) continue;
-    seen.add(key(t.x & ~1, t.z & ~1));
-    const cells = plotCells(s, t.x, t.z), a = cells[0];
-    const ok = cells.every(c => c && !c.b && !c.n && !c.road && (c.soil || tillable(s, c)));
-    let keep = null; for (const c of cells) if (c && c.crop && ok && (!keep || c.crop.g > keep.crop.g)) keep = c;
-    if (ok && cells.every(c => c.soil && (c === a || (!c.crop && !c.sign && !c.fert)))) continue;   // a good plot
-    const sign = keep ? keep.sign : (a && a.sign) || (cells.find(c => c && c.soil && c.sign) || {}).sign || null;
-    const fert = Math.max(0, ...cells.map(c => c && c.soil ? c.fert : 0)), crop = keep ? keep.crop : null;
-    for (const c of cells) if (c) {
+    if (!t.soil) continue;
+    const po = poOf(t), ox = t.x - (po & 1), oz = t.z - (po >> 1);
+    if (seen.has(key(ox, oz))) continue;
+    seen.add(key(ox, oz));
+    const cells = plotCells(s, ox, oz), a = cells[0], mine = (c, k) => c && c.soil && poOf(c) === k;   // mine: the cell is soil of this plot's corner k
+    const ok = cells.every((c, k) => c && !c.b && !c.n && !c.road && (mine(c, k) || (!c.soil && tillable(s, c))));
+    let keep = null; for (const [k, c] of cells.entries()) if (mine(c, k) && c.crop && ok && (!keep || c.crop.g > keep.crop.g)) keep = c;
+    if (ok && cells.every((c, k) => mine(c, k) && (c === a || (!c.crop && !c.sign && !c.fert)))) continue;   // a good plot
+    const sign = keep ? keep.sign : (a && a.sign) || (cells.find((c, k) => mine(c, k) && c.sign) || {}).sign || null;
+    const fert = Math.max(0, ...cells.map((c, k) => mine(c, k) ? c.fert : 0)), crop = keep ? keep.crop : null;
+    cells.forEach((c, k) => {
+      if (!c || (c.soil && !mine(c, k))) return;   // not there, or part of another plot
       if (c.crop && c !== keep) orphan('crops', {x: c.x, z: c.z, crop: c.crop});
-      c.soil = ok; c.crop = null; c.sign = null; c.fert = 0;
-    }
+      c.soil = ok; if (ok) c.po = k; else delete c.po; c.crop = null; c.sign = null; c.fert = 0;
+    });
     if (ok) Object.assign(a, {crop, sign, fert});
   }
   s._soil = null;
@@ -2883,7 +2916,7 @@ function fixGrassPlots(s) {
   for (const a of plots(s)) {
     const cells = plotCells(s, a.x, a.z); if (!cells.some(c => c && c.gr)) continue;
     if (a.crop && cropById[a.crop.id].orchard) { for (const c of cells) c.gr = true; continue; }
-    for (const c of cells) if (c) { c.soil = false; delete c.gr; c.fert = 0; c.sl = 0; c.crop = null; c.sign = null; }
+    for (const c of cells) if (c) { c.soil = false; delete c.po; delete c.gr; c.fert = 0; c.sl = 0; c.crop = null; c.sign = null; }
   }
   for (const t of s.tiles) if (!t.gr) delete t.gr;
   s._soil = null;
@@ -2953,7 +2986,8 @@ export function normalize(s) {
     orphan('buildings', b); return false;
   });
   for (const t of s.tiles) {
-    t.soil = !!t.soil; t.order = null; t.b = 0; t.res = null; t.fert = Math.floor(num(t.fert, 0, 0)); t.sl = t.soil ? Math.min(SOIL.max, Math.floor(num(t.sl, 0, 0))) : 0;
+    t.soil = !!t.soil; if (!t.soil) delete t.po; else if (!(t.po === 0 || t.po === 1 || t.po === 2 || t.po === 3)) t.po = (t.x & 1) | ((t.z & 1) << 1);   // its corner in its plot (v33)
+    t.order = null; t.b = 0; t.res = null; t.fert = Math.floor(num(t.fert, 0, 0)); t.sl = t.soil ? Math.min(SOIL.max, Math.floor(num(t.sl, 0, 0))) : 0;
     if (t.crop && (!t.soil || !cropById[t.crop.id])) { orphan('crops', {x: t.x, z: t.z, crop: t.crop}); t.crop = null; }
     if (t.crop) {
       t.crop.g = num(t.crop.g, 0, 0); t.crop.wet = num(t.crop.wet, 0); t.crop.q = Math.min(3, Math.floor(num(t.crop.q, 0, 0))); t.crop.r = num(t.crop.r, 0, 0) & 7;
@@ -3123,7 +3157,8 @@ export function checkSave(s) {
   for (const k in s.tools) if (!Number.isFinite(s.tools[k])) bad.push('tools.' + k);
   const ids = new Set(s.buildings.map(b => b.id));
   for (const t of s.tiles) if (t.b && !ids.has(t.b)) { bad.push('tile ' + t.x + ',' + t.z + ' points at a missing building'); break; }
-  for (const t of s.tiles) if (t.soil && !plotCells(s, t.x, t.z).every(c => c && c.soil && !c.b && !c.n)) { bad.push('broken plot at ' + t.x + ',' + t.z); break; }
+  const whole = t => { const o = plotAt(s, t.x, t.z); return !!o && plotCells(s, o.x, o.z).every((c, k) => c && c.soil && poOf(c) === k && !c.b && !c.n); };   // a plot is 4 soil cells, each at its own corner
+  for (const t of s.tiles) if (t.soil && !whole(t)) { bad.push('broken plot at ' + t.x + ',' + t.z); break; }
   for (const t of s.tiles) if ((t.crop || t.sign || t.fert) && (plotAt(s, t.x, t.z) !== t)) { bad.push('crop off its plot at ' + t.x + ',' + t.z); break; }
   for (const a of s.agents) if (!Number.isFinite(a.x) || !Number.isFinite(a.z)) bad.push('agent ' + a.id + ' position');
   if (!s.agents.some(a => a.kind === 'farmer')) bad.push('no farmer');

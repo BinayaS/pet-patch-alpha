@@ -82,7 +82,7 @@ const HOW = {
   fishpond: ['One worker at a time stands on the jetty and casts. Build more ponds for more fishers. See [[ponds]].'],
   board: ['Traders pin orders here. A hauler carries the item to the board when you deliver. See [[orders]].'],
   cauldron: ['The Cauldron brews fertilizer and grow tonic from what you forage and grow. See [[brewing]].'],
-  sprinkler: ['It stands on the plot grid and takes one plot space. When any of the 8 plots around it is dry and growing, it waters that plot.'],
+  sprinkler: ['It takes the room of one plot and can stand on any cell. When a plot around it is dry and growing, it waters that plot.'],
   balloon: ['Pets climb in and fly to far islands. The trip takes real game time and costs pet food. See [[trips]].'],
   ring: ['Open its panel to start a Sky Route run: pick a route, up to 3 pets, a bag and a trail meal. The pets leave for the run and step off at the ring when it ends. A trip and a run can be out at the same time. See [[route]].'],
   yard: ['A pet with the Training job practises here. A session is short, counts as a trip and gives more pet XP than normal work. See [[training]].'],

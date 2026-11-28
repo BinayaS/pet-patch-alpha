@@ -1,6 +1,14 @@
 // What's new: one entry per released version, newest first. Written for players: plain short sentences.
 // To add a release, put a new entry on top (v, date, title, 2-6 items).
 export const CHANGELOG = [
+  {v: '1.29.2', date: '2026-11-28', title: 'New songs, round clouds', items: [
+    'Ten new songs for day and night. Some short songs now play a few times in a row, then fade out.',
+    'Plots and sprinklers now fit on any square, not only every second one. Well water always shows.',
+    'New land now rises into place without a jump at the end.',
+    'Clouds are round and puffy, with soft light on top.',
+    'Settings has a Brightness slider, and UI size is a slider too.',
+    'The new AREAS button in the Pets tab shows where pets work from each home. The area also shows when you open a pet or place a bed.',
+  ]},
   {v: '1.29.1', date: '2026-11-28', title: 'Faster paths, tidier tasks', items: [
     'Everyone now walks twice as fast on paths, so pets and the farmer use them much more.',
     'Walkers speed up the moment they step onto a path.',

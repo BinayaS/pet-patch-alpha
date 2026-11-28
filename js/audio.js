@@ -4,7 +4,8 @@
 // Web Audio: master -> hidden fade -> [music bus | sfx bus (also carries the ambience)]. Nothing loads before init().
 // Scenes (v1.20): setScene('farm' | 'route' | 'battle') from route-ui.js / battle-ui.js. Off the farm the farm's event sounds are ignored,
 // the ambience ducks to 25% and the farm music fades out (it resumes on return); a battle plays battle.ogg as a seamless loop instead.
-// Music streams through an <audio> element (no full decode). Every failure is swallowed: the game then runs silent.
+// Full music tracks stream through an <audio> element (no full decode); loop tracks (short, '~' in TRACKS) are decoded so
+// they wrap without a gap. Every failure is swallowed: the game then runs silent.
 // Sound sources and licences: public/audio/LICENSE.md.
 
 const BASE = './audio/';
@@ -25,8 +26,15 @@ const SFX = {
   pp_bt_whoosh: [2, 0.4], pp_bt_hit: [3, 0.5], pp_bt_hit_super: [2, 0.55], pp_bt_hit_weak: [2, 0.5], pp_bt_miss: [1, 0.35], pp_bt_ko: [1, 0.5],
   pp_bt_heal: [1, 0.45], pp_bt_status: [1, 0.45], pp_bt_break: [1, 0.5], pp_bt_revive: [1, 0.45], pp_bt_win: [1, 0.55], pp_bt_lose: [1, 0.55],
 };
-const DAY_TRACKS = ['sunny-rows', 'morning-patch', 'sky-daydream', 'lazy-afternoon'], NIGHT_TRACK = 'night-lullaby';
-const TRACK_SEC = 150;   // every music track is 150 s long (used when the browser cannot tell the length)
+// Farm music (v1.29.2): full tracks play once (streamed, with their own fades); loop tracks are one seamless loop body
+// that plays 2-4 times (random), with a short fade-in and a fade-out at the end of the last pass.
+const TRACKS = {
+  day: ['sunny-rows', 'morning-patch', 'sky-daydream', 'lazy-afternoon', 'meadow-stroll', 'honey-hour', 'pebble-path', 'orchard-breeze',
+    '~seed-song', '~clover-waltz', '~tea-for-two'],
+  night: ['night-lullaby', 'firefly-field', '~moonlit-pond', '~starry-nest'],
+};   // '~' = a loop track
+const TRACK_SEC = 150;   // full tracks are at most 150 s long (used when the browser cannot tell the length)
+const LOOPS = [2, 4], LOOP_IN = 2, LOOP_OUT = 6;   // passes of a loop track, its fade-in and fade-out (s)
 const UI_MAP = {click: 'click', hover: 'hover', open: 'open', close: 'close', select: 'select', buy: 'buy', deny: 'deny',
   levelup: 'levelup', goal: 'goal', place: 'place', toast: 'toast'};
 const PET = 0.7;   // events carry no actor; most tile/hit events come from the pets, so they stay a bit quieter
@@ -153,32 +161,77 @@ export function onEvents(events) {
 }
 
 // ---------- music: stream one track at a time, with gaps of ambience only ----------
-let mus = null;            // {el, node, g, isNight}
-let gapUntil = 0, lastTrack = '', timer = 0, bag = [];
-function nextDay() {
-  if (!bag.length) { bag = DAY_TRACKS.slice().sort(() => Math.random() - 0.5); if (bag[0] === lastTrack) bag.push(bag.shift()); }
+// A track is {g, isNight, fading} plus either {el, node} (a streamed full track) or {src, endAt} (a decoded loop track).
+let mus = null;
+let gapUntil = 0, lastTrack = '', bags = {day: [], night: []};
+function nextTrack(k) {   // a shuffle bag per time of day, never the same track twice in a row
+  const bag = bags[k];
+  if (!bag.length) { bag.push(...TRACKS[k].slice().sort(() => Math.random() - 0.5)); if (bag.length > 1 && bag[0].replace('~', '') === lastTrack) bag.push(bag.shift()); }
   return bag.shift();
 }
 function scheduleMusic(sec) { gapUntil = performance.now() + sec * 1000; }
+const gapAfter = () => 20 + Math.random() * 40;
 function startTrack() {
   if (!ctx || mus) return;
-  const isNight = night, name = isNight ? NIGHT_TRACK : nextDay();
+  const isNight = night, pick = nextTrack(isNight ? 'night' : 'day'), loop = pick[0] === '~', name = loop ? pick.slice(1) : pick;
+  lastTrack = name;
+  if (loop) return startLoop(name, isNight);
   try {
     const el = new Audio(BASE + 'music/' + name + '.ogg'); el.preload = 'auto';
     const node = ctx.createMediaElementSource(el), g = ctx.createGain();
     node.connect(g); g.connect(musicBus);
     const m = {el, node, g, isNight, fading: false};
-    el.addEventListener('ended', () => endTrack(m, 20 + Math.random() * 40));
+    el.addEventListener('ended', () => endTrack(m, gapAfter()));
     el.addEventListener('error', () => endTrack(m, 30));
-    mus = m; lastTrack = name;
+    mus = m;
     el.play().catch(() => endTrack(m, 30));
   } catch (e) { mus = null; scheduleMusic(30); }
+}
+// A loop track: decode the loop body (sample-exact wrap, like the battle loop), play it LOOPS times, fade out in the last pass.
+function startLoop(name, isNight) {
+  const m = {g: null, src: null, isNight, fading: false, endAt: 0, loading: true};
+  mus = m;
+  decode(BASE + 'music/' + name + '.ogg').then(buf => {
+    if (mus !== m) return;                                       // the scene or the time changed while it loaded
+    if (!buf || scene !== 'farm' || m.isNight !== night) return endTrack(m, buf ? 2 : 30);
+    try {
+      const t = ctx.currentTime + 0.05, n = LOOPS[0] + ((Math.random() * (LOOPS[1] - LOOPS[0] + 1)) | 0), len = n * buf.duration;
+      const g = ctx.createGain(), src = ctx.createBufferSource();
+      src.buffer = buf; src.loop = true; src.connect(g); g.connect(musicBus);
+      const fin = Math.min(LOOP_IN, len / 3), fout = Math.min(LOOP_OUT, len / 3);
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + fin);
+      g.gain.setValueAtTime(1, t + len - fout); g.gain.linearRampToValueAtTime(0, t + len);
+      src.onended = () => endTrack(m, gapAfter());
+      src.start(t); src.stop(t + len);
+      Object.assign(m, {g, src, endAt: t + len, passes: n, loading: false});
+    } catch (e) { endTrack(m, 30); }
+  });
 }
 function endTrack(m, gap) {
   if (mus !== m) return;
   mus = null;
-  try { m.el.pause(); m.el.removeAttribute('src'); m.el.load(); m.node.disconnect(); m.g.disconnect(); } catch (e) {}
+  try {
+    if (m.el) { m.el.pause(); m.el.removeAttribute('src'); m.el.load(); m.node.disconnect(); }
+    if (m.src) { m.src.onended = null; m.src.stop(); m.src.disconnect(); }
+    if (m.g) m.g.disconnect();
+  } catch (e) {}
   scheduleMusic(gap);
+}
+function fadeOut(m, tc, then) {   // fade a track to silence, then end it
+  m.fading = true;
+  if (m.g) { m.g.gain.cancelScheduledValues(ctx.currentTime); m.g.gain.setValueAtTime(m.g.gain.value, ctx.currentTime); m.g.gain.setTargetAtTime(0, ctx.currentTime, tc); }
+  setTimeout(() => endTrack(m, then), tc * 3600);
+}
+// dev only (__pp.dev.music): what plays now, and play a named track at once
+export function musicInfo() {
+  const m = mus; if (!ctx || !m) return {ctx: ctx ? ctx.state : null, gapLeft: Math.max(0, (gapUntil - performance.now()) / 1000)};
+  return {name: lastTrack, loop: !m.el, loading: !!m.loading, passes: m.passes || 0, fading: m.fading, gain: m.g ? +m.g.gain.value.toFixed(3) : 0,
+    left: m.el ? (isFinite(m.el.duration) ? m.el.duration : TRACK_SEC) - m.el.currentTime : m.endAt - ctx.currentTime};
+}
+export function musicPlay(pick) {
+  if (!ctx) return;
+  if (mus) endTrack(mus, 0);
+  const k = night ? 'night' : 'day'; bags[k].unshift(pick); startTrack();
 }
 function tick() {
   if (!ctx) return;
@@ -186,11 +239,9 @@ function tick() {
   if (hidden || scene !== 'farm') return;
   if (!mus) { if (performance.now() >= gapUntil) startTrack(); return; }
   const m = mus;
-  const dur = isFinite(m.el.duration) ? m.el.duration : TRACK_SEC;   // Chrome reports Infinity for streamed Ogg Opus
-  if (m.isNight !== night && !m.fading && dur - m.el.currentTime > 60) {   // the day turned: fade the old track out
-    m.fading = true; m.g.gain.setTargetAtTime(0, ctx.currentTime, 1.8);   // ~6 s
-    setTimeout(() => endTrack(m, 2 + Math.random() * 3), 6500);
-  }
+  if (m.loading || m.fading || m.isNight === night) return;
+  const left = m.el ? (isFinite(m.el.duration) ? m.el.duration : TRACK_SEC) - m.el.currentTime : m.endAt - ctx.currentTime;   // Chrome reports Infinity for streamed Ogg Opus
+  if (left > 60) fadeOut(m, 1.8, 2 + Math.random() * 3);   // the day turned: fade the old track out (~6 s)
 }
 
 // ---------- scenes and the battle music ----------
@@ -225,6 +276,8 @@ export function setScene(v) {
   if (v === 'farm') {   // back home: the paused track fades in again (or the next one starts after a short gap)
     if (mus && mus.paused) { const m = mus; m.paused = false; m.el.play().catch(() => endTrack(m, 3)); m.g.gain.cancelScheduledValues(ctx.currentTime); m.g.gain.setTargetAtTime(1, ctx.currentTime, 0.35); }
     else if (!mus) scheduleMusic(1.5);
+  } else if (was === 'farm' && mus && !mus.el) {   // leaving during a loop track: it fades out (~1 s) and ends; a new one starts back home
+    const m = mus; if (m.loading) endTrack(m, 1.5); else if (!m.fading) fadeOut(m, 0.3, 1.5);
   } else if (was === 'farm' && mus && !mus.paused) {   // leaving: about 1 s fade, then the track waits
     const m = mus; m.g.gain.cancelScheduledValues(ctx.currentTime); m.g.gain.setTargetAtTime(0, ctx.currentTime, 0.3);
     setTimeout(() => { if (mus === m && scene !== 'farm') { m.paused = true; try { m.el.pause(); } catch (e) {} } }, 1200);

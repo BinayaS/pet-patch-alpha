@@ -2,7 +2,7 @@
 // steep angle, unlit pixel textures and camera-facing sprites with soft round shadows. The land is a grid of 10x10 chunks.
 // The camera eases toward where you steer it, so panning, turning and zooming are smooth. Reads the model; never changes it.
 import {CHUNK, HIVE, BUILDINGS, CROPS, PETS, FARMER, HATCH_TIME, RECIPES, ITEMS, SKILLS, LANDS, BUSHES, FLOWERS, EXPEDITIONS, CRITTERS, nightness, cropStage, produceArt, toolArt, EGG_COL, ICON, GRADES, MUTATION_ORDER} from './data.js';
-import {cropById, buyableChunks, chunkCost, chunkLand, chunkLock, bounds, tileAt, plotAt, plots, recipeCount, buildingAt, footprint, landOf, needLack, featTiles, featStage, isStation, crittersOf, isUnlocked} from './sim.js';
+import {cropById, buyableChunks, chunkCost, chunkLand, chunkLock, bounds, tileAt, plotAt, plots, recipeCount, buildingAt, footprint, landOf, needLack, featTiles, featStage, isStation, crittersOf, isUnlocked, zoneRect} from './sim.js';
 import {measure, drawText} from './font.js';
 import {buildModel, buildScaffold, modelHeight, setOpacity, setClip, disposeModel, WIND, WIND_GLSL} from './models.js';
 
@@ -488,9 +488,9 @@ export function createView(canvas) {
     const cx = Math.floor(t.x / CS), cz = Math.floor(t.z / CS), c = ck || chunkV.get(cx + ',' + cz); if (!c) return;
     const soil = t.soil && !t.gr;   // an orchard plant on grass has no dirt under it
     const p = soil && plotAt(curS, t.x, t.z), wet = p && p.crop && p.crop.wet > 0 && p.crop.g < 1;   // a plot is wet as one
-    // soil beds are sunken a little: which sides touch grass decides the dark rim. Plots are 2x2 beds on even cells; where
-    // two plots meet, a 1 px groove on the far (north) or west side of the next plot keeps them apart (16, 32)
-    // v1.6: touching plots merge into one field, so only the outer edge of the field has a rim
+    // soil beds are sunken a little: which sides touch grass decides the dark rim. Plots are 2x2 beds that can start on any cell
+    // (v33). v1.6: touching plots merge into one field, so only the outer edge of the field has a rim, whatever the offset between
+    // them: the look reads the neighbouring soil cells, never the cell's place on a grid
     const mask = soil ? (isSoil(t.x, t.z - 1) ? 0 : 1) | (isSoil(t.x + 1, t.z) ? 0 : 2) | (isSoil(t.x, t.z + 1) ? 0 : 4)
       | (isSoil(t.x - 1, t.z) ? 0 : 8) : 0;
     const shS = !soil && isSoil(t.x, t.z - 1);   // grass just south of a bed: the bed's shadow falls on its first pixel row
@@ -1046,38 +1046,61 @@ export function createView(canvas) {
   }
   const islandRoot = new THREE.Group(); root.add(islandRoot);
 
-  // ---------- sky: soft clouds drifting below the island and a few small islets floating around it ----------
-  // One cloud per mesh (not a screen-wide layer), so only the clouds themselves cost pixels to draw. A cloud is a shader effect,
-  // so it is smooth at screen resolution (not art pixels): a soft-edged union of puffs round an ellipse (so it reads as a cloud
-  // from the side and from straight above), a lit warm top and a cool shaded belly, a little wobble on the edge.
-  const CLOUD_FRAG = `uniform vec3 uColor; uniform float uOp, uSeed, uPuffs; varying vec2 vUv;
-    float ch(float n) { return fract(sin(n * 127.1 + uSeed * 17.3) * 43758.5); }
+  // ---------- sky: puffy clouds drifting below the island and a few small islets floating around it ----------
+  // Real 3D clouds (Binaya, 2026-11-28: "Clouds are too flat"; they were flat cards with a 2D shade, thin from low angles):
+  // each cloud is one mesh of a few smooth low-poly balls (320 triangles each) with a flat bottom, so it has volume from every
+  // angle. Smooth shader light at screen resolution (not art pixels): a warm lit top towards the light of the buildings (top
+  // left), a cool shaded belly, a soft bright rim; far layers mix towards the sky colour instead of being see-through. Opaque,
+  // so a cloud costs no blending and sorts with the island by depth.
+  const CLOUD_FRAG = `uniform vec3 uColor, uSky; uniform float uHaze; varying vec3 vN, vV;
     void main() {
-      vec2 p = (vUv - 0.5) * vec2(2.5, 1.0);   // 1 = the cloud's height; the quad is 2.5 high-units wide
-      p += 0.025 * vec2(sin(p.y * 9.0 + uSeed), sin(p.x * 7.0 + uSeed * 2.0));   // lumpy edge
-      float m = 1.0 - length(p / vec2(0.78, 0.27));   // the body: an ellipse
-      for (int k = 0; k < 9; k++) {
-        if (float(k) >= uPuffs) break;   // the tier's puff count (9 = the full cloud)
-        float fk = float(k), a = fk / uPuffs * 6.2832 + ch(fk) * 0.5, r = 0.16 + ch(fk + 20.0) * 0.1;
-        m = max(m, 1.0 - length(p - vec2(cos(a) * 0.75, sin(a) * 0.24)) / r);
-      }
-      float al = smoothstep(0.0, 0.16, m);
-      if (al < 0.004) discard;
-      float lit = smoothstep(0.3, 0.62, vUv.y + 0.16 * smoothstep(0.0, 0.5, m));   // top lit, belly shaded; a puff's core is lighter
-      vec3 c = mix(vec3(0.87, 0.90, 0.96), vec3(1.0, 0.99, 0.97), lit);
-      gl_FragColor = vec4(c * uColor, al * uOp);
+      vec3 n = normalize(vN), L = normalize(vec3(-0.5, 1.0, 0.45));
+      float lit = smoothstep(-0.4, 0.8, dot(n, L)), rim = pow(1.0 - max(dot(n, normalize(vV)), 0.0), 3.0);
+      vec3 c = mix(vec3(0.72, 0.78, 0.9), vec3(1.0, 0.99, 0.96), lit) + rim * 0.14;
+      gl_FragColor = vec4(mix(c * uColor, uSky, uHaze), 1.0);
     }`;
-  const CLOUD_VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
+  const CLOUD_VERT = `varying vec3 vN, vV; void main() {
+      vec4 wp = modelMatrix * vec4(position, 1.0); vN = mat3(modelMatrix) * normal; vV = cameraPosition - wp.xyz;
+      gl_Position = projectionMatrix * viewMatrix * wp; }`;
+  const ICO = [1, 2].map(sub => {   // unit icospheres (1 subdivision: 80 triangles, 2: 320), as flat lists of triangle corners
+    const t = (1 + Math.sqrt(5)) / 2, v = [[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]];
+    const f = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]];
+    const nm = p => { const l = Math.hypot(...p); return p.map(c => c / l); }, mid = (a, b) => nm([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2]);
+    let tri = f.map(([i, j, k]) => [nm(v[i]), nm(v[j]), nm(v[k])]);
+    for (let d = 0; d < sub; d++) tri = tri.flatMap(([a, b, c]) => { const ab = mid(a, b), bc = mid(b, c), ca = mid(c, a); return [[a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]]; });
+    return tri.flat();
+  });
+  function cloudGeo(w, seed, fine) {   // w = the cloud's length; about 0.4 w deep, like the old cloud cards seen from above. fine: 320-triangle balls (round outlines up close)
+    const ICO_ = ICO[fine ? 1 : 0];
+    let q = seed * 9301 + 49297; const rnd = () => (q = (q * 9301 + 49297) % 233280) / 233280;
+    const puffs = [], nb = 3 + Math.round(rnd() * 2), base = -w * 0.05;
+    for (let i = 0; i < nb; i++) {   // the body: a row of big balls, the middle ones biggest
+      const u = nb === 1 ? 0 : i / (nb - 1) - 0.5, r = w * (0.17 + 0.07 * (1 - Math.abs(u) * 2)) * (0.85 + rnd() * 0.3);
+      puffs.push([u * (w - 2 * r), r * 0.15, (rnd() - 0.5) * w * 0.12, r]);
+    }
+    for (let i = 0, nt = 1 + Math.round(rnd() * 2); i < nt; i++) {   // one to three smaller balls on top
+      const r = w * (0.11 + rnd() * 0.06); puffs.push([(rnd() - 0.5) * w * 0.45, w * 0.12 + r * 0.3, (rnd() - 0.5) * w * 0.1, r]);
+    }
+    const pos = new Float32Array(puffs.length * ICO_.length * 3), nor = new Float32Array(pos.length);
+    puffs.forEach(([px, py, pz, r], k) => ICO_.forEach((p, i) => {
+      const o = (k * ICO_.length + i) * 3;
+      pos[o] = px + p[0] * r; pos[o + 1] = Math.max(base, py + p[1] * r * 0.85); pos[o + 2] = pz + p[2] * r * 1.1;   // a flat bottom
+      nor[o] = p[0]; nor[o + 1] = p[1]; nor[o + 2] = p[2];
+    }));
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    return g;
+  }
   const CLOUD_R = 46;   // clouds drift in a square this far around the farm and wrap around
-  const clouds = [], cloudPuffs = {value: 9};   // one shared puff-count uniform for every cloud
-  // [height, count, opacity, speed, size, haze]: a near layer just under the island, a big one below it, a far soft one. Their colour follows the sky.
-  for (const [y, n, op, speed, sc, haze] of [[-5.5, 6, 0.95, 0.7, 0.7, 1], [-9.5, 9, 0.9, 0.5, 1, 0.97], [-17, 8, 0.6, 0.3, 1.6, 0.92]]) {
+  const clouds = [];
+  // [height, count, haze (mix towards the sky), speed, size, tint]: a near layer just under the island, a big one below it, a far soft one. Their colour follows the sky.
+  for (const [y, n, hz, speed, sc, haze] of [[-5.5, 6, 0.04, 0.7, 0.7, 1], [-9.5, 9, 0.12, 0.5, 1, 0.97], [-17, 8, 0.42, 0.3, 1.6, 0.92]]) {
+    const uni = {uColor: {value: new THREE.Color(1, 1, 1)}, uSky: {value: new THREE.Color(0.6, 0.75, 0.95)}, uHaze: {value: hz}};
+    const mat = new THREE.ShaderMaterial({uniforms: uni, vertexShader: CLOUD_VERT, fragmentShader: CLOUD_FRAG});
+    mat.color = uni.uColor.value; mat.sky = uni.uSky.value;   // stepSky tints them (one material per layer)
     for (let i = 0; i < n; i++) {
-      const w = Math.round((9 + Math.random() * 7) * sc), uni = {uColor: {value: new THREE.Color(1, 1, 1)}, uOp: {value: op}, uPuffs: cloudPuffs, uSeed: {value: (11 + i * 13 + (-y | 0)) % 97}};
-      const mat = new THREE.ShaderMaterial({uniforms: uni, vertexShader: CLOUD_VERT, fragmentShader: CLOUD_FRAG, transparent: true, depthWrite: false});
-      mat.color = uni.uColor.value;   // stepSky tints it
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, w * 0.4), mat);
-      m.rotation.x = -Math.PI / 2; m.position.y = y; m.renderOrder = -1; m.userData = {u: (Math.random() * 2 - 1) * CLOUD_R, v: (Math.random() * 2 - 1) * CLOUD_R, speed, haze};
+      const w = Math.round((9 + Math.random() * 7) * sc), m = new THREE.Mesh(cloudGeo(w, 11 + i * 13 + (-y | 0), y > -15), mat);   // the hazy far layer keeps 80-triangle balls
+      m.position.y = y; m.rotation.y = (Math.random() - 0.5) * 0.5; m.renderOrder = -1;
+      m.userData = {u: (Math.random() * 2 - 1) * CLOUD_R, v: (Math.random() * 2 - 1) * CLOUD_R, speed, haze};
       root.add(m); clouds.push(m);
     }
   }
@@ -1225,6 +1248,43 @@ export function createView(canvas) {
   // a see-through building under the pointer while you place one
   let ghost = null, ghostKey = '';
 
+  // ---------- pet work areas: a soft tint over the owned chunks of an area + a border along its edge (smooth world overlay, flat on the ground) ----------
+  // Two merged vertex-colour meshes (tint, border), rebuilt only when the shown areas or the owned land change; nothing exists while none is shown.
+  // One tint per chunk (areas that overlap never stack to a heavy colour); each area has its own border colour and an inset per index so shared edges stay readable.
+  const AREA_COL = [0x7fe0ff, 0xc9a0ff, 0x8af0a8, 0xffe07a], AREA_OUT = 0xffa248;
+  let areaIn = {rects: [], all: false}, areaGhost = null, areaKey = '', areaTint = null, areaLine = null;
+  function setAreaMeshes(tg, lg) {
+    for (const m of [areaTint, areaLine]) if (m) { root.remove(m); m.geometry.dispose(); m.material.dispose(); }
+    const mk = (g, op, ro) => { if (!g) return null; const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({vertexColors: true, transparent: true, opacity: op, depthWrite: false, side: THREE.DoubleSide})); m.renderOrder = ro; m.frustumCulled = false; root.add(m); return m; };
+    areaTint = mk(tg, 0.3, 1); areaLine = mk(lg, 0.95, 2);
+  }
+  function syncAreas(s) {
+    const rects = areaIn.rects.slice(); if (areaGhost && !rects.some(r => r.join() === areaGhost.join())) rects.push(areaGhost);
+    const key = rects.length || areaIn.all ? rects.map(r => r.join()).join(';') + '|' + areaIn.all + '|' + s.chunks.length + ':' + s.chunks[s.chunks.length - 1] : '';
+    if (key === areaKey) return; areaKey = key;
+    if (!key) { setAreaMeshes(null, null); return; }
+    const tp = [], tc = [], ti = [], lp = [], lc = [], li = [], own = new Set(s.chunks);
+    const quad = (p, c, ix, x0, z0, x1, z1, y, hex) => {
+      const col = new THREE.Color(hex), i = p.length / 3; p.push(x0, y, z0, x1, y, z0, x1, y, z1, x0, y, z1); for (let q = 0; q < 4; q++) c.push(col.r, col.g, col.b); ix.push(i, i + 1, i + 2, i, i + 2, i + 3);
+    };
+    const inR = (r, cx, cz) => cx >= r[0] && cx <= r[2] && cz >= r[1] && cz <= r[3], W = 0.32;
+    for (const ck of s.chunks) {
+      const [cx, cz] = ck.split(',').map(Number), x0 = cx * CS, z0 = cz * CS, x1 = x0 + CS, z1 = z0 + CS;
+      const cov = rects.some(r => inR(r, cx, cz));
+      if (cov) quad(tp, tc, ti, x0, z0, x1, z1, 0.014, 0x5fd0ff); else if (areaIn.all) quad(tp, tc, ti, x0, z0, x1, z1, 0.014, AREA_OUT);
+      rects.forEach((r, i) => {
+        if (!inR(r, cx, cz)) return;
+        const o = i * W * 1.4, y = 0.018 + i * 0.001, hex = AREA_COL[i % AREA_COL.length];
+        if (!inR(r, cx, cz - 1)) quad(lp, lc, li, x0, z0 + o, x1, z0 + o + W, y, hex);
+        if (!inR(r, cx, cz + 1)) quad(lp, lc, li, x0, z1 - o - W, x1, z1 - o, y, hex);
+        if (!inR(r, cx - 1, cz)) quad(lp, lc, li, x0 + o, z0, x0 + o + W, z1, y, hex);
+        if (!inR(r, cx + 1, cz)) quad(lp, lc, li, x1 - o - W, z0, x1 - o, z1, y, hex);
+      });
+    }
+    const geo = (p, c, ix) => { if (!ix.length) return null; const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3)); g.setIndex(ix); return g; };
+    setAreaMeshes(geo(tp, tc, ti), geo(lp, lc, li));
+  }
+
   // ---------- buildings: 3D models. A site rises out of the ground inside a scaffold while it builds itself ----------
   const bldV = new Map();
   const BAR_W = 16, barW = k => Math.max(0.001, Math.round(Math.min(1, k) * BAR_W));   // the fill is a whole number of art pixels
@@ -1366,7 +1426,7 @@ export function createView(canvas) {
       const t = tileAt(curS, b.x + dx, b.z + dz); if (!t) continue;
       if (t.soil) {
         const p = plotAt(curS, t.x, t.z);
-        if (p && p.crop && !seenP.has(p) && p.crop.g >= 1 && cropById[p.crop.id].orchard) { seenP.add(p); pl.push([(p.x & ~1) + 1, 1.7, (p.z & ~1) + 1]); }
+        if (p && p.crop && !seenP.has(p) && p.crop.g >= 1 && cropById[p.crop.id].orchard) { seenP.add(p); pl.push([p.x + 1, 1.7, p.z + 1]); }
       } else if (t.n && t.n.k === 'tree') wild.push([t.x + 0.5, 1.4, t.z + 0.5]);
       else if (t.n && t.n.k === 'flower') wild.push([t.x + 0.5, 0.35, t.z + 0.5]);
     }
@@ -1538,7 +1598,9 @@ export function createView(canvas) {
         } else an.stew.position.y = 0;
       }
       if (b.kind === 'kennel') show(an.food, s.food > 0);
-      if (b.kind === 'well') an.water.position.y = Math.sin(now / 700) * 0.008;
+      // the well's water top lies on the cap course's top face: a bob took it below that face and it blinked out (Binaya,
+      // 2026-11-28: "The well should always show water"). It sits still, a hair above the cap, so it always wins the depth test.
+      if (b.kind === 'well') an.water.position.y = 0.02;
       if (b.kind === 'pond') an.water.position.y = Math.sin(now / 900) * 0.006;
       if (b.kind === 'fishpond' && an.water) an.water.position.y = Math.sin(now / 800 + b.id) * 0.006;
       // made items waiting in the out box: the first one floats over the building until a pet carries them to storage
@@ -2044,6 +2106,7 @@ vec4 cropFx() {
       for (const c of clouds) {   // clouds: white by day, peach at dusk, blue-grey at night (the far layer a bit hazier)
         const hz = c.userData.haze, m = c.material.color;
         m.setRGB(skyMix(CLOUDC.day, CLOUDC.night, CLOUDC.dusk, nn, w, 0) / 255 * hz, skyMix(CLOUDC.day, CLOUDC.night, CLOUDC.dusk, nn, w, 1) / 255 * hz, skyMix(CLOUDC.day, CLOUDC.night, CLOUDC.dusk, nn, w, 2) / 255 * Math.min(1, hz + 0.04));
+        c.material.sky.setRGB(rgbs[3] / 255, rgbs[4] / 255, rgbs[5] / 255);   // far clouds fade into the sky's middle colour
       }
     }
     if (n > 0.3 && now !== starT && now - starT >= (GQ().stars ? 1000 / GQ().stars : 0)) { starT = now; drawStars(now); }   // High: every drawn frame (about 170 two-pixel rects), so the twinkle is continuous; Low and Medium redraw 10 and 30 times a second
@@ -2251,8 +2314,16 @@ vec4 cropFx() {
     const k = an.cx + ',' + an.cz, g = an.mesh.geometry, arr = g.attributes.position.array;
     for (let tx = 0; tx < CS; tx++) for (let tz = 0; tz < CS; tz++) { const y = riseOff(an, T, tx, tz, false), i = (tx * CS + tz) * 4; arr[i * 3 + 1] = arr[i * 3 + 4] = arr[i * 3 + 7] = arr[i * 3 + 10] = y; }
     g.attributes.position.needsUpdate = true;
-    const sk = an.skirt.attributes.position.array;   // side walls of every tile (hang 5 units down): a row below its neighbour shows earth, not sky
-    for (let t = 0; t < CS * CS; t++) { const y = arr[t * 12 + 1]; for (let w = 0; w < 4; w++) { const o = (t * 4 + w) * 12; sk[o + 1] = sk[o + 4] = y - 5; sk[o + 7] = sk[o + 10] = y; } }
+    // side walls of every tile, as deep as the step down to the tile beside it: a row above its neighbour shows earth, not sky.
+    // Landed tiles have no wall, so the real cliffs show the whole time (a 5-unit wall here covered them, then vanished at the end).
+    const sk = an.skirt.attributes.position.array, yAt = (tx, tz) => tx < 0 || tz < 0 || tx >= CS || tz >= CS ? null : arr[(tx * CS + tz) * 12 + 1];
+    for (let tx = 0; tx < CS; tx++) for (let tz = 0; tz < CS; tz++) {
+      const t = tx * CS + tz, y = arr[t * 12 + 1];
+      [[0, -1], [1, 0], [0, 1], [-1, 0]].forEach(([dx, dz], w) => {   // the wall order of landRise: north, east, south, west
+        const yn = yAt(tx + dx, tz + dz), o = (t * 4 + w) * 12;
+        sk[o + 1] = sk[o + 4] = y - (yn === null ? 0 : Math.max(0, y - yn)); sk[o + 7] = sk[o + 10] = y;
+      });
+    }
     an.skirt.attributes.position.needsUpdate = true;
     const c = chunkV.get(k), fv = featV.get(k), whole = geo => liftGeo(geo, 0, geo.attributes.position ? geo.attributes.position.count : 0, an, T, true);
     if (c && c.deco) whole(c.deco.geometry);
@@ -2273,7 +2344,9 @@ vec4 cropFx() {
       idx.push(i, i + 3, i + 2, i, i + 2, i + 1);
     }
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(idx);
-    const mesh = new THREE.Mesh(g, aaMat(new THREE.MeshBasicMaterial({map: c.t}))); mesh.frustumCulled = false; root.add(mesh);
+    // the same ground shader as the chunk (meadow zones, woods tint, contact shade, cloud shadows), so nothing changes when the
+    // chunk's own mesh takes over at the end (Binaya, 2026-11-28: it "doesn't look right for a little bit then snaps")
+    const mesh = new THREE.Mesh(g, groundMaterial(c.t, c.occ, c.landT, new THREE.Vector2(x0 - 1, z0 - 1))); mesh.frustumCulled = false; root.add(mesh);
     c.mesh.visible = false;
     const sp = new Float32Array(CS * CS * 48), su = new Float32Array(CS * CS * 32), si = [], e = 0.003;
     for (let tx = 0; tx < CS; tx++) for (let tz = 0; tz < CS; tz++) {
@@ -2424,7 +2497,7 @@ vec4 cropFx() {
   }
   function applyGfx() {   // every tier switch lives here or in a GQ() read: pixel ratio (resize), light pass (drawNight), clouds, trails, particles (burst), stars (stepSky), cloud shadow (render)
     gfxTier = gfxPref === 'auto' ? (GFX_TIERS.indexOf(gfxCeil) < GFX_TIERS.indexOf(gfxDetected) ? gfxCeil : gfxDetected) : gfxPref;
-    const G = GQ(); cloudPuffs.value = G.puffs;
+    const G = GQ();
     clouds.forEach((c, i) => { c.visible = i % G.cloudStride === 0; });
     trailMesh.geometry.setDrawRange(0, G.trails * TR_S * 6);
     while (parts.length > G.parts) { const p = parts.pop(); if (p.fm) fadePool.push(p.fm); root.remove(p.sp); partPool.push(p.sp); }
@@ -2442,6 +2515,7 @@ vec4 cropFx() {
     // a building in your hand: show it see-through on the cell it would go on
     setGhost(kind, t, ok, r = 0) {
       const on = !!(kind && t);
+      areaGhost = on && (kind === 'kennel' || kind === 'nest') ? zoneRect(t) : null;   // the work area this spot would give
       const k = on ? kind + ok : '';
       if (k !== ghostKey) {
         ghostKey = k; if (ghost) { root.remove(ghost); disposeModel(ghost); ghost = null; }
@@ -2453,6 +2527,8 @@ vec4 cropFx() {
       if (ghost) { turnPivot(ghost, ghost.userData.m, kind, r); ghost.position.set(t.x + ghost.position.x, 0, t.z + ghost.position.z); }
     },
     setRange,
+    get areaMeshes() { return (areaTint ? 1 : 0) + (areaLine ? 1 : 0); },
+    setAreas(rects, all) { areaIn = {rects, all: !!all}; },   // rects: zone squares in chunks [cx0, cz0, cx1, cz1]; all: also mark the owned land outside every area
     setMoving(id) { movingId = id == null ? null : id; },
     showGrid(on) { gridOn = on; for (const c of chunkV.values()) show(c.grid, on); },
     highlightSale, showSale,
@@ -2502,7 +2578,7 @@ vec4 cropFx() {
       stepCam(dt); stepActive(s);   // the camera first: what is in view decides which chunks have views
       markEvents(s.events); sweep(); flushGround(); syncFeatures(s, now);
       s.events.length = 0; renderer.info.reset();
-      syncSale(s); syncIsland(s); syncSky(s, now, dt); stepSale();
+      syncSale(s); syncIsland(s); syncAreas(s); syncSky(s, now, dt); stepSale();
       spriteTilt.value = Math.tan(view.pitch * Math.PI / 180);      nightK = nightOn ? nightness(s.time) : 0; stepSky(nightK, now); stepWind(now); groundU.cloud.value = calmMQ.matches || !GQ().cloudShadow ? 0 : Math.max(0, 1 - nightK * 1.6);
       {   // the haze is the sky's top colour; the night multiply darkens the drawing, so the haze starts brighter by the same factor and lands on the sky
         tintFor(nightK); const c = skyEl ? rgbs : SKY.day[0], n = nightK > 0.002;

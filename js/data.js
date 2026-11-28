@@ -21,7 +21,7 @@ export const CHUNK = {size: 10, price: n => { n = Math.max(1, Math.floor(n)); re
 // A pet looks for work only in its zone: the chunks within PET_ZONE chunks (each way) of its home building. The farmer has no
 // zone. A farm that fits inside the zone (a small farm) plays as if there were no zones.
 export const PET_ZONE = 3;
-// Soil comes in plots: 2x2 cells on even coordinates, one crop each. A plot grows PLOT_YIELD of its crop per harvest
+// Soil comes in plots: 2x2 cells with their corner on any cell (save v33; before that, even coordinates only), one crop each. A plot grows PLOT_YIELD of its crop per harvest
 // (coins, items and XP all count each one), so a field of plots keeps the pace of the old one-cell beds.
 export const HOE_COST = 4;   // coins to till one plot (2x2 grass cells) into soil; each hoe tier takes 2 off
 export const PLOT_YIELD = 2;
@@ -120,7 +120,7 @@ export const BUILDINGS = {
            blurb: 'Traders pin orders here. Deliver what they ask for and a hauler carries it over for a reward.'},
   cauldron: {label: 'Cauldron', art: G(1, 2), fw: 2, fd: 2, cost: n => ({coins: grow(400, 1.9)(n), items: {stone: 6 + 4 * n}}), time: grow(35, 1.25), station: 'brewing',
            blurb: 'A bubbling pot that brews fertilizer and grow tonic from what you forage.'},
-  sprinkler: {label: 'Sprinkler', art: G(1, 4), fw: 2, fd: 2, cost: n => scaled(150, 1.2, n, {plank: 2, copper: 2}), time: () => 10, nearSoil: true, onGrid: true,
+  sprinkler: {label: 'Sprinkler', art: G(1, 4), fw: 2, fd: 2, cost: n => scaled(150, 1.2, n, {plank: 2, copper: 2}), time: () => 10, nearSoil: true,
            blurb: 'Takes one plot space. Waters the 8 plots around it when they dry.'},
   balloon: {label: 'Sky balloon', art: G(5, 7), fw: 2, fd: 2, max: 1, cost: () => ({coins: 1500, items: {plank: 8}}), time: () => 60,
            blurb: 'Send pets on expeditions to far islands. They bring back rare seeds, ores, gems and eggs.'},

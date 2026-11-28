@@ -28,7 +28,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.29.1';
+const VERSION = 'v1.29.2';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -168,6 +168,16 @@ async function prepareSlot() {
   } catch (err) { idbFail(err); if (!ls.get(KEY) && e && e.at) lostSlot = true; }
 }
 petView = ['sheet', 'tasks'].includes(pref.get('petview', 'cards')) ? pref.get('petview', 'cards') : 'cards';
+let areasOn = pref.get('areas', '0') === '1';   // Pets tab AREAS: show every home's work area in the world (a view setting, not in the save)
+let areasKey = '';
+function syncAreas() {   // the work areas the world shows: the open pet's, every home's while AREAS is on (the placing ghost adds its own in view.js)
+  if (!s) return;
+  const rects = [], seen = new Set(), add = h => { if (!h) return; const r = S.zoneRect(h), k = r.join(); if (!seen.has(k)) { seen.add(k); rects.push(r); } };
+  const pid = menuOpen && tab === 'pets' ? (selCard && selCard.startsWith('pet:') ? +selCard.slice(4) : null) : selected;
+  const pa = pid != null ? s.agents.find(a => a.id === pid && a.kind !== 'farmer') : null; if (pa) add(S.homeOf(s, pa));
+  if (areasOn) for (const h of S.areaHomes(s)) add(h);
+  const k = areasOn + '|' + rects.join(';'); if (k === areasKey) return; areasKey = k; view.setAreas(rects, areasOn);
+}
 function load() {
   const cur = ls.get(KEY), old = !cur && curId === 1 && ls.get(OLD), bak = ls.get(BAK);
   for (const [src, txt] of [[KEY, cur], [OLD, old], [BAK, bak]]) {
@@ -389,8 +399,9 @@ const bar = (k, cls = '') => `<div class="gbar ${cls}"><i style="width:${Math.ro
 // In your hand: a crop id (plant it), 'hoe' (till grass), 'road' (lay a path), 'clear', 'axe' / 'pick' (mark trees / rocks for work),
 // 'use:<item>' (use a stored item on a cell), 'land' (buy land) or 'build:<kind>' (place a building)
 const buildKind = t => t && t.startsWith('build:') ? t.slice(6) : null;
-// buildings with onGrid (the sprinkler) sit on the even plot grid: the cursor, ghost and click snap to it
-const snapTile = (kind, tile) => tile && BUILDINGS[kind] && BUILDINGS[kind].onGrid ? {x: tile.x & ~1, z: tile.z & ~1} : tile;
+// every building snaps to single cells (v1.29.2, Binaya 2026-11-28: "We want everything to snap to increments of 1x1");
+// the sprinkler no longer sits on the even plot grid, so nothing snaps by 2 cells any more
+const snapTile = (kind, tile) => tile;
 const useKind = t => t && t.startsWith('use:') ? t.slice(4) : null;
 // 'move:<building id>': a building picked up with MOVE, held until you put it down on a free spot (STOP / Esc / right-click: it stays)
 const moveId = t => t && t.startsWith('move:') ? +t.slice(5) : null;
@@ -660,7 +671,7 @@ function renderMenu() {
     const homeFull = nests > 0 && S.homesFree(s) <= 0;
     key = JSON.stringify([tab, selCard, nests, S.homesUsed(s), fl, kinds.map(k => [S.eggCost(s, k), S.canPay(s, S.eggCost(s, k)), S.eggLocked(s, k)]), s.eggs.length,
       petView === 'tasks' ? [taskPick, taskOpen, pets.map(taskStruct), farmer ? taskStruct(farmer) : 0] :   // the TASKS list patches energy, status and switches in place, so only its shape is in the key
-      [pets.map(a => [a.name, a.baby, a.energy, a.speedLv, a.carryLv, a.mode, worksKey(a), S.petLevel(a), S.combatLevel(a)]), farmer ? [farmer.mode, worksKey(farmer)] : 0], nk, petView, petView === 'sheet' ? [petSort, petRows(s, petSort).map(a => a.id)] : 0]);
+      [pets.map(a => [a.name, a.baby, a.energy, a.speedLv, a.carryLv, a.mode, worksKey(a), S.petLevel(a), S.combatLevel(a)]), farmer ? [farmer.mode, worksKey(farmer)] : 0], nk, petView, areasOn, petView === 'sheet' ? [petSort, petRows(s, petSort).map(a => a.id)] : 0]);
     if (key === menuKey) return;
     let eggs = hd(`${ico(['items8', 8, 0, 0], 20)} EGGS`, nests ? `<span class="rw">HOMES ${S.homesUsed(s)}/${nests}</span>` : '<span class="rw">BUILD A NEST FIRST</span>');
     if (homeFull) eggs += `<div class="note sm">EVERY PET NEEDS A HOME, AND EVERY NEST IS TAKEN.</div>`;
@@ -670,7 +681,7 @@ function renderMenu() {
         sub: locked ? (PETS[k].badge ? 'NEEDS BADGE' : 'NOT FOUND') : priceSub(c), title: locked ? (PETS[k].badge ? `${PETS[k].name}: needs the ${BADGES[PETS[k].badge].name}` : `${PETS[k].name}: not found yet`) : `${PETS[k].name} egg`});
     }
     const tz = teaserId(id => id.startsWith('egg:')); if (tz) eggs += teaserCard(tz);
-    let mine = hd(`${ico(ICON.heart, 20)} PETS ${pets.length}`, pets.length ? `<span class="pv"><button class="sb${petView === 'cards' ? ' on' : ''}" data-act="pview" data-v="cards">CARDS</button><button class="sb${petView === 'sheet' ? ' on' : ''}" data-act="pview" data-v="sheet">SHEET</button><button class="sb${petView === 'tasks' ? ' on' : ''}" data-act="pview" data-v="tasks">TASKS</button></span>` : '');
+    let mine = hd(`${ico(ICON.heart, 20)} PETS ${pets.length}`, pets.length ? `<span class="pv"><button class="sb${areasOn ? ' on' : ''}" data-act="areas" data-tip="Show where each home's pets work">AREAS</button><button class="sb${petView === 'cards' ? ' on' : ''}" data-act="pview" data-v="cards">CARDS</button><button class="sb${petView === 'sheet' ? ' on' : ''}" data-act="pview" data-v="sheet">SHEET</button><button class="sb${petView === 'tasks' ? ' on' : ''}" data-act="pview" data-v="tasks">TASKS</button></span>` : '');
     if (petView === 'tasks' && pets.length) mine += taskListHtml(s, farmer, pets);
     else if (farmer && (petView === 'cards' || !pets.length)) mine += card({id: 'farmer:' + farmer.id, icon: ico(FARMER.art, 32), name: 'YOU', sub: workLabel(farmer).toUpperCase(), title: 'You, the farmer'});
     if (!pets.length) mine += `<div class="note">No pets yet. Pets live in Nests and take on the work the farm needs.</div>`;
@@ -770,14 +781,16 @@ function renderMenu() {
       <div class="set"><span>SOUND</span>${[['master', 'MASTER'], ['music', 'MUSIC'], ['sfx', 'EFFECTS']].map(([k, n]) => `<div class="vol" data-vol="${k}"><span>${n}</span><div class="vtrack" role="slider" aria-label="${n} volume" aria-valuemin="0" aria-valuemax="100"><i></i><u></u></div><b></b></div>`).join('')}</div>
       <div class="set"><button class="sb" data-act="export">EXPORT SAVE</button><button class="sb" data-act="import">IMPORT FILE</button><button class="sb" data-act="paste">PASTE SAVE</button><button class="sb" data-act="reset">NEW FARM</button>
         <p>${readOnly ? 'Not saving (see the message at the top).' : lastSaved ? 'Saved ' + secs((Date.now() - lastSaved) / 1000) + ' ago. ' : ''}Saves stay in this browser; export one to keep a copy or move it.</p></div>
-      <div class="set"><button class="sb" data-act="ui">UI SIZE: ${Math.round((window.uiSize || 1) * 100)}%</button><p>The size of buttons, panels and text. ${UI_SIZES.filter(uiFits).length < UI_SIZES.length ? 'Sizes that would not fit this screen are skipped.' : ''}</p></div>
+      <div class="set"><span>DISPLAY</span>${[['bright', 'BRIGHTNESS', 'Brightness'], ['ui', 'UI SIZE', 'UI size']].map(([k, n, a]) => { const L = slideVals(k); return `<div class="vol vw"><span>${n}</span><div class="vtrack" data-slide="${k}" tabindex="0" role="slider" aria-label="${a}" aria-valuemin="${Math.round(L[0] * 100)}" aria-valuemax="${Math.round(L[L.length - 1] * 100)}"><i></i><u></u></div><b></b></div>`; }).join('')}<p>Brightness changes only the farm view. UI size is the size of buttons, panels and text. ${UI_SIZES.filter(uiFits).length < UI_SIZES.length ? 'Sizes that would not fit this screen are skipped.' : ''}</p></div>
       <div class="set"><button class="sb" data-act="theme">THEME: ${theme().toUpperCase()}</button><button class="sb${nightLook ? ' on' : ''}" data-act="night">NIGHT LOOK: ${nightLook ? 'ON' : 'OFF'}</button><p>${dayPart()}. A day is ${DAY / 60} minutes of play; some critters only come out at night. Turning the look off keeps the clock.</p></div>
       <div class="set"><button class="sb" data-act="gfx">GRAPHICS: ${gfxPref().toUpperCase()}</button><p>${gfxPref() === 'auto' ? 'Auto picks the look for this device and lowers it if the game runs slowly. Now: ' + (view ? view.gfx.tier : 'high').toUpperCase() + '.' : 'Low draws the least and saves power. High draws everything.'}</p></div>
       <div class="set"><button class="sb${cinePref ? ' on' : ''}" data-act="cine">CINEMATIC CAMERA: ${cinePref ? 'ON' : 'OFF'}</button><p>When you rest, the camera drifts slowly around your farm.</p></div>
       <div class="set"><p>Crops picked: ${fmt(s.stats.harvested)} · fish caught: ${fmt(s.stats.caught)} · trees chopped: ${fmt(s.stats.chopped || 0)} · rocks mined: ${fmt(s.stats.mined || 0)} · orders: ${fmt(s.stats.orders || 0)} · trips: ${fmt(s.stats.trips || 0)} · honey: ${fmt(s.stats.honey || 0)} · critters caught: ${fmt(s.stats.critters || 0)} · flowers planted: ${fmt(s.stats.flowers || 0)} · coins earned: ${fmt(s.stats.earned)} · food cooked: ${fmt(s.stats.cooked)} · ${VERSION}</p></div>`;
   }
   menuKey = key;
-  const g = $('grid'), st = renderMenu.tab === tab ? g.scrollTop : 0; g.innerHTML = html; g.scrollTop = st; snapGrid();
+  const g = $('grid'), st = renderMenu.tab === tab ? g.scrollTop : 0, fk = document.activeElement && g.contains(document.activeElement) && document.activeElement.dataset.slide;
+  g.innerHTML = html; g.scrollTop = st; snapGrid();
+  if (fk) { const f = g.querySelector(`[data-slide="${fk}"]`); if (f) f.focus({preventScroll: true}); }   // a slider keeps its focus when the menu redraws
   if (tab === 'settings') { if (keysOpen) kbPaint(); else syncVol(); }
   // a new tab's cards step in; a newly picked card snaps its frame in (not on every redraw of the same pick)
   if (renderMenu.tab && renderMenu.tab !== tab) replay(g, 'a-swap');
@@ -799,7 +812,25 @@ function syncVol() {
     const x = A.getVolume(v.dataset.vol), p = Math.round(x * 100);
     v.querySelector('i').style.width = p + '%'; v.querySelector('u').style.left = p + '%'; v.querySelector('b').textContent = p + '%'; v.querySelector('.vtrack').setAttribute('aria-valuenow', p);
   }
+  for (const t of document.querySelectorAll('.vtrack[data-slide]')) {   // brightness and UI size: stepped sliders
+    const k = t.dataset.slide, L = slideVals(k), i = slideDrag && slideDrag.t === t ? slideDrag.i : slideIdx(k), p = L.length > 1 ? Math.round(100 * i / (L.length - 1)) : 0, row = t.parentNode;
+    row.querySelector('i').style.width = p + '%'; row.querySelector('u').style.left = p + '%'; row.querySelector('b').textContent = Math.round(L[i] * 100) + '%'; t.setAttribute('aria-valuenow', Math.round(L[i] * 100));
+  }
 }
+// stepped sliders (Settings > DISPLAY). bright: 50-150% in 5% steps, a CSS filter on the farm canvas (nothing set at 100%).
+// ui: only the sizes that fit this screen (uiFits); a drag shows the step and applies it on release, because applyUI rebuilds every icon.
+const briPref = () => { const v = +pref.get('bright', '1'); return v >= 0.5 && v <= 1.5 ? v : 1; };
+const applyBright = () => { const b = briPref(), c = $('view'); if (c) c.style.filter = Math.abs(b - 1) < 1e-6 ? '' : `brightness(${b})`; };
+const slideVals = k => k === 'ui' ? UI_SIZES.filter(uiFits) : Array.from({length: 21}, (_, i) => Math.round((0.5 + i * 0.05) * 100) / 100);
+const slideIdx = (k, v = k === 'ui' ? window.uiSize || 1 : briPref()) => { const L = slideVals(k); let b = 0; L.forEach((x, i) => { if (Math.abs(x - v) < Math.abs(L[b] - v)) b = i; }); return b; };
+let slideDrag = null;
+function slideSet(k, i, commit) {   // pick step i; bright applies at once, ui only on commit
+  const v = slideVals(k)[i];
+  if (k === 'bright') { pref.set('bright', String(v)); applyBright(); }
+  else if (commit && v !== (window.uiSize || 1)) { window.uiWant = v; pref.set('ui', String(v)); onResize(); menuKey = ''; }
+  syncVol();
+}
+applyBright();
 // everything a skill unlocks, by level: [level, name, kind]
 function unlocksOf(k) {
   const out = PERKS[k].map(([L, text]) => [L, text.split(':')[0], 'perk', text]);
@@ -1688,6 +1719,7 @@ $('menu').addEventListener('click', e => {
   else if (b.dataset.act === 'tsub') { const a = s.agents.find(a => a.id === +b.dataset.id); if (a) S.toggleSub(s, a.id, b.dataset.w, b.dataset.j); A.ui('click'); }
   else if (b.dataset.act === 'pview') { petView = ['sheet', 'tasks'].includes(b.dataset.v) ? b.dataset.v : 'cards'; taskPick = null; pref.set('petview', petView); A.ui('click');
     if (petView === 'sheet') queueMicrotask(() => { const g = $('grid'), t = g.querySelector('.ptab'); if (t) g.scrollTop += t.getBoundingClientRect().top - g.getBoundingClientRect().top - 44; }); }   // after the redraw: bring the table into view
+  else if (b.dataset.act === 'areas') { areasOn = !areasOn; pref.set('areas', areasOn ? '1' : '0'); A.ui('click'); }
   else if (b.dataset.act === 'psort') { const c = b.dataset.col; petSort = petSort.col === c ? {col: c, dir: -petSort.dir} : {col: c, dir: PCOLS.find(x => x.id === c).text ? 1 : -1}; A.ui('click'); }
   else if (b.dataset.act === 'dtab') { dtabSet(b.dataset.d, b.dataset.v); A.ui('click'); }
   else if (b.dataset.act === 'cfilter') { plantFilter = b.dataset.v; A.ui('click'); }
@@ -1699,10 +1731,6 @@ $('menu').addEventListener('click', e => {
   else if (b.dataset.act === 'keyback') { keysOpen = false; kbStop(); A.ui('click'); }
   else if (b.dataset.act === 'keyreset') { kbStop(); kbNow = Object.fromEntries(KEYBINDS.map(a => [a.id, [...a.def]])); kbSave(); A.ui('click'); }
   else if (b.dataset.act === 'guide') { A.ui('click'); guideOpen(); }
-  else if (b.dataset.act === 'ui') {   // the next size that fits this screen, then back to 100%
-    const fit = UI_SIZES.filter(uiFits), next = fit[(fit.indexOf(window.uiSize || 1) + 1) % fit.length] || 1;
-    window.uiWant = next; pref.set('ui', String(next)); onResize(); A.ui('click');   // uiWant: still works if storage is blocked
-  }
   else if (b.dataset.act === 'theme') { pref.set('theme', THEMES[(THEMES.indexOf(theme()) + 1) % THEMES.length]); window.applyTheme(); A.ui('click'); }
   else if (b.dataset.act === 'cine') { cinePref = !cinePref; pref.set('cine', cinePref ? '1' : '0'); A.ui('click'); }
   else if (b.dataset.act === 'gfx') { const L = GFX_PICKS, n = L[(L.indexOf(gfxPref()) + 1) % L.length]; ls.set('bramble.gfx', n); ls.del('bramble.gfx.auto'); view.setGfx(n, 'high'); gfxMon.reset(); A.ui('click'); }   // a new pick forgets what Auto stepped down to
@@ -1724,10 +1752,22 @@ $('grid').addEventListener('click', e => {
 // volume sliders: drag on the track (patched in place, never redrawn while held)
 let volDrag = null;
 const volSet = (e, t) => { const r = t.getBoundingClientRect(), k = Math.max(0, Math.min(1, (e.clientX - r.left) / (r.width || 1))); A.setVolume(t.parentNode.dataset.vol, Math.round(k * 20) / 20); syncVol(); };
-$('grid').addEventListener('pointerdown', e => { const t = e.target.closest('.vtrack'); if (!t) return; volDrag = t; t.setPointerCapture(e.pointerId); volSet(e, t); });
-$('grid').addEventListener('pointermove', e => { if (volDrag) volSet(e, volDrag); });
-const volEnd = () => { if (volDrag) { volDrag = null; A.ui('click'); } };
+// stepped sliders (brightness, UI size): the same track; the drag snaps to the nearest allowed step, UI size applies on release
+const slideAt = (e, t) => { const r = t.getBoundingClientRect(), n = slideVals(t.dataset.slide).length; return Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / (r.width || 1))) * (n - 1)); };
+$('grid').addEventListener('pointerdown', e => {
+  const t = e.target.closest('.vtrack'); if (!t) return;
+  if (t.dataset.slide) { slideDrag = {t, i: slideAt(e, t)}; t.setPointerCapture(e.pointerId); t.focus({preventScroll: true}); slideSet(t.dataset.slide, slideDrag.i, false); return; }
+  volDrag = t; t.setPointerCapture(e.pointerId); volSet(e, t);
+});
+$('grid').addEventListener('pointermove', e => { if (volDrag) volSet(e, volDrag); else if (slideDrag) { slideDrag.i = slideAt(e, slideDrag.t); slideSet(slideDrag.t.dataset.slide, slideDrag.i, false); } });
+const volEnd = () => { if (slideDrag) { const d = slideDrag; slideDrag = null; slideSet(d.t.dataset.slide, d.i, true); A.ui('click'); } else if (volDrag) { volDrag = null; A.ui('click'); } };
 $('grid').addEventListener('pointerup', volEnd); $('grid').addEventListener('pointercancel', volEnd);
+$('grid').addEventListener('keydown', e => {   // arrow keys step a focused stepped slider (Home / End jump to the ends)
+  const t = e.target.closest && e.target.closest('.vtrack[data-slide]'); if (!t) return;
+  const k = t.dataset.slide, n = slideVals(k).length, d = {ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1}[e.key];
+  const i = d ? Math.max(0, Math.min(n - 1, slideIdx(k) + d)) : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : -1;
+  if (i < 0) return; e.preventDefault(); slideSet(k, i, true); A.ui('click');
+});
 $('importFile').addEventListener('change', e => { const f = e.target.files[0]; if (f) f.text().then(importSave); e.target.value = ''; });
 // the buttons inside the detail pane and the world info panel
 function panelClick(e) {
@@ -2153,8 +2193,8 @@ function paintAt(e) {
   const picked = view.pick(e.clientX, e.clientY).tile; if (!picked) return;
   const tile = snapTile((buildKind(tool) || (movingB(tool) || {}).kind), picked);
   const t = S.tileAt(s, tile.x, tile.z), bk = buildKind(tool);
-  // the hoe, seeds, clear, fertilizer and tonic act on a whole plot: once per plot in a drag, like one cell before
-  const k = plotTool(t) ? 'p' + (tile.x & ~1) + ',' + (tile.z & ~1) : tile.x + ',' + tile.z; if (painted.has(k)) return; painted.add(k);
+  // seeds, clear, fertilizer and tonic act on a whole plot: once per plot in a drag, like one cell before (the hoe starts a new plot on each free cell)
+  const po = plotTool(t) && S.plotAt(s, tile.x, tile.z), k = po ? 'p' + po.x + ',' + po.z : tile.x + ',' + tile.z; if (painted.has(k)) return; painted.add(k);
   const mb = movingB(tool);
   if (moveId(tool) != null) {   // putting a held building down
     if (painted.size > 1) return;
@@ -2331,12 +2371,14 @@ function hoverCell(tile, building) {   // (a building that sits on the plot grid
     : tool === 'axe' ? !!t.n && t.n.k === 'tree' : tool === 'pick' ? !!t.n && t.n.k === 'rock'
     : uk === 'fertilizer' ? !!p && !(p.fert >= USES.fertilizer.fert) : uk === 'tonic' ? !!(p && p.crop && p.crop.g < 1) || !!(t.n && t.n.k === 'tree' && t.n.g < 1)
     : uk === 'sapling' || tool === 'sapling' || (tool && tool.startsWith('bush:')) || tool === 'flower' ? empty : tool === 'net' ? true : oc ? orchardRoom(t) : !!p && !p.crop;
-  // a plot tool (or no tool over soil) outlines the whole 2x2 plot the click would act on
-  if (plotTool(t) || (idle() && p)) view.setCursor({x: t.x & ~1, z: t.z & ~1}, ok, 2, 2);
+  // a plot tool (or no tool over soil) outlines the whole 2x2 plot the click would act on; the hoe and an orchard plant over grass
+  // outline the new 2x2 patch with the hovered cell as its north-west corner
+  if (p && (plotTool(t) || idle())) view.setCursor({x: p.x, z: p.z}, ok, 2, 2);
+  else if (!t.soil && (tool === 'hoe' || oc)) view.setCursor({x: t.x, z: t.z}, ok, 2, 2);
   else view.setCursor(tool ? tile : null, ok);
 }
-// an orchard plant stands on a free 2x2 of grass (no plot under it)
-const orchardRoom = t => S.plotCells(s, t.x & ~1, t.z & ~1).every(c => c && !c.soil && !c.b && !c.n && !c.road);
+// an orchard plant stands on a free 2x2 of grass (no plot under it), the hovered cell is its north-west corner
+const orchardRoom = t => S.plotCells(s, t.x, t.z).every(c => c && !c.soil && !c.b && !c.n && !c.road);
 // tools that act on the plot holding the cell: the hoe and seeds always, clear, fertilizer and tonic on soil
 const plotTool = t => tool === 'hoe' || !!S.cropById[tool] || (!!t && t.soil && (tool === 'clear' || useKind(tool) === 'fertilizer' || useKind(tool) === 'tonic'));
 function endPointer(e) {
@@ -2516,7 +2558,7 @@ function tick(dt, draw = true, frameDt = 0) {
   if (arcUI.on && draw) arcUI.frame(dt === undefined ? frameDt : dt);   // the cabinet runs on the game loop's snapped frame dt (one clock)
   const vdt = dt === undefined ? frameDt : Math.min(0.1, dt), bt = window.__pp && window.__pp.bt;
   if (bt && bt.on) bt.frame(vdt, draw);   // a battle (js/battle-ui.js, dev-only for now) is drawn INSTEAD of the farm: the farm draws nothing extra
-  else { view.setCine(TEST && !cineForce ? null : titled ? 'title' : cinePref ? 'play' : null); const wd = draw && !(RUI && RUI.on) && !(GUI && GUI.on) && (dt !== undefined || arcUI.worldFrame()); view.render(s, selected, wd, vdt); if (wd && dt === undefined) arcUI.snapWorld(); }   // the Sky Route map covers the farm: nothing is drawn under it; the cabinet takes one picture of the farm and then the farm is not drawn while it is open (js/arcade-ui.js, arcFx)
+  else { syncAreas(); view.setCine(TEST && !cineForce ? null : titled ? 'title' : cinePref ? 'play' : null); const wd = draw && !(RUI && RUI.on) && !(GUI && GUI.on) && (dt !== undefined || arcUI.worldFrame()); view.render(s, selected, wd, vdt); if (wd && dt === undefined) arcUI.snapWorld(); }   // the Sky Route map covers the farm: nothing is drawn under it; the cabinet takes one picture of the farm and then the farm is not drawn while it is open (js/arcade-ui.js, arcFx)
 }
 // the view moves by the frame's own time (rAF timestamp snapped to the display refresh), so a pan glides evenly
 const frameClock = createFrameClock({maxDt: 0.1});
