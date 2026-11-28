@@ -1,0 +1,922 @@
+// 3D building models: boxes, prisms and 8-sided cylinders with procedural pixel textures.
+// Rule 1 (one pixel size): every texture pixel is exactly one sprite pixel (8 per world unit along every face). Sizes below are
+// in those pixels (8 to a cell); every part is a whole number of pixels at least 1 px thick (only roof slopes, cylinder radii and
+// turned parts may fall between). Unlit, like the sprites: light from the top left, so each face gets a fixed shade from its
+// direction (top brightest, then west, south, east, north), shadows lean cool and tops lean warm.
+//
+// v1.10 texturing: ONE 8-bit atlas of palette indices (every material is a hand-painted tile, 4-5 tones, see "tiles") and a
+// colour table (palette index x shade step) that makes every step darker (toward blue-purple) or lighter (toward warm yellow).
+// The fragment shader works per texel, in the world's pixel grid:
+//   - tile lookup: world-anchored tiles (planks, stone... continuous over neighbouring parts) or part-anchored decals (doors,
+//     windows, roofs, screens: tile pixel 0,0 sits on the part face's corner), nearest filtering, no scaling;
+//   - baked ambient occlusion: each model gets a small voxel volume (1 voxel = 1 art pixel, built from its own parts, ground
+//     counts as solid, blurred 7x7x7); the shader steps the colour 0-3 tones darker with a 2x2 ordered dither, so contact shadows
+//     under eaves, at inner corners and at the foot of walls stay pixel-crisp;
+//   - grime: stone, wood and plaster take moss or mud in the bottom 3 rows of a face that stands on the ground;
+//   - the 1 px light (top, left) / dark (bottom, right) edge of every face, as colour steps.
+// A model's origin is the building's corner cell (x, z); its front faces +z (toward the default camera).
+const V3 = THREE.Vector3;
+// The game's three.js build is tree-shaken (tools/build-three.mjs) and has no DataTexture: a Texture holding raw bytes is the same thing.
+const L8 = 1024, LA8 = 1025, RGBA8 = 1023;   // THREE.LuminanceFormat, LuminanceAlphaFormat, RGBAFormat
+function dataTex(data, w, h, format) {
+  const t = new THREE.Texture(); t.image = {data, width: w, height: h}; t.isDataTexture = true; t.format = format;
+  t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.flipY = false; t.unpackAlignment = 1; t.needsUpdate = true; return t;
+}
+const S8 = 1 / 8;
+
+// ---------- palette and tiles ----------
+// A tile is painted once into the atlas: paint(c) with c.px(x, y, '#rrggbb') (wraps), c.rect, c.fill, c.r() (seeded), c.ri(n).
+// y runs down like a canvas. Colours come from the sprite sheets (farmprops16, goods8, wild8): wood #633d1e/#ac6a34/#e09a46,
+// stone #484a68/#686c8e/#aab2d6, roof #7f170a/#b8301c/#e86e5a, greens #216628/#3b9037/#84c846.
+const PALX = [[255, 0, 255]], PALM = new Map();
+const hexRGB = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+function pal(hex) {
+  let i = PALM.get(hex); if (i !== undefined) return i;
+  const [r, g, b] = hexRGB(hex);
+  if (PALX.length < 256) { i = PALX.length; PALX.push([r, g, b]); }
+  else { let bd = 1e9; i = 1; for (let k = 1; k < 256; k++) { const d = (PALX[k][0] - r) ** 2 + (PALX[k][1] - g) ** 2 + (PALX[k][2] - b) ** 2; if (d < bd) { bd = d; i = k; } } }
+  PALM.set(hex, i); return i;
+}
+function pal2(a, b) { if (PALX.length > 254) return pal(a); const i = PALX.length; PALX.push(hexRGB(a), hexRGB(b)); return i; }   // two neighbours (the grime pair)
+const at = (R, i) => R[Math.max(0, Math.min(4, i))];
+const RAMP = {   // dark, shade, base, light, highlight: shadows lean purple, highlights lean warm
+  wood: ['#42261c', '#7b4a28', '#a96a33', '#d28d47', '#f0c36e'], woodD: ['#2e1b1a', '#573420', '#7e4d2a', '#a46c3a', '#c9924f'],
+  sage: ['#1d4535', '#2f6a3a', '#4f9150', '#78b868', '#a8dc88'], redw: ['#4e1424', '#82201f', '#b8402a', '#e0704e', '#ff9e78'],
+  stone: ['#26283f', '#484a68', '#686c8e', '#8c94b8', '#b8c0de'], roofR: ['#52162a', '#9a2224', '#cf4630', '#ee7450', '#ffa878'],
+  roofB: ['#1c2764', '#2f4c92', '#4872c4', '#6a9ae0', '#9cc4f4'], plaster: ['#a8846c', '#d4ac88', '#eed0a0', '#f9e4ba', '#fff6dc'],
+  straw: ['#6e4420', '#a87c2c', '#d4a540', '#eccb66', '#faeaa4'], iron: ['#24243a', '#4c4c68', '#7a7a94', '#a4a6c0', '#d6d8ec'],
+  bark: ['#2a1814', '#48281c', '#6c4220', '#8e5c30', '#b8844c'], leaf: ['#123f1c', '#216628', '#3b9037', '#62b848', '#9ad868'],
+  leafM: ['#16403a', '#286854', '#3b8a5e', '#5cb27c', '#8cd8a4'], rock: ['#38385a', '#5e6288', '#8c90ac', '#b0b6d2', '#dce2f2'],
+  terra: ['#6e2e2a', '#a55822', '#d0703a', '#ea9858', '#f8c88c'], marble: ['#7a82a6', '#a4aac8', '#d0d4e6', '#eceef8', '#ffffff'],
+  copper: ['#5e3022', '#a55822', '#d0803a', '#f0b060', '#ffdc98'], gravel: ['#5e4a38', '#8c7452', '#b49a6e', '#d8c496', '#f2e6bc'],
+  dirt: ['#2e1c16', '#4f3118', '#6a4220', '#8a5a2c', '#aa7a46'], burlap: ['#7e5a3a', '#b0844c', '#d2a870', '#e8c98e', '#f8e4b8'],
+  water: ['#1f3a7a', '#2f5cb0', '#3a76d0', '#5aa0ec', '#b4e2ff'], trim: ['#8a6a58', '#c8a888', '#e8d0a8', '#f6e6c4', '#fffaea'],
+  glassR: ['#3a6cb8', '#5c9ed4', '#8cc8f0', '#c0e8ff', '#f4fcff'], skep: ['#7e5418', '#a87a24', '#d4a43c', '#f2d46a', '#fff0a8'],
+  teal: ['#0c3a48', '#14606a', '#1f8e8a', '#35c4b8', '#8cf0dc'], cred: ['#4a1020', '#8c1c24', '#c8302a', '#e85a48', '#ff9a80'],
+  purple: ['#221048', '#42257a', '#6a3ca8', '#9468d0', '#c8a4f4'], gold: ['#6a4414', '#b4781c', '#e0a830', '#f8d050', '#fff0a0'],
+  cream: ['#a88a78', '#d8bc9c', '#f4e4c4', '#fff4dc', '#ffffff'],
+};
+const TILES = {}, VARS = {};
+function def(name, w, h, paint, o = {}) {
+  const nv = o.variants || 1; VARS[name] = nv;
+  for (let v = 0; v < nv; v++) TILES[v ? name + '~' + v : name] = {name, w, h, paint, v, local: !!o.local, glow: !!o.glow, grime: o.grime || null};
+}
+const solid = (name, hex, o) => def(name, 1, 1, c => c.fill(hex), o);
+const MOSS = ['#52823c', '#3a6030'], MUD = ['#5c4228', '#463220'], SOOT = ['#3c3a4c', '#2c2a3c'];
+
+function boards(c, R, o = {}) {   // boards bh px thick: lit top row, seam below, staggered joints with nails, grain, knots; vert = turned a quarter
+  const vert = !!o.vert, bh = o.bh || 4, L = vert ? c.h : c.w, N = (vert ? c.w : c.h) / bh;
+  const P = (a, b, col) => vert ? c.px(b, a, col) : c.px(a, b, col);
+  let jPrev = c.ri(L);
+  for (let b = 0; b < N; b++) {
+    const y0 = b * bh, jA = (jPrev + 13 + c.ri(Math.max(1, L - 26))) % L, jB = (jA + (L >> 2) + c.ri(L >> 1)) % L, lenA = (jB - jA + L) % L;
+    const tn = () => { const r = c.r(); return r < 0.18 ? 1 : r < 0.62 ? 2 : r < 0.9 ? 3 : 4; };
+    const tA = tn(); let tB = tn(); if (tB === tA) tB = tA === 2 ? 3 : 2;
+    jPrev = jA;
+    for (let x = 0; x < L; x++) {
+      const u = (x - jA + L) % L, tb = u < lenA ? tA : tB;
+      for (let k = 0; k < bh - 1; k++) P(x, y0 + k, k === 0 ? at(R, tb + 1) : k === bh - 2 && bh > 4 ? at(R, tb - 1) : at(R, tb));
+      P(x, y0 + bh - 1, R[0]);
+    }
+    for (const jx of [jA, jB]) { for (let k = 0; k < bh - 1; k++) P(jx, y0 + k, R[0]); P(jx + 2, y0 + 1, R[4]); P(jx - 2, y0 + 1, at(R, 3)); }
+    for (let g = 0; g < 3; g++) {   // grain strokes
+      const gx = c.ri(L), gl = 3 + c.ri(6), gy = y0 + 1 + c.ri(bh - 2), u = (gx - jA + L) % L, tb = u < lenA ? tA : tB, col = c.r() < 0.6 ? at(R, tb - 1) : at(R, tb + 1);
+      for (let k = 0; k < gl; k++) P(gx + k, gy, col);
+    }
+  }
+  for (let n = 0; n < (o.knots === undefined ? 3 : o.knots); n++) {   // knots: a dark ring
+    const b = c.ri(N), x = c.ri(L), y0 = b * bh;
+    P(x, y0 + 1, R[1]); P(x + 1, y0 + 1, R[0]); P(x + 2, y0 + 1, R[1]); P(x, y0 + 2, R[0]); P(x + 1, y0 + 2, R[1]); P(x + 2, y0 + 2, R[0]);
+  }
+}
+function blocks(c, R, o = {}) {   // stone: blocks of varied size, tone, chips and cracks; mortar dark, lit top-left edge, shaded bottom-right
+  const rows = o.rows || [5, 6, 5, 6, 5, 5], W = c.w; c.fill(R[0]);
+  let y = 0;
+  rows.forEach((h, r) => {
+    let x = -c.ri(8); const ws = [];
+    while (x < W) { const w = o.min + c.ri(o.max - o.min + 1); ws.push([x, w]); x += w; }
+    const over = x - W; if (over > 0) ws[ws.length - 1][1] -= over; if (ws[ws.length - 1][1] < 4) { ws.pop(); ws[ws.length - 1][1] += 0; }
+    ws.forEach(([x0, w0], n) => {
+      let w = w0; if (n === ws.length - 1) w = W - x0 + (ws[0][0] < 0 ? ws[0][0] : 0) + 0; w = Math.max(4, Math.min(w0, w));
+      const rr = c.r(), tb = rr < 0.22 ? 1 : rr < 0.7 ? 2 : 3;
+      for (let j = 0; j < h - 1; j++) for (let i = 0; i < w - 1; i++) {
+        let t = tb; if (j === 0 || i === 0) t = tb + 1; else if (j === h - 2 || i === w - 2) t = tb - 1;
+        c.px(x0 + i, y + j, at(R, t));
+      }
+      c.px(x0 + w - 2, y, R[0]); c.px(x0, y + h - 2, R[0]);   // rounded corners
+      if (c.r() < 0.5) { const sx = x0 + 1 + c.ri(Math.max(1, w - 4)), sy = y + 1 + c.ri(Math.max(1, h - 3)); c.px(sx, sy, at(R, tb + 1)); c.px(sx + 1, sy, at(R, tb + 1)); }
+      if (c.r() < 0.4) { const sx = x0 + 1 + c.ri(Math.max(1, w - 4)), sy = y + 1 + c.ri(Math.max(1, h - 3)); c.px(sx, sy, at(R, tb - 1)); c.px(sx + 1, sy, at(R, tb - 1)); }
+      if (c.r() < 0.12) { c.px(x0 + w - 3, y + h - 3, R[0]); c.px(x0 + w - 2, y + h - 3, R[1]); c.px(x0 + w - 3, y + h - 4, R[1]); }   // a chipped corner
+    });
+    y += h;
+  });
+  for (let n = 0; n < (o.cracks === undefined ? 2 : o.cracks); n++) { let x = c.ri(W), yy = c.ri(c.h - 6); for (let k = 0; k < 5; k++) { c.px(x, yy, R[1]); c.px(x, yy + 1, R[1]); x += k % 2 ? 1 : 0; yy += 1; } }
+}
+function cobbles(c, R) {   // rounded stones, jittered on an 8 px grid
+  c.fill(R[0]);
+  for (let gy = 0; gy < c.h / 8; gy++) for (let gx = 0; gx < c.w / 8; gx++) {
+    const x0 = gx * 8 + c.ri(2), y0 = gy * 8 + c.ri(2), w = 6 + c.ri(2), h = 6 + c.ri(2), tb = c.r() < 0.3 ? 1 : c.r() < 0.5 ? 3 : 2;
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+      if ((i === 0 || i === w - 1) && (j === 0 || j === h - 1)) continue;
+      let t = tb; if (j === 0 || i === 0) t = tb + 1; else if (j >= h - 2 || i >= w - 2) t = tb - 1;
+      c.px(x0 + i, y0 + j, at(R, t));
+    }
+    c.px(x0 + 2, y0 + 2, at(R, tb + 1)); c.px(x0 + 3, y0 + 2, at(R, tb + 1));
+  }
+}
+function shingles(c, R, o = {}) {   // local: row 0 is at the eave (the bottom of the tile). Shingles 8 x 4, a lit top row, a shaded lower edge, a dark seam
+  const rh = 4, rows = c.h / rh;
+  for (let row = 0; row < rows; row++) {
+    const y0 = c.h - (row + 1) * rh, off = row % 2 ? 4 : 0;
+    for (let t = 0; t < c.w / 8; t++) {
+      const x0 = t * 8 + off, rr = c.r(), tb = rr < 0.2 ? 3 : rr < 0.7 ? 2 : 1;
+      for (let i = 0; i < 8; i++) {
+        c.px(x0 + i, y0, at(R, tb + 1)); c.px(x0 + i, y0 + 1, at(R, tb)); c.px(x0 + i, y0 + 2, at(R, tb)); c.px(x0 + i, y0 + 3, i === 0 || i === 7 ? R[0] : R[1]);
+      }
+      for (let k = 0; k < 3; k++) c.px(x0 + 7, y0 + k, R[1]);
+      if (c.r() < 0.5) { c.px(x0 + 2 + c.ri(3), y0 + 1, at(R, tb + 1)); c.px(x0 + 3 + c.ri(3), y0 + 2, at(R, tb - 1)); }
+      if (o.moss && c.r() < 0.12) { c.px(x0 + 1, y0 + 2, RAMP.leaf[2]); c.px(x0 + 2, y0 + 2, RAMP.leaf[2]); c.px(x0 + 1, y0 + 1, RAMP.leaf[3]); }
+    }
+  }
+}
+function foliage(c, R, o = {}) {   // clumps of leaves 4 x 3: lit top, dark underside
+  c.fill(R[2]);
+  const n = o.n || 14;
+  for (let i = 0; i < n; i++) {
+    const x = c.ri(c.w), y = c.ri(c.h);
+    c.rect(x, y + 2, 4, 1, R[1]); c.rect(x + 1, y + 3, 2, 1, R[0]);
+    c.rect(x, y + 1, 4, 1, R[2]); c.rect(x + 1, y, 2, 1, R[3]); c.px(x + 1, y, R[4]); c.px(x, y + 1, R[3]);
+  }
+  if (o.flowers) o.flowers.forEach((col, i) => { for (let k = 0; k < 2; k++) { const x = c.ri(c.w), y = c.ri(c.h); c.px(x, y, col); c.px(x + 1, y, col); c.px(x, y + 1, col); } });
+}
+function strawy(c, R) {
+  c.fill(R[2]);
+  for (let i = 0; i < c.w * c.h / 14; i++) { const x = c.ri(c.w), y = c.ri(c.h), l = 3 + c.ri(4), col = i % 3 === 0 ? R[3] : i % 3 === 1 ? R[1] : R[4]; for (let k = 0; k < l; k++) c.px(x + k, y + (k > 3 ? 1 : 0), col); }
+}
+function metal(c, R, o = {}) {
+  c.fill(R[2]);
+  for (let i = 0; i < 6; i++) { const x = c.ri(c.w), y = c.ri(c.h); c.rect(x, y, 3, 1, R[3]); c.px(x + 3, y + 1, R[3]); c.rect(x - 1, y + 2, 2, 1, R[1]); }
+  for (let y = 0; y < c.h; y += 8) { for (let x = 0; x < c.w; x++) { c.px(x, y, R[1]); c.px(x, y + 1, R[3]); } if (o.rivets) for (let x = 2; x < c.w; x += 8) { c.px(x, y + 3, R[4]); c.px(x + 1, y + 3, R[0]); } }
+}
+function weave(c, R, o = {}) {   // woven cloth/wicker: 2 x 2 checks with a lit top-left and shaded bottom-right
+  c.fill(R[2]);
+  for (let y = 0; y < c.h; y += 2) for (let x = 0; x < c.w; x += 2) {
+    const a = ((x >> 1) + (y >> 1)) % 2;
+    c.px(x, y, a ? R[3] : R[2]); c.px(x + 1, y, a ? R[2] : R[3]); c.px(x, y + 1, a ? R[2] : R[1]); c.px(x + 1, y + 1, a ? R[1] : R[2]);
+  }
+}
+function waterTex(c, R, o = {}) {
+  c.fill(R[2]);
+  for (let i = 0; i < 9; i++) { const x = c.ri(c.w), y = c.ri(c.h); c.rect(x, y, 4, 1, R[3]); c.rect(x + 1, y + 1, 2, 1, R[1]); }
+  for (let i = 0; i < 4; i++) { const x = c.ri(c.w), y = c.ri(c.h); c.rect(x, y, 2, 1, R[4]); }
+}
+
+// ---- the tiles ----
+def('planks', 64, 32, c => boards(c, RAMP.wood), {variants: 3, grime: MUD});
+def('planksD', 64, 32, c => boards(c, RAMP.woodD), {variants: 2, grime: MUD});
+def('planksV', 32, 32, c => boards(c, RAMP.wood, {vert: true}), {grime: MUD});
+def('sage', 64, 32, c => boards(c, RAMP.sage, {knots: 2}), {grime: MOSS});
+def('planksR', 64, 32, c => boards(c, RAMP.redw, {knots: 2}), {grime: MUD});
+def('beam', 16, 16, c => { const R = RAMP.woodD; c.fill(R[2]); for (let i = 0; i < 7; i++) { const x = c.ri(16), y = c.ri(16); c.rect(x, y, 1, 3, R[1]); c.rect(x + 1, y + 1, 1, 2, R[3]); } c.px(3, 3, R[4]); c.px(10, 9, R[4]); c.px(4, 4, R[0]); c.px(11, 10, R[0]); }, {grime: MUD, variants: 2});
+def('stone', 64, 32, c => blocks(c, RAMP.stone, {min: 7, max: 13}), {variants: 3, grime: MOSS});
+def('cobble', 32, 32, c => cobbles(c, RAMP.stone), {variants: 2, grime: MOSS});
+def('plaster', 32, 32, c => {
+  const R = RAMP.plaster; c.fill(R[2]);
+  for (let i = 0; i < 9; i++) { const x = c.ri(32), y = c.ri(32); c.rect(x, y, 4, 2, R[3]); c.rect(x + 1, y + 2, 3, 1, R[1]); }
+  for (let i = 0; i < 6; i++) { const x = c.ri(32), y = c.ri(32); c.rect(x, y, 2, 2, R[1]); c.px(x + 2, y + 1, R[1]); }
+  for (let i = 0; i < 4; i++) { const x = c.ri(32), y = c.ri(32); c.px(x, y, R[4]); c.px(x + 1, y, R[4]); }
+  for (let n = 0; n < 2; n++) { let x = c.ri(32), y = c.ri(26); for (let k = 0; k < 5; k++) { c.px(x, y, R[0]); x += k % 2; y++; } }
+}, {variants: 2, grime: MUD});
+def('roofR', 16, 48, c => shingles(c, RAMP.roofR, {moss: true}), {local: true, variants: 3});
+def('roofB', 16, 48, c => shingles(c, RAMP.roofB, {moss: true}), {local: true, variants: 3});
+def('ridge', 16, 2, c => { const R = RAMP.roofR; for (let x = 0; x < 16; x++) { const k = x % 4; c.px(x, 0, k === 0 ? R[4] : k === 3 ? R[1] : R[3]); c.px(x, 1, k === 3 ? R[0] : k === 0 ? R[3] : R[2]); } }, {local: true});
+def('ridgeB', 16, 2, c => { const R = RAMP.roofB; for (let x = 0; x < 16; x++) { const k = x % 4; c.px(x, 0, k === 0 ? R[4] : k === 3 ? R[1] : R[3]); c.px(x, 1, k === 3 ? R[0] : k === 0 ? R[3] : R[2]); } }, {local: true});
+def('straw', 32, 32, c => strawy(c, RAMP.straw));
+def('strawD', 32, 32, c => { const R = RAMP.straw; c.fill(R[1]); for (let i = 0; i < 70; i++) { const x = c.ri(32), y = c.ri(32), l = 3 + c.ri(3), col = i % 2 ? R[2] : R[0]; for (let k = 0; k < l; k++) c.px(x + k, y, col); } });
+def('ironL', 32, 32, c => metal(c, RAMP.iron.map((h, i, a) => a[Math.min(4, i + 1)])));
+def('iron', 32, 32, c => metal(c, RAMP.iron, {rivets: true}));
+def('bark', 32, 32, c => {
+  const R = RAMP.bark; c.fill(R[2]);
+  for (let s = 0; s < 8; s++) {
+    const x = s * 4 + (s % 2); let y = c.ri(32);
+    for (let n = 0; n < 2; n++) { const l = 5 + c.ri(5); for (let k = 0; k < l; k++) { c.px(x + (k % 7 === 3 ? 1 : 0), y + k, R[0]); c.px(x + 1 + (k % 7 === 3 ? 1 : 0), y + k, R[1]); c.px(x - 1, y + k, R[3]); } y += l + 3 + c.ri(6); }
+  }
+  for (let i = 0; i < 5; i++) { const x = c.ri(32), y = c.ri(32); c.px(x, y, R[4]); c.px(x, y + 1, R[4]); }
+}, {grime: MOSS});
+def('produce', 32, 32, c => {   // the top of a full crate: a heap of crops 5 x 4 px each with a lit top-left and a dark bottom row
+  c.fill('#4a2c1c');
+  const cols = [['#e8454a', '#b02a2a', '#ff8a82'], ['#f5a83c', '#c27a22', '#ffd47a'], ['#84c846', '#3b9037', '#c4ec84'], ['#a85cd0', '#743d94', '#d4a0f0'], ['#f7d65a', '#c9a634', '#fff09c']];
+  for (let gy = 0; gy < 4; gy++) for (let gx = 0; gx < 4; gx++) {
+    const k = cols[(gx * 3 + gy * 2) % cols.length], ox = gx * 8 + (gy % 2) * 3, oy = gy * 8 + 1;
+    for (let j = 0; j < 4; j++) for (let i = 0; i < 5; i++) { if ((i === 0 || i === 4) && (j === 0 || j === 3)) continue; c.px(ox + i, oy + j, j === 3 ? k[1] : k[0]); }
+    c.px(ox + 1, oy, k[2]); c.px(ox + 1, oy + 1, k[2]); c.px(ox + 3, oy - 1, '#3b9037');
+  }
+});
+def('burlap', 16, 16, c => { weave(c, RAMP.burlap); for (let x = 1; x < 16; x += 3) c.px(x, 9, RAMP.burlap[0]); });
+def('rug', 16, 16, c => {   // blue wool with a cream diamond lattice
+  const R = [ '#233e78', '#3f78b0', '#5c9ed4', '#8cc4ec', '#eaf6ff']; c.fill(R[2]);
+  for (let y = 0; y < 16; y += 2) for (let x = 0; x < 16; x += 2) { c.px(x, y, R[3]); c.px(x + 1, y + 1, R[1]); }
+  for (let i = 0; i < 4; i++) { const cx = (i % 2) * 8 + 4, cy = (i >> 1) * 8 + 4; for (const [dx, dy] of [[0, -2], [-2, 0], [2, 0], [0, 2], [0, 0]]) c.px(cx + dx, cy + dy, dx || dy ? R[4] : '#f2c14e'); for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) c.px(cx + dx, cy + dy, R[0]); }
+});
+def('cushion', 16, 16, c => {
+  const R = ['#8a3a56', '#b8505c', '#e0707a', '#f4a0a8', '#ffd0d4']; c.fill(R[2]);
+  for (let y = 0; y < 16; y += 4) for (let x = 0; x < 16; x += 4) { c.px(x, y, R[4]); c.px(x + 1, y, R[3]); c.px(x, y + 1, R[3]); c.px(x + 2, y + 2, R[1]); c.px(x + 3, y + 3, R[0]); c.px(x + 3, y + 2, R[1]); c.px(x + 2, y + 3, R[1]); }
+});
+def('pondW', 32, 32, c => waterTex(c, ['#16306a', '#244a96', '#2f62b8', '#4a8ae0', '#a4d4ff']));
+def('water', 32, 32, c => waterTex(c, RAMP.water));
+def('stew', 32, 32, c => {
+  const R = ['#7a3a1c', '#a55822', '#c4701f', '#e09a46', '#ffd080']; c.fill(R[2]);
+  for (let i = 0; i < 6; i++) { const x = c.ri(32), y = c.ri(32); c.rect(x, y, 3, 1, R[3]); c.rect(x + 1, y + 1, 2, 1, R[1]); }
+  for (const [x, y, col] of [[4, 4, '#84c846'], [22, 18, '#84c846'], [14, 12, '#e8454a'], [26, 6, '#e8454a'], [6, 24, '#f7d65a'], [18, 28, '#e8454a']]) { c.rect(x, y, 2, 2, col); c.px(x + 1, y + 1, R[1]); }
+});
+def('glass', 3, 4, c => {   // a small window: two panes with a white bar, a glint, a darker sill row
+  const g = '#8cc8f0', l = '#c8ecff', f = '#f4fbff', d = '#5f9ad0';
+  [[l, f, g], [g, f, g], [g, f, g], [d, f, d]].forEach((row, y) => row.forEach((col, x) => c.px(x, y, col))); c.px(0, 1, '#e4f6ff'); c.px(2, 2, '#b4e0fa');
+}, {local: true});
+def('pane', 6, 6, c => {   // greenhouse glass: a white frame on the left and top, a diagonal glint, a darker lower edge
+  c.fill('#9ed4f0');
+  for (let i = 0; i < 6; i++) { c.px(0, i, '#eef6fc'); c.px(i, 0, '#eef6fc'); c.px(i, 5, '#74b4de'); c.px(5, i, '#82bee6'); }
+  c.px(2, 3, '#d4f0ff'); c.px(3, 2, '#d4f0ff'); c.px(2, 4, '#c0e6fa'); c.px(4, 2, '#c0e6fa');
+}, {local: true});
+solid('frameW', '#e6ecf2');
+def('flowers', 32, 32, c => foliage(c, RAMP.leaf, {n: 12, flowers: ['#e8454a', '#ffd438', '#f4f0f0', '#fb75ac']}));
+def('fbox', 3, 1, c => { c.px(0, 0, '#e8454a'); c.px(1, 0, '#ffd438'); c.px(2, 0, '#fb75ac'); }, {local: true});
+def('dirt', 32, 32, c => {
+  const R = RAMP.dirt; c.fill(R[2]);
+  for (let i = 0; i < 8; i++) { const x = c.ri(32), y = c.ri(32); c.rect(x, y, 3, 2, R[1]); c.rect(x + 1, y + 2, 2, 1, R[0]); }
+  for (let i = 0; i < 8; i++) { const x = c.ri(32), y = c.ri(32); c.rect(x, y, 2, 1, R[3]); c.px(x + 2, y, R[4]); }
+});
+def('leaves', 32, 32, c => foliage(c, RAMP.leaf), {variants: 2});
+def('leavesM', 32, 32, c => foliage(c, RAMP.leafM));
+def('copperM', 16, 16, c => metal(c, RAMP.copper));
+def('brew', 32, 32, c => { const R = ['#2a7a2c', '#3b9037', '#5fbf4a', '#8ee070', '#d4ff9c']; waterTex(c, R); for (const [x, y] of [[4, 4], [20, 12], [10, 22]]) c.rect(x, y, 2, 2, R[4]); });
+def('canvasR', 8, 8, c => { for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { const red = x < 4; const e = x % 4; c.px(x, y, red ? (e === 0 ? '#e85a48' : e === 3 ? '#9a1c24' : '#cf3a2c') : (e === 0 ? '#fff6e0' : e === 3 ? '#d8c0a0' : '#f6e4c4')); } });
+def('wicker', 16, 16, c => weave(c, ['#6e421c', '#9a6428', '#c98f3e', '#e2b060', '#f6d088']));
+def('paper', 8, 8, c => { c.fill('#f4ecd8'); for (let y = 1; y < 8; y += 2) for (let x = 1; x < 6; x++) if ((x + y) % 5) c.px(x, y, '#b8a888'); c.px(0, 0, '#fff8e8'); });
+def('gravel', 32, 32, c => {
+  const R = RAMP.gravel; c.fill(R[2]);
+  for (let i = 0; i < 12; i++) { const x = c.ri(32), y = c.ri(32); c.rect(x, y, 3, 2, R[i % 2 ? 1 : 3]); c.px(x, y + 1, R[0]); c.px(x + 2, y + 1, R[0]); c.px(x + 1, y, R[4]); }
+});
+def('rock', 32, 32, c => {
+  const R = RAMP.rock; c.fill(R[2]);
+  for (let i = 0; i < 6; i++) { const x = c.ri(32), y = c.ri(32); c.rect(x, y, 4, 2, R[3]); c.rect(x + 1, y - 1, 2, 1, R[4]); c.rect(x + 2, y + 2, 4, 1, R[1]); c.rect(x + 3, y + 3, 2, 1, R[0]); }
+  for (let n = 0; n < 2; n++) { let x = c.ri(32), y = c.ri(28); for (let k = 0; k < 4; k++) { c.px(x, y, R[0]); x += k % 2; y++; } }
+}, {grime: MOSS, variants: 2});
+def('terra', 16, 16, c => { const R = RAMP.terra; c.fill(R[2]); for (let i = 0; i < 4; i++) { const x = c.ri(16), y = c.ri(16); c.rect(x, y, 2, 5, i % 2 ? R[3] : R[1]); } });
+def('terraL', 16, 16, c => { const R = RAMP.terra; c.fill(R[3]); for (let i = 0; i < 3; i++) { const x = c.ri(16), y = c.ri(16); c.rect(x, y, 4, 1, R[4]); c.rect(x + 2, y + 5, 3, 1, R[2]); } });
+def('marble', 32, 32, c => {
+  const R = RAMP.marble; c.fill(R[2]);
+  for (let i = 0; i < 5; i++) { const x = c.ri(32), y = c.ri(32); c.rect(x, y, 3, 1, R[3]); c.rect(x + 1, y + 1, 2, 1, R[4]); c.rect(x - 2, y + 3, 3, 1, R[1]); }
+  for (let n = 0; n < 2; n++) { let x = c.ri(32), y = c.ri(26); for (let k = 0; k < 6; k++) { c.px(x, y, R[1]); x += k % 3 ? 0 : 1; y++; } }
+}, {grime: MOSS});
+def('skep', 16, 16, c => { const R = RAMP.skep; c.fill(R[2]); for (let y = 3; y < 16; y += 4) for (let x = 0; x < 16; x++) { c.px(x, y, R[1]); c.px(x, y - 1, R[3]); } for (let r = 0; r < 4; r++) for (let i = 0; i < 3; i++) c.px(r * 5 + i, r * 4, R[4]); });
+def('trim', 8, 4, c => { const R = RAMP.trim; c.fill(R[3]); for (let x = 0; x < 8; x++) { c.px(x, 0, R[4]); c.px(x, 3, R[1]); } c.px(2, 1, R[2]); c.px(6, 2, R[2]); });
+def('door', 4, 6, c => {   // vertical boards, two dark iron straps, a brass knob
+  const R = RAMP.wood;
+  for (let y = 0; y < 6; y++) { c.px(0, y, R[3]); c.px(1, y, R[2]); c.px(2, y, R[1]); c.px(3, y, R[3]); }
+  for (const y of [1, 4]) for (let x = 0; x < 4; x++) c.px(x, y, x === 0 ? RAMP.iron[3] : RAMP.iron[1]);
+  c.px(3, 3, '#f8d050'); c.px(2, 3, R[1]);
+}, {local: true});
+def('shutter', 2, 4, c => { const R = RAMP.sage; for (let y = 0; y < 4; y++) { c.px(0, y, R[3]); c.px(1, y, R[1]); } c.px(0, 1, R[1]); c.px(1, 1, R[0]); }, {local: true});
+// plain colours
+for (const [n, h] of Object.entries({oreCopper: '#e08a44', oreIron: '#d9d4c8', oreGem: '#5fd0e8', oreFossil: '#efe4cf', pinR: '#d8443a', pinB: '#4a78c8', red: '#c2412f',
+  gold: '#f2c14e', pink: '#f08ab0', honey: '#f2a93a', dark: '#241e22', white: '#f4f0e8', egg: '#efe4cf', ember: '#a83a22'})) solid(n, h);
+solid('lamp', '#ffd830', {glow: true}); solid('lampOff', '#e8d078', {glow: true}); solid('flame', '#ff9a3c', {glow: true}); solid('flameY', '#ffe066', {glow: true});
+def('rope', 2, 2, c => { c.px(0, 0, '#c9a46a'); c.px(1, 0, '#a8844c'); c.px(0, 1, '#a8844c'); c.px(1, 1, '#e4c88a'); });
+// v1.10: arcade cabinets, decor
+solid('skin', '#f0b88c'); solid('cream', '#f4e4c4'); solid('lime', '#84c846'); solid('spray', '#cfeaff');
+const cabTile = (name, R) => def(name, 8, 8, c => { c.fill(R[2]); for (let i = 0; i < 5; i++) { const x = c.ri(8), y = c.ri(8); c.rect(x, y, 2, 1, R[3]); c.rect(x + 1, y + 2, 2, 1, R[1]); } });
+cabTile('cabT', RAMP.teal); cabTile('cabR', RAMP.cred); cabTile('cabP', RAMP.purple);
+const grid = (c, rows, key) => rows.forEach((row, y) => [...row].forEach((ch, x) => c.px(x, y, key[ch])));
+def('coinD', 4, 3, c => grid(c, ['dddd', 'dggd', 'dsmd'], {d: '#241e22', g: '#f8d050', s: '#3a3448', m: '#6a6a88'}), {local: true});
+def('scrT', 4, 5, c => grid(c, ['bbcb', 'bggb', 'bggb', 'tcdt', 'dtcd'], {b: '#0e3844', c: '#8cf0dc', g: '#f8d050', t: '#35c4b8', d: '#1f8e8a'}), {local: true, glow: true});
+def('scrR', 4, 5, c => grid(c, ['gege', 'cccd', 'rgld', 'cccd', 'gggd'], {g: '#f8d050', e: '#e85a48', c: '#f4e4c4', d: '#2a1218', r: '#e85a48', l: '#84c846'}), {local: true, glow: true});
+def('scrP', 4, 5, c => grid(c, ['pggp', 'gggg', 'wwww', 'oooo', 'poop'], {p: '#42257a', g: '#84c846', w: '#f4f0e8', o: '#f8d050'}), {local: true, glow: true});
+def('mqT', 6, 2, c => grid(c, ['gtgtgt', 'tyyyyt'], {g: '#f8d050', t: '#35c4b8', y: '#fff0a0'}), {local: true, glow: true});
+def('mqR', 6, 2, c => grid(c, ['cecece', 'eccccc'], {c: '#fff4dc', e: '#e85a48'}), {local: true, glow: true});
+def('mqP', 6, 2, c => grid(c, ['lplplp', 'pllllp'], {l: '#84c846', p: '#9468d0'}), {local: true, glow: true});
+def('dial', 7, 7, c => {
+  const R = RAMP.marble; c.fill(R[3]);
+  for (const [x, y] of [[3, 0], [3, 6], [0, 3], [6, 3]]) c.px(x, y, R[0]);
+  for (const [x, y] of [[1, 1], [5, 1], [1, 5], [5, 5], [2, 0], [4, 0], [2, 6], [4, 6], [0, 2], [0, 4], [6, 2], [6, 4]]) c.px(x, y, R[1]);
+  c.px(3, 3, '#e0a830'); c.px(2, 3, R[2]); c.px(4, 3, R[4]);
+}, {local: true});
+def('sail', 8, 8, c => { c.fill('#f4e4c4'); for (let i = 0; i < 8; i++) { c.px(i, 0, '#a96a33'); c.px(0, i, '#a96a33'); c.px(i, 4, '#d8bc9c'); c.px(4, i, '#d8bc9c'); } c.px(2, 2, '#fff4dc'); c.px(6, 6, '#fff4dc'); });
+
+// ---------- the atlas and the colour table ----------
+let ATLAS = null;
+function atlas() {
+  if (ATLAS) return ATLAS;
+  const list = Object.values(TILES).sort((a, b) => b.h - a.h || b.w - a.w), AW = 256;
+  let x = 0, y = 0, rowH = 0;
+  for (const t of list) { if (x + t.w > AW) { x = 0; y += rowH; rowH = 0; } t.x = x; t.y = y; x += t.w; rowH = Math.max(rowH, t.h); }
+  const AH = y + rowH, data = new Uint8Array(AW * AH), gr = new Map();
+  for (const t of list) {
+    let s = t.v * 977 + 13; for (const ch of t.name) s = (s * 31 + ch.charCodeAt(0)) % 2147483000;
+    const r = () => (s = (s * 16807) % 2147483647) / 2147483647, w = t.w, h = t.h;
+    const put = (px, py, col) => { px = ((Math.floor(px) % w) + w) % w; py = ((Math.floor(py) % h) + h) % h; data[(t.y + py) * AW + t.x + px] = pal(col); };
+    const c = {w, h, r, ri: n => Math.floor(r() * n), px: put, rect: (rx, ry, rw, rh, col) => { for (let j = 0; j < rh; j++) for (let i = 0; i < rw; i++) put(rx + i, ry + j, col); }, fill: col => c.rect(0, 0, w, h, col)};
+    t.paint(c);
+    if (t.grime) { const key = t.grime.join(); if (!gr.has(key)) gr.set(key, pal2(t.grime[0], t.grime[1])); t.gr = gr.get(key); } else t.gr = 0;
+  }
+  const mk = dataTex;
+  // the colour table: palette index x step (-4 .. +3). Darker steps lean toward blue-purple, lighter steps toward warm yellow.
+  const lut = new Uint8Array(256 * 8 * 4);
+  for (let k = 0; k < 8; k++) for (let i = 0; i < 256; i++) {
+    const [r, g, b] = PALX[i] || [255, 0, 255], st = k - 4, o = (k * 256 + i) * 4;
+    let out;
+    if (st < 0) { const t = -st, m = 0.12 * t, f = Math.pow(0.9, t), sc = [58, 40, 112]; out = [(r * (1 - m) + sc[0] * m) * f, (g * (1 - m) + sc[1] * m) * f, (b * (1 - m) + sc[2] * m) * f]; }
+    else if (st > 0) { const m = 0.14 * st, f = Math.pow(1.04, st), wm = [255, 226, 140]; out = [(r * (1 - m) + wm[0] * m) * f, (g * (1 - m) + wm[1] * m) * f, (b * (1 - m) + wm[2] * m) * f]; }
+    else out = [r, g, b];
+    lut[o] = Math.min(255, Math.round(out[0])); lut[o + 1] = Math.min(255, Math.round(out[1])); lut[o + 2] = Math.min(255, Math.round(out[2])); lut[o + 3] = 255;
+  }
+  ATLAS = {w: AW, h: AH, tex: mk(data, AW, AH, L8), lut: mk(lut, 256, 8, RGBA8), bytes: AW * AH + 256 * 8 * 4};
+  return ATLAS;
+}
+function tileOf(name, seed) {
+  const nv = VARS[name]; if (nv === undefined) throw new Error('models: no tile ' + name);
+  const v = nv > 1 ? (seed * 7 + name.length) % nv : 0, t = TILES[v ? name + '~' + v : name]; atlas(); return t;
+}
+
+// ---------- baked ambient occlusion: a voxel volume per model ----------
+// parts: Float32Arrays of triangles (9 floats each) in art pixels. A voxel is inside when a ray up through its middle has crossed an
+// odd number of faces. The ground (y < 0) is solid. Each voxel stores how full its 7 x 7 x 7 neighbourhood is (R) and how
+// close to the ground it stands with nothing under it (A, for moss and mud).
+function makeVolume(parts) {
+  let mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
+  for (const q of parts) for (let i = 0; i < q.length; i += 3) for (let a = 0; a < 3; a++) { mn[a] = Math.min(mn[a], q[i + a]); mx[a] = Math.max(mx[a], q[i + a]); }
+  if (!parts.length) return null;
+  const org = mn.map(v => Math.floor(v) - 4), dim = mx.map((v, a) => Math.ceil(v) + 4 - org[a]), [DX, DY, DZ] = dim, N = DX * DY * DZ;
+  const id = (x, y, z) => x + DX * (y + DY * z), occ = new Uint8Array(N);
+  for (const q of parts) {
+    const nt = q.length / 9, tri = [];
+    for (let t = 0; t < nt; t++) {
+      const o = t * 9, x0 = q[o], y0 = q[o + 1], z0 = q[o + 2], x1 = q[o + 3], y1 = q[o + 4], z1 = q[o + 5], x2 = q[o + 6], y2 = q[o + 7], z2 = q[o + 8];
+      const den = (z1 - z2) * (x0 - x2) + (x2 - x1) * (z0 - z2); if (Math.abs(den) < 1e-9) continue;
+      tri.push([x0, y0, z0, x1, y1, z1, x2, y2, z2, den]);
+    }
+    let a0 = 1e9, a1 = -1e9, c0 = 1e9, c1 = -1e9;
+    for (let i = 0; i < q.length; i += 3) { a0 = Math.min(a0, q[i]); a1 = Math.max(a1, q[i]); c0 = Math.min(c0, q[i + 2]); c1 = Math.max(c1, q[i + 2]); }
+    const ys = [];
+    for (let z = Math.floor(c0); z < Math.ceil(c1); z++) for (let x = Math.floor(a0); x < Math.ceil(a1); x++) {
+      const px = x + 0.5013, pz = z + 0.4987; ys.length = 0;
+      for (const [x0, y0, z0, x1, y1, z1, x2, y2, z2, den] of tri) {
+        const l1 = ((z1 - z2) * (px - x2) + (x2 - x1) * (pz - z2)) / den, l2 = ((z2 - z0) * (px - x2) + (x0 - x2) * (pz - z2)) / den, l3 = 1 - l1 - l2;
+        if (l1 >= 0 && l2 >= 0 && l3 >= 0) ys.push(l1 * y0 + l2 * y1 + l3 * y2);
+      }
+      ys.sort((p, r) => p - r);
+      for (let k = 0; k + 1 < ys.length; k += 2) for (let y = Math.ceil(ys[k] - 0.5); y <= Math.floor(ys[k + 1] - 0.5); y++) {
+        const vx = x - org[0], vy = y - org[1], vz = z - org[2];
+        if (vx >= 0 && vx < DX && vy >= 0 && vy < DY && vz >= 0 && vz < DZ) occ[id(vx, vy, vz)] = 1;
+      }
+    }
+  }
+  for (let z = 0; z < DZ; z++) for (let y = 0; y < DY; y++) if (y + org[1] < 0) for (let x = 0; x < DX; x++) occ[id(x, y, z)] = 1;   // the ground
+  // grime: a voxel in the lowest 3 rows with nothing solid under it down to the ground
+  const gri = new Uint8Array(N);
+  for (let z = 0; z < DZ; z++) for (let x = 0; x < DX; x++) {
+    let clear = true;
+    for (let y = -org[1]; y < -org[1] + 3 && y < DY; y++) {
+      if (occ[id(x, y, z)]) { clear = false; continue; }
+      if (clear) gri[id(x, y, z)] = Math.round(255 * (3 - (y + org[1])) / 3);
+    }
+  }
+  // blur: a 7 x 7 x 7 box mean, one axis at a time
+  let f = Float32Array.from(occ), g = new Float32Array(N);
+  const axis = (len, stride, outer) => {
+    for (const base of outer) {
+      for (let i = 0; i < len; i++) { let s = 0; for (let d = -3; d <= 3; d++) { const j = i + d; if (j >= 0 && j < len) s += f[base + j * stride]; } g[base + i * stride] = s / 7; }
+    }
+  };
+  const bx = [], by = [], bz = [];
+  for (let z = 0; z < DZ; z++) for (let y = 0; y < DY; y++) bx.push(id(0, y, z));
+  for (let z = 0; z < DZ; z++) for (let x = 0; x < DX; x++) by.push(id(x, 0, z));
+  for (let y = 0; y < DY; y++) for (let x = 0; x < DX; x++) bz.push(id(x, y, 0));
+  axis(DX, 1, bx); [f, g] = [g, f]; axis(DY, DX, by); [f, g] = [g, f]; axis(DZ, DX * DY, bz); [f, g] = [g, f];
+  const cols = Math.ceil(Math.sqrt(DY)), rows = Math.ceil(DY / cols), W = DX * cols, H = DZ * rows, out = new Uint8Array(W * H * 2);
+  for (let z = 0; z < DZ; z++) for (let y = 0; y < DY; y++) for (let x = 0; x < DX; x++) {
+    const o = ((z + DZ * Math.floor(y / cols)) * W + x + DX * (y % cols)) * 2, i = id(x, y, z);
+    out[o] = Math.round(Math.min(1, f[i]) * 255); out[o + 1] = gri[i];
+  }
+  const tex = dataTex(out, W, H, LA8);
+  return {tex, org, dim, cols, size: [W, H], bytes: W * H * 2};
+}
+
+// ---------- geometry ----------
+// fixed light from the top left: top 1, west .82, south .78, east .62, north .55 (view.js SHADE gives the cliffs the same numbers);
+// a face between two directions blends them; slopes blend toward the top shade
+const SIDE = {w: 0.82, s: 0.78, e: 0.62, n: 0.55};
+function shadeOf(n) {
+  const S = Math.max(0, n.z), N = Math.max(0, -n.z), E = Math.max(0, n.x), W = Math.max(0, -n.x), tot = S + N + E + W;
+  const side = tot > 1e-6 ? (S * SIDE.s + N * SIDE.n + E * SIDE.e + W * SIDE.w) / tot : SIDE.s;
+  return n.y >= 0 ? side + (1 - side) * n.y * n.y : side * (1 + n.y) - 0.45 * n.y;
+}
+// Flat normals, the shade as vertex colours (cool in the shadow, warm on top), the tile, and for the edge pass each vertex's
+// position inside its face (px from the face's min corner along the same t / bt the shader uses) plus the face size.
+function prep(geo, tile) {
+  const glow = tile.glow;
+  if (geo.index) geo = geo.toNonIndexed();
+  const p = geo.attributes.position, n = p.count, nor = new Float32Array(n * 3), col = new Float32Array(n * 3), fpx = new Float32Array(n * 4), ftl = new Float32Array(n * 4), fgr = new Float32Array(n);
+  const a = new V3(), b = new V3(), c = new V3(), e1 = new V3(), e2 = new V3(), nn = new V3(), t = new V3(), bt = new V3(), v = new V3();
+  const faces = new Map(), tri = [];
+  for (let i = 0; i < n; i += 3) {
+    a.fromBufferAttribute(p, i); b.fromBufferAttribute(p, i + 1); c.fromBufferAttribute(p, i + 2);
+    nn.crossVectors(e1.subVectors(b, a), e2.subVectors(c, a)).normalize();
+    if (Math.abs(nn.y) > 0.999) { t.set(1, 0, 0); bt.set(0, 0, -1); }
+    else { t.set(nn.z, 0, -nn.x).normalize(); bt.crossVectors(nn, t); }
+    const sh = glow ? 1 : shadeOf(nn), key = [nn.x, nn.y, nn.z].map(q => Math.round(q * 400)).join() + ',' + Math.round(a.dot(nn) * 16);
+    let f = faces.get(key); if (!f) faces.set(key, f = {t: t.clone(), bt: bt.clone(), u0: 1e9, u1: -1e9, v0: 1e9, v1: -1e9});
+    tri.push(f);
+    const w = glow ? 0 : Math.min(1, (1 - sh) / 0.45), up = glow ? 0 : Math.max(0, nn.y) ** 2;
+    [a, b, c].forEach((q, j) => {
+      nor.set([nn.x, nn.y, nn.z], (i + j) * 3);
+      col.set([sh * (1 - 0.07 * w + 0.04 * up), sh * (1 - 0.02 * w + 0.01 * up), sh * (1 + 0.1 * w - 0.07 * up)], (i + j) * 3);
+      ftl.set([tile.x, tile.y, tile.local ? -tile.w : tile.w, tile.h], (i + j) * 4); fgr[i + j] = tile.gr;
+      const u = q.dot(t) / S8, w2 = q.dot(bt) / S8; f.u0 = Math.min(f.u0, u); f.u1 = Math.max(f.u1, u); f.v0 = Math.min(f.v0, w2); f.v1 = Math.max(f.v1, w2);
+    });
+  }
+  for (let i = 0; i < n; i += 3) {
+    const f = tri[i / 3];
+    for (let j = 0; j < 3; j++) { v.fromBufferAttribute(p, i + j); fpx.set([v.dot(f.t) / S8 - f.u0, v.dot(f.bt) / S8 - f.v0, f.u1 - f.u0, f.v1 - f.v0], (i + j) * 4); }
+  }
+  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.setAttribute('fpx', new THREE.BufferAttribute(fpx, 4));
+  geo.setAttribute('ftile', new THREE.BufferAttribute(ftl, 4)); geo.setAttribute('fgr', new THREE.BufferAttribute(fgr, 1));
+  return geo;
+}
+const ZF = 0.0006;   // sixteen sizes, 0.0006 to 0.0096 of a unit (under 1/12 px)
+function grow(geo, d) {   // scale about its own middle so each side moves out by d
+  geo.computeBoundingBox(); const b = geo.boundingBox, c = new V3(), e = new V3(); b.getCenter(c); b.getSize(e);
+  const f = v => v > 1e-6 ? (v + 2 * d) / v : 1;
+  geo.translate(-c.x, -c.y, -c.z).scale(f(e.x), f(e.y), f(e.z)).translate(c.x, c.y, c.z);
+}
+const ATTRS = [['position', 3], ['normal', 3], ['color', 3], ['fpx', 4], ['ftile', 4], ['fgr', 1]];
+function merge(geos) {
+  let n = 0; for (const g of geos) n += g.attributes.position.count;
+  const m = new THREE.BufferGeometry();
+  for (const [name, sz] of ATTRS) {
+    const arr = new Float32Array(n * sz); let o = 0;
+    for (const g of geos) { arr.set(g.attributes[name].array, o * sz); o += g.attributes.position.count; }
+    m.setAttribute(name, new THREE.BufferAttribute(arr, sz));
+  }
+  for (const g of geos) g.dispose();
+  m.computeBoundingSphere(); m.computeBoundingBox(); return m;
+}
+
+// ---------- the shader ----------
+const PP_VERT = '#include <begin_vertex>\nvMp = position * 8.0; vN = normal; vFpx = fpx; vTile = ftile; vGr = fgr;';
+const PP_DECL = `
+  uniform sampler2D uAtlas, uLut, uVol; uniform vec2 uAtlasSize, uVolSize; uniform vec4 uVolOrg; uniform vec3 uVolDim; uniform float uAO;
+  varying vec3 vMp, vN; varying vec4 vFpx, vTile; varying float vGr;
+  float h2(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }`;
+const PP_FRAG = `
+  vec3 N = normalize(vN);
+  bool isTop = abs(N.y) > 0.999;
+  vec3 T = isTop ? vec3(1.0, 0.0, 0.0) : normalize(vec3(N.z, 0.0, -N.x));
+  vec3 B = isTop ? vec3(0.0, 0.0, -1.0) : cross(N, T);
+  vec2 loc = vFpx.xy, fs = floor(vFpx.zw + 0.5), lc = clamp(loc, vec2(0.001), fs - 0.001), fq = floor(lc);
+  vec2 tx = floor(vec2(dot(vMp, T), dot(vMp, B)) - loc + 0.5) + fq;
+  vec2 tsz = floor(abs(vTile.zw) + 0.5), tm = vTile.z < 0.0 ? mod(fq, tsz) : mod(tx, tsz);   // varyings are rounded: interpolation is off by a hair
+  float idx = floor(texture2D(uAtlas, (vec2(floor(vTile.x + 0.5) + tm.x, floor(vTile.y + 0.5) + tsz.y - 1.0 - tm.y) + 0.5) / uAtlasSize).r * 255.0 + 0.5);
+  float aoF = 0.0, gm = 0.0, lv = 0.0;
+  if (uAO > 1.5) { if (abs(N.y) < 0.5) { lv = clamp(2.5 - tx.y, 0.0, 2.5); gm = clamp((3.0 - tx.y) / 3.0, 0.0, 1.0); } }
+  else if (uAO > 0.5) {
+    vec3 S = T * (tx.x + 0.5) + B * (tx.y + 0.5) + N * (dot(vMp, N) + 0.6), vc = floor(S) - uVolOrg.xyz;
+    if (vc.x >= 0.0 && vc.y >= 0.0 && vc.z >= 0.0 && vc.x < uVolDim.x && vc.y < uVolDim.y && vc.z < uVolDim.z) {
+      vec2 a = texture2D(uVol, (vec2(vc.x + mod(vc.y, uVolOrg.w) * uVolDim.x, vc.z + floor(vc.y / uVolOrg.w) * uVolDim.z) + 0.5) / uVolSize).ra;
+      lv = clamp((a.x - 0.46) / 0.2, 0.0, 1.0) * 3.0; gm = abs(N.y) < 0.5 ? a.y : 0.0;
+    }
+  }
+  if (vGr > 0.5 && gm > 0.01 && gm * 1.2 > h2(floor(tx * 0.5) + 7.0)) idx = floor(vGr + 0.5) + (h2(tx) > 0.55 ? 1.0 : 0.0);
+  vec2 pq = mod(tx, 2.0);
+  float bay = pq.x < 0.5 ? (pq.y < 0.5 ? 0.125 : 0.625) : (pq.y < 0.5 ? 0.875 : 0.375);
+  float stp = -(floor(lv) + (fract(lv) > bay ? 1.0 : 0.0));
+  if (fs.x >= 3.0) { if (fq.x < 1.0) stp += 1.0; else if (fq.x >= fs.x - 1.0) stp -= 1.0; }
+  if (fs.y >= 3.0) { if (fq.y >= fs.y - 1.0) stp += 1.0; else if (fq.y < 1.0) stp -= 1.0; }
+  diffuseColor.rgb *= texture2D(uLut, vec2((idx + 0.5) / 256.0, (clamp(stp, -4.0, 3.0) + 4.5) / 8.0)).rgb;
+`;
+function ppMaterial(ao) {   // ao: {tex, org, dim, cols, size} | 'ground' | null
+  const mat = new THREE.MeshBasicMaterial({vertexColors: true});
+  mat.onBeforeCompile = sh => {
+    const A = atlas(), U = sh.uniforms, vol = ao && ao.tex ? ao : null;
+    U.uAtlas = {value: A.tex}; U.uAtlasSize = {value: [A.w, A.h]}; U.uLut = {value: A.lut};
+    U.uAO = {value: vol ? 1 : ao === 'ground' ? 2 : 0}; U.uVol = {value: vol ? vol.tex : A.lut};
+    U.uVolOrg = {value: vol ? [vol.org[0], vol.org[1], vol.org[2], vol.cols] : [0, 0, 0, 1]};
+    U.uVolDim = {value: vol ? vol.dim : [0, 0, 0]}; U.uVolSize = {value: vol ? vol.size : [1, 1]};
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 fpx, ftile; attribute float fgr; varying vec3 vMp, vN; varying vec4 vFpx, vTile; varying float vGr;').replace('#include <begin_vertex>', PP_VERT);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>' + PP_DECL).replace('#include <map_fragment>', PP_FRAG);
+  };
+  mat.customProgramCacheKey = () => 'ppTex2';
+  return mat;
+}
+// A model under construction: parts merged into one mesh.
+class Kit {
+  constructor(seed = 0) { this.parts = []; this.solids = []; this.xf = null; this.anim = []; this.seed = seed; this.noAO = false; }
+  // Every part grows a hair (one of sixteen steps, under 1/12 of a pixel), the next part by a different step, so two parts with
+  // faces in the same plane never z-fight: one of them is always a little in front.
+  add(tex, geo) {
+    if (this.xf) this.xf(geo);
+    const tile = tileOf(tex, this.seed); if (geo.index) geo = geo.toNonIndexed();
+    if (!this.noAO) { const a = geo.attributes.position.array, q = new Float32Array(a.length); for (let i = 0; i < a.length; i++) q[i] = a[i] * 8; this.solids.push(q); }
+    grow(geo, ZF * (1 + ((this.n = (this.n || 0) + 1) * 5) % 16)); this.parts.push(prep(geo, tile)); return this;
+  }
+  // box from its min corner, in pixels
+  box(tex, x, y, z, w, h, d) { return this.add(tex, new THREE.BoxGeometry(w * S8, h * S8, d * S8).translate((x + w / 2) * S8, (y + h / 2) * S8, (z + d / 2) * S8)); }
+  // box centred at (cx, cy, cz) px, turned rx about x (radians) then ry about y
+  rbox(tex, cx, cy, cz, w, h, d, rx = 0, ry = 0) { return this.add(tex, new THREE.BoxGeometry(w * S8, h * S8, d * S8).rotateX(rx).rotateY(ry).translate(cx * S8, cy * S8, cz * S8)); }
+  // upright 8-sided cylinder (flat faces toward the axes) standing on y
+  cyl(tex, cx, y, cz, rTop, rBot, h, seg = 8, open = false) {
+    return this.add(tex, new THREE.CylinderGeometry(rTop * S8, rBot * S8, h * S8, seg, 1, open).rotateY(Math.PI / seg).translate(cx * S8, (y + h / 2) * S8, cz * S8));
+  }
+  // a polygon in the z/y plane (px), extruded from x0 to x1: gable ends
+  prismX(tex, poly, x0, x1) {
+    const pos = [], P = (x, [z, y]) => pos.push(x * S8, y * S8, z * S8);
+    for (let i = 1; i < poly.length - 1; i++) { P(x1, poly[0]); P(x1, poly[i]); P(x1, poly[i + 1]); P(x0, poly[0]); P(x0, poly[i + 1]); P(x0, poly[i]); }
+    for (let i = 0; i < poly.length; i++) { const a = poly[i], b = poly[(i + 1) % poly.length]; P(x0, a); P(x1, b); P(x1, a); P(x0, a); P(x0, b); P(x1, b); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); return this.add(tex, g);
+  }
+  // gable roof along x: eaves at z0 / z1 (height yE), ridge at the middle (height yR), boards `th` thick, a 2 x 2 px ridge cap
+  roof(tex, ridgeTex, x0, x1, z0, z1, yE, yR, th = 2) {
+    const zm = (z0 + z1) / 2, run = zm - z0, rise = yR - yE, L = Math.hypot(run, rise), a = Math.atan2(rise, run), w = x1 - x0, xm = (x0 + x1) / 2;
+    this.rbox(tex, xm, yE + rise / 2, z0 + run / 2, w, th, L, -a);   // north slope
+    this.rbox(tex, xm, yE + rise / 2, zm + run / 2, w, th, L, a);    // south slope
+    if (ridgeTex) this.box(ridgeTex, x0, yR, zm - 1, w, 2, 2);
+    return this;
+  }
+  build(o = {}) { const m = new THREE.Mesh(merge(this.parts), ppMaterial(o.ao === undefined ? null : o.ao)); const grp = new THREE.Group(); grp.add(m); return grp; }
+}
+
+// ---------- the buildings ----------
+// Each returns a Kit; `anim` parts are separate meshes the view animates. h = height in px (for the scaffold).
+const R = Math.round;
+const MODELS = {
+  house: {h: 19, make(k) {
+    k.box('stone', 1, 0, 2, 14, 2, 12);                          // foundation
+    k.box('plaster', 2, 2, 3, 12, 8, 10);                        // walls
+    for (const [x, z] of [[1, 2], [14, 2], [1, 13], [14, 13]]) k.box('beam', x, 2, z, 1, 8, 1);   // corner posts
+    k.box('beam', 1, 9, 2, 14, 1, 12);                           // top beam
+    k.prismX('plaster', [[3, 10], [13, 10], [8, 14]], 2, 14);    // gable ends
+    k.roof('roofR', 'ridge', 1, 15, 2, 14, 10, 15);
+    k.box('stone', 10, 11, 4, 2, 7, 2); k.box('cobble', 9, 18, 3, 4, 1, 4);   // chimney
+    k.box('door', 6, 2, 13, 4, 6, 1);                            // door, in a trim frame, with a stone step
+    k.box('trim', 5, 2, 13, 1, 7, 2); k.box('trim', 10, 2, 13, 1, 7, 2); k.box('trim', 6, 8, 13, 4, 1, 2); k.box('stone', 5, 0, 14, 6, 1, 2);
+    for (const x of [2, 11]) {   // windows with a lintel, a sill and a flower box
+      k.box('glass', x, 4, 13, 3, 4, 1); k.box('trim', x - 1 < 2 ? x : x - 1, 8, 13, x - 1 < 2 ? 3 : 4, 1, 2); k.box('planks', x, 3, 14, 3, 1, 1); k.box('fbox', x, 4, 14, 3, 2, 1);
+    }
+    for (const x of [1, 14]) { k.box('glass', x, 4, 6, 1, 4, 3); k.box('trim', x, 3, 5, 1, 1, 5); }   // a window in each side wall
+    k.box('stone', 13, 0, 14, 3, 1, 2);                          // pump: slab, post, handle, spout
+    k.box('iron', 14, 1, 15, 1, 5, 1); k.box('iron', 13, 6, 15, 2, 1, 1); k.box('iron', 15, 3, 15, 1, 1, 1);
+  }},
+  crate: {h: 8, make(k) {
+    crateBox(k, 1, 0, 2, 8, 7, 8, true);
+    crateBox(k, 10, 0, 5, 6, 6, 6, true);
+    crateBox(k, 2, 0, 11, 5, 4, 4, false);
+    k.box('burlap', 10, 0, 11, 4, 3, 4); k.box('burlap', 11, 3, 12, 2, 2, 2); k.box('rope', 11, 3, 12, 2, 1, 2);   // a sack
+  }},
+  well: {h: 17, make(k) {
+    k.cyl('stone', 8, 0, 8, 6, 6, 4);                             // stone ring
+    k.cyl('cobble', 8, 4, 8, 6.5, 6.5, 1);                        // a cap course on the ring
+    k.anim.push(['water', g => g.cyl('water', 8, 4, 8, 4, 4, 1)]);
+    k.box('beam', 2, 0, 7, 1, 13, 1); k.box('beam', 13, 0, 7, 1, 13, 1); k.box('beam', 2, 10, 7, 12, 1, 1);
+    k.roof('roofR', 'ridge', 1, 15, 3, 13, 11, 15);
+    k.box('rope', 8, 7, 7, 1, 3, 1);
+    k.box('planks', 7, 4, 6, 3, 2, 3); k.box('iron', 7, 6, 6, 3, 1, 3);   // bucket
+    k.box('iron', 14, 9, 7, 2, 1, 1); k.box('iron', 15, 8, 7, 1, 2, 1);   // crank
+  }},
+  fishpond: {h: 6, make(k) {   // 2 x 2 cells: an earth rim, dark water and a jetty on the west side where the fisher stands (sim POND_SPOT)
+    k.box('dirt', 0, 0, 0, 16, 2, 2); k.box('dirt', 0, 0, 14, 16, 2, 2); k.box('dirt', 0, 0, 2, 2, 2, 12); k.box('dirt', 14, 0, 2, 2, 2, 12);   // rim
+    k.anim.push(['water', g => g.box('pondW', 2, 0, 2, 12, 1, 12)]);
+    k.box('planks', 0, 2, 6, 9, 1, 4);                                      // the jetty, top at 3 px (view.js lifts the fisher to match)
+    k.box('beam', 8, 0, 6, 1, 2, 1); k.box('beam', 8, 0, 9, 1, 2, 1);        // its posts in the water
+    k.box('beam', 0, 3, 6, 1, 3, 1); k.box('rope', 0, 5, 6, 1, 1, 1);        // a mooring post at the land end
+    k.box('planksD', 2, 3, 8, 2, 2, 2);                                      // a bucket for the catch
+    for (const [x, z, h] of [[13, 1, 4], [14, 3, 3], [13, 13, 4], [11, 14, 3]]) { k.box('leaves', x, 2, z, 1, h, 1); k.box('dirt', x, 2 + h, z, 1, 2, 1); }   // reeds with cattail heads
+  }},
+  pot: {h: 14, make(k) {
+    for (let i = 0; i < 7; i++) { const a = i / 7 * Math.PI * 2 + 0.3; k.rbox(i % 2 ? 'stone' : 'cobble', R(8 + Math.cos(a) * 6), 1, R(8 + Math.sin(a) * 6), 3, 2, 3, 0, -a); }
+    k.rbox('bark', 8, 1, 8, 9, 2, 2, 0, 0.5); k.rbox('bark', 8, 1, 8, 9, 2, 2, 0, -0.5);   // crossed logs
+    for (const [x, z] of [[4, 6], [11, 6], [8, 12]]) k.box('iron', x, 0, z, 1, 3, 1);
+    k.cyl('iron', 8, 3, 8, 5, 4, 6); k.cyl('ironL', 8, 9, 8, 6, 6, 1);   // cauldron and its rim
+    k.cyl('dark', 8, 10, 8, 5, 5, 1);                                      // the inside
+    k.box('planks', 11, 8, 9, 1, 5, 1); k.box('planksD', 10, 13, 9, 2, 1, 1);   // ladle
+    k.anim.push(['stew', g => g.cyl('stew', 8, 10, 8, 4, 4, 2)]);
+    k.anim.push(['fire', g => { g.box('flame', 5, 1, 10, 2, 3, 2); g.box('flame', 9, 1, 11, 2, 2, 2); g.box('flame', 7, 1, 11, 2, 3, 2); }]);
+    k.anim.push(['fireY', g => { g.box('flameY', 5, 1, 12, 1, 2, 1); g.box('flameY', 9, 1, 13, 1, 1, 1); g.box('flameY', 7, 1, 13, 1, 2, 1); }]);
+    k.anim.push(['ember', g => { g.box('ember', 5, 1, 7, 5, 1, 5); }]);
+  }},
+  kennel: {h: 14, make(k) {
+    k.box('planksR', 3, 0, 3, 10, 7, 10);
+    k.prismX('planksR', [[3, 7], [13, 7], [8, 11]], 3, 13);
+    k.roof('roofB', 'ridgeB', 2, 14, 2, 14, 7, 12);
+    k.box('trim', 5, 0, 13, 1, 5, 1); k.box('trim', 10, 0, 13, 1, 5, 1); k.box('trim', 5, 5, 13, 6, 1, 1);   // a frame round the door
+    k.box('dark', 6, 0, 13, 4, 4, 1); k.box('dark', 7, 4, 13, 2, 1, 1);   // round-ish door
+    k.box('planks', 6, 6, 13, 4, 1, 1);                                    // name board
+    k.box('cushion', 10, 0, 13, 5, 1, 3); k.box('cushion', 10, 1, 13, 5, 1, 1);   // a pet bed
+    k.cyl('iron', 4, 0, 14, 2, 2, 1); k.anim.push(['food', g => g.cyl('produce', 4, 1, 14, 1.5, 1.5, 1)]);   // food bowl
+  }},
+  greenhouse: {h: 13, make(k) {   // glass house: white frame, 6 px glass panes, a gabled glass roof, planter beds by the door
+    k.box('stone', 1, 0, 2, 14, 1, 12);                                                    // base
+    k.box('pane', 2, 1, 3, 12, 6, 10);                                                     // glass walls
+    for (const [x, z] of [[1, 2], [14, 2], [1, 13], [14, 13]]) k.box('frameW', x, 1, z, 1, 7, 1);   // corner posts
+    k.box('frameW', 1, 7, 2, 14, 1, 12);                                                   // wall top
+    k.prismX('pane', [[3, 8], [13, 8], [8, 11]], 2, 14);                                   // gable ends
+    k.roof('pane', 'frameW', 1, 15, 2, 14, 8, 12);
+    k.box('frameW', 6, 1, 13, 4, 6, 1); k.box('pane', 7, 2, 14, 2, 4, 1); k.box('iron', 9, 4, 14, 1, 1, 1);   // door with a window and handle
+    k.box('planksD', 2, 1, 14, 3, 2, 2); k.box('leaves', 2, 3, 14, 3, 2, 2); k.box('planksD', 11, 1, 14, 3, 2, 2); k.box('flowers', 11, 3, 14, 3, 2, 2);   // planter beds
+  }},
+  playmat: {h: 5, make(k) {   // a flat woven mat with a striped border, a red ball and a rope toy
+    k.box('canvasR', 1, 0, 1, 14, 1, 14);                                       // border
+    k.box('rug', 2, 1, 2, 12, 1, 12);                                           // the mat (the border is a pixel wider on every side)
+    k.box('red', 4, 2, 4, 3, 3, 3); k.box('white', 5, 3, 4, 1, 1, 3);           // ball with a white stripe
+    k.box('rope', 9, 2, 9, 4, 1, 1); k.box('rope', 10, 2, 10, 4, 1, 1); k.box('rope', 9, 2, 11, 1, 1, 1); k.box('gold', 12, 2, 10, 1, 1, 1);   // rope toy
+  }},
+  shed: {h: 14, make(k) {   // open-front seed shed: sage walls, brown plank roof, a rack of bright packets on the back wall
+    k.box('planks', 2, 0, 2, 12, 1, 9);                                                    // floor
+    k.box('sage', 2, 1, 2, 12, 8, 1); k.box('sage', 2, 1, 2, 1, 8, 9); k.box('sage', 13, 1, 2, 1, 8, 9);   // back and side walls
+    k.box('beam', 2, 0, 10, 2, 7, 1); k.box('beam', 12, 0, 10, 2, 7, 1); k.box('planks', 2, 7, 10, 12, 2, 1);   // posts and lintel
+    k.prismX('sage', [[2, 9], [12, 9], [7, 11]], 2, 14);                                   // under the roof
+    k.roof('planksD', null, 1, 15, 1, 13, 9, 12);
+    k.box('beam', 4, 3, 3, 8, 1, 2); k.box('beam', 4, 6, 3, 8, 1, 2);                      // shelves
+    for (const [x, tex] of [[4, 'pinR'], [7, 'gold'], [10, 'pinB']]) k.box(tex, x, 4, 3, 2, 2, 1);        // packets, bottom shelf
+    for (const [x, tex] of [[4, 'pink'], [7, 'flowers'], [10, 'pinR']]) k.box(tex, x, 7, 3, 2, 2, 1);      // top shelf
+    k.box('planksD', 6, 4, 11, 4, 3, 1); k.box('leaves', 7, 4, 12, 2, 2, 1); k.box('leaves', 6, 6, 12, 1, 1, 1); k.box('leaves', 9, 6, 12, 1, 1, 1);   // hanging sign with a sprout
+    k.box('burlap', 0, 0, 11, 4, 3, 4); k.box('burlap', 1, 3, 12, 2, 2, 2); k.box('rope', 1, 3, 12, 2, 1, 2);   // a seed sack
+  }},
+  nest: {h: 4, make(k) {
+    k.cyl('straw', 8, 0, 8, 7, 6, 2, 10);
+    k.cyl('strawD', 8, 2, 8, 4, 4, 1, 10);
+    for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; k.rbox(i % 4 === 1 ? 'strawD' : 'straw', R(8 + Math.cos(a) * 5.5), 3, R(8 + Math.sin(a) * 5.5), 1, 2, 3, 0, -a); }
+  }},
+  bench: {h: 14, make(k) {
+    k.box('planks', 1, 6, 4, 14, 2, 8);                                       // top
+    for (const [x, z] of [[1, 4], [14, 4], [1, 11], [14, 11]]) k.box('beam', x, 0, z, 1, 6, 1);
+    k.box('planksD', 2, 2, 5, 12, 1, 6);                                      // shelf
+    k.box('bark', 3, 3, 6, 4, 2, 2); k.box('bark', 3, 3, 8, 4, 2, 2);         // logs on the shelf
+    k.box('iron', 11, 8, 9, 3, 2, 2); k.box('iron', 12, 10, 10, 1, 1, 1);     // vise
+    k.box('ironL', 3, 8, 10, 5, 1, 2); k.box('planksD', 8, 8, 10, 2, 1, 2);   // a saw
+    k.box('planks', 6, 8, 5, 4, 1, 3);                                        // a plank being worked
+    k.box('beam', 1, 0, 3, 1, 14, 1); k.box('beam', 14, 0, 3, 1, 14, 1); k.box('planksV', 2, 8, 3, 12, 6, 1);   // tool rack
+    k.box('beam', 4, 9, 4, 1, 2, 1); k.box('ironL', 3, 11, 4, 3, 2, 1);       // a hammer
+    k.box('beam', 9, 9, 4, 1, 4, 1); k.box('ironL', 10, 11, 4, 2, 2, 1);      // an axe
+  }},
+  board: {h: 16, make(k) {
+    k.box('beam', 2, 0, 7, 1, 13, 1); k.box('beam', 13, 0, 7, 1, 13, 1);      // posts
+    k.box('planks', 1, 4, 7, 14, 8, 1);                                        // the board
+    k.box('beam', 1, 12, 6, 14, 1, 3); k.roof('roofB', 'ridgeB', 0, 16, 5, 11, 13, 15, 1);   // little roof
+    for (const [x, y, w, h, pin] of [[3, 7, 3, 4, 'pinR'], [7, 6, 3, 3, 'pinB'], [11, 7, 3, 3, 'pinR'], [7, 10, 3, 2, 'gold']]) {
+      k.box('paper', x, y, 8, w, h, 1); k.box(pin, x + 1, y + h - 1, 9, 1, 1, 1);
+    }
+    k.box('cobble', 1, 0, 6, 3, 1, 3); k.box('cobble', 12, 0, 6, 3, 1, 3);
+  }},
+  cauldron: {h: 14, make(k) {
+    k.cyl('cobble', 8, 0, 8, 7, 7, 2);                                         // stone hearth
+    for (const a of [0.5, 2.6, 4.7]) k.box('iron', R(8 + Math.cos(a) * 4), 2, R(8 + Math.sin(a) * 4), 1, 3, 1);
+    k.cyl('iron', 8, 3, 8, 6, 4, 6); k.cyl('ironL', 8, 9, 8, 6, 6, 1);
+    k.cyl('dark', 8, 10, 8, 5, 5, 1);
+    k.rbox('bark', 11, 11, 8, 1, 7, 1, 0.5, 0.3);                              // stirring stick
+    k.box('wicker', 13, 0, 13, 3, 3, 3); k.box('leaves', 13, 3, 13, 3, 1, 3);  // a basket of herbs
+    k.anim.push(['brew', g => g.cyl('brew', 8, 10, 8, 4, 4, 2)]);
+    k.anim.push(['fire', g => { g.box('flame', 5, 2, 10, 2, 2, 2); g.box('flame', 9, 2, 11, 2, 2, 2); }]);
+  }},
+  sprinkler: {h: 6, make(k) {
+    k.box('cobble', 2, 0, 2, 4, 1, 4);
+    k.box('copperM', 3, 1, 3, 2, 3, 2);
+    k.anim.push(['head', g => { g.box('copperM', 2, 4, 3, 4, 1, 2); g.box('copperM', 3, 4, 2, 2, 1, 4); g.box('oreCopper', 3, 5, 3, 2, 1, 2); }]);
+  }},
+  balloon: {h: 35, make(k) {
+    k.box('planks', 1, 0, 1, 14, 1, 14);                                       // landing deck
+    for (const [x, z] of [[1, 1], [13, 1], [1, 13], [13, 13]]) k.box('beam', x, 0, z, 2, 3, 2);
+    k.box('rope', 1, 2, 3, 1, 1, 10); k.box('rope', 14, 2, 3, 1, 1, 10);
+    k.anim.push(['ship', g => {
+      g.box('wicker', 4, 1, 4, 8, 5, 8); g.box('planksD', 3, 6, 3, 10, 1, 10);   // basket and rim
+      for (const [x, z] of [[4, 4], [11, 4], [4, 11], [11, 11]]) g.box('rope', x, 7, z, 1, 7, 1);
+      g.box('iron', 6, 9, 6, 4, 1, 4); g.box('flame', 7, 10, 7, 2, 3, 2);   // burner
+      g.cyl('canvasR', 8, 14, 8, 5, 3, 3, 12); g.cyl('canvasR', 8, 17, 8, 7, 5, 4, 12); g.cyl('canvasR', 8, 21, 8, 7.5, 7, 6, 12);
+      g.cyl('canvasR', 8, 27, 8, 6, 7.5, 4, 12); g.cyl('canvasR', 8, 31, 8, 3, 6, 3, 12); g.cyl('red', 8, 34, 8, 1.5, 3, 1, 12);
+    }]);
+  }},
+  yard: {h: 10, make(k) {
+    k.box('gravel', 1, 0, 1, 14, 1, 14);
+    for (let i = 0; i < 4; i++) { const t = i * 5; k.box('beam', t, 0, 0, 1, 4, 1); k.box('beam', t, 0, 15, 1, 4, 1); if (i % 3) { k.box('beam', 0, 0, t, 1, 4, 1); k.box('beam', 15, 0, t, 1, 4, 1); } }   // corners once
+    k.box('planks', 0, 2, 0, 16, 1, 1); k.box('planks', 0, 2, 0, 1, 1, 16); k.box('planks', 15, 2, 0, 1, 1, 16);
+    k.box('planks', 0, 2, 15, 5, 1, 1); k.box('planks', 11, 2, 15, 5, 1, 1);   // gap at the front
+    k.box('beam', 4, 0, 6, 1, 3, 1); k.box('beam', 9, 0, 6, 1, 3, 1); k.box('planksR', 4, 2, 6, 6, 1, 1);   // a hurdle
+    k.box('beam', 12, 0, 3, 1, 9, 1); k.box('pinR', 13, 6, 3, 3, 2, 1);                                      // a flag
+    k.cyl('straw', 4, 0, 11, 3, 3, 3);                                                                       // a hay bale target
+  }},
+  // v1.2: the beehive and decor (1x1 except the pond)
+  hive: {h: 9, make(k) {
+    k.box('planksD', 0, 0, 0, 8, 1, 8);                                         // stand
+    k.cyl('skep', 4, 1, 4, 3.5, 3.5, 2); k.cyl('skep', 4, 3, 4, 3, 3.5, 2); k.cyl('skep', 4, 5, 4, 2.5, 3, 2);
+    k.cyl('skep', 4, 7, 4, 1.5, 2.5, 1); k.cyl('strawD', 4, 8, 4, 1, 1.5, 1);
+    k.box('dark', 3, 1, 7, 2, 2, 1);                                            // the way in
+    k.anim.push(['honey', g => { g.box('honey', 2, 3, 7, 4, 1, 1); g.box('honey', 5, 2, 7, 1, 1, 1); }]);
+  }},
+  // fence: a post, with rails toward the fences next to it (mask: 1 +x, 2 -x, 4 +z, 8 -z; none = rails along x)
+  fence: {h: 7, make(k, m = 0) {
+    k.box('beam', 3, 0, 3, 2, 6, 2); k.box('beam', 3, 6, 3, 2, 1, 2);
+    if (!m) m = 3;
+    for (const y of [2, 4]) {
+      if (m & 1) k.box('planks', 5, y, 3, 3, 1, 2);
+      if (m & 2) k.box('planks', 0, y, 3, 3, 1, 2);
+      if (m & 4) k.box('planks', 3, y, 5, 2, 1, 3);
+      if (m & 8) k.box('planks', 3, y, 0, 2, 1, 3);
+    }
+  }},
+  fpot: {h: 8, make(k) {
+    k.cyl('terra', 4, 0, 4, 2.5, 2, 3); k.cyl('terraL', 4, 3, 4, 3, 3, 1); k.cyl('dirt', 4, 4, 4, 2.5, 2.5, 1);
+    k.box('leaves', 2, 5, 3, 4, 1, 2); k.box('leaves', 3, 5, 2, 2, 1, 4);
+    k.box('pink', 2, 6, 3, 2, 1, 2); k.box('gold', 2, 7, 3, 1, 1, 1);
+    k.box('white', 4, 6, 3, 2, 1, 2); k.box('gold', 5, 7, 3, 1, 1, 1);
+  }},
+  lamp: {h: 16, make(k) {
+    k.box('stone', 2, 0, 2, 4, 1, 4); k.box('iron', 3, 1, 3, 2, 8, 2);   // small base, thin post
+    k.box('iron', 2, 9, 2, 4, 1, 4); k.box('iron', 2, 14, 2, 4, 1, 4); k.box('iron', 3, 15, 3, 2, 1, 2);   // plate, cap, finial
+    k.anim.push(['lit', g => g.box('lamp', 2, 10, 2, 4, 4, 4)]);
+    k.anim.push(['off', g => g.box('lampOff', 2, 10, 2, 4, 4, 4)]);
+  }},
+  seat: {h: 8, make(k) {
+    for (const [x, z] of [[1, 5], [6, 5]]) k.box('beam', x, 0, z, 1, 3, 1);
+    for (const x of [1, 6]) k.box('beam', x, 0, 2, 1, 8, 1);                   // back legs run up into the backrest
+    k.box('planks', 0, 3, 2, 8, 1, 4); k.box('planks', 0, 5, 2, 8, 1, 1); k.box('planks', 0, 7, 2, 8, 1, 1);
+  }},
+  statue: {h: 9, make(k) {
+    k.box('stone', 1, 0, 1, 6, 2, 6); k.box('marble', 1, 2, 1, 6, 1, 6);
+    k.box('marble', 2, 3, 2, 4, 3, 3); k.box('marble', 2, 3, 5, 4, 1, 2);   // body and paws
+    k.box('marble', 2, 6, 3, 4, 2, 3); k.box('marble', 2, 8, 3, 1, 1, 1); k.box('marble', 5, 8, 3, 1, 1, 1);   // head and ears
+    k.box('dark', 3, 7, 6, 1, 1, 1); k.box('dark', 5, 7, 6, 1, 1, 1); k.box('pink', 4, 6, 6, 1, 1, 1);
+    k.box('marble', 6, 3, 2, 1, 1, 4); k.box('marble', 6, 3, 6, 1, 2, 1);   // the tail curls round
+  }},
+  pond: {h: 4, make(k) {
+    for (let i = 0; i < 14; i++) { const a = i / 14 * Math.PI * 2; k.rbox(i % 3 ? 'stone' : 'cobble', R(8 + Math.cos(a) * 6.5), 1, R(8 + Math.sin(a) * 6.5), 3, 2, 3, 0, -a); }
+    k.anim.push(['water', g => g.cyl('water', 8, 0, 8, 6, 6, 1, 12)]);
+    k.cyl('leaves', 5, 1, 10, 2, 2, 1); k.cyl('leaves', 10, 1, 6, 2, 2, 1);
+    k.box('pink', 4, 2, 9, 2, 1, 2); k.box('white', 5, 3, 10, 1, 1, 1);
+    for (const [x, z, h] of [[12, 3, 4], [13, 4, 3], [2, 12, 4]]) k.box('leaves', x, 0, z, 1, h, 1);   // reeds
+  }},
+  // v1.10: arcade cabinets (1x1): lit screen and marquee, a stick and two buttons on the panel, a coin door
+  cab_drop: {h: 16, make(k) { cabinet(k, 'cabT', 'gold', 'scrT', 'mqT', 'pinR', 'gold'); }},
+  cab_reels: {h: 16, make(k) { cabinet(k, 'cabR', 'cream', 'scrR', 'mqR', 'gold', 'pinB'); }},
+  cab_hilo: {h: 16, make(k) { cabinet(k, 'cabP', 'lime', 'scrP', 'mqP', 'pinR', 'gold'); }},
+  // v1.10: decor
+  gnome: {h: 11, make(k) {
+    k.box('dark', 2, 0, 3, 4, 1, 3);                                                      // boots
+    k.box('pinB', 2, 1, 3, 4, 1, 3); k.box('dark', 2, 2, 3, 4, 1, 3); k.box('gold', 3, 2, 6, 2, 1, 1); k.box('pinB', 2, 3, 3, 4, 1, 3);   // coat, belt, buckle
+    k.box('pinB', 1, 2, 4, 1, 2, 2); k.box('pinB', 6, 2, 4, 1, 2, 2); k.box('pink', 1, 1, 4, 1, 1, 2); k.box('pink', 6, 1, 4, 1, 1, 2);   // arms and hands
+    k.box('skin', 2, 4, 3, 4, 3, 3); k.box('white', 2, 4, 6, 4, 2, 1); k.box('white', 1, 4, 4, 1, 2, 2); k.box('white', 6, 4, 4, 1, 2, 2); k.box('pink', 3, 6, 6, 2, 1, 1);   // head, beard, nose
+    k.box('red', 2, 7, 3, 4, 1, 3); k.box('red', 3, 8, 4, 3, 1, 2); k.box('red', 3, 9, 4, 2, 1, 2); k.box('red', 4, 10, 4, 1, 1, 1);   // pointed hat
+  }},
+  birdbath: {h: 9, make(k) {
+    k.cyl('stone', 4, 0, 4, 3, 3.5, 1); k.cyl('stone', 4, 1, 4, 1, 1.5, 3);                // foot and stem
+    k.cyl('marble', 4, 4, 4, 3.5, 1.5, 2);                                                  // the bowl
+    k.cyl('trim', 4, 6, 4, 3.5, 3.5, 1);                                                    // a rim ring
+    k.cyl('water', 4, 5.6, 4, 2.6, 2.6, 1);                                                 // water inside the rim
+    k.box('pinB', 5, 7, 3, 2, 1, 1); k.box('white', 5, 8, 3, 1, 1, 1); k.box('gold', 7, 7, 3, 1, 1, 1);   // a little blue bird on the rim
+  }},
+  sundial: {h: 9, make(k) {
+    k.box('stone', 0, 0, 0, 8, 1, 8); k.cyl('stone', 4, 1, 4, 2, 2.5, 2);                // base and plinth
+    k.cyl('marble', 4, 3, 4, 3.8, 3.8, 1);
+    k.rbox('copperM', 4, 5, 4.5, 1, 3, 3, -0.7, 0);                                         // the gnomon
+    k.box('gold', 3, 4, 4, 1, 1, 1);
+    k.add('dial', octagon(4, 4.02, 4, 3.8));   // the face
+  }},
+  topiary: {h: 14, make(k) {
+    k.cyl('terra', 4, 0, 4, 2.5, 2, 3); k.cyl('terraL', 4, 3, 4, 3, 3, 1);                // pot
+    k.box('bark', 3, 4, 3, 2, 2, 2);                                                       // trunk
+    k.cyl('leavesM', 4, 6, 4, 2.5, 3, 1); k.cyl('leavesM', 4, 7, 4, 3.5, 3.5, 3); k.cyl('leavesM', 4, 10, 4, 2.5, 3.5, 1); k.cyl('leavesM', 4, 11, 4, 1.5, 2.5, 1);   // a clipped ball
+    k.box('pink', 5, 8, 7, 1, 1, 1); k.box('white', 2, 9, 7, 1, 1, 1); k.box('gold', 6, 11, 6, 1, 1, 1);   // a few blossoms
+  }},
+  arch: {h: 14, make(k) {   // a flower arch, 2 wide x 1 deep
+    for (const x of [1, 13]) { k.box('trim', x, 0, 3, 2, 9, 2); k.box('leaves', x - 1, 1, 2, 4, 3, 4); k.box('leaves', x, 5, 2, 2, 3, 4); }   // posts wrapped in leaves
+    for (const [x, y, w] of [[1, 9, 3], [12, 9, 3], [2, 10, 4], [10, 10, 4], [4, 11, 8], [6, 12, 4]]) { k.box('trim', x, y, 3, w, 1, 2); }   // the curve
+    for (const [x, y, w] of [[0, 9, 4], [12, 9, 4], [3, 10, 3], [10, 10, 3], [5, 11, 6]]) k.box('leaves', x, y, 2, w, 1, 4);
+    for (const [x, y, z, t] of [[0, 3, 5, 'pink'], [2, 6, 2, 'white'], [14, 4, 2, 'pink'], [15, 7, 5, 'gold'], [3, 10, 6, 'white'], [11, 10, 2, 'pink'], [7, 12, 6, 'gold'], [5, 11, 2, 'pink'], [9, 11, 6, 'white']]) k.box(t, x, y, z, 1, 1, 1);
+  }},
+  fountain: {h: 16, make(k) {
+    for (let i = 0; i < 20; i++) { const a = i / 20 * Math.PI * 2; k.rbox(i % 3 ? 'stone' : 'cobble', 8 + Math.cos(a) * 6.6, 1.5, 8 + Math.sin(a) * 6.6, 2, 3, 3.4, 0, -a); }   // the basin wall
+    k.cyl('stone', 8, 0, 8, 6, 6, 1); k.cyl('water', 8, 1, 8, 6, 6, 1);
+    k.cyl('marble', 8, 2, 8, 2.5, 3, 3);                                                    // pedestal
+    k.cyl('marble', 8, 5, 8, 5, 2.5, 1); k.cyl('water', 8, 6, 8, 4, 4, 1);                  // upper bowl and its water
+    k.cyl('marble', 8, 7, 8, 1, 1.5, 3); k.box('white', 7, 10, 7, 2, 1, 2); k.box('spray', 7, 11, 7, 2, 2, 2);   // spout and the jet
+    for (const [x, z] of [[3, 7], [12, 7], [7, 3], [7, 12]]) k.box('spray', x, 2, z, 1, 3, 1);   // water falling from the bowl
+  }},
+  windmill: {h: 22, make(k) {
+    k.cyl('stone', 8, 0, 8, 6.5, 6.5, 3);                                                   // foundation
+    k.cyl('plaster', 8, 3, 8, 4.5, 5.5, 10);                                                // tower
+    k.cyl('roofR', 8, 13, 8, 1, 5.5, 5);                                                    // cap
+    k.box('door', 6, 3, 12, 4, 6, 2); k.box('trim', 5, 3, 12, 1, 7, 2); k.box('trim', 10, 3, 12, 1, 7, 2); k.box('trim', 6, 9, 12, 4, 1, 2);
+    k.box('glass', 6, 10, 12, 3, 4, 2); k.box('trim', 5, 9, 12, 5, 1, 2);
+    k.box('beam', 7, 13, 13, 2, 2, 2);                                                      // the axle
+    k.anim.push(['sails', g => {   // built round the hub (0, 0), the mesh sits on the hub and turns
+      g.hub = [8, 14, 15];
+      for (let i = 0; i < 4; i++) {
+        const a = i * Math.PI / 2;
+        g.add('beam', new THREE.BoxGeometry(1 * S8, 9 * S8, 1 * S8).translate(0, 5.5 * S8, 0).rotateZ(a));
+        g.add('sail', new THREE.BoxGeometry(3 * S8, 6 * S8, 1 * S8).translate(2 * S8, 5 * S8, 0).rotateZ(a));
+      }
+      g.add('beam', new THREE.BoxGeometry(2 * S8, 2 * S8, 2 * S8));
+    }]);
+  }},
+  gazebo: {h: 20, make(k) {   // open sides: deck, six posts, a low rail, a stepped pagoda roof
+    k.box('planks', 1, 0, 1, 14, 1, 14); k.box('planksD', 6, 0, 15, 4, 1, 1);
+    for (const [x, z] of [[1, 1], [13, 1], [1, 13], [13, 13], [1, 7], [13, 7]]) { k.box('trim', x, 1, z, 2, 9, 2); }
+    for (const y of [3, 6]) { k.box('trim', 1, y, 1, 14, 1, 1); k.box('trim', 1, y, 14, 4, 1, 1); k.box('trim', 11, y, 14, 4, 1, 1); k.box('trim', 1, y, 1, 1, 1, 14); k.box('trim', 14, y, 1, 1, 1, 14); }
+    k.box('beam', 1, 10, 1, 14, 1, 2); k.box('beam', 1, 10, 13, 14, 1, 2); k.box('beam', 1, 10, 3, 2, 1, 10); k.box('beam', 13, 10, 3, 2, 1, 10);
+    k.cyl('roofB', 8, 11, 8, 7.5, 9, 2); k.cyl('roofB', 8, 13, 8, 5, 7, 2); k.cyl('roofB', 8, 15, 8, 2.5, 5, 2); k.cyl('gold', 8, 17, 8, 0.7, 1, 2);
+    k.box('planks', 5, 1, 5, 6, 3, 6); k.box('leaves', 6, 4, 6, 4, 1, 4); k.box('flowers', 6, 4, 6, 4, 2, 4);                 // a table with a flower bowl
+  }},
+  // natural features: one cell, models by stage
+  tree0: {h: 3, make(k) { k.cyl('bark', 4, 0, 4, 2, 2, 2); k.cyl('planks', 4, 2, 4, 2, 2, 1); }},
+  tree1: {h: 6, make(k) { k.box('bark', 3, 0, 3, 2, 3, 2); k.box('leaves', 2, 3, 2, 4, 3, 4); }},
+  tree2: {h: 12, make(k) { k.box('bark', 3, 0, 3, 2, 5, 2); k.box('leaves', 1, 4, 1, 6, 5, 6); k.box('leaves', 2, 9, 2, 4, 3, 4); }},
+  tree3: {h: 19, make(k) {
+    k.box('bark', 3, 0, 3, 2, 7, 2); k.box('bark', 2, 0, 2, 4, 1, 4);
+    k.box('leaves', -1, 6, -1, 10, 6, 10); k.box('leaves', 1, 12, 1, 6, 4, 6); k.box('leaves', 2, 16, 2, 4, 3, 4);
+  }},
+  rock0: {h: 2, make(k) { k.box('rock', 1, 0, 2, 3, 2, 2); k.box('rock', 4, 0, 4, 2, 1, 3); k.box('rock', 2, 0, 5, 2, 1, 2); }},
+  rock1: {h: 7, make(k) {
+    k.box('rock', 1, 0, 1, 6, 4, 6); k.box('rock', 2, 4, 2, 4, 2, 4); k.box('rock', 5, 0, 0, 3, 3, 3); k.box('rock', 3, 6, 3, 2, 1, 2);
+  }},
+};
+function octagon(cx, y, cz, r) {   // a flat 8-sided disc facing up, flat edges toward the axes (the sundial face)
+  const pos = [], P = i => { const a = Math.PI / 8 + i * Math.PI / 4; return [(cx + Math.cos(a) * r) * S8, y * S8, (cz + Math.sin(a) * r) * S8]; };
+  for (let i = 0; i < 8; i++) pos.push(cx * S8, y * S8, cz * S8, ...P(i + 1), ...P(i));
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); return g;
+}
+function cabinet(k, body, trim, scr, mq, stick, btn) {   // one arcade cabinet, 6 px wide, 16 tall; the screen and marquee glow
+  k.box(body, 1, 0, 1, 6, 6, 6);                                  // lower cabinet
+  k.box('coinD', 2, 1, 7, 4, 3, 1); k.box(trim, 1, 0, 7, 6, 1, 1);   // coin door and a kick plate
+  k.box(body, 1, 6, 1, 6, 1, 7);                                  // control deck, 1 px out front
+  k.box('iron', 2, 7, 6, 1, 2, 1); k.box(stick, 2, 9, 6, 1, 1, 1);   // stick and ball
+  k.box(btn, 4, 7, 6, 1, 1, 1); k.box(stick, 5, 7, 7, 1, 1, 1);     // two buttons
+  k.box(body, 1, 7, 1, 6, 7, 5);                                  // upper cabinet
+  k.box(scr, 2, 8, 6, 4, 5, 1);                                   // the screen, in a dark bezel drawn into the tile
+  k.box(mq, 1, 14, 1, 6, 2, 6);                                   // the marquee
+  k.box(trim, 0, 3, 2, 1, 1, 4); k.box(trim, 7, 3, 2, 1, 1, 4); k.box(trim, 0, 10, 2, 1, 1, 3); k.box(trim, 7, 10, 2, 1, 1, 3);   // side stripes
+}
+// where a rock shows its ore: little nuggets on its faces (px, from the cell corner)
+const ORE_SPOTS = [[2, 2, 7], [5, 1, 7], [7, 2, 3], [3, 5, 6], [5, 3, 7]];
+const ORE_TEX = {copper: 'oreCopper', iron: 'oreIron', gem: 'oreGem', fossil: 'oreFossil'};
+// All the trees and rocks of one chunk as one merged mesh: cheap to draw however many there are.
+// list: [{k: 'tree' | 'rock', stage, v, x, z}] with x, z the cell. Returns a Group.
+export function buildFeatures(list) {
+  const k = new Kit(); k.noAO = true;
+  for (const f of list) {
+    const def = MODELS[f.k + f.stage]; if (!def) continue;
+    const ox = f.x, oz = f.z, j = f.j || 0;   // j: a little offset inside the cell (whole pixels) so a grove isn't a grid
+    k.seed = (f.x * 7 + f.z * 13) & 255;
+    k.xf = geo => geo.translate(ox + R(j * 0.8) * S8, 0, oz + R(((j * 7) % 5 - 2) * 0.32) * S8);
+    def.make(k);
+    if (f.k === 'rock' && f.stage === 1 && ORE_TEX[f.v]) for (const [x, y, z] of ORE_SPOTS.slice(0, f.v === 'gem' || f.v === 'fossil' ? 2 : 4)) k.box(ORE_TEX[f.v], x, y, z, 1, 1, 1);
+  }
+  k.xf = null; return k.build({ao: 'ground'});
+}
+function crateBox(k, x, y, z, w, h, d, open) {   // a slatted crate with dark corner posts; open ones show crops on top
+  const bh = open ? h - 2 : h - 1;
+  k.box('planks', x + 1, y, z + 1, w - 2, bh, d - 2);
+  for (const [px, pz] of [[x, z], [x + w - 1, z], [x, z + d - 1], [x + w - 1, z + d - 1]]) k.box('planksD', px, y, pz, 1, h, 1);
+  if (open) {
+    k.box('planksD', x + 1, y + h - 2, z, w - 2, 2, 1); k.box('planksD', x + 1, y + h - 2, z + d - 1, w - 2, 2, 1);
+    k.box('planksD', x, y + h - 2, z + 1, 1, 2, d - 2); k.box('planksD', x + w - 1, y + h - 2, z + 1, 1, 2, d - 2);
+    k.box('produce', x + 1, y + h - 2, z + 1, w - 2, 1, d - 2);
+  } else k.box('planksD', x + 1, y + h - 1, z + 1, w - 2, 1, d - 2);
+  k.box('planksD', x + 1, y + R(h * 0.45), z + d - 1, w - 2, 1, 1);   // a slat across the front
+}
+export const modelHeight = kind => (MODELS[kind] ? MODELS[kind].h : 8) / 8;
+
+// The model for a building (or a ghost of one); `mask` is only for fences (which sides join). Returns a Group with userData.anim = {name: mesh}.
+// Each model gets its own occlusion volume, built once per kind.
+const VOLS = new Map(); let made = 0;
+export function buildModel(kind, mask = 0, seed) {
+  const def = MODELS[kind]; if (!def) return new THREE.Group();
+  const k = new Kit(seed === undefined ? (kind === 'fence' ? 0 : ++made) : seed); def.make(k, mask);
+  const key = kind + ':' + mask; let vol = VOLS.get(key); if (vol === undefined) VOLS.set(key, vol = makeVolume(k.solids));
+  const grp = k.build({ao: vol}); grp.userData.anim = {};
+  for (const [name, fn] of k.anim) {
+    const a = new Kit(k.seed); a.n = k.n; a.noAO = true; fn(a); k.n = a.n; const m = a.build({ao: null}).children[0];
+    if (a.hub) { m.position.set(a.hub[0] * S8, a.hub[1] * S8, a.hub[2] * S8); m.frustumCulled = false; m.onBeforeRender = function () { this.rotation.z = -performance.now() / 1000 * 0.45; }; }   // frame-pacing-ok: sails turn slowly on their own
+    grp.add(m); grp.userData.anim[name] = m;
+  }
+  return grp;
+}
+// Wooden scaffold around a construction site: poles, planks and a brace, plus a patch of dug-up dirt.
+export function buildScaffold(fw, fd, kind) {
+  const W = fw * 8, D = fd * 8, H = Math.max(6, (MODELS[kind] ? MODELS[kind].h : 8) + 1), k = new Kit(); k.noAO = true;
+  k.box('dirt', 1, 0, 1, W - 2, 1, D - 2);
+  for (const [x, z] of [[0, 0], [W - 1, 0], [0, D - 1], [W - 1, D - 1]]) k.box('beam', x, 0, z, 1, H, 1);
+  for (const y of [R(H * 0.45), H - 1]) { k.box('planks', 0, y, D - 1, W, 1, 1); k.box('planks', 0, y, 0, W, 1, 1); k.box('planks', 0, y, 0, 1, 1, D); k.box('planks', W - 1, y, 0, 1, 1, D); }
+  const hb = H * 0.45, L = Math.hypot(W - 1, hb);   // a diagonal brace across the front
+  k.add('beam', new THREE.BoxGeometry(L * S8, S8, S8).rotateZ(Math.atan2(hb, W - 1)).translate(W / 2 * S8, (hb / 2 + 1) * S8, (D - 0.5) * S8));
+  return k.build({ao: 'ground'});
+}
+export function setOpacity(grp, op, tint) {
+  grp.traverse(o => {
+    if (!o.isMesh) return;
+    const m = o.material; m.transparent = op < 1; m.opacity = op; m.depthWrite = op >= 1; if (tint) m.color.set(tint);
+  });
+}
+export function setClip(grp, plane) {
+  grp.traverse(o => { if (o.isMesh) { o.material.clippingPlanes = plane ? [plane] : null; o.material.side = plane ? THREE.DoubleSide : THREE.FrontSide; o.material.needsUpdate = true; } });
+}
+export function disposeModel(grp) { grp.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } }); }
+// what the model textures cost: atlas + colour table + the volumes built so far (bytes), for ?stats
+export function modelStats() { const a = atlas(); let v = 0; for (const x of VOLS.values()) if (x) v += x.bytes; return {atlas: a.bytes, volumes: v, volumeCount: VOLS.size, tiles: Object.keys(TILES).length, colours: PALX.length}; }

@@ -1,0 +1,206 @@
+// Arcade cabinets: the shared roguelike run engine (design: claude_ARCADE_DESIGN.md). Pure and deterministic: every roll takes the
+// `rand` function you pass (the sim passes its seeded rand(s)), and the whole state is plain JSON, so a run is saved and resumes.
+//
+// A run = 8 floors of one cabinet's game. Clear a floor (score >= target): chips for the overshoot, tickets, then a draft (pick 1 of 3
+// charms/pieces); a shop after floors 3 and 6. Miss: lose a heart (no hearts: the run ends), the floor is played again. Floor 8 is a
+// boss floor. Coins pay by the floors cleared. Tickets (kept forever) buy permanent unlocks at the Prize Counter; Heat 1-5 makes a
+// cabinet harder and pays more.
+//
+// Each cabinet is its own module with this interface (arcade-peg.js, arcade-reels.js, arcade-cards.js):
+//   id, name, ready (false = under repair, cannot be played), targets[8] (base score to clear each floor), bosses [{id,name,text}],
+//   items [{id,name,text,rar:'common'|'rare'|'legendary',pack:0-3,kind:'charm'|'piece',stack?}] (the draft/shop pool; pack n needs the
+//   Prize Counter pack n), packs [3 names], kits [item ids] (the starting-kit choice), removable(c) -> item ids a shop can remove,
+//   newFloor(c, rand) -> g (plain JSON), act(g, c, what, arg, rand) -> bool, step(g, c, dt, rand), score(g), done(g),
+//   draw(ctx, g, c, info, K) (the canvas view; K is the drawing kit from arcade-ui.js).
+// c (the run context) = {floor, target, heat, bosses: [ids on this floor], items: [ids taken], removed: [ids removed], packs: {n: bool}}.
+import * as peg from './arcade-peg.js';
+import * as reels from './arcade-reels.js';
+import * as cards from './arcade-cards.js';
+
+export const CABS = ['cab_drop', 'cab_reels', 'cab_hilo'];
+export const CAB = {cab_drop: peg, cab_reels: reels, cab_hilo: cards};
+export const ARCADE = {
+  cost: {base: 20, grow: 1.12},   // coins per run = round(20 * 1.12 ^ Farm level)
+  floors: 8, hearts: 1, chipStep: 0.1, chipCap: 5, shops: [3, 6], offers: 3, shopItems: 3, removeCost: 3, rerollCost: 2, bossTickets: 5,
+  rar: {common: 70, rare: 25, legendary: 5}, price: {common: 3, rare: 6, legendary: 10},
+  heatMax: 5, heat: {target: 0.15, coin: 0.1, boss: 0.1},   // per Heat level h: floor targets x(1 + 0.15h) (linear; the old squared +15% made Heat 5 about 3x), the boss floor x(1 + 0.15 * boss * h), coin prizes +10%
+  pay: [0, 0, 0.2, 0.3, 0.35, 0.4, 0.5, 0.55, 3],         // coins as a multiple of the run cost, by the number of floors cleared (8 = full clear)
+};
+// What a full clear gives for good (first time): the old arcade bonuses, read by sim.js.
+export const ARCADE_BONUS = {
+  cab_drop: {text: 'Luck +0.2 on every plot', luck: 0.2, part: 'Pebble Drop', goal: 'clear all 8 floors'},
+  cab_reels: {text: 'Harvest coins +5%', coin: 0.05, part: 'Seed Reels', goal: 'clear all 8 floors'},
+  cab_hilo: {text: 'Pet XP +10%', xp: 0.1, part: 'High or Low', goal: 'clear all 8 floors'},
+};
+// The Prize Counter: tickets buy these for good. Shared ones first, then 3 charm packs and a starting kit per cabinet.
+export const PRIZES = [
+  {id: 'chips', name: 'Head start', text: 'Start every run with 3 chips.', cost: 15},
+  {id: 'reroll', name: 'Lucky start', text: 'One more free reroll in every run.', cost: 20},
+  {id: 'shop', name: 'Bigger shops', text: 'One more item in every shop.', cost: 30},
+  {id: 'pouch', name: 'Charm pouch', text: 'Start every run with a random common charm.', cost: 40},
+  {id: 'jar', name: 'Ticket jar', text: '25% more tickets.', cost: 50},
+  {id: 'haggle', name: 'Haggler', text: 'Shop items cost 1 chip less.', cost: 60},
+  {id: 'heart', name: 'Spare heart', text: 'Start every run with one more heart.', cost: 120},
+];
+for (const c of CABS) {
+  const m = CAB[c];
+  [8, 25, 60].forEach((cost, i) => PRIZES.push({id: `pack${i + 1}_${c}`, cab: c, pack: i + 1, name: `${m.packs[i]} pack`, text: `Adds new charms to ${m.name}.`, cost}));
+  PRIZES.push({id: `kit_${c}`, cab: c, name: 'Starting kit', text: `Pick one of three strong charms at the start of every ${m.name} run.`, cost: 15});
+}
+export const prizeById = Object.fromEntries(PRIZES.map(p => [p.id, p]));
+
+export const playCost = farmLevel => Math.round(ARCADE.cost.base * Math.pow(ARCADE.cost.grow, farmLevel));
+export const targetOf = (cab, floor, heat) => Math.round(CAB[cab].targets[floor - 1] * (1 + ARCADE.heat.target * heat * (floor === ARCADE.floors ? ARCADE.heat.boss : 1)));
+export const itemOf = (cab, id) => CAB[cab].items.find(i => i.id === id);
+export const has = (A, id) => !!A.unlocks[id];
+
+// ---------- the saved shape: s.arcade ----------
+export function newArcade() {
+  const A = {tickets: 0, unlocks: {}, heat: {}, best: {}, plays: {}, clears: {}, beat: {}, codex: {}, run: null};
+  for (const c of CABS) { A.heat[c] = 0; A.best[c] = 0; A.plays[c] = 0; A.clears[c] = [0, 0, 0, 0, 0, 0]; A.beat[c] = false; A.codex[c] = {}; }
+  return A;
+}
+const PHASES = ['kit', 'floor', 'floorend', 'draft', 'shop', 'won', 'lost'];
+export function normalizeArcade(raw) {   // a loaded save: keep what is valid, default the rest
+  const A = newArcade(), o = raw && typeof raw === 'object' ? raw : {}, n = (v, lo, hi) => Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.floor(v))) : lo, ob = v => v && typeof v === 'object' ? v : {};
+  A.tickets = n(o.tickets, 0, 1e9);
+  for (const p of PRIZES) if (ob(o.unlocks)[p.id]) A.unlocks[p.id] = true;
+  for (const c of CABS) {
+    A.heat[c] = n(ob(o.heat)[c], 0, ARCADE.heatMax); A.best[c] = n(ob(o.best)[c], 0, ARCADE.floors); A.plays[c] = n(ob(o.plays)[c], 0, 1e9); A.beat[c] = !!ob(o.beat)[c];
+    const cl = ob(o.clears)[c]; if (Array.isArray(cl)) for (let h = 0; h <= ARCADE.heatMax; h++) A.clears[c][h] = n(cl[h], 0, 1e9);
+    const cx = ob(ob(o.codex)[c]); for (const id in cx) if (itemOf(c, id)) A.codex[c][id] = {seen: !!ob(cx[id]).seen, runs: n(ob(cx[id]).runs, 0, 1e9), best: n(ob(cx[id]).best, 0, ARCADE.floors)};
+  }
+  const r = o.run;
+  if (r && typeof r === 'object' && CAB[r.cab] && CAB[r.cab].ready && PHASES.includes(r.phase) && Number.isFinite(r.floor) && r.floor >= 1 && r.floor <= ARCADE.floors && Array.isArray(r.items) && r.g && typeof r.g === 'object') A.run = r;
+  return A;
+}
+
+// ---------- a run ----------
+const ctxOf = run => ({floor: run.floor, target: run.target, heat: run.heat, bosses: run.floor === ARCADE.floors ? run.bosses : [], items: run.items, removed: run.removed, packs: run.packs});
+export const ctxOfRun = ctxOf;
+function seen(A, cab, id, add) { const e = A.codex[cab][id] || (A.codex[cab][id] = {seen: false, runs: 0, best: 0}); e.seen = true; if (add) e.runs++; }
+function pickBy(list, rand) { return list[Math.floor(rand() * list.length) % list.length]; }
+
+// n distinct offers from the cabinet's pool (the packs you own), rarity by the weights
+export function drawOffers(A, run, rand, n) {
+  const cab = CAB[run.cab];
+  const pool = cab.items.filter(it => (it.pack === 0 || run.packs[it.pack]) && (it.stack || !run.items.includes(it.id)));
+  const out = [];
+  while (out.length < n && pool.length) {
+    const avail = Object.keys(ARCADE.rar).filter(r => pool.some(it => it.rar === r));
+    let roll = rand() * avail.reduce((a, r) => a + ARCADE.rar[r], 0), rar = avail[avail.length - 1];
+    for (const r of avail) { roll -= ARCADE.rar[r]; if (roll < 0) { rar = r; break; } }
+    const it = pickBy(pool.filter(i => i.rar === rar), rand);
+    out.push(it.id); pool.splice(pool.indexOf(it), 1); seen(A, run.cab, it.id, false);
+  }
+  return out;
+}
+export const priceOf = (run, id) => Math.max(1, ARCADE.price[itemOf(run.cab, id).rar] + (run.heat >= 2 ? 1 : 0) - (run.haggle ? 1 : 0));
+export const offerCount = run => ARCADE.offers - (run.heat >= 3 ? 1 : 0);
+
+export function startRun(A, cab, heat, cost, rand) {
+  const m = CAB[cab], h = Math.min(Math.max(0, Math.floor(heat) || 0), A.heat[cab]);
+  const packs = {1: has(A, 'pack1_' + cab), 2: has(A, 'pack2_' + cab), 3: has(A, 'pack3_' + cab)};
+  const bosses = [pickBy(m.bosses, rand).id]; if (h >= 4) bosses.push(pickBy(m.bosses.filter(b => b.id !== bosses[0]), rand).id);
+  const run = {cab, heat: h, cost, floor: 1, hearts: ARCADE.hearts + (has(A, 'heart') ? 1 : 0), chips: has(A, 'chips') ? 3 : 0,
+    rerolls: (h < 5 ? 1 : 0) + (has(A, 'reroll') ? 1 : 0), haggle: has(A, 'haggle'), jar: has(A, 'jar'), packs, bosses, items: [], removed: [],
+    phase: 'floor', cleared: 0, tickets: 0, target: 0, res: null, offers: null, shop: null, payout: 0, g: null};
+  if (has(A, 'pouch')) { const c = m.items.filter(i => i.pack === 0 && i.rar === 'common' && i.kind === 'charm'); if (c.length) { const it = pickBy(c, rand); run.items.push(it.id); seen(A, cab, it.id, false); } }
+  A.plays[cab]++; A.run = run;
+  if (has(A, 'kit_' + cab) && m.kits.length) { run.phase = 'kit'; run.offers = m.kits.slice(); m.kits.forEach(id => seen(A, cab, id, false)); }
+  else beginFloor(run, rand);
+  return run;
+}
+function beginFloor(run, rand) {
+  run.target = Math.round(targetOf(run.cab, run.floor, run.heat)); run.res = null; run.offers = null; run.shop = null;
+  run.g = CAB[run.cab].newFloor(ctxOf(run), rand); run.phase = 'floor';
+}
+function take(run, id) { run.items.push(id); }
+function nextFloor(run, rand) { run.floor++; beginFloor(run, rand); }
+function afterDraft(A, run, rand) {   // the draft is over: a shop after floors 3 and 6, else the next floor
+  run.offers = null;
+  if (ARCADE.shops.includes(run.floor)) {
+    run.phase = 'shop';
+    run.shop = {items: drawOffers(A, run, rand, ARCADE.shopItems + (has(A, 'shop') ? 1 : 0)).map(id => ({id, price: priceOf(run, id), sold: false})), removed: false};
+  } else nextFloor(run, rand);
+}
+
+function floorEnd(A, run, ev) {
+  const m = CAB[run.cab], score = Math.floor(m.score(run.g)), t = run.target, ok = score >= t;
+  const res = run.res = {ok, score, target: t, chips: 0, tickets: 0};
+  if (ok) {
+    res.chips = Math.min(ARCADE.chipCap, Math.floor((score / t - 1) / ARCADE.chipStep + 1e-9)); run.chips += res.chips;
+    res.tickets = Math.round((1 + (run.floor === ARCADE.floors ? ARCADE.bossTickets : 0)) * (run.jar ? 1.25 : 1)); A.tickets += res.tickets; run.tickets += res.tickets;
+    run.cleared = Math.max(run.cleared, run.floor);
+  } else run.hearts--;
+  run.phase = 'floorend'; ev.push({t: ok ? 'clear' : 'miss', floor: run.floor, score, target: t});
+}
+function endRun(A, run, won, ev) {
+  run.phase = won ? 'won' : 'lost';
+  run.payout = Math.round(run.cost * ARCADE.pay[run.cleared] * (1 + ARCADE.heat.coin * run.heat));
+  A.best[run.cab] = Math.max(A.best[run.cab], run.cleared);
+  let first = false;   // the first full clear of this cabinet: its lasting bonus
+  if (won) { A.clears[run.cab][run.heat]++; if (run.heat >= A.heat[run.cab] && run.heat < ARCADE.heatMax) A.heat[run.cab] = run.heat + 1; first = !A.beat[run.cab]; A.beat[run.cab] = true; }
+  run.first = first;
+  for (const id of new Set(run.items)) { seen(A, run.cab, id, true); const e = A.codex[run.cab][id]; e.best = Math.max(e.best, run.cleared); }
+  ev.push({t: 'end', cab: run.cab, won, first, payout: run.payout, cleared: run.cleared, heat: run.heat});
+}
+
+// the player's action. Returns the events it caused (an array, maybe empty), or null when it does nothing.
+export function act(A, what, arg, rand) {
+  const ev = [];
+  if (what === 'prize') {   // a Prize Counter unlock: works with or without a run
+    const p = prizeById[arg]; if (!p || A.unlocks[p.id] || A.tickets < p.cost) return null;
+    A.tickets -= p.cost; A.unlocks[p.id] = true; ev.push({t: 'prize', id: p.id}); return ev;
+  }
+  const run = A.run; if (!run) return null;
+  const m = CAB[run.cab];
+  if (what === 'giveup') { if (run.phase === 'won' || run.phase === 'lost') return null; endRun(A, run, false, ev); return ev; }
+  switch (run.phase) {
+    case 'kit':
+      if (what === 'pick' && run.offers[arg]) take(run, run.offers[arg]); else if (what !== 'skip') return null;
+      beginFloor(run, rand); return ev;
+    case 'floor':
+      if (!m.act(run.g, ctxOf(run), what, arg, rand)) return null;
+      if (m.done(run.g)) floorEnd(A, run, ev);
+      return ev;
+    case 'floorend':
+      if (what !== 'next') return null;
+      if (run.res.ok) {
+        if (run.floor >= ARCADE.floors) endRun(A, run, true, ev);
+        else { run.phase = 'draft'; run.offers = drawOffers(A, run, rand, offerCount(run)); if (!run.offers.length) afterDraft(A, run, rand); }   // nothing left to offer: no draft
+      } else if (run.hearts <= 0) endRun(A, run, false, ev);
+      else beginFloor(run, rand);   // a heart lost: the same floor again
+      return ev;
+    case 'draft':
+      if (what === 'reroll') {
+        if (run.rerolls > 0) run.rerolls--; else if (run.chips >= ARCADE.rerollCost) run.chips -= ARCADE.rerollCost; else return null;
+        run.offers = drawOffers(A, run, rand, offerCount(run)); return ev;
+      }
+      if (what === 'pick' && run.offers[arg]) take(run, run.offers[arg]); else if (what !== 'skip') return null;
+      afterDraft(A, run, rand); return ev;
+    case 'shop': {
+      if (what === 'buy') { const it = run.shop.items[arg]; if (!it || it.sold || run.chips < it.price) return null; run.chips -= it.price; it.sold = true; take(run, it.id); return ev; }
+      if (what === 'remove') {
+        if (run.shop.removed || run.chips < ARCADE.removeCost || !m.removable(ctxOf(run)).includes(arg)) return null;
+        run.chips -= ARCADE.removeCost; run.shop.removed = true;
+        const i = run.items.indexOf(arg); if (i >= 0) run.items.splice(i, 1); else run.removed.push(arg);
+        return ev;
+      }
+      if (what === 'leave') { nextFloor(run, rand); return ev; }
+      return null;
+    }
+    case 'won': case 'lost':
+      if (what !== 'finish') return null;
+      A.run = null; return ev;
+  }
+  return null;
+}
+// time passes (the cabinet's animation: falling pebbles, spinning reels, flipping cards)
+export function step(A, dt, rand) {
+  const run = A.run; if (!run || run.phase !== 'floor') return [];
+  const m = CAB[run.cab], ev = [];
+  m.step(run.g, ctxOf(run), dt, rand);
+  if (m.done(run.g)) floorEnd(A, run, ev);
+  return ev;
+}

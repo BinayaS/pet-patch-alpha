@@ -1,0 +1,474 @@
+// Tuning and art lookups. All numbers for the economy live here.
+
+// Sprite cells: [sheet, cell size, col, row]. One sprite pixel = one ground texel (a tile is 8 px).
+export const SHEETS = ['farmer8', 'pets8', 'crops8', 'items8', 'farmenv8', 'farmprops16', 'farmdeco8', 'fish8', 'goods8', 'wild8', 'deco8', 'arcade16'];
+const G = (c, r) => ['goods8', 8, c, r], W = (c, r) => ['wild8', 8, c, r], D = c => ['deco8', 8, c, 0], A = c => ['arcade16', 16, c, 0];
+
+// Land comes in 10x10 chunks (8x8 before v1.6). You own chunk (0,0) at the start and buy chunks next to land you own
+// (4 directions). Price grows with the chunk's distance from the start (|cx| + |cz|); 234 = 150 x 100/64, so a cell
+// of land costs what it did with 8x8 chunks. Radius 3 = a 7x7 chunk map (70x70 cells, about the old 9x9 of 8x8).
+export const CHUNK = {size: 10, radius: 3, cost: dist => Math.round(234 * Math.pow(2.4, dist - 1))};
+// Soil comes in plots: 2x2 cells on even coordinates, one crop each. A plot grows PLOT_YIELD of its crop per harvest
+// (coins, items and XP all count each one), so a field of plots keeps the pace of the old one-cell beds.
+export const HOE_COST = 4;   // coins to till one plot (2x2 grass cells) into soil; each hoe tier takes 2 off
+export const PLOT_YIELD = 2;
+// Paths (Path tool): packed dirt on empty grass or stone land. Everyone walks `speed` times as fast on them, and
+// routes prefer them when that is quicker overall. Clearing one gives nothing back.
+export const ROAD = {cost: 3, speed: 1.5};
+
+// ---------- land types ----------
+// The farm is one connected island grown in chunks. Each chunk has a land type: the 3x3 chunks around the start are
+// meadow; further out it depends on the direction (east woods, north stone, west flowers, south meadow). The type of
+// a chunk you own is saved when you buy it, so changing this table never changes land a player already has.
+// fl = Farm level needed to buy that kind of land (Farm level = 1 + every level gained in any skill, so adding a
+// skill never changes it). soon = not open in this version. On a tie (|cx| = |cz|) east / west wins. Ids are saved.
+export const LANDS = {
+  meadow:  {name: 'Meadow',        fl: 6,  soil: true,  label: 'MEADOW'},
+  woods:   {name: 'Mossy woods',   fl: 8,  soil: true,  label: 'WOODS'},
+  stone:   {name: 'Stone spire',   fl: 13, soil: false, label: 'STONE'},
+  flowers: {name: 'Flower meadow', fl: 22, soil: true,  label: 'FLOWERS'},
+};
+export function landAt(cx, cz) {
+  if (Math.abs(cx) <= 1 && Math.abs(cz) <= 1) return 'meadow';
+  if (Math.abs(cx) >= Math.abs(cz)) return cx > 0 ? 'woods' : 'flowers';
+  return cz < 0 ? 'stone' : 'meadow';
+}
+// What grows on a newly bought chunk: [feature, variant or null, how many]
+export const LAND_SPAWN = {
+  meadow: [], woods: [['tree', null, 10], ['bush', 'berry', 4], ['bush', 'herb', 2], ['bush', 'mushroom', 2]],
+  stone: [['rock', null, 12]], flowers: [['flower', null, 14], ['bush', 'berry', 2]],
+};
+
+// ---------- natural features (on tiles: t.n = {k, g, v, mark}) ----------
+// grow = seconds from nothing (stump, rubble, bare bush) to ready. Trees and rocks block walking and are only worked
+// when marked (axe / pick); bushes (berry, herb, mushroom patch) and flowers are walked on like crops.
+// A tree or rock never stands next to another one or a building, so they can never wall a part of the farm off.
+export const FEATURES = {
+  tree:   {name: 'Tree',    block: true,  mark: true, grow: 150, hits: 3, skill: 'foraging', xp: 10},
+  rock:   {name: 'Rock',    block: true,  mark: true, grow: 90,  hits: 4, skill: 'mining'},
+  bush:   {name: 'Bush',    block: false, skill: 'foraging'},
+  flower: {name: 'Flowers', block: false},
+};
+export const TREE_STAGE = [0.3, 0.65, 1];   // stump below .3, sapling below .65, young below 1, then a tree
+export const TREE_YIELD = {wood: 3, sapling: 0.12};
+// art: [bare, ripe]; a mushroom patch is bare earth until it sprouts. rare: at Foraging `lvl` a ripe patch is sometimes
+// the rare item instead (shown with its own art).
+export const BUSHES = {
+  berry:    {name: 'Berry bush',     item: 'berry',    n: 2, grow: 40, lvl: 1, xp: 4, art: [W(0, 0), W(1, 0)]},
+  herb:     {name: 'Herb bush',      item: 'herb',     n: 1, grow: 60, lvl: 3, xp: 6, art: [W(2, 0), W(3, 0)]},
+  mushroom: {name: 'Mushroom patch', item: 'mushroom', n: 1, grow: 50, lvl: 1, xp: 5, art: [null, W(4, 0)],
+             rare: {item: 'glowcap', lvl: 8, chance: 0.15, xp: 14, art: W(5, 0)}},
+};
+// What a rock holds, rolled each time it forms. w = weight; lvl = Mining level needed to find it there.
+export const ORES = [
+  {id: 'stone',  lvl: 1,  w: 6,   xp: 4},
+  {id: 'copper', lvl: 1,  w: 5,   xp: 8},
+  {id: 'iron',   lvl: 6,  w: 3,   xp: 14},
+  {id: 'gem',    lvl: 12, w: 0.8, xp: 30},
+  {id: 'fossil', lvl: 1,  w: 0.4, xp: 20},
+];
+export const ROCK_STONE = 2;   // every rock gives this much stone, plus its ore
+export const FLOWERS = ['red', 'yellow', 'white', 'blue'];   // flower variants, wild8 row 1
+
+// Buildings stand on grid cells (fw x fd cells). cost(n) = price of the next one when you have n. time(n) = seconds the
+// next one takes to build itself after you place it (nobody has to work on it). `art` is the menu icon; in the world
+// buildings are 3D models (view/models.js). Ids are saved: never rename one without a save migration.
+const grow = (base, k) => n => Math.round(base * Math.pow(k, n));
+// Greenhouse: plots within `range` cells (counted from the building's edge, any direction) get +luck and may grow Special crops.
+export const GREENHOUSE = {range: 4, luck: 0.5};
+export const BUILDINGS = {
+  house:  {label: 'House',    art: ['farmprops16', 16, 0, 0], fw: 2, fd: 2, max: 1, cost: null, time: () => 0, store: true,
+           blurb: 'Your home. Workers drop what they pick here, and the pump out front fills the watering can.'},
+  crate:  {label: 'Crate',    art: ['farmprops16', 16, 2, 0], fw: 2, fd: 2, max: 6, cost: n => ({coins: grow(50, 1.7)(n)}), time: grow(15, 1.25), store: true,
+           blurb: 'A drop-off spot close to your fields, so workers carry less far.'},
+  well:   {label: 'Well',     art: ['farmprops16', 16, 1, 0], fw: 2, fd: 2, max: 4, cost: n => ({coins: grow(40, 1.8)(n)}), time: grow(20, 1.25),
+           blurb: 'Water closer to your fields, so watering trips are shorter.'},
+  fishpond: {label: 'Fishing pond', art: ['farmprops16', 16, 0, 3], fw: 2, fd: 2, max: 3, cost: n => ({coins: grow(150, 1.8)(n)}), time: grow(28, 1.25),
+           blurb: 'A pond with a little jetty on grass. Workers fish here, one at a time.'},
+  pot:    {label: 'Feed pot', art: ['farmprops16', 16, 3, 0], fw: 2, fd: 2, max: 3, cost: n => ({coins: grow(150, 2)(n)}), time: grow(30, 1.25), station: 'cooking',
+           blurb: 'Cooks pet food. Click it to choose its recipe; haulers bring the ingredients from storage.'},
+  kennel: {label: 'Pet beds', art: ['farmprops16', 16, 2, 1], fw: 2, fd: 2, max: 3, cost: n => ({coins: grow(120, 1.8)(n)}), time: grow(25, 1.25),
+           blurb: 'Tired pets sleep and eat here. Without beds they nap at the house.'},
+  playmat: {label: 'Play mat', art: ['farmprops16', 16, 2, 3], fw: 2, fd: 2, max: 3, cost: n => ({coins: grow(60, 1.6)(n)}), time: grow(20, 1.2),
+           blurb: 'Bored pets walk here to play for a few seconds. Playing fills their Fun.'},
+  shed:   {label: 'Seed Shed', art: ['farmprops16', 16, 0, 2], fw: 2, fd: 2, max: 1, cost: () => ({coins: 350}), time: () => 30,
+           blurb: 'Seed packets for every crop. Picked plots remember their crop, and your helpers replant them.'},
+  nest:   {label: 'Nest',     art: ['farmprops16', 16, 3, 1], fw: 2, fd: 2, max: 12, cost: n => ({coins: grow(50, 1.6)(n)}), time: grow(25, 1.1),
+           blurb: 'A home for 1 pet. Eggs are laid here to hatch, and the pet then lives here. Every pet needs a home.'},
+  bench:  {label: 'Workbench', art: G(1, 0), fw: 2, fd: 2, max: 2, cost: n => ({coins: grow(250, 1.9)(n)}), time: grow(30, 1.25), station: 'crafting',
+           blurb: 'Crafts planks and better tools. Click it to choose what it makes; haulers bring the materials.'},
+  board:  {label: 'Notice board', art: G(1, 7), fw: 2, fd: 2, max: 1, cost: () => ({coins: 250}), time: () => 25,
+           blurb: 'Traders pin orders here. Deliver what they ask for and a hauler carries it over for a reward.'},
+  cauldron: {label: 'Cauldron', art: G(1, 2), fw: 2, fd: 2, max: 2, cost: n => ({coins: grow(400, 1.9)(n), items: {stone: 6 + 4 * n}}), time: grow(35, 1.25), station: 'brewing',
+           blurb: 'Brews fertilizer and grow tonic from what you forage. Click it to choose the brew.'},
+  sprinkler: {label: 'Sprinkler', art: G(1, 4), fw: 1, fd: 1, max: 12, cost: n => ({coins: grow(150, 1.2)(n), items: {plank: 2, copper: 2}}), time: () => 10, nearSoil: true,
+           blurb: 'Goes on grass next to a plot. Waters every plot touching the 8 cells around it when it dries.'},
+  balloon: {label: 'Sky balloon', art: G(5, 7), fw: 2, fd: 2, max: 1, cost: () => ({coins: 1500, items: {plank: 8}}), time: () => 60,
+           blurb: 'Send pets on expeditions to far islands. They bring back rare seeds, ores, gems and eggs.'},
+  yard:   {label: 'Training yard', art: G(3, 7), fw: 2, fd: 2, max: 1, cost: () => ({coins: 800, items: {plank: 4, stone: 4}}), time: () => 40,
+           blurb: 'Pets with the Training job practise here and level up faster than by working.'},
+  greenhouse: {label: 'Greenhouse', art: ['farmprops16', 16, 1, 3], fw: 2, fd: 2, max: 2, cost: n => ({coins: grow(900, 1.8)(n), items: {plank: 6 + 4 * n, stone: 4 + 2 * n}}), time: grow(45, 1.25), range: GREENHOUSE.range,
+           blurb: 'Plots within 4 cells grow better crops: +0.5 luck, and only here can a Special crop grow. Its range shows when you click it.'},
+  hive:   {label: 'Beehive', art: D(0), fw: 1, fd: 1, max: 6, cost: n => ({coins: grow(300, 1.6)(n), items: {plank: 3}}), time: () => 30, hive: true,
+           blurb: 'Bees make honey, and sometimes wax, from the flowers nearby: wild flowers, flower pots and crops in bloom.'},
+  // decor: no work, just charm (see CHARM). Flat prices.
+  fence:  {label: 'Fence', art: D(1), fw: 1, fd: 1, max: 40, cost: () => ({coins: 12, items: {plank: 1}}), time: () => 4, decor: 1, blurb: 'A bit of fence.'},
+  fpot:   {label: 'Flower pot', art: D(3), fw: 1, fd: 1, max: 12, cost: () => ({coins: 40}), time: () => 6, decor: 2, blurb: 'Pretty flowers in a pot. Bees like them too.'},
+  lamp:   {label: 'Lamp post', art: D(2), fw: 1, fd: 1, max: 12, cost: () => ({coins: 60, items: {copper: 1, plank: 1}}), time: () => 8, decor: 3, blurb: 'Lights up the night.'},
+  seat:   {label: 'Garden seat', art: D(4), fw: 1, fd: 1, max: 6, cost: () => ({coins: 90, items: {plank: 3}}), time: () => 10, decor: 4, blurb: 'A place to sit and watch the farm.'},
+  statue: {label: 'Statue', art: D(5), fw: 1, fd: 1, max: 4, cost: () => ({coins: 900, items: {stone: 10}}), time: () => 20, decor: 8, blurb: 'A stone cat keeps watch.'},
+  pond:   {label: 'Pond', art: D(6), fw: 2, fd: 2, max: 2, cost: () => ({coins: 600, items: {stone: 6}}), time: () => 25, decor: 10, blurb: 'A little pond with a lily pad.'},
+  // arcade cabinets (see ARCADE below): 1x1, coins only, one of each
+  cab_drop:  {label: 'Pebble Drop', art: A(0), fw: 1, fd: 1, max: 1, cost: () => ({coins: 400}), time: () => 20, arcade: true,
+           blurb: 'A peg-board run: 5 pebbles a floor, 8 floors, draft charms. Clear all 8 for lasting luck on every plot.'},
+  cab_reels: {label: 'Seed Reels', art: A(1), fw: 1, fd: 1, max: 1, cost: () => ({coins: 1500}), time: () => 25, arcade: true,
+           blurb: 'A seed-bag slot machine: 8 floors, grow your bag. Clear all 8 for more coins from harvests.'},
+  cab_hilo:  {label: 'High or Low', art: A(2), fw: 1, fd: 1, max: 1, cost: () => ({coins: 4000}), time: () => 30, arcade: true,
+           blurb: 'Push your luck on higher or lower cards: 8 floors. Clear all 8 for more pet XP.'},
+  // coin-only decor (money sinks); icons are placeholders until the art builder's cells land
+  gnome:    {label: 'Garden gnome', art: D(7), fw: 1, fd: 1, max: 10, cost: () => ({coins: 250}), time: () => 5, decor: 3, blurb: 'A grumpy little fellow. The pets are scared of him and love him.'},
+  birdbath: {label: 'Bird bath', art: D(8), fw: 1, fd: 1, max: 6, cost: () => ({coins: 600}), time: () => 8, decor: 5, blurb: 'Birds splash here all day.'},
+  sundial:  {label: 'Sundial', art: D(9), fw: 1, fd: 1, max: 4, cost: () => ({coins: 1500}), time: () => 12, decor: 6, blurb: 'Tells the time, when the sun is out.'},
+  topiary:  {label: 'Topiary', art: D(10), fw: 1, fd: 1, max: 6, cost: () => ({coins: 3000}), time: () => 15, decor: 8, blurb: 'A bush trimmed into a very fine shape.'},
+  arch:     {label: 'Rose arch', art: A(6), fw: 2, fd: 1, max: 4, cost: () => ({coins: 6000}), time: () => 30, decor: 10, blurb: 'Roses climb over this arch. Walk under it and feel fancy.'},
+  fountain: {label: 'Fountain', art: A(3), fw: 2, fd: 2, max: 2, cost: () => ({coins: 15000}), time: () => 45, decor: 16, blurb: 'Splashes all day. The whole farm hums happier.'},
+  windmill: {label: 'Windmill', art: A(4), fw: 2, fd: 2, max: 2, cost: () => ({coins: 40000}), time: () => 60, decor: 24, blurb: 'Its sails turn for show. It grinds nothing, but it looks grand.'},
+  gazebo:   {label: 'Gazebo', art: A(5), fw: 2, fd: 2, max: 1, cost: () => ({coins: 100000}), time: () => 90, decor: 30, blurb: 'The finest spot on the farm for a cup of tea.'},
+};
+export const BUILD_ORDER = ['crate', 'well', 'pot', 'kennel', 'playmat', 'shed', 'nest', 'bench', 'fishpond', 'board', 'cauldron', 'sprinkler', 'balloon', 'yard', 'greenhouse', 'hive', 'cab_drop', 'cab_reels', 'cab_hilo'];
+export const DECOR_ORDER = ['fence', 'fpot', 'lamp', 'seat', 'statue', 'pond', 'gnome', 'birdbath', 'sundial', 'topiary', 'arch', 'fountain', 'windmill', 'gazebo'];
+// ---------- unlock ladder (v1.4) ----------
+// What the player sees opens up one Farm level at a time, so a new farm starts small: plant, pick, sell. Farm level =
+// 1 + every level gained in any skill. Anything not listed here is open from the start (level 1). Locked things are
+// hidden in the menu; only the next level's unlocks are shown as a teaser. Ids: tab:<menu tab>, skill:<skill>,
+// build:<building or 'land'>, tool:<Tools-tab tool>, item:<USES item>, egg:<pet>. Land types keep their own `fl`
+// (LANDS), expeditions theirs (EXPEDITIONS); keep those in step with this table.
+export const UNLOCKS = {
+  'tab:skills': 2, 'tool:clear': 1,
+  'tab:farm': 3, 'build:crate': 3, 'tool:path': 3,
+  'build:well': 4, 'tab:ledger': 4, 'sys:grades': 4,
+  'tab:pets': 5, 'build:nest': 5, 'egg:frog': 5, 'build:pot': 5, 'skill:cooking': 5,   // pets and their food open together
+  'build:land': 6, 'build:fpot': 6,
+  'build:kennel': 7, 'sys:mood': 7, 'build:shed': 7, 'egg:raccoon': 7,
+  'skill:foraging': 8, 'tool:axe': 8, 'item:sapling': 8, 'sys:mutations': 8, 'sys:soil': 11,
+  'build:bench': 9, 'sys:fun': 9, 'build:playmat': 9, 'skill:crafting': 9, 'build:fence': 9, 'build:seat': 9,
+  'egg:hedgehog': 10, 'sys:traits': 10, 'build:fishpond': 10, 'skill:fishing': 10,   // fishing comes later: the first hours are farming, cooking and foraging
+  'build:board': 11,
+  'build:greenhouse': 12,
+  'skill:mining': 13, 'tool:pick': 13, 'build:lamp': 13, 'egg:snail': 13,
+  'build:cauldron': 15, 'skill:brewing': 15, 'item:fertilizer': 15, 'item:tonic': 15, 'build:statue': 15,
+  'build:sprinkler': 17, 'build:yard': 17,
+  'build:balloon': 19,
+  'build:cab_drop': 6, 'build:cab_reels': 10, 'build:cab_hilo': 14,
+  'skill:beekeeping': 22, 'build:hive': 22, 'skill:catching': 22, 'tool:net': 22, 'tool:flower': 22, 'build:pond': 22,
+  'build:gnome': 8, 'build:birdbath': 9, 'build:sundial': 11, 'build:topiary': 13, 'build:arch': 15, 'build:fountain': 17, 'build:windmill': 20, 'build:gazebo': 23,
+};
+// ---------- pet stats, mood and traits (v1.7, depth design section 4) ----------
+// Stats run 0..100. Mood is the weighted mean of the UNLOCKED stats; before Farm level 7 there is no mood at all.
+export const STAT_ORDER = ['energy', 'belly', 'comfort', 'fun', 'social'];
+export const STATS = {
+  energy:  {label: 'Energy',  unlock: 'sys:mood'},
+  belly:   {label: 'Belly',   unlock: 'sys:mood'},
+  comfort: {label: 'Comfort', unlock: 'sys:mood'},
+  fun:     {label: 'Fun',     unlock: 'sys:fun'},
+  social:  {label: 'Social',  unlock: 'sys:fun'},
+};
+export const MOOD = {
+  start: 70, glum: 35, happy: 65, joyful: 84, sunnyFloor: 40,
+  tiers: {   // speed and pet XP are multiplied by 1 + value; item = chance of +1 item on a finished gathering trip
+    glum:   {label: 'Glum',   col: '#6f86b8', speed: 0, xp: 0, item: 0},
+    okay:   {label: 'Okay',   col: '#a09070', speed: 0, xp: 0, item: 0},
+    happy:  {label: 'Happy',  col: '#5aa83c', speed: 0.10, xp: 0.20, item: 0},
+    joyful: {label: 'Joyful', col: '#e8a010', speed: 0.20, xp: 0.40, item: 0.10},
+  },
+  treat: 40, treatFoodie: 60, treatBelow: 50, joyfulLuck: 0.25, almanacMul: 1.05,   // a Treat at a meal when Belly is under treatBelow; luck parts for Joyful pets and Green paw; +5% value for a crop with all 8 mutations found
+  glumCycles: 1, minCycles: 2,   // Glum: 1 trip fewer before a meal, never under 2
+  bellyDrain: 0.35, meal: 60,    // belly per second; a meal refills
+  comfortHouse: 40, comfortBed: 70, comfortCharm: 2, comfortMax: 30, comfortRate: 0.5, charmReach: 6,
+  funWork: -0.05, funFav: 0.05, funTrain: 1, funNight: 0.04, playfulDrain: 1.5, funRate: 0.5,
+  socialBase: 25, socialPer: 25, socialReach: 4, socialTau: 60,
+};
+export const PLAY = {below: 40, time: 8, rate: 3};   // a pet with Fun under `below` plays `time` s on a mat, +`rate` Fun per second
+// Traits: `w` weights a stat double in the mood mean (only once traits are open, Farm level 10).
+export const TRAITS = {
+  foodie:   {label: 'Foodie',    text: 'Belly counts double in its mood.', w: {belly: 2}},
+  social:   {label: 'Social',    text: 'Social counts double in its mood.', w: {social: 2}},
+  homebody: {label: 'Homebody',  text: 'Comfort counts double in its mood.', w: {comfort: 2}},
+  playful:  {label: 'Playful',   text: 'Fun counts double, but drains 50% faster.', w: {fun: 2}},
+  tireless: {label: 'Tireless',  text: 'One more trip before it needs a meal.'},
+  sunny:    {label: 'Sunny',     text: 'Its mood never drops under 40.'},
+  nightowl: {label: 'Night owl', text: 'Gains Fun at night.'},
+  greenpaw: {label: 'Green paw', text: 'Crops it plants get luck +0.2.', luck: 0.2},
+};
+export const TRAIT_POOL = ['foodie', 'social', 'homebody', 'playful', 'tireless', 'sunny', 'nightowl', 'greenpaw'];
+// Charm: the decor you have. Every `per` charm gives every pet 1 more trip before it rests (up to `max`).
+export const CHARM = {per: 10, max: 3};
+// Beehives: jars per second = (base + per x flowers nearby, up to `flowers`) / jar. Crops in bloom count half.
+export const HIVE = {max: 5, reach: 3, base: 0.2, per: 0.12, flowers: 10, jar: 60, wax: 0.25, xp: 6};
+// One-off upgrades bought in the Farm tab: {label, cost, art, blurb}. None yet.
+export const UPGRADES = {};
+
+// ---------- activities (skills) ----------
+// Levels 1-50. XP to go from level L to L+1. The farmer earns full XP, pets half (they are the idle engine).
+export const SKILLS = {
+  farming:  {name: 'Farming',  icon: ['crops8', 8, 4, 0], about: 'Planting, watering and picking crops.'},
+  fishing:  {name: 'Fishing',  icon: ['fish8', 8, 0, 0],  about: 'Catching sky fish from fishing ponds.'},
+  cooking:  {name: 'Cooking',  icon: ['items8', 8, 1, 2], about: 'Feed pots cooking pet food.'},
+  foraging: {name: 'Foraging', icon: G(2, 0), about: 'Picking bushes and mushrooms, chopping marked trees.'},
+  crafting: {name: 'Crafting', icon: G(1, 0), about: 'Workbenches making planks and tools.'},
+  mining:   {name: 'Mining',   icon: G(1, 1), about: 'Breaking marked rocks for stone and ore.'},
+  brewing:  {name: 'Brewing',  icon: G(1, 2), about: 'Cauldrons brewing fertilizer and grow tonic.'},
+  beekeeping: {name: 'Beekeeping', icon: G(4, 2), about: 'Collecting honey and wax from beehives.'},
+  catching: {name: 'Catching', icon: G(5, 3), about: 'Catching critters with the bug net.'},
+};
+export const SKILL_ORDER = ['farming', 'fishing', 'cooking', 'foraging', 'crafting', 'mining', 'brewing', 'beekeeping', 'catching'];
+export const MAX_LEVEL = 50;
+export const xpToNext = L => Math.round(40 * Math.pow(1.13, L - 1));
+export const PET_XP = 0.5;
+// Farm level comes from the TOTAL XP earned in every skill (so opening a new skill never makes it jump). FARM_XP[L] =
+// total XP needed to be at Farm level L (FARM_XP[1] = 0). Tuned with tools/pace.mjs to the pacing plan; XP of the first
+// minutes is Farming only, later every skill adds to it.
+export const FARM_XP = [
+  0, 0, 30, 80, 280, 475, 795, 1245, 1695, 2340,
+  3050, 3755, 5390, 7020, 8720, 10420, 13335, 16250, 22190, 28130,
+  35455, 42780, 50100, 58150, 67010, 76750, 87470, 99260, 112230, 126490,
+  142180, 159440, 178430, 199310, 222280, 247550, 275350, 305930, 339570, 376570,
+  417270, 462040, 511290, 565460, 625050, 690600, 762700, 842010, 929250, 1025220,
+  1130780,
+];
+// What each level unlocks (shown in the Skills tab). Crop, fish and recipe gates read their own `lvl`.
+export const PERKS = {
+  farming: [[5, 'Seed saver: seeds cost 25% less'], [8, 'Green thumb: crops grow 15% faster']],
+  fishing: [[4, 'Quick cast: casts take 20% less time'], [8, 'Treasure: casts can bring up coin bags']],
+  cooking: [[5, 'Big batch: every meal makes 1 more food'], [9, 'Quick simmer: pots cook 25% faster']],
+  foraging: [[5, 'Light step: picking and chopping 25% faster'], [10, 'Bundle: every tree gives 1 more wood']],
+  crafting: [[5, 'Quick hands: workbenches work 25% faster'], [9, 'Double batch: planks come out 2 more']],
+  mining:   [[4, 'Strong arm: rocks break with one hit less'], [9, 'Prospector: ore turns up more often']],
+  brewing:  [[5, 'Steady simmer: cauldrons brew 25% faster'], [9, 'Strong brew: every brew makes 1 more']],
+  beekeeping: [[4, 'Busy bees: hives fill 25% faster'], [8, 'Waxworks: wax turns up twice as often']],
+  catching: [[4, 'Steady hand: catches are 15% more likely'], [8, 'Lure: one more critter flies around']],
+};
+export const perkOn = (skill, lv, i) => lv >= PERKS[skill][i][0];
+
+// Crops. grow = seconds of watered time to ripen (a quarter longer since v1.3: a plot gives 2 crops); a watering
+// lasts wetFor * grow seconds (so ~2 waterings). lvl = Farming level needed before you can unlock it, unlock = coins to unlock, seed = coins to plant a plot.
+// sell, food and xp (Farming XP) are per crop picked; a plot gives PLOT_YIELD of them each harvest.
+export const CROPS = [
+  {id: 'turnip',   name: 'Redcap',    seed: 0, sell: 5, grow: 22, food: 1, unlock: 0,    lvl: 1,  xp: 3,  art: ['crops8', 8, 3, 0]},
+  {id: 'fern',     name: 'Curlfern',  seed: 4, sell: 7, grow: 30, food: 1, unlock: 0,    lvl: 1,  xp: 3,  art: ['crops8', 8, 3, 1]},
+  {id: 'sunbell',  name: 'Sunbell',   seed: 6, sell: 10, grow: 38, food: 1, unlock: 40,  lvl: 2,  xp: 4,  art: ['crops8', 8, 3, 2]},
+  {id: 'plum',     name: 'Plumcap',   seed: 12, sell: 20, grow: 50, food: 2, unlock: 500,  lvl: 4,  xp: 10, art: ['crops8', 8, 3, 3]},
+  {id: 'coral',    name: 'Coralroot', seed: 24, sell: 38, grow: 70, food: 3, unlock: 2500,  lvl: 7,  xp: 16, art: ['crops8', 8, 3, 4]},
+  {id: 'glowbud',  name: 'Glowbud',   seed: 50, sell: 80, grow: 100, food: 4, unlock: 8000, lvl: 10, xp: 19, art: ['crops8', 8, 3, 5]},
+  // rare: their seeds can't be bought, only found on expeditions (`rare`), then they plant like the others
+  {id: 'moonmelon', name: 'Moonmelon', seed: 60, sell: 120, grow: 110, food: 5, unlock: 0, lvl: 1, xp: 14, rare: true, art: ['crops8', 8, 3, 6]},
+  {id: 'skyplum',   name: 'Skyplum',   seed: 90, sell: 170, grow: 140, food: 6, unlock: 0, lvl: 1, xp: 20, rare: true, art: ['crops8', 8, 3, 7]},
+];
+// Sky fish. lvl = Fishing level needed, w = how common, value = coins when caught, xp = Fishing XP.
+export const FISH = [
+  {id: 'minnow',  name: 'Cloud minnow', lvl: 1,  w: 10, value: 6,  xp: 6,  food: 1, art: ['fish8', 8, 0, 0]},
+  {id: 'puffer',  name: 'Puff fish',    lvl: 3,  w: 7,  value: 12, xp: 10, food: 2, art: ['fish8', 8, 1, 0]},
+  {id: 'eel',     name: 'Sky eel',      lvl: 6,  w: 5,  value: 25, xp: 18, food: 3, art: ['fish8', 8, 2, 0]},
+  {id: 'sunray',  name: 'Sunray',       lvl: 10, w: 3,  value: 45, xp: 30, food: 4, art: ['fish8', 8, 3, 0]},
+  {id: 'koi',     name: 'Star koi',     lvl: 14, w: 1,  value: 90, xp: 55, food: 6, art: ['fish8', 8, 4, 0]},
+];
+export const FISHING = {cast: 7, castVar: 2, treasure: 0.06, treasureCoins: lv => 20 + lv * 6};
+// Station recipes. Every station (feed pot, workbench, cauldron) works the same way: haulers reserve the whole recipe
+// from storage, carry it in, the station works for `time` s and gives `out`:
+//   {food: n}  pet food = the ingredients' food values + n (feed pots)
+//   {items: {id: n}}  into storage      {tool: [tool, tier]}  a tool tier, made once (the bench then stops)
+// needs: [{id, n}] a certain item, or [{kind, n, distinct}] any item of a kind. Ids are saved: never rename one.
+export const RECIPES = {
+  petfood: {name: 'Pet food', station: 'cooking', lvl: 1, needs: [{kind: 'crop', n: 3, distinct: true}], time: 20, out: {food: 1}, xp: 8,
+            blurb: '3 different crops. Food = their food values + 1.'},
+  stew:    {name: 'Fish stew', station: 'cooking', lvl: 3, needs: [{kind: 'fish', n: 1}, {kind: 'crop', n: 2}], time: 25, out: {food: 3}, xp: 18,
+            blurb: '1 fish and 2 crops. Food = their food values + 3.'},
+  mash:    {name: 'Berry mash', station: 'cooking', lvl: 2, needs: [{id: 'berry', n: 2}, {kind: 'crop', n: 1}], time: 18, out: {food: 2}, xp: 10,
+            blurb: '2 berries and a crop. Food = their food values + 2.'},
+  glaze:   {name: 'Honey glaze', station: 'cooking', lvl: 4, needs: [{id: 'honey', n: 1}, {kind: 'fish', n: 1}, {kind: 'crop', n: 1}], time: 25, out: {food: 5}, xp: 20,
+            blurb: 'Honey, a fish and a crop. Food = their food values + 5.'},
+  forest:  {name: 'Forest stew', station: 'cooking', lvl: 6, needs: [{kind: 'fungus', n: 1}, {kind: 'fish', n: 1}, {id: 'herb', n: 1}], time: 30, out: {food: 6}, xp: 26,
+            blurb: 'A mushroom, a fish and a herb. Food = their food values + 6.'},
+  planks:  {name: 'Planks', station: 'crafting', lvl: 1, needs: [{id: 'wood', n: 2}], time: 12, out: {items: {plank: 2}}, xp: 5,
+            blurb: '2 wood into 2 planks, for buildings and tools.'},
+  candle:  {name: 'Candle', station: 'crafting', lvl: 3, needs: [{id: 'wax', n: 2}], time: 15, out: {items: {candle: 1}}, xp: 10,
+            blurb: '2 wax into a candle. Candles sell well and traders ask for them.'},
+  fert:    {name: 'Fertilizer', station: 'brewing', lvl: 1, needs: [{kind: 'crop', n: 1}, {id: 'herb', n: 1}], time: 20, out: {items: {fertilizer: 3}}, xp: 6,
+            blurb: 'A crop and a herb make 3 fertilizer. Use it on a plot (Tools tab): crops there grow 30% faster for 3 harvests.'},
+  tonic:   {name: 'Grow tonic', station: 'brewing', lvl: 4, needs: [{id: 'berry', n: 1}, {kind: 'fungus', n: 1}, {id: 'herb', n: 1}], time: 30, out: {items: {tonic: 1}}, xp: 14,
+            blurb: 'Use it on a growing crop or a young tree (Tools tab): fully grown at once.'},
+};
+// Tools: everyone uses them, so a better tier helps the farmer and every pet. Tier 0 (wood) is what you start with.
+// Made once at a workbench (recipe id `<tool><tier>`, e.g. axe1).
+export const TOOLS = {
+  hoe:  {name: 'Hoe',  col: 0, about: 'Tilling a plot costs 2 coins less and planting is 15% faster, per tier.'},
+  can:  {name: 'Watering can', col: 1, about: '+2 water per fill, per tier.'},
+  axe:  {name: 'Axe',  col: 2, about: 'Trees come down with one hit less, per tier.'},
+  pick: {name: 'Pickaxe', col: 3, about: 'Rocks break with one hit less, and ore is 4% more likely, per tier.'},
+  rod:  {name: 'Fishing rod', col: 4, about: 'Casts are 10% faster and the catch is one Fishing level better, per tier.'},
+};
+export const TOOL_ORDER = ['hoe', 'can', 'axe', 'pick', 'rod'];
+export const TIERS = ['Wood', 'Copper', 'Iron'];
+export const toolArt = (tool, tier) => G(TOOLS[tool].col, 3 + tier);
+const TIER_NEEDS = [null, [['plank', 3], ['copper', 4]], [['plank', 3], ['iron', 4], ['copper', 2]]];
+const TIER_LVL = [0, 2, 6], TIER_TIME = [0, 30, 45], TIER_XP = [0, 20, 45];
+for (const t of TOOL_ORDER) for (let k = 1; k < TIERS.length; k++) RECIPES[t + k] = {
+  name: TIERS[k] + ' ' + TOOLS[t].name.toLowerCase(), station: 'crafting', lvl: TIER_LVL[k], needs: TIER_NEEDS[k].map(([id, n]) => ({id, n})),
+  time: TIER_TIME[k], out: {tool: [t, k]}, xp: TIER_XP[k], blurb: TOOLS[t].about,
+};
+export const STATIONS = {cooking: 'pot', crafting: 'bench', brewing: 'cauldron'};   // which building runs which recipes
+export const RECIPE_ORDER = Object.keys(RECIPES);
+export const recipesFor = kind => RECIPE_ORDER.filter(id => STATIONS[RECIPES[id].station] === kind);
+export const WET_FOR = 0.55;
+// ---------- grades and mutations (Plant depth, v1.7) ----------
+// A plant's grade (crop.q 0..3) is rolled when it is planted: P(Special) = .01 L, P(Rare) = .03 L, P(Uncommon) = .10 L, else Common,
+// where L = luck = 1 + .03 x Farming level + fertilized plot + Greenhouse in range + .25 x the grade of the last harvest on that
+// plot (kept only while a Seed Shed replants it). A grade that is not open yet counts as the best open one. coin / xp = what a
+// harvest pays x. fl = Farm level that opens it (Special needs a Greenhouse in range instead). col = gem and text colour.
+export const GRADES = [
+  {id: 'common',   name: 'Common',   col: '#d8d4c4', p: 0,    coin: 1,   xp: 1,    fl: 1},
+  {id: 'uncommon', name: 'Uncommon', col: '#7bd66b', p: 0.10, coin: 1.5, xp: 1.25, fl: 4},
+  {id: 'rare',     name: 'Rare',     col: '#5aa8ff', p: 0.03, coin: 2.5, xp: 1.5,  fl: 8},
+  {id: 'special',  name: 'Special',  col: '#ffc94a', p: 0.01, coin: 4,   xp: 2,    fl: 0},
+];
+// Soil levels per plot (Ledger, Farm level 11): level n -> n+1 costs base x mul^n coins; each level adds luck and harvest coins
+export const SOIL = {max: 10, base: 150, mul: 2.5, luck: 0.1, coin: 0.05};
+export const LUCK = {perLevel: 0.03, fert: 0.5, lineage: 0.25};
+// Mutations: a graded plant has as many slots as its grade (Uncommon 1, Rare 2, Special 3). At 25%, 50% and 75% growth each
+// empty slot rolls once: `wet` chance if the plot is watered then, `dry` if not. Then it picks one by weight w (no repeats).
+export const MUTATION = {checks: [0.25, 0.5, 0.75], wet: 0.35, dry: 0.15};
+export const MUTATIONS = {
+  giant:   {name: 'Giant',   w: 4, text: '+1 crop each harvest',          art: G(6, 3)},
+  golden:  {name: 'Golden',  w: 2, text: 'Harvest coins x2',              art: G(7, 3)},
+  quick:   {name: 'Quick',   w: 4, text: 'Grows 30% faster',              art: G(6, 4)},
+  hardy:   {name: 'Hardy',   w: 4, text: 'Water lasts twice as long',     art: G(7, 4)},
+  hearty:  {name: 'Hearty',  w: 3, text: '+2 pet food each harvest',      art: G(6, 5)},
+  glowing: {name: 'Glowing', w: 3, text: 'Farming XP x2',                 art: G(7, 5)},
+  sweet:   {name: 'Sweet',   w: 2, text: '+1 Treat each harvest',         art: G(6, 6)},
+  twin:    {name: 'Twin',    w: 2, text: 'Regrows to 40% once, no replant', art: G(7, 6)},
+};
+export const MUTATION_ORDER = Object.keys(MUTATIONS);
+export const QUICK_GROW = 1.3, HARDY_WET = 2, TWIN_G = 0.4, GIANT_N = 1, HEARTY_FOOD = 2, GOLDEN_MUL = 2, GLOW_XP = 2;
+// crops8 columns: 0 sprout, 1 young, 2 grown, 3 ripe, 4 produce (icon)
+export const cropStage = (c, col) => ['crops8', 8, col, c.art[3]];
+export const produceArt = c => cropStage(c, 4);
+// items8: row 0 eggs, row 1 hatching eggs (same order), row 2 icons
+export const EGG_COL = {frog: 0, raccoon: 1, hedgehog: 2, snail: 3, mole: 4, beetle: 5};
+export const ICON = {coin: ['items8', 8, 0, 2], food: ['items8', 8, 1, 2], drop: ['items8', 8, 2, 2], seeds: ['items8', 8, 3, 2],
+  sign: ['items8', 8, 4, 2], heart: ['items8', 8, 5, 2], star: ['items8', 8, 6, 2]};
+
+
+
+// Pet kinds (pets8: adult row, baby = the row below). fav = favourite activity (+30% speed there, and its first job).
+// cycles = trips before it must rest and eat. `role` is only read by the version-2 save migration.
+export const PET_AFFINITY = 1.3;
+export const WORKS = {farming: 'Farming', foraging: 'Foraging', fishing: 'Fishing', mining: 'Mining', hauling: 'Hauling', training: 'Training', off: 'Day off'};
+export const PETS = {
+  frog:     {name: 'Frog',     role: 'water', fav: 'fishing',   cycles: 5, speed: 1.1, cap: 4, capStep: 2, art: ['pets8', 8, 0, 0],
+             egg: {coins: 40, food: 4},  blurb: 'Loves fishing. Can also water, harvest and replant (with a Seed Shed), or haul.'},
+  raccoon:  {name: 'Raccoon',  role: 'harvest', fav: 'hauling', cycles: 6, speed: 1.2, cap: 1, capStep: 1, art: ['pets8', 8, 0, 2],
+             egg: {coins: 70, food: 6},  blurb: 'Quick and nimble. Loves hauling to pots, benches and the board.'},
+  hedgehog: {name: 'Hedgehog', role: 'haul', fav: 'farming',    cycles: 4, speed: 1.0, cap: 1, capStep: 1, art: ['pets8', 8, 0, 4],
+             egg: {coins: 110, food: 8}, blurb: 'Loves farming: waters and harvests (replants once you have a Seed Shed).'},
+  snail:    {name: 'Snail',    role: 'plant', fav: 'farming',   cycles: 4, speed: 0.7, cap: 2, capStep: 1, art: ['pets8', 8, 0, 6],
+             egg: {coins: 300, food: 20}, blurb: 'Slow but steady. Loves farming.'},
+  // found: their eggs are only sold once one has been found on an expedition, or at the skill level in `found`
+  mole:     {name: 'Mole',     role: null, fav: 'mining',     cycles: 5, speed: 1.0, cap: 2, capStep: 1, art: ['pets8', 8, 0, 8],
+             egg: {coins: 400, food: 24}, found: ['mining', 10], blurb: 'Loves mining: breaks marked rocks for stone and ore.'},
+  beetle:   {name: 'Beetle',   role: null, fav: 'foraging',   cycles: 7, speed: 0.9, cap: 3, capStep: 1, art: ['pets8', 8, 0, 10],
+             egg: {coins: 450, food: 28}, found: ['brewing', 6], blurb: 'Strong and tireless. Loves foraging: picks bushes and chops marked trees.'},
+};
+// Pet levels: pets learn by working (1 XP a finished trip), on expeditions (`trip`) and faster at the Training yard
+// (a 6 s session gives `yard` XP and counts as a trip, so they tire and eat as when working).
+export const PET_LV = {max: 20, xp: L => 5 + 3 * L, speed: 0.02, yard: 2, yardTime: 6, trip: 5,
+  perks: [[5, 'Big pockets: carries 1 more'], [10, 'Light eater: 1 less food per rest'], [15, 'Tireless: 2 more trips before resting'], [20, 'Star: 10% faster']]};
+export const EGG_GROWTH = 1.6;      // each extra egg of the same kind costs this much more
+export const HATCH_TIME = 12;
+export const BABY_TRIPS = 8;        // trips before a baby grows up
+export const BABY_SPEED = 0.6;
+export const REST_TIME = 16;
+
+export const TRAIN = {max: 5, coins: lv => Math.round(60 * Math.pow(1.7, lv)), food: lv => 4 + 3 * lv, speedStep: 0.25};
+
+export const FARMER = {speed: 1.7, water: 4, carry: 2, art: ['farmer8', 8, 0, 0]};
+export const HIT_TIME = 0.55;      // seconds per axe or pick hit
+
+
+export const FOOD_PRICE = 4;               // coins per pet food when you sell it
+
+export const START = {coins: 30, food: 6};
+// Time rule: progress only while the game runs (front or background tab). A tick catches up at most this many
+// seconds of real time; longer gaps (computer asleep, frozen tab) don't count. Loading a save adds no time.
+export const MAX_GAP = 300;
+
+export const PET_NAMES = ['Pip', 'Moss', 'Bean', 'Tuft', 'Nib', 'Clover', 'Dot', 'Puddle', 'Fig', 'Sprout', 'Bramble',
+  'Pebble', 'Mochi', 'Wren', 'Juniper', 'Toffee', 'Biscuit', 'Thistle', 'Olive', 'Pickle', 'Button', 'Maple', 'Sage', 'Kip'];
+
+// Every storable thing, by stable id. kind lets recipes ask for "any crop" or "any fungus". food = its pet food value.
+const GOODS = [
+  ['wood', 'Wood', 'wood', 3, 0, G(0, 0)], ['plank', 'Plank', 'made', 8, 0, G(1, 0)], ['berry', 'Berry', 'forage', 4, 1, G(2, 0)],
+  ['herb', 'Herb', 'forage', 6, 1, G(3, 0)], ['mushroom', 'Mushroom', 'fungus', 7, 2, G(4, 0)], ['glowcap', 'Glowcap', 'fungus', 30, 4, G(5, 0)],
+  ['sapling', 'Sapling', 'forage', 10, 0, G(6, 0)],
+  ['stone', 'Stone', 'ore', 2, 0, G(0, 1)], ['copper', 'Copper ore', 'ore', 8, 0, G(1, 1)], ['iron', 'Iron ore', 'ore', 16, 0, G(2, 1)],
+  ['gem', 'Gem', 'gem', 60, 0, G(3, 1)], ['fossil', 'Fossil', 'gem', 45, 0, G(4, 1)],
+  ['fertilizer', 'Fertilizer', 'brew', 6, 0, G(0, 2)], ['tonic', 'Grow tonic', 'brew', 25, 0, G(1, 2)],
+  ['treat', 'Treat', 'treat', 14, 2, G(7, 0)], ['honey', 'Honey', 'bee', 12, 2, G(4, 2)], ['wax', 'Wax', 'bee', 10, 0, G(5, 2)], ['candle', 'Candle', 'made', 40, 0, G(6, 2)],
+];
+export const ITEMS = Object.fromEntries([
+  ...CROPS.map(c => [c.id, {id: c.id, name: c.name, kind: 'crop', value: c.sell, food: c.food, rare: !!c.rare, art: ['crops8', 8, 4, c.art[3]]}]),
+  ...FISH.map(f => [f.id, {id: f.id, name: f.name, kind: 'fish', value: f.value, food: f.food, art: f.art}]),
+  ...GOODS.map(([id, name, kind, value, food, art]) => [id, {id, name, kind, value, food, art}]),
+]);
+export const SELL_RATE = 0.5;   // stored items sell for half: you already got their full value when they were picked
+// Items you can use on the world from the Tools tab.
+export const USES = {
+  fertilizer: {name: 'Fertilizer', hint: 'CLICK A PLOT', about: 'Click a plot: its crops grow 30% faster for the next 3 harvests.', fert: 3, boost: 1.3},
+  tonic:      {name: 'Grow tonic', hint: 'CLICK A CROP OR YOUNG TREE', about: 'Click a growing crop or a young tree: it is fully grown at once.'},
+  sapling:    {name: 'Sapling', hint: 'CLICK GRASS', about: 'Click empty grass to plant a tree. Trees grow in 2.5 minutes; mark them with the axe to chop.'},
+};
+
+// ---------- task board ----------
+// Orders ask for something you have made before. n grows with Farm level; the reward is about `pay` x its value.
+export const ORDERS = {slots: 3, every: 60, pay: 1.8, xp: 0.6, bonus: 0.2, n: fl => 4 + Math.floor(fl / 4),
+  bonusItems: [['food', 6], ['sapling', 2], ['fertilizer', 3], ['tonic', 1]]};
+
+// ---------- expeditions ----------
+// fl = Farm level needed; time in s (the game must be running); food per pet. loot: [item id, weight, count range];
+// special loot: 'seed:<crop>' (unlocks a rare crop), 'egg:<pet>' (a free egg and the pet in the Hatchery), 'coins'.
+// Each pet rolls `rolls` times, +1 every 5 pet levels.
+export const EXPEDITIONS = {
+  grove:  {name: 'Drifting grove', fl: 19, time: 180, food: 4, rolls: 3, loot: [['wood', 6, [3, 6]], ['sapling', 3, [1, 2]], ['berry', 5, [2, 5]],
+           ['herb', 4, [1, 3]], ['glowcap', 1, [1, 1]], ['seed:moonmelon', 0.8, [1, 1]], ['egg:beetle', 0.6, [1, 1]], ['coins', 4, [30, 80]]]},
+  quarry: {name: 'Old quarry', fl: 21, time: 360, food: 6, rolls: 3, loot: [['stone', 5, [3, 6]], ['copper', 5, [2, 4]], ['iron', 4, [1, 3]],
+           ['gem', 1.5, [1, 1]], ['fossil', 1.5, [1, 1]], ['seed:skyplum', 0.8, [1, 1]], ['egg:mole', 0.8, [1, 1]], ['coins', 3, [60, 140]]]},
+};
+export const EXPEDITION_ORDER = ['grove', 'quarry'];
+export const MAX_CREW = 3;
+
+// ---------- day and night ----------
+// A day lasts DAY seconds of game time (s.time, so it only moves while the game runs). 0 = morning.
+// nightness: 0 by day, 1 at night, with a dusk and a dawn in between.
+export const DAY = 720;
+export function nightness(t) {
+  const p = (((t % DAY) + DAY) % DAY) / DAY;
+  return p < 0.58 ? 0 : p < 0.66 ? (p - 0.58) / 0.08 : p < 0.92 ? 1 : 1 - (p - 0.92) / 0.08;
+}
+export const isNight = t => nightness(t) > 0.5;
+
+// ---------- critters (catch them with the bug net) ----------
+// when: 'day' or 'night'; lands: where they show up; lvl = Catching level needed; w = how common.
+// Caught critters go into the collection log (ids 'c:<id>'), they are not stored items.
+export const CRITTERS = {
+  butterfly: {name: 'Orange butterfly', art: [W(0, 2), W(1, 2)], when: 'day',   lands: ['meadow', 'flowers'], lvl: 1, w: 5, coins: 15, xp: 8},
+  ladybug:   {name: 'Ladybug',          art: [W(4, 2), W(5, 2)], when: 'day',   lands: ['meadow', 'woods', 'flowers'], lvl: 1, w: 4, coins: 12, xp: 6, walk: true},
+  bee:       {name: 'Honeybee',         art: [W(6, 2), W(7, 2)], when: 'day',   lands: ['flowers'], lvl: 2, w: 4, coins: 18, xp: 9},
+  bluefly:   {name: 'Blue butterfly',   art: [W(2, 2), W(3, 2)], when: 'day',   lands: ['flowers', 'woods'], lvl: 3, w: 3, coins: 25, xp: 12},
+  dragonfly: {name: 'Dragonfly',        art: [W(4, 3), W(5, 3)], when: 'day',   lands: ['meadow', 'stone'], lvl: 6, w: 2, coins: 40, xp: 18},
+  firefly:   {name: 'Firefly',          art: [W(0, 3), W(1, 3)], when: 'night', lands: ['meadow', 'woods', 'flowers'], lvl: 1, w: 5, coins: 20, xp: 10, glow: true},
+  moth:      {name: 'Moth',             art: [W(2, 3), W(3, 3)], when: 'night', lands: ['meadow', 'woods', 'flowers', 'stone'], lvl: 4, w: 3, coins: 30, xp: 14},
+};
+export const CRITTER_ORDER = Object.keys(CRITTERS);
+// max = critters flying at once; every = seconds between new ones; life and hop (seconds between moves) ranges.
+export const CATCH = {max: 4, every: 12, life: [50, 90], hop: [4, 9], swing: 0.6, chance: lv => Math.min(0.95, 0.55 + 0.03 * (lv - 1))};
+export const FLOWER_COST = 6;
+export const NET_ART = G(5, 3), FLOWER_ART = G(7, 2);   // Tools tab icons   // coins to plant a clump of wild flowers on grass (Tools tab)

@@ -1,0 +1,625 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pet Patch</title>
+<style>
+/* THE PIXEL RULE (UI): one UI pixel = 2 CSS px. Icons draw at 2 CSS px per art pixel, our Bramble fonts (art/font) at 16px
+   (one font pixel = 2 CSS px), borders and outlines in 2px steps. Bramble = mixed-case text, Bramble Small = caps labels. */
+@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.10.1) format('woff2');font-display:block}
+@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.10.1) format('woff2');font-display:block}
+/* UI look (v1.4): the farm's own palette and shape language (Hades: UI drawn in the world's art) as a Stardew-style
+   hotbar. Cream paper, wood edges, a dark brown outline, leaf green = can afford / done, soft red = can't. */
+:root{--u:2px;--hb:72px;
+  --ink:#3e2a1f;--line:#3e2a1f;--cream:#f3e9d2;--cream2:#e8d8b5;--cream3:#cdb88a;--wood:#8a5a3b;--wood2:#6b4129;--leaf:#6fae4a;--leaf2:#3f7a2c;
+  --gold:#e8b53a;--berry:#c8553d;--berry2:#8f3524;--dark:#3e2a1f;--soft:#6b4a33;--f-body:Bramble,monospace;--f-small:'Bramble Small',Bramble,monospace}
+*{box-sizing:border-box;min-width:0}
+/* UI size (Settings, main.js applyUI): the whole page is zoomed by --z, the 3D view is zoomed back so it stays full
+   size and sharp. Layout rules that depend on the screen size use html.mq-* classes (set from the zoomed size), not
+   @media, which would see the real size. */
+html{zoom:var(--z,1)}
+html,body{margin:0;height:100%;overflow:hidden;background:#141317;color:var(--ink);font:16px/24px var(--f-body)}
+b,strong{font-weight:400}
+html{font-synthesis:none}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;padding:0}
+img.px,canvas.px{image-rendering:pixelated;display:block;flex:none}
+.sk{font-family:var(--f-small)}
+/* scrollbars in the game's own colours (never the grey native bar) */
+*{scrollbar-width:thin;scrollbar-color:var(--wood) var(--cream2)}
+::-webkit-scrollbar{width:12px;height:12px}::-webkit-scrollbar-track{background:var(--cream2)}::-webkit-scrollbar-thumb{background:var(--wood);box-shadow:inset 0 0 0 2px var(--cream2)}
+/* every HUD piece is one panel: cream paper, a wood edge, a dark outline (2px steps) */
+.panel,.pf{background:var(--cream);color:var(--ink);box-shadow:inset 0 0 0 2px var(--cream2),0 0 0 2px var(--wood),0 0 0 4px var(--ink),0 6px 0 4px #0003}
+/* every button: raised, lighter on hover, pressed in when held */
+.tab,.card,.tbtn,.sb,#goal,#fl{background:var(--cream2);box-shadow:inset 0 -4px 0 var(--cream3),inset 0 2px 0 #fff9,0 0 0 2px var(--wood);color:var(--ink)}
+.tab:hover,.card:hover,.tbtn:hover,.sb:hover,#goal:hover,#fl:hover{background:#faf2de}
+.tab:active,.card:active,.tbtn:active,.sb:active,.xbtn:active,#fl:active{transform:translateY(2px)}
+.tab:active,.card:active,.tbtn:active,.sb:active,#fl:active{box-shadow:inset 0 2px 0 var(--cream3),0 0 0 2px var(--wood)}
+.tab:focus-visible,.card:focus-visible,.tbtn:focus-visible,.sb:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+
+/* the "desktop" the farm sits on */
+#desk{position:fixed;inset:0;background:linear-gradient(#121117,#17151f 55%,#221d30)}
+#help{display:none;position:fixed;z-index:4;--ay:-8px;left:16px;top:16px;width:min(340px,calc(100% - 32px));padding:12px 16px 14px;max-height:calc(100% - 32px);overflow:auto}
+#help h2{margin:0 0 6px;text-align:center;color:var(--berry2);font:16px var(--f-small)}
+#help p{margin:5px 0}
+#help .x{position:absolute;right:6px;top:6px}
+#help .tbtn{position:sticky;bottom:0;justify-content:center;min-height:44px;margin-top:10px}   /* always in reach, however far the text scrolls */
+#help h2{padding:0 32px}
+#clock{position:fixed;z-index:3;right:12px;top:32px;font:16px var(--f-small);color:#fff;text-shadow:2px 0 #000,-2px 0 #000,0 2px #000,0 -2px #000;pointer-events:none}
+#ver{position:fixed;z-index:3;right:12px;top:10px;font:16px var(--f-small);color:#fff;text-shadow:2px 0 #000,-2px 0 #000,0 2px #000,0 -2px #000;pointer-events:none}
+.rw{display:inline-flex;align-items:center;gap:2px;vertical-align:middle;color:var(--soft);font:16px var(--f-small);white-space:nowrap}
+
+/* the 3D play area fills the screen */
+#strip{position:fixed;inset:0}
+#view{position:absolute;inset:0;width:100%;height:100%;display:block;zoom:calc(1 / var(--z,1));touch-action:none;cursor:grab}
+#view.drag{cursor:grabbing}
+#view.paint{cursor:crosshair}
+/* phones: no long-press callouts, text selection or double-tap zoom on the game UI */
+body{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+button,#menu,#info,#help,#bottom,#lvl{touch-action:manipulation}
+#help .touch{display:none}
+@media (pointer:coarse){#help .touch{display:block}#help .mouse{display:none}}
+#toolchip.on{display:flex}#banner.on{display:flex}#goal.on{display:flex}#tip.on{display:block}#toast.on{display:block}#tut.on{display:block}#help.on{display:block}#info.on{display:block}#lvl.on{display:block}
+
+/* top-left status plate: coins, pet food (once pets are open), Farm level with its progress and what opens next */
+#wallet{position:absolute;left:14px;top:14px;z-index:3;padding:6px 8px;display:flex;flex-direction:column;gap:6px;min-width:210px;font:16px var(--f-small)}
+#wallet .wrow{display:flex;align-items:center;gap:14px;padding:0 2px}
+#wallet .wrow>span{display:flex;align-items:center;gap:5px}
+#wallet .wrow>span:empty{display:none}
+#fl{display:flex;align-items:center;gap:8px;padding:4px 8px 6px;text-align:left;width:100%}
+#fl .fb{flex:1;display:flex;flex-direction:column;gap:3px}
+#fl .ft{display:flex;justify-content:space-between;gap:8px;white-space:nowrap}
+#fl .ft .rw{min-width:0;overflow:hidden;text-overflow:ellipsis;display:block}
+#fl .ft .mo{font-style:normal}
+html.mq-narrow #fl .ft .mo,html.mq-land #fl .ft .mo{display:none}
+/* a stat list: icon and label at the left, the number at the right */
+.stl{display:grid;grid-template-columns:1fr auto;gap:2px 8px;align-items:center;background:var(--cream);padding:4px 8px;margin:3px 0 5px;font:16px var(--f-small);box-shadow:inset 0 0 0 2px var(--cream3)}
+.stl>span{display:flex;align-items:center;gap:6px}.stl>b{font-weight:400;text-align:right}
+html.mq-narrow .sumb,html.mq-land .sumb{display:none}
+#fl .nx{display:flex;gap:2px;align-items:center}
+.gbar{height:10px;background:var(--cream3);box-shadow:inset 0 0 0 2px var(--wood2)}
+.gbar i{display:block;height:100%;background:var(--leaf);box-shadow:inset 0 2px 0 #fff4}
+.gbar.red i{background:var(--berry)}
+/* the held-tool panel: bottom centre, just above the hotbar (thumb reach). Hidden while the drawer is open (it shows the pick itself). */
+#toolchip{position:absolute;left:50%;bottom:calc(var(--hb) + 22px);transform:translateX(-50%);width:max-content;display:none;flex-direction:column;gap:8px;padding:10px;font:16px var(--f-small);max-width:calc(100% - 28px);z-index:2;--ay:14px}
+#toolchip.on{display:flex}
+.tc-main{display:flex;align-items:center;gap:10px}
+.tc-ic{flex:none;width:56px;height:56px;display:grid;place-items:center;background:var(--cream3);box-shadow:inset 0 0 0 2px #0002,0 0 0 2px var(--ink),0 0 0 4px var(--gold);margin-left:4px}
+.tc-ic .px.x2{zoom:2}
+.tc-tx{flex:1;display:flex;flex-direction:column;gap:3px;min-width:0}
+.tc-nm{font:16px/18px var(--f-small);font-weight:400;letter-spacing:1px;white-space:nowrap}
+.tc-hint{font:16px/22px var(--f-body);color:var(--soft);min-width:9em}
+.tc-facts{display:flex;flex-wrap:wrap;gap:4px}
+.tc-facts:empty{display:none}
+.tc-facts>span{display:inline-flex;align-items:center;gap:4px;background:var(--cream);padding:1px 6px 1px 3px;font:16px/20px var(--f-small);white-space:nowrap;box-shadow:inset 0 0 0 2px var(--cream3)}
+.tc-stop{flex:none;width:64px;height:56px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;background:var(--berry);color:#fff;font:16px/16px var(--f-small);text-shadow:0 2px 0 #0004;box-shadow:inset 0 -4px 0 var(--berry2),inset 0 2px 0 #fff5,0 0 0 2px var(--ink)}
+.tc-stop:hover{background:#dd6a50}.tc-stop:active{transform:translateY(2px)}
+.tc-stop:focus-visible{outline:2px solid var(--gold);outline-offset:4px}
+.tc-stop svg{width:14px;height:14px;display:block;shape-rendering:crispEdges}
+/* quick swap: one slot for every unlocked seed; it scrolls sideways (drag or wheel) with no visible bar */
+.tc-sw{position:relative;align-self:flex-start;max-width:100%;box-sizing:border-box;display:flex;gap:8px;padding:6px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior:contain;touch-action:pan-x;background:var(--cream2);box-shadow:inset 0 0 0 2px var(--cream3)}
+.tc-sw::-webkit-scrollbar{display:none}
+.tc-sw[hidden]{display:none}
+.tc-sl{flex:none;width:44px;height:44px;display:grid;place-items:center;background:var(--cream2);box-shadow:inset 0 -4px 0 var(--cream3),inset 0 2px 0 #fff9,0 0 0 2px var(--wood)}
+.tc-sl:hover{background:#faf2de}.tc-sl:active{transform:translateY(2px)}
+.tc-sl.cur{background:#fff9ea;box-shadow:inset 0 -4px 0 var(--cream3),0 0 0 2px var(--ink),0 0 0 4px var(--gold)}
+.tc-sl:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+html.mq-narrow #toolchip{bottom:calc(var(--hb) + 18px)}
+html.mq-land #toolchip{bottom:calc(var(--hb) + 16px);padding:8px}
+/* the Plant tab shows the seed in your hand, with a gold corner mark */
+.tab.held:not(.on){box-shadow:inset 0 -4px 0 var(--cream3),inset 0 2px 0 #fff9,0 0 0 2px var(--gold)}
+.tab.held::after{content:'';position:absolute;left:-4px;top:-4px;width:10px;height:10px;background:var(--gold);box-shadow:0 0 0 2px var(--ink)}
+.xbtn{width:24px;height:24px;background:var(--berry);color:#fff;font:16px/24px var(--f-small);text-align:center;box-shadow:inset 0 -4px 0 var(--berry2),inset 0 2px 0 #fff5,0 0 0 2px var(--ink);flex:none}
+.xbtn:hover{background:#dd6a50}
+
+/* the hotbar: one big button for each open tab, a small gear for settings */
+#bottom{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:2;max-width:calc(100% - 16px);padding:6px;display:flex;gap:8px;overflow-x:auto;overflow-y:hidden}
+#tabs{display:contents}
+.tab{position:relative;flex:none;min-width:72px;height:56px;padding:0 8px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font:16px/16px var(--f-small);white-space:nowrap}
+.tab[hidden]{display:none}
+.tab .ti{display:grid;place-items:center;height:36px}
+
+.tab.gear{min-width:48px;width:48px;align-self:center;height:48px}
+.tab.on{background:var(--cream);box-shadow:inset 0 -4px 0 var(--leaf),inset 0 2px 0 #fff9,0 0 0 2px var(--ink),0 0 0 4px var(--gold)}
+.new{position:absolute;right:-4px;top:-8px;z-index:1;font:16px/16px var(--f-small);font-style:normal;color:#fff;background:var(--berry);padding:0 4px 1px;box-shadow:0 0 0 2px var(--ink);pointer-events:none}
+.new[hidden]{display:none}
+
+/* the drawer above the hotbar: cards on the left, the selected card's details on the right */
+#menu{position:absolute;left:0;right:0;margin:0 auto;bottom:calc(var(--hb) + 16px);width:min(900px,calc(100% - 20px));height:max(250px,min(calc(100vh / var(--vk,1) * .42),400px));
+  display:none;grid-template-columns:minmax(0,1fr) 290px;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden;z-index:2}
+#menu.open{display:grid}
+/* the Pets sheet: a wider drawer (and a slimmer info column) so every column shows; phones keep their own layout below */
+#menu.tbl{width:min(1160px,calc(100% - 20px));grid-template-columns:minmax(0,1fr) 260px}
+/* a world panel (building, plot, pet) at the left and the drawer never overlap: the drawer centres in the space to its right */
+html:not(.mq-narrow):not(.mq-land):has(#info.on) #menu{left:298px;width:min(900px,calc(100% - 308px))}
+html:not(.mq-narrow):not(.mq-land):has(#info.on) #menu.tbl{width:min(1160px,calc(100% - 308px))}
+html.mq-narrow:has(#menu.open) #info,html.mq-land:has(#menu.open) #info{display:none}   /* phones: no room for both; the panel comes back when the drawer closes */
+#mhead{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px 5px 12px;background:var(--wood);color:var(--cream);box-shadow:inset 0 -2px 0 var(--wood2)}
+#vlabel{font:16px var(--f-small);letter-spacing:2px;text-transform:uppercase}
+#grid{grid-column:1;grid-row:2;overflow-y:auto;padding:10px 10px 10px 12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(122px,1fr));gap:10px 8px;align-content:start;grid-auto-rows:max-content}
+#detail{grid-column:2;grid-row:2/4;overflow-y:auto;padding:10px 10px 12px;background:var(--cream2);box-shadow:inset 2px 0 0 var(--wood)}
+#foot{grid-column:1;grid-row:3;display:none;align-items:center;gap:8px;padding:6px 12px;background:var(--cream2);box-shadow:inset 0 2px 0 var(--cream3)}
+#menu[data-tab="storage"] #foot,#menu[data-tab="pets"] #foot{display:flex}
+#menu.nofood #foot{display:none!important}
+/* more cards below the visible ones: a fade and a small bobbing arrow at the foot of the card area (main.js gridMore) */
+#gmore{display:none;position:relative;grid-column:1;grid-row:2;align-self:end;justify-self:stretch;height:26px;pointer-events:none;z-index:2;background:linear-gradient(#f3e9d200,var(--cream) 90%)}
+#gmore::after{content:'';position:absolute;left:50%;bottom:4px;margin-left:-8px;border:8px solid transparent;border-top:8px solid var(--wood2);border-bottom:0;animation:gmore 1s steps(2) infinite}
+@keyframes gmore{50%{transform:translateY(-3px)}}
+@media (prefers-reduced-motion:reduce){#gmore::after{animation:none}}
+#menu.more #gmore{display:block}
+#menu[data-tab="settings"]{grid-template-columns:minmax(0,1fr)}
+#menu[data-tab="settings"] #detail{display:none}
+/* Ledger: a pixel table. The header buttons sort (a pixel arrow shows the direction); rows are patched in place; the grid scrolls with the game's own scrollbar */
+#menu[data-tab="ledger"]{grid-template-columns:minmax(0,1fr)}
+#menu[data-tab="ledger"] #detail{display:none}
+.lg{grid-column:1/-1;display:flex;flex-direction:column;gap:6px;min-width:0}
+.lg-pages{display:flex;gap:8px;margin-bottom:2px}
+.lg-pages .sb{padding:5px 12px;font:16px var(--f-small)}
+.lg-pages .sb.on{background:#e4f1cd;box-shadow:inset 0 -4px 0 var(--leaf),0 0 0 2px var(--leaf2)}
+.lg-body{display:flex;flex-direction:column;gap:4px;min-width:0}
+.lg-row{display:grid;gap:6px;align-items:center;box-sizing:border-box;width:100%;min-width:0;min-height:34px;padding:3px 8px;background:var(--cream);color:var(--ink);text-align:left;font:16px var(--f-small);box-shadow:inset 0 0 0 2px var(--cream3)}
+.lg-fields .lg-row{grid-template-columns:minmax(0,1.7fr) minmax(0,1.3fr) minmax(0,.9fr) minmax(0,.7fr) minmax(0,.7fr) minmax(0,.8fr) minmax(0,.9fr)}
+.lg-fields.lg-soil .lg-row{grid-template-columns:minmax(0,1.6fr) minmax(0,1.2fr) minmax(0,.9fr) minmax(0,.7fr) minmax(0,.7fr) minmax(0,.8fr) minmax(0,.9fr) minmax(0,.7fr)}
+.sb.dim{opacity:.55}
+.soilb{display:flex;width:100%;justify-content:space-between;align-items:center;gap:8px;padding:6px 10px;margin-top:6px;font:16px var(--f-small)}.soilb span{display:flex;align-items:center;gap:4px}
+.lg-almanac .lg-row{grid-template-columns:minmax(0,1.7fr) minmax(0,.8fr) minmax(0,1.3fr) minmax(0,.7fr) minmax(0,1.1fr)}
+button.lg-row:hover{background:#faf2de}
+button.lg-row:active{background:var(--cream2)}
+.lg-row>span{display:flex;align-items:center;gap:4px;min-width:0;overflow:hidden;white-space:nowrap}
+.lg-row b{font-weight:400;overflow:hidden;text-overflow:ellipsis}
+.lg-row .dim{color:var(--cream3)}
+.lg-row .yes{color:var(--leaf2)}
+.lg-head{position:sticky;top:0;z-index:1;background:var(--wood);color:var(--cream);box-shadow:inset 0 -2px 0 var(--wood2),0 0 0 2px var(--wood2)}
+.lg-head button{display:flex;align-items:center;gap:4px;padding:0;background:none;box-shadow:none;color:inherit;font:16px var(--f-small);white-space:nowrap}
+.lg-head button:hover,.lg-head button.on{color:var(--gold)}
+.lg-head .ar{display:none;width:0;height:0;border:4px solid transparent}
+.lg-head .ar.up{display:block;border-bottom:6px solid var(--gold);border-top:0}
+.lg-head .ar.dn{display:block;border-top:6px solid var(--gold);border-bottom:0}
+.lg .gem{flex:none;display:inline-block;width:10px;height:10px;background:var(--gc);box-shadow:0 0 0 2px var(--ink),inset -2px -2px 0 #0003,inset 2px 2px 0 #fff6}
+.lg .slot{flex:none;display:inline-block;width:14px;height:14px;box-shadow:inset 0 0 0 2px var(--cream3)}
+.lg .l-short{display:none}
+.lg-pages .sb{flex:0 0 auto}
+html.mq-narrow #menu[data-tab="ledger"]{grid-template-rows:auto minmax(0,1fr)}
+/* Ledger page ARCADE: one row per cabinet */
+.lg-arcade .lg-row{grid-template-columns:minmax(0,1.5fr) minmax(0,.6fr) minmax(0,.6fr) minmax(0,.7fr) minmax(0,1.7fr)}
+html.mq-narrow .lg-arcade .lg-row{grid-template-columns:minmax(0,1.5fr) minmax(0,.6fr) minmax(0,.6fr) minmax(0,.8fr)}
+html.mq-narrow .lg-arcade .c-bonus{display:none}
+/* Arcade cabinet: a purple pixel cabinet around a 160x120 screen drawn at 2 CSS px per pixel (js/arcade-ui.js). Floors draw on the canvas, every other screen is DOM in .arc-pane. */
+#arc{display:none;position:fixed;inset:0;z-index:20;align-items:center;justify-content:center;background:#141317d9;touch-action:manipulation;-webkit-user-select:none;user-select:none}
+#arc.on{display:flex}
+.arc-cab{box-sizing:border-box;width:360px;max-width:calc(100% - 12px);padding:8px 12px 10px;background:#4b2a63;box-shadow:inset 0 0 0 2px #6d4388,inset 0 -6px 0 #35194a,0 0 0 2px var(--ink),0 0 0 4px var(--gold),0 8px 0 4px #0005}
+.arc-cab.flash{animation:arcflash .9s steps(6) 1}
+@keyframes arcflash{0%,40%{filter:brightness(1.7) saturate(1.4)}100%{filter:none}}
+.arc-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;padding:2px 2px 2px 10px;background:#241431;box-shadow:inset 0 0 0 2px #0006;color:var(--gold);font:16px/24px var(--f-small)}
+.arc-tr{display:flex;align-items:center;gap:6px}
+.arc-give{min-height:24px;padding:0 8px;background:#5a3b8a;color:#e8d9ff;font:16px/24px var(--f-small);box-shadow:inset 0 -2px 0 #3a2460,0 0 0 2px #0006}
+.arc-give:hover{background:#6d4aa3}
+.arc-strip{display:flex;align-items:center;gap:8px;min-height:28px;margin-bottom:6px;padding:2px 6px;background:#241431;box-shadow:inset 0 0 0 2px #0006;color:#e8d9ff;font:16px/20px var(--f-small)}
+.arc-map{display:flex;gap:2px;flex:1;min-width:0}
+.arc-pip{flex:1;max-width:22px;height:20px;background:#3a2460;color:#8f86b0;font:16px/20px var(--f-small);font-style:normal;text-align:center}
+.arc-pip.done{background:#4f9a2c;color:#fff}.arc-pip.cur{background:var(--gold);color:#3a2460}.arc-pip.boss{box-shadow:inset 0 0 0 2px #e0605a}
+.arc-st{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.arc-st.heat{color:#ff8a7a}
+.ai{display:inline-block;vertical-align:middle}
+.arc-tabs{display:flex;align-items:center;gap:4px;flex:1}.arc-tabs .arc-st{margin-left:auto}
+.arc-tab{min-height:24px;padding:0 8px;background:#3a2460;color:#cdb8e8;font:16px/24px var(--f-small)}.arc-tab.on{background:var(--gold);color:#3a2460}
+.arc-scr{padding:6px;background:#0d0a14;box-shadow:inset 0 0 0 2px #000,0 0 0 2px #6d4388}
+#arcCv{display:block;width:320px;max-width:100%;height:auto;aspect-ratio:4/3;image-rendering:pixelated;background:#1b1730;touch-action:none;cursor:pointer}
+.arc-pane{display:none;box-sizing:border-box;width:320px;max-width:100%;height:240px;overflow-y:auto;overflow-x:hidden;padding:6px;background:#1b1730;color:#cdb8e8;font:16px/20px var(--f-small);scrollbar-width:thin;scrollbar-color:#6d4388 #120e22}
+.arc-pane::-webkit-scrollbar{width:8px}.arc-pane::-webkit-scrollbar-track{background:#120e22}.arc-pane::-webkit-scrollbar-thumb{background:#6d4388}
+.arc-pane b{font:16px/20px var(--f-body);color:#fff;display:block}
+.arc-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;color:var(--gold)}
+.arc-h span,.arc-row em,.arc-mini{display:inline-flex;align-items:center;gap:4px}
+.arc-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;padding:4px 6px;background:#241431;box-shadow:inset 0 0 0 2px #0006}
+.arc-row>span{min-width:0}.arc-row.own{opacity:.6}.arc-row.dim{opacity:.5}.arc-row em{font-style:normal;color:#9be36d;text-align:right;flex:none}
+.arc-mini{flex:none;min-width:40px;min-height:28px;justify-content:center;padding:0 8px;background:var(--cream2);color:var(--ink);font:16px/24px var(--f-small);box-shadow:inset 0 -4px 0 var(--cream3),0 0 0 2px var(--ink)}
+.arc-mini:active{transform:translateY(2px)}.arc-mini:disabled{opacity:.5;cursor:default;transform:none}
+.arc-cards{display:flex;flex-direction:column;gap:6px}
+.arc-card{display:block;width:100%;padding:6px 8px 8px;text-align:left;background:#241431;color:#cdb8e8;font:16px/20px var(--f-small);box-shadow:inset 0 0 0 2px #6d4388}
+.arc-card:hover{background:#2f1b42}.arc-card:active{transform:translateY(2px)}
+.arc-card b{display:flex;justify-content:space-between;align-items:baseline;gap:8px}.arc-card i{font-style:normal;color:#8f86b0}.arc-card span{display:block}
+.arc-card.r-rare{box-shadow:inset 0 0 0 2px #5aa9e6}.arc-card.r-legendary{box-shadow:inset 0 0 0 2px var(--gold),0 0 0 2px #ffd16655}
+.arc-card.r-rare i,b.r-rare{color:#5aa9e6}.arc-card.r-legendary i,b.r-legendary{color:var(--gold)}b.r-common{color:#fff}
+.arc-lobby{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+.arc-stat{padding:4px 6px;background:#241431;box-shadow:inset 0 0 0 2px #0006}.arc-stat span{display:block;color:#8f86b0}
+.arc-stat.bonus{grid-column:1/-1}.arc-stat.bonus.got b{color:#9be36d}
+.arc-heat{grid-column:1/-1;display:flex;align-items:center;justify-content:center;gap:12px;color:var(--gold)}.arc-heat b{color:var(--gold);min-width:80px;text-align:center}
+.arc-note{grid-column:1/-1;color:#cdb8e8;text-align:center}
+.arc-end{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:8px;text-align:center}
+.arc-big{font:32px/36px var(--f-body);color:#fff}.arc-end.ok .arc-big{color:var(--gold)}.arc-end.bad .arc-big{color:#ff8a7a}
+.arc-line{display:flex;align-items:center;justify-content:center;gap:4px;color:#e8d9ff}.arc-line.gold{color:var(--gold)}
+.arc-pad{display:flex;gap:8px;margin-top:8px}
+.arc-lobby{grid-template-columns:repeat(3,1fr)}
+.arc-locks{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:2px}.arc-locks span{width:100%;color:#8f86b0}
+.arc-locks i{width:28px;height:28px;display:grid;place-items:center;font-style:normal;color:#5b5078;background:#241431;box-shadow:inset 0 0 0 2px #0006}
+.arc-own{margin-top:8px}
+.arc-chips{display:flex;flex-wrap:wrap;gap:8px 4px;max-height:92px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#6d4388 #120e22}
+.arc-own:empty{display:none}
+.arc-chips::-webkit-scrollbar{width:8px}.arc-chips::-webkit-scrollbar-track{background:#120e22}.arc-chips::-webkit-scrollbar-thumb{background:#6d4388}
+.arc-chip{position:relative;min-height:24px;padding:0 6px;background:#241431;color:#e8d9ff;font:16px/24px var(--f-small);white-space:nowrap;box-shadow:inset 0 0 0 2px #6d4388}
+.arc-chip:hover,.arc-chip.on{background:#3a2460}
+.arc-chip.r-rare{box-shadow:inset 0 0 0 2px #5aa9e6}.arc-chip.r-legendary{box-shadow:inset 0 0 0 2px var(--gold)}
+.arc-tip{margin-top:8px;padding:4px 6px;background:#241431;color:#cdb8e8;font:16px/20px var(--f-small);box-shadow:inset 0 0 0 2px #0006}.arc-tip b{display:inline;color:#fff;font:16px/20px var(--f-body)}
+/* phones: every control reaches 44 CSS px (a hit area past the drawing for the small ones) */
+html.mq-narrow .arc-tab,html.mq-narrow .arc-give,html.mq-narrow .arc-chip{position:relative}
+html.mq-narrow .arc-tab::before,html.mq-narrow .arc-give::before,html.mq-narrow .arc-chip::before{content:'';position:absolute;inset:-10px -2px}
+html.mq-narrow .arc-chip::before{inset:-10px -2px}
+html.mq-narrow .arc-chips{gap:10px 4px}
+html.mq-narrow .arc-mini{min-height:44px;min-width:56px}
+html.mq-narrow .arc-card{min-height:44px}
+/* landscape: the screen on the left, the title, run map, charms and buttons in a column on the right (the whole cabinet must fit 390 px) */
+html.mq-land .arc-cab{display:grid;width:min(720px,calc(100% - 12px));grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto auto 1fr auto;column-gap:10px;align-items:start}
+html.mq-land .arc-scr{grid-column:1;grid-row:1/5}
+html.mq-land .arc-top,html.mq-land .arc-strip,html.mq-land .arc-own,html.mq-land .arc-pad{grid-column:2}
+html.mq-land .arc-own{margin-top:0}
+html.mq-land .arc-chips{max-height:76px}
+html.mq-land .arc-pad{margin-top:0;align-self:end}
+.arc-b{flex:1;min-width:0;min-height:48px;padding:6px 6px 8px;background:var(--cream2);color:var(--ink);font:16px/20px var(--f-small);text-align:center;box-shadow:inset 0 -4px 0 var(--cream3),inset 0 2px 0 #fff9,0 0 0 2px var(--ink)}
+.arc-b:hover{background:#faf2de}
+.arc-b.big{flex:2;min-height:56px;background:var(--berry);color:#fff;text-shadow:0 2px 0 #0004;box-shadow:inset 0 -4px 0 var(--berry2),inset 0 2px 0 #fff5,0 0 0 2px var(--ink)}
+.arc-b.big:hover{background:#dd6a50}
+.arc-b.go{background:var(--leaf);color:#fff;text-shadow:0 2px 0 #0004;box-shadow:inset 0 -4px 0 var(--leaf2),inset 0 2px 0 #fff5,0 0 0 2px var(--ink)}
+.arc-b.go:hover{background:#82c55b}
+.arc-b:active{transform:translateY(2px)}
+.arc-b:disabled{opacity:.5;cursor:default;transform:none}
+.arc-b:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+/* phones: its own compact Ledger. Each row has two lines (the crop and its coins, then the details); the header becomes a row of SORT chips. */
+html.mq-narrow .lg-pages{flex-wrap:wrap;gap:6px}
+html.mq-narrow .lg-pages .sb{min-height:44px;display:flex;align-items:center;justify-content:center}
+html.mq-narrow .lg-pages .sb[data-lpage]{flex:1 1 0}
+html.mq-narrow .lg-pages .sb[data-lsoil]{flex:1 0 100%}
+html.mq-narrow .lg-head{display:flex;flex-wrap:wrap;align-items:center;gap:2px 4px;padding:3px 6px;top:-1px}
+html.mq-narrow .lg-head::before{content:'SORT';color:var(--cream3);padding-right:4px}
+html.mq-narrow .lg-head>span{flex:none;overflow:visible}
+html.mq-narrow .lg-head button{position:relative;min-height:32px;padding:0 6px;box-shadow:inset 0 0 0 2px var(--wood2)}
+html.mq-narrow .lg-head button.on{box-shadow:inset 0 0 0 2px var(--gold)}
+html.mq-narrow .lg-head button::before{content:'';position:absolute;inset:-6px -2px}   /* the touch area reaches 44 px */
+html.mq-narrow .lg-head .c-water,html.mq-narrow .lg-head .c-time{display:none}
+html.mq-narrow .lg-fields .lg-row:not(.lg-head),html.mq-narrow .lg-almanac .lg-row:not(.lg-head){padding:5px 8px;gap:4px 6px;min-height:0;align-items:center}
+html.mq-narrow .lg-fields .lg-row:not(.lg-head){grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,.7fr) minmax(0,.95fr)}
+html.mq-narrow .lg-almanac .lg-row:not(.lg-head){grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) minmax(0,1fr)}
+html.mq-narrow .lg-fields .c-water,html.mq-narrow .lg-fields .c-time{display:none}
+html.mq-narrow .lg-fields .c-crop{grid-column:1/4;grid-row:1}
+html.mq-narrow .lg-fields .c-value{grid-column:4;grid-row:1;justify-content:flex-end}
+html.mq-narrow .lg-fields .c-grade{grid-column:1;grid-row:2}
+html.mq-narrow .lg-fields .c-mut{grid-column:2;grid-row:2}
+html.mq-narrow .lg-fields .c-grow{grid-column:3;grid-row:2}
+html.mq-narrow .lg-fields .c-soil{grid-column:4;grid-row:2;justify-content:flex-end}
+.lg .sl-l{display:none;font-style:normal;color:var(--soft)}
+html.mq-narrow .lg .sl-l{display:inline}
+html.mq-narrow .lg-almanac .c-crop{grid-column:1/3;grid-row:1}
+html.mq-narrow .lg-almanac .c-vpm{grid-column:3;grid-row:1;justify-content:flex-end}
+html.mq-narrow .lg-almanac .c-n{grid-column:1;grid-row:2}
+html.mq-narrow .lg-almanac .c-grade{grid-column:2;grid-row:2}
+html.mq-narrow .lg-almanac .c-mut{grid-column:3;grid-row:2}
+html.mq-narrow .lg-almanac .lg-row:not(.lg-head) .c-n::before{content:'PICKED ';color:var(--soft)}
+html.mq-narrow .lg-almanac .lg-row:not(.lg-head) .c-mut::before{content:'MUT ';color:var(--soft)}
+html.mq-narrow .lg-almanac .lg-row:not(.lg-head) .c-vpm::after{content:'/MIN';color:var(--soft)}
+html.mq-narrow .lg-fields .c-grade:not(:has(.dim)) .gn,html.mq-narrow .lg-almanac .c-grade .gn{display:inline}
+html.mq-narrow .lg-row:not(.lg-head) .c-grow,html.mq-narrow .lg-row:not(.lg-head) .c-mut,html.mq-narrow .lg-row:not(.lg-head) .c-grade,html.mq-narrow .lg-row:not(.lg-head) .c-n{color:var(--ink)}
+
+/* cards: a readable icon, the name, the price or state */
+.card{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 2px 6px;min-height:104px;text-align:center;font:16px var(--f-small)}
+.card .ic{position:relative;width:44px;height:44px;display:grid;place-items:center;background:var(--cream3);box-shadow:inset 0 0 0 2px #0002}
+.card .ic .lvb{position:absolute;right:-2px;bottom:-2px;font:16px/14px var(--f-small);font-style:normal;background:var(--ink);color:var(--cream);padding:0 3px 2px}
+.card .nm{width:100%;line-height:17px;max-height:34px;overflow:hidden;word-break:break-word;font-weight:400}
+.card .cbar{width:80%;height:8px;background:var(--cream3);box-shadow:inset 0 0 0 2px var(--wood2)}
+.card .cbar i{display:block;height:100%;background:var(--leaf)}
+.card .sub{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:0 4px;white-space:nowrap;color:var(--soft)}
+.cp{display:inline-flex;align-items:center;gap:2px;white-space:nowrap}.cp+.cp{margin-left:4px}
+.ok{color:var(--leaf2)}.no{color:var(--berry)}
+.card.sel{background:#fff9ea;box-shadow:inset 0 -4px 0 var(--cream3),0 0 0 2px var(--ink),0 0 0 4px var(--gold)}
+.card.act{background:#e4f1cd;box-shadow:inset 0 -4px 0 var(--leaf),inset 0 2px 0 #fff9,0 0 0 2px var(--leaf2)}
+.card.act.sel{box-shadow:inset 0 -4px 0 var(--leaf),0 0 0 2px var(--ink),0 0 0 4px var(--gold)}
+.card.dim .ic img{opacity:.6}.card.dim .nm{color:var(--soft)}
+.card.locked .ic img,.card.tease .ic img{filter:brightness(0) opacity(.28)}
+.card.tease{background:var(--cream2);box-shadow:inset 0 0 0 2px var(--cream3),0 0 0 2px var(--cream3);opacity:.85}
+.card.tease .nm,.card.tease .sub{color:var(--soft)}
+.card.tease .lk{display:flex;flex-direction:column;align-items:center;gap:2px;white-space:normal}
+.hd{grid-column:1/-1;display:flex;align-items:center;gap:8px;padding:3px 2px;font:16px var(--f-small);color:var(--wood2);box-shadow:0 2px 0 var(--cream3);white-space:nowrap}
+.hd .gbar{flex:1}
+.hd>span:not(.gbar){display:inline-flex;align-items:center;gap:6px}
+button.hd{width:100%;background:var(--cream2);padding:6px 8px;box-shadow:inset 0 -4px 0 var(--cream3),0 0 0 2px var(--wood);color:var(--ink);text-align:left}
+button.hd:hover{background:#faf2de}
+.note{grid-column:1/-1;padding:4px 2px;font:16px/24px var(--f-body)}
+.goalrow{min-height:0!important;grid-column:1/-1;display:grid;grid-template-columns:56px 1fr auto;gap:8px;align-items:center;padding:7px 10px;text-align:left;font:16px/22px var(--f-body)}
+.goalrow b{font:16px var(--f-small);font-weight:400;color:var(--berry2)}
+.goalrow.got{color:var(--soft)}.goalrow.got b{color:var(--leaf2)}
+.goalrow.more{display:flex;justify-content:center;color:var(--soft);font:16px var(--f-small)}
+.set{grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--cream2);padding:8px;font:16px var(--f-small);box-shadow:inset 0 0 0 2px var(--cream3)}
+.set .sb{padding:6px 10px}
+.set .sb.on{background:#e4f1cd;box-shadow:inset 0 -4px 0 var(--leaf),0 0 0 2px var(--leaf2)}
+.set p{margin:0;width:100%;font:16px/24px var(--f-body)}
+/* volume sliders drawn in the game's own art (no native range input): a groove, a leaf-green fill, a wood knob */
+.vol{display:flex;align-items:center;gap:10px;width:100%;touch-action:none}
+.vol>span{width:84px;flex:none}
+.vtrack{position:relative;flex:1;height:22px;cursor:pointer;touch-action:none}
+.vtrack::before{content:'';position:absolute;left:0;right:0;top:6px;height:10px;background:var(--cream3);box-shadow:inset 0 0 0 2px var(--wood2)}
+.vtrack i{position:absolute;left:0;top:6px;height:10px;background:var(--leaf);box-shadow:inset 0 2px 0 #fff4}
+.vtrack u{position:absolute;top:1px;width:12px;height:20px;margin-left:-6px;background:var(--wood);text-decoration:none;box-shadow:inset 0 2px 0 #fff4,0 0 0 2px var(--ink)}
+.vtrack:hover u{background:#a06c47}
+.vol>b{width:44px;text-align:right;font-weight:400;flex:none}
+
+/* the sell-pet-food strip under the cards (Storage, Pets) */
+#sell{display:flex;align-items:center;justify-content:center;gap:6px;padding:6px 12px;font:16px var(--f-small);white-space:nowrap}
+#sell .to{display:contents}
+#sell:disabled{opacity:.5;cursor:default}
+#qty{display:flex;align-items:center;gap:4px;font:16px var(--f-small)}
+#qty b{min-width:44px;padding:3px 6px;background:var(--ink);color:#bfe89a;text-align:right;font-weight:400}
+#qty .ar{display:flex;flex-direction:column;gap:2px}
+#qty .ar button{width:20px;height:14px;display:grid;place-items:center;background:var(--cream);box-shadow:0 0 0 2px var(--wood);color:var(--ink)}
+#qty .ar button:hover{background:#fff}
+#qty .ar svg{width:10px;height:6px;shape-rendering:crispEdges}
+
+/* detail text blocks (the selected card, or a building / pet clicked in the world) */
+#info{position:absolute;left:14px;bottom:calc(var(--hb) + 16px);width:270px;max-height:calc(100vh / var(--vk,1) * .6);overflow:auto;padding:10px;display:none;z-index:3;--ax:-12px;--ay:0}
+#info .ix{position:absolute;right:6px;top:6px}
+.irow{display:grid;grid-template-columns:auto 1fr;gap:2px 8px;align-items:center;background:var(--cream);padding:4px 6px;margin-bottom:4px;font:16px var(--f-small);box-shadow:inset 0 0 0 2px var(--cream3)}
+.irow .n{text-align:right}
+.itext{padding:2px 2px 6px;font:16px/24px var(--f-body)}
+.itext b{font:16px var(--f-small);display:flex;align-items:center;gap:6px;margin-bottom:3px;color:var(--wood2);font-weight:400}
+#info>.itext:first-of-type{padding-right:30px}
+.itext.small{margin-top:4px;color:var(--soft)}
+.cells{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin:3px 0 5px}
+.cells>span{display:flex;align-items:center;gap:5px;background:var(--cream);padding:4px 7px;font:16px var(--f-small);white-space:nowrap;box-shadow:inset 0 0 0 2px var(--cream3)}
+.cells>span.w{grid-column:1/-1;justify-content:center;white-space:normal;text-align:center}
+.tbtn{display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;margin-top:6px;padding:6px 8px;font:16px var(--f-small);text-align:left}
+.tbtn:disabled{opacity:.55;cursor:default;transform:none}
+.tbtn .c{display:flex;align-items:center;gap:3px}
+.tbtn.on{background:#e4f1cd;box-shadow:inset 0 -4px 0 var(--leaf),0 0 0 2px var(--leaf2)}
+.tbtn.go{background:var(--leaf);color:#fff;box-shadow:inset 0 -4px 0 var(--leaf2),inset 0 2px 0 #fff5,0 0 0 2px var(--ink);text-shadow:0 2px 0 #0004}
+.tbtn.go:hover{background:#82c55b}
+.tbtn.go.no{background:var(--berry);box-shadow:inset 0 -4px 0 var(--berry2),inset 0 2px 0 #fff5,0 0 0 2px var(--ink)}
+/* the action of the picked card (PLACE IT, BUY, SELL 1...) stays at the foot of the detail pane while the text above scrolls */
+.dact{position:sticky;bottom:-12px;margin:8px -10px -12px;padding:6px 10px 10px;background:var(--cream2);border-top:2px dashed var(--cream3);z-index:1}
+.dact .tbtn{min-height:44px;margin-top:0}
+.dact .jobs{gap:0 8px;grid-template-columns:1fr}
+html.mq-narrow .dact .jobs{grid-template-columns:1fr 1fr}
+/* MOVE (wood) and SELL (red) close every building's panel; 44 px tall touch targets. Armed SELL turns gold and says TAP AGAIN. */
+.acts{position:sticky;bottom:-10px;margin:8px -10px -10px;padding:6px 10px 10px;background:var(--cream);border-top:2px dashed var(--cream3);z-index:1}   /* stays in view at the bottom while a long recipe list scrolls */
+.acts .tbtn{min-height:44px;color:#fff;text-shadow:0 2px 0 #0004}
+.tbtn.mv{background:var(--wood);box-shadow:inset 0 -4px 0 var(--wood2),inset 0 2px 0 #fff5,0 0 0 2px var(--ink)}.tbtn.mv:hover{background:#9c6844}
+.tbtn.sl{background:var(--berry);box-shadow:inset 0 -4px 0 var(--berry2),inset 0 2px 0 #fff5,0 0 0 2px var(--ink)}.tbtn.sl:hover{background:#dd6a50}
+.tbtn.sl.arm{flex-direction:column;justify-content:center;gap:1px;background:var(--gold);color:var(--ink);text-shadow:none;box-shadow:inset 0 -4px 0 #b88a1f,inset 0 2px 0 #fff7,0 0 0 2px var(--ink)}
+.tbtn.sl.arm span{justify-content:center}
+.tbtn.sl:disabled{background:var(--cream3);color:var(--soft);text-shadow:none;box-shadow:inset 0 -4px 0 #b39f74,0 0 0 2px var(--wood)}
+.tbtn span:not(.cp){display:flex;align-items:center;gap:4px}
+.jobs{display:grid;grid-template-columns:1fr 1fr;gap:0 6px}
+.jobs .tbtn{justify-content:center}
+.unl{display:grid;grid-template-columns:52px 1fr;gap:6px;align-items:baseline;background:var(--cream3);color:var(--soft);padding:4px 7px;margin-bottom:4px;font:16px/22px var(--f-body)}
+.unl b{font:16px var(--f-small);white-space:nowrap;font-weight:400}
+.unl.got{background:#e4f1cd;color:var(--ink)}
+.order{margin-bottom:6px}
+/* pet sheet: stat bars with their numbers, the mood word, bonuses and traits (patched in place by main.js syncPetStats) */
+.pst{margin-bottom:4px}
+.pm,.ps{display:grid;gap:2px 8px;align-items:center;background:var(--cream);padding:3px 6px;margin-bottom:3px;font:16px var(--f-small);box-shadow:inset 0 0 0 2px var(--cream3)}
+.pm{grid-template-columns:auto 1fr auto}.pm b{font-weight:400}
+.ps{grid-template-columns:88px 1fr 32px}.ps b{font-weight:400;text-align:right}
+.pb{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;background:var(--cream);padding:3px 6px;margin-bottom:3px;font:16px/22px var(--f-body);box-shadow:inset 0 0 0 2px var(--cream3)}
+.pb i{margin-left:auto;font:16px var(--f-small);font-style:normal;color:var(--wood2);white-space:nowrap}
+.pb b{font:16px var(--f-small);font-weight:400;color:var(--wood2)}
+.pb.tr{background:#fff5d8}.pb.dim{background:var(--cream3);color:var(--soft)}
+/* Pets tab: CARDS | SHEET toggle and the sheet table (one button per row, columns sized by --tc) */
+.pv{margin-left:auto}.pv .sb{padding:2px 8px}
+.pv .sb.on{background:#e4f1cd;box-shadow:inset 0 -4px 0 var(--leaf),0 0 0 2px var(--leaf2)}
+.ptab{grid-column:1/-1;overflow-x:auto;padding:2px 2px 8px;scrollbar-width:auto;scrollbar-color:auto}
+/* a drawn pixel scrollbar so sideways scroll is always visible (never the default grey one) */
+.pmore{display:none;position:sticky;right:0;z-index:3;width:24px;height:0;margin-left:auto;pointer-events:none}
+.ptab.more .pmore{display:block}
+.pmore::before{content:'';position:absolute;right:0;top:0;width:24px;height:28px;background:linear-gradient(90deg,transparent,var(--wood) 60%)}
+.pmore::after{content:'';position:absolute;right:5px;top:8px;border:6px solid transparent;border-left:8px solid var(--gold);border-right:0;animation:pmore 1s steps(2) infinite}
+@keyframes pmore{50%{transform:translateX(-3px)}}
+@media (prefers-reduced-motion:reduce){.pmore::after{animation:none}}
+.ptab::-webkit-scrollbar{height:14px;background:var(--cream3)}
+.ptab::-webkit-scrollbar-track{background:var(--cream3);box-shadow:inset 0 0 0 2px var(--cream2)}
+.ptab::-webkit-scrollbar-thumb{background:var(--wood);box-shadow:inset 0 0 0 2px var(--cream3),inset 0 -3px 0 var(--wood2)}
+.phr,.pr{display:grid;grid-template-columns:var(--tc);width:max-content;min-width:100%;font:16px var(--f-small)}
+.ph{padding:4px 6px;text-align:left;background:var(--wood);color:var(--cream);box-shadow:inset 0 -2px 0 var(--wood2);display:flex;align-items:center;gap:6px;white-space:nowrap}
+.ph:hover{background:#9c6844}
+.ph.on{background:var(--wood2)}
+.ph.asc::after,.ph.desc::after{content:'';border:4px solid transparent}
+.ph.asc::after{border-bottom:6px solid var(--gold);border-top:0}
+.ph.desc::after{border-top:6px solid var(--gold);border-bottom:0}
+.pr{margin-top:2px;background:var(--cream2);box-shadow:inset 0 -2px 0 var(--cream3);text-align:left}
+.pr:hover{background:#faf2de}
+.pr.sel{background:#fff9ea;box-shadow:inset 0 0 0 2px var(--gold)}
+.pr>span{padding:5px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pr>.pc{background:linear-gradient(90deg,#7fc060 var(--v),#cdb88a 0) bottom/100% 4px no-repeat}
+.phr>:first-child,.pr>:first-child{position:sticky;left:0;z-index:1}
+.pr>:first-child{background:var(--cream2)}.pr:hover>:first-child{background:#faf2de}.pr.sel>:first-child{background:#fff9ea}
+
+#banner{position:fixed;z-index:9;left:50%;top:10px;transform:translateX(-50%);width:max-content;display:none;align-items:center;gap:10px;max-width:calc(100% - 24px);background:var(--berry);color:#fff;padding:6px 10px;font:16px/24px var(--f-body);--ay:-8px;box-shadow:0 0 0 2px var(--ink)}
+#banner .sb{flex:none;padding:3px 9px;font:16px var(--f-small);white-space:nowrap}
+/* the goal chip, top centre: what to try next and what it pays */
+#goal{position:fixed;z-index:3;left:50%;top:14px;transform:translateX(-50%);display:none;align-items:center;gap:8px;padding:6px 12px 6px 8px;font:16px var(--f-small);white-space:nowrap;max-width:calc(100% - 520px);overflow:hidden;--ay:-8px}
+#goal:active{transform:translate(-50%,2px)}
+#goal span{overflow:hidden;text-overflow:ellipsis}
+#goal .rw{color:var(--soft)}
+#tip{position:fixed;pointer-events:none;background:var(--dark);color:var(--cream);padding:3px 8px;display:none;white-space:nowrap;z-index:5;box-shadow:0 0 0 2px var(--line)}
+/* messages sit under the status plate, out of the way of the farm */
+#toast{position:fixed;left:16px;top:122px;background:var(--dark);color:var(--cream);padding:7px 14px;display:none;max-width:min(340px,calc(100% - 32px));z-index:6;--ax:-16px;--ay:0;box-shadow:0 0 0 2px var(--wood);cursor:pointer}
+/* the Farm level card: centred, never pauses the game */
+#lvl{position:fixed;z-index:7;left:50%;top:44%;translate:-50% -50%;width:min(420px,calc(100% - 24px));padding:12px 14px 14px;text-align:center;display:none}
+#lvl .lh{font:16px var(--f-small);color:var(--berry2);letter-spacing:2px;margin-bottom:8px}
+#lvl .ll{max-height:calc(100vh / var(--vk,1) * .45);overflow-y:auto;text-align:left;display:flex;flex-direction:column;gap:6px;padding:0 4px 4px}
+#lvl .lr{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font:16px var(--f-small)}
+#lvl .lr>b{font-weight:400;color:var(--wood2);min-width:50px}
+#lvl .lu{display:inline-flex;align-items:center;gap:4px;background:var(--cream2);padding:3px 8px 3px 4px;box-shadow:inset 0 0 0 2px var(--cream3)}
+#lvl .tbtn{width:auto;margin:10px auto 0;padding:6px 28px;justify-content:center}
+/* tutorial: a bobbing yellow pixel arrow; its tip sits on the point (left, top) */
+#tut{position:fixed;z-index:8;pointer-events:none;display:none;width:0;height:0}
+#tut .in{position:absolute;left:0;bottom:0;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;animation:bob .9s ease-in-out infinite}
+#tut svg{display:block;filter:drop-shadow(2px 2px 0 rgba(0,0,0,.45))}
+#tutText{font:16px var(--f-small);color:#2a2000;background:#ffd23f;padding:2px 7px;margin-bottom:4px;white-space:nowrap;box-shadow:0 0 0 2px #3b2a00}
+@keyframes bob{0%,100%{transform:translate(-50%,-6px)}50%{transform:translate(-50%,-16px)}}
+@media (prefers-reduced-motion:reduce){#tut .in{animation:none;transform:translate(-50%,-8px)}}
+#err{position:fixed;inset:auto 12px 50% 12px;text-align:center;color:#fff;font:16px var(--f-small);display:none}
+
+/* phones held upright: a bottom sheet, an icons-only hotbar, a one-row status plate */
+html.mq-narrow{--hb:60px}
+html.mq-narrow #clock,html.mq-narrow #ver{display:none}
+html.mq-narrow #wallet{left:8px;top:8px;right:8px;min-width:0;flex-direction:row;align-items:center;padding:4px 6px;gap:8px}
+html.mq-narrow #wallet .wrow{gap:8px}
+html.mq-narrow #fl{flex:1;padding:2px 6px 4px}
+html.mq-narrow #fl .nx{display:none}
+html.mq-narrow #goal{top:62px;max-width:calc(100% - 20px)}
+html.mq-narrow #toast{top:106px;left:10px;max-width:calc(100% - 20px)}
+html.mq-narrow #bottom{bottom:6px;gap:5px;padding:5px;max-width:calc(100% - 8px)}
+/* the whole hotbar always fits: a tab is 44 wide and shrinks (down to 34) when there are many; its touch area still reaches 44 (::before) */
+html.mq-narrow .tab,html.mq-narrow .tab.gear{flex:0 1 44px;min-width:34px;width:auto;height:48px;padding:0}
+html.mq-narrow .tab::before,html.mq-land .tab::before{content:'';position:absolute;inset:-4px -5px}
+html.mq-narrow .tab .tl{display:none}
+html.mq-narrow #menu{width:calc(100% - 12px);bottom:calc(var(--hb) + 12px);height:max(300px,calc(100vh / var(--vk,1) * .6));grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto auto}
+html.mq-narrow #detail{grid-column:1;grid-row:3;max-height:130px;box-shadow:inset 0 2px 0 var(--wood)}
+html.mq-narrow #menu.picked #detail{max-height:max(130px,calc(100vh / var(--vk,1) * .26))}   /* a picked card (a pet, an item) gets room for its buttons */
+html.mq-narrow #foot{grid-row:4}
+html.mq-narrow #grid{grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px 6px;padding:8px}
+/* touch targets: every control on a phone is at least 44 CSS px to hit (taller, or a hit area that reaches past the drawing) */
+html.mq-narrow .tbtn,html.mq-narrow #sell,html.mq-narrow .set .sb,html.mq-narrow #goal,html.mq-narrow #fl{min-height:44px}
+html.mq-narrow .goalrow{min-height:44px!important}
+html.mq-narrow .xbtn,html.mq-narrow .pv .sb{position:relative}
+html.mq-narrow .xbtn::before,html.mq-narrow .pv .sb::before{content:"";position:absolute;inset:-12px -2px}
+html.mq-narrow .xbtn::before{inset:-10px}
+html.mq-narrow #qty .ar{flex-direction:row;gap:6px}
+html.mq-narrow #qty{flex:none}
+html.mq-narrow #qty .ar button{width:44px;height:44px;flex:none}
+html.mq-narrow #qty .ar svg{width:14px;height:9px}
+html.mq-narrow .vtrack{height:44px}
+html.mq-narrow .vtrack::before,html.mq-narrow .vtrack i{top:17px}
+html.mq-narrow .vtrack u{top:12px}
+html.mq-narrow .card{min-height:96px}
+html.mq-narrow #info{left:8px;right:8px;width:auto;bottom:calc(var(--hb) + 12px);max-height:calc(100vh / var(--vk,1) * .45)}
+html.mq-narrow #qty b{min-width:34px}
+html.mq-narrow #sell .to{display:none}
+html.mq-w1000:not(.mq-narrow) #goal{max-width:calc(100% - 460px)}
+/* phones held sideways: a short screen, so a compact hotbar and a wide, low drawer */
+html.mq-land{--hb:52px}
+html.mq-land #ver,html.mq-land #clock{display:none}
+html.mq-land #wallet{min-width:0;padding:4px 6px;left:8px;top:8px;gap:4px}
+html.mq-land #fl .nx{display:none}
+html.mq-land #goal{top:8px;max-width:calc(100% - 480px)}
+html.mq-land #toast{top:80px;left:8px;max-width:230px}   /* a narrow column at the left, clear of the held-tool panel in the middle */
+html.mq-land:has(#menu.open) #toast{top:6px;left:224px;right:224px;max-width:none;padding:4px 10px}   /* the drawer fills the screen: sit in the top bar over the goal, between the coins and the right edge */
+html.mq-land .tab{min-width:44px;height:40px;padding:0 4px;flex-direction:row;gap:4px}
+html.mq-land .tab .ti{height:30px}
+html.mq-land .tab .tl{display:none}
+html.mq-land .tab.gear{height:40px}
+html.mq-land #bottom{bottom:6px;padding:4px;gap:5px}
+html.mq-land #menu{bottom:calc(var(--hb) + 10px);height:calc(100vh / var(--vk,1) - var(--hb) - 86px);min-height:200px;grid-template-columns:minmax(0,1fr) 220px}
+html.mq-land #menu[data-tab="settings"],html.mq-land #menu[data-tab="ledger"]{grid-template-columns:minmax(0,1fr)}
+html.mq-land #grid{grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px 6px;padding:8px}
+/* Settings on a short screen: two columns, so the save buttons sit next to the sliders and not below the fold */
+html.mq-land #menu[data-tab="settings"] #grid{grid-template-columns:1fr 1fr;gap:6px}
+html.mq-land #menu[data-tab="settings"] .set{grid-column:auto;padding:6px}
+html.mq-land #menu[data-tab="settings"] .set:nth-child(2){grid-column:2;grid-row:1/span 2}
+html.mq-land #menu[data-tab="settings"] .set:is(:nth-child(6),:nth-child(7)){grid-column:1/-1}
+html.mq-land .card{min-height:92px}
+/* Pets and Storage have a sell bar under the cards: here the cards go sideways (icon left, name and price right) so two rows show above it */
+html.mq-land #menu:is([data-tab="pets"],[data-tab="storage"]) #foot{padding:3px 8px}
+html.mq-land #menu:is([data-tab="pets"],[data-tab="storage"]) #sell{padding:3px 10px}
+html.mq-land #menu:is([data-tab="pets"],[data-tab="storage"]) #grid{grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:8px 6px;padding:6px 8px}
+html.mq-land #menu:is([data-tab="pets"],[data-tab="storage"]) .card{display:grid;grid-template-columns:44px minmax(0,1fr);column-gap:6px;row-gap:0;align-content:center;align-items:center;text-align:left;min-height:56px;padding:6px}
+html.mq-land #menu:is([data-tab="pets"],[data-tab="storage"]) .card .ic{grid-row:1/4}
+html.mq-land #menu:is([data-tab="pets"],[data-tab="storage"]) .card .nm,html.mq-land #menu:is([data-tab="pets"],[data-tab="storage"]) .card .cbar,html.mq-land #menu:is([data-tab="pets"],[data-tab="storage"]) .card .sub{grid-column:2}
+html.mq-land #menu:is([data-tab="pets"],[data-tab="storage"]) .card .cbar{width:100%;margin:2px 0}
+html.mq-land #menu:is([data-tab="pets"],[data-tab="storage"]) .card .sub{justify-content:flex-start}
+html.mq-land #info{width:240px;bottom:calc(var(--hb) + 10px);max-height:calc(100vh / var(--vk,1) - 90px)}
+
+/* showing and hiding UI: a short eased slide and fade (main.js showUI); the drawer slides up from the hotbar */
+.a-in{animation:aIn .2s cubic-bezier(.2,.8,.3,1)}.a-out{animation:aOut .15s cubic-bezier(.5,0,.8,.4) forwards;pointer-events:none}
+@keyframes aIn{from{opacity:0;translate:var(--ax,0) var(--ay,8px)}}@keyframes aOut{to{opacity:0;translate:var(--ax,0) var(--ay,8px)}}
+#lvl.a-in{animation:lIn .25s cubic-bezier(.2,.8,.3,1)}#lvl.a-out{animation:lOut .15s ease-in forwards}
+@keyframes lIn{from{opacity:0;translate:-50% calc(-50% + 14px)}}@keyframes lOut{to{opacity:0;translate:-50% calc(-50% + 14px)}}
+#menu.open{animation:menuIn .22s cubic-bezier(.2,.8,.3,1)}#menu.closing{animation:menuOut .16s cubic-bezier(.5,0,.8,.4) forwards;pointer-events:none}
+@keyframes menuIn{from{transform:translateY(40px);opacity:0}}@keyframes menuOut{to{transform:translateY(40px);opacity:0}}
+@media (prefers-reduced-motion:reduce){.a-in,.a-out,#menu.open,#menu.closing{animation-duration:1ms}}
+/* a new tab's cards step in, a picked card's frame snaps in, a changed number hops, a level-up toast gets a gold frame */
+#grid.a-swap{animation:aIn .2s cubic-bezier(.2,.8,.3,1);--ax:0;--ay:6px}
+.card.a-pick{animation:pick .2s ease-out}
+@keyframes pick{from{box-shadow:inset 0 -4px 0 var(--cream3),0 0 0 2px var(--ink),0 0 0 8px var(--gold)}}
+.tab.on{animation:pick .2s ease-out}
+.a-hop{animation:hop .24s ease-out}
+@keyframes hop{0%{translate:0 0}30%{translate:0 -4px}100%{translate:0 0}}
+#toast.gold{box-shadow:0 0 0 2px #ffd166}
+#toast.a-glint{animation:glint .24s ease-out}#toast.a-glint.a-in{animation:aIn .2s cubic-bezier(.2,.8,.3,1),glint .24s ease-out}#toast.a-glint.a-out{animation:aOut .15s cubic-bezier(.5,0,.8,.4) forwards}
+@keyframes glint{from{box-shadow:0 0 0 6px #ffd166}}
+@media (prefers-reduced-motion:reduce){#grid.a-swap,.card.a-pick,.tab.on,.a-hop,#toast.a-glint{animation:none}#toast.a-glint.a-in,#toast.a-glint.a-out{animation-duration:1ms}}
+/* fingers need bigger buttons */
+@media (pointer:coarse){.xbtn{width:32px;height:32px;line-height:32px}#qty .ar{flex-direction:row-reverse;gap:2px}#qty .ar button{width:28px;height:30px}.tbtn{padding:9px 8px}}
+</style>
+</head>
+<body>
+<script>
+// UI size and the screen-size classes, before the first paint (main.js calls it again on resize and from Settings)
+window.applyUI = function () {
+  var want = window.uiWant || 1; try { want = +localStorage.getItem('bramble.pref.ui') || want; } catch (e) {}
+  var z = 1; [1, 1.5, 2].forEach(function (v) { if (v <= want && innerWidth / v >= 360 && innerHeight / v >= 360) z = v; });
+  var r = document.documentElement, W = innerWidth / z, H = innerHeight / z;
+  r.style.setProperty('--z', z); window.uiZ = z;
+  // browsers differ on zoom (Chrome 128+ reports rects in real px and scales vh; older engines may not): measure it
+  var p = document.createElement('div'); p.style.cssText = 'position:fixed;left:0;top:0;width:100px;height:100vh;visibility:hidden';
+  document.body.appendChild(p); var rc = p.getBoundingClientRect(); p.remove();
+  window.rectZ = rc.width / 100 || 1;   // rect px per CSS px of the page
+  r.style.setProperty('--vk', (rc.height / window.rectZ) / (innerHeight / z) || 1);   // 100vh / --vk = the visible height
+  r.classList.toggle('mq-w1000', W <= 1000); r.classList.toggle('mq-w1100', W <= 1100); r.classList.toggle('mq-narrow', W <= 700);
+  r.classList.toggle('mq-tall', W > 700 && H >= 800); r.classList.toggle('mq-land', H <= 500 && innerWidth > innerHeight);
+  return z;
+};
+applyUI();
+</script>
+<div id="desk">
+  </div>
+<div id="help" class="panel on">
+    <button class="xbtn x" id="helpX" aria-label="Close help">X</button>
+    <h2>HOW TO PLAY</h2>
+    <p>Pick the <b>Plant</b> tab on the bar at the bottom, choose a seed, then click a plot to plant it. Your farmer waters and picks your crops: coins right away, and the crops go into <b>Storage</b>.</p>
+    <p>The <b>hoe</b> (Plant tab) tills grass into new plots. <b>Paths</b><span class="mouse"> (T)</span> make everyone walk faster. More tabs open as your Farm level grows: every skill level adds one.</p>
+    <p>Later you can build a <b>Feed pot</b> to cook pet food and a <b>Nest</b> to hatch pets, and much later a <b>Fishing pond</b>. Give each pet a job in the Pets tab. Buildings build themselves.</p>
+    <p>Mark trees with the <b>axe</b> and rocks with the <b>pickaxe</b>: workers chop and mine them. The <b>Workbench</b> and <b>Cauldron</b> turn what you find into planks, tools and brews. The <b>Notice board</b> has orders, and the <b>Sky balloon</b> takes pets on trips.</p>
+    <p>Plant <b>flowers</b> and build a <b>Beehive</b> for honey. Catch critters with the <b>bug net</b><span class="mouse"> (N)</span>; some only come out at night. <b>Decor</b> adds charm, so pets work longer between naps.</p>
+    <p>The <b>Journal</b> shows what to try next. Milestones and full collection pages pay a reward.</p>
+    <p class="mouse">Drag to move around, right-drag to turn and tilt, scroll to zoom. R resets the view.</p>
+    <p class="touch">Drag one finger to move around. Pinch to zoom, twist two fingers to turn, slide two fingers up or down to tilt. Tap anything to see what it is. RESET CAMERA is in Settings.</p>
+    <p>The farm only works while the game is open (a background tab counts).</p>
+    <button class="tbtn go" id="helpOk"><span>GOT IT</span></button>
+</div>
+<div id="ver">v1.4.0</div>
+<div id="clock"></div>
+<div id="banner" class="pf" role="status"></div>
+<button id="goal" class="pf" title="What to try next (opens the Journal)"></button>
+<input id="importFile" type="file" accept=".json,.txt,application/json" hidden>
+<div id="strip">
+  <canvas id="view" aria-label="Your farm"></canvas>
+  <div id="toolchip" class="pf"></div>
+  <div id="wallet" class="panel"><div class="wrow"><span id="wCoins" title="Coins"></span><span id="wFood" title="Pet food"></span></div><button id="fl" title="Farm level: every skill level adds one"><span class="fb"><span class="ft"></span><span class="gbar"><i></i></span></span><span class="nx"></span></button></div>
+  <div id="info" class="panel" aria-live="polite"></div>
+  <div id="menu" class="panel" role="dialog" aria-label="Farm menu">
+    <div id="mhead"><b id="vlabel"></b><button class="xbtn" id="menuX" aria-label="Close menu">X</button></div>
+    <div id="grid"></div><i id="gmore" aria-hidden="true"></i>
+    <div id="foot">
+      <button id="sell" class="tbtn" title="Sell pet food for coins"></button>
+      <div id="qty"><span class="by">x</span><b id="qn">1</b><span class="ar"><button id="qUp" aria-label="More"><svg viewBox="0 0 5 3" fill="currentColor"><rect x="2" width="1" height="1"/><rect x="1" y="1" width="3" height="1"/><rect y="2" width="5" height="1"/></svg></button><button id="qDn" aria-label="Less"><svg viewBox="0 0 5 3" fill="currentColor"><rect width="5" height="1"/><rect x="1" y="1" width="3" height="1"/><rect x="2" y="2" width="1" height="1"/></svg></button></span></div>
+    </div>
+    <div id="detail" aria-live="polite"></div>
+  </div>
+  <div id="bottom" class="panel" role="toolbar" aria-label="Menu"><div id="tabs"></div></div>
+</div>
+<div id="lvl" class="panel" role="status"></div>
+<div id="tut" aria-hidden="true"><div class="in"><span id="tutText"></span>
+  <svg width="36" height="42" viewBox="0 0 12 14" shape-rendering="crispEdges"><path fill="#3b2a00" d="M3 0h6v7h3v2h-1v1h-1v1h-1v1h-1v1h-1v1h-2v-1h-1v-1h-1v-1h-1v-1h-1v-1h-1v-2h3z"/><path fill="#ffd23f" d="M4 1h4v7h2v1h-1v1h-1v1h-1v1h-2v-1h-1v-1h-1v-1h-1v-1h2z"/><path fill="#fff3a6" d="M4 1h1v7h-1z"/></svg></div></div>
+<div id="arc" role="dialog" aria-label="Arcade cabinet"><div class="arc-cab">
+  <div class="arc-top"><span id="arcTitle"></span><span class="arc-tr"><button class="arc-give" id="arcGive" data-a="giveup">GIVE UP</button><button class="xbtn" id="arcX" aria-label="Close">X</button></span></div>
+  <div class="arc-strip" id="arcStrip"></div>
+  <div class="arc-scr"><canvas id="arcCv" width="160" height="120"></canvas><div class="arc-pane" id="arcPane"></div></div>
+  <div class="arc-pad" id="arcPad"></div>
+</div></div>
+<div id="tip"></div>
+<div id="toast" class="pf"></div>
+<div id="err">The 3D library did not load. Reload the page to try again.</div>
+<script src="vendor/three.min.js"></script>
+<!-- the version tag on every game file: bump it on each release so browsers fetch fresh copies (sprites follow it too) -->
+<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.10.1", "./js/view.js": "./js/view.js?v=1.10.1", "./js/sim.js": "./js/sim.js?v=1.10.1",
+  "./js/data.js": "./js/data.js?v=1.10.1", "./js/models.js": "./js/models.js?v=1.10.1", "./js/goals.js": "./js/goals.js?v=1.10.1", "./js/dev.js": "./js/dev.js?v=1.10.1", "./js/audio.js": "./js/audio.js?v=1.10.1", "./js/font.js": "./js/font.js?v=1.10.1",
+  "./js/arcade.js": "./js/arcade.js?v=1.10.1", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.10.1", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.10.1", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.10.1", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.10.1", "./js/frame_clock.js": "./js/frame_clock.js?v=1.10.1"}}</script>
+<script type="module">import './js/main.js';</script>
+</body>
+</html>
