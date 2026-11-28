@@ -25,7 +25,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.19.2';
+const VERSION = 'v1.19.3';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -2022,7 +2022,7 @@ function tick(dt, draw = true, frameDt = 0) {
   if (arcUI.on && draw) arcUI.frame(dt === undefined ? frameDt : dt);   // the cabinet runs on the game loop's snapped frame dt (one clock)
   const vdt = dt === undefined ? frameDt : Math.min(0.1, dt), bt = window.__pp && window.__pp.bt;
   if (bt && bt.on) bt.frame(vdt, draw);   // a battle (js/battle-ui.js, dev-only for now) is drawn INSTEAD of the farm: the farm draws nothing extra
-  else { view.setCine(TEST && !cineForce ? null : titled ? 'title' : cinePref ? 'play' : null); view.render(s, selected, draw && !(RUI && RUI.on), vdt); }   // the Sky Route map covers the farm: nothing is drawn under it
+  else { view.setCine(TEST && !cineForce ? null : titled ? 'title' : cinePref ? 'play' : null); const wd = draw && !(RUI && RUI.on) && (dt !== undefined || arcUI.worldFrame()); view.render(s, selected, wd, vdt); if (wd && dt === undefined) arcUI.snapWorld(); }   // the Sky Route map covers the farm: nothing is drawn under it; the cabinet takes one picture of the farm and then the farm is not drawn while it is open (js/arcade-ui.js, arcFx)
 }
 // the view moves by the frame's own time (rAF timestamp snapped to the display refresh), so a pan glides evenly
 const frameClock = createFrameClock({maxDt: 0.1});

@@ -357,17 +357,21 @@ function glowSprite(c, col) { const g = c.createRadialGradient(10, 10, 1, 10, 10
 // the pitch of the next hit: the chain count n rises up the scale
 function bestPitch(n) { return Math.pow(2, SCALE[Math.min(Math.max(1, n) - 1, SCALE.length - 1)] / 12); }
 // the ball's position at playback time pt (null before it starts), interpolated between the 120 Hz records
-function posAt(b, pt) {
+function posAt(b, pt, o) {
   const u = (pt - b.t0) / H; if (u < 0 || !b.path.length) return null;
   const n = b.path.length / 2 - 1, k = Math.min(u, n), i0 = Math.floor(k), i1 = Math.min(n, i0 + 1), f = k - i0, p = b.path;
-  return [p[2 * i0] * (1 - f) + p[2 * i1] * f, p[2 * i0 + 1] * (1 - f) + p[2 * i1 + 1] * f];
+  o[0] = p[2 * i0] * (1 - f) + p[2 * i1] * f; o[1] = p[2 * i0 + 1] * (1 - f) + p[2 * i1 + 1] * f; return o;
 }
+const PA = [0, 0], PB = [0, 0];   // scratch positions for draw()
 // the numbers shown in the side panels, or in the DOM strip on a small phone screen: they follow the playback, not the finished shot
 export function hud(g, c, info) {
   const v = info.v, fx = info.fx;
   const pt = g.pt || 0, slots = g.won && (!g.air.length || pt >= g.wonT) || g.over && g.won;   // the bonus slot values and the boss tags are here too, for the DOM strip
-  return {score: Math.floor(fx.val('score', g.score)), left: v.left === undefined ? g.left : v.left, tl: v.tl === undefined ? g.tl : v.tl, chain: v.chain || 0, mul: v.cmul || 1, shot: Math.floor(fx.val('peb', 0)),
-    slots: slots ? Array.from({length: SLOTN}, (_, s) => slotValue(g, s)) : null, bosses: c.bosses.map(b => BOSSTAG[b] || b.toUpperCase())};
+  if (slots && !v.slotArr) v.slotArr = Array.from({length: SLOTN}, (_, s) => slotValue(g, s));   // the same for the whole floor: made once
+  if (!v.bossArr) v.bossArr = c.bosses.map(b => BOSSTAG[b] || b.toUpperCase());
+  const h = v.hudObj || (v.hudObj = {});
+  h.score = Math.floor(fx.val('score', g.score)); h.left = v.left === undefined ? g.left : v.left; h.tl = v.tl === undefined ? g.tl : v.tl; h.chain = v.chain || 0; h.mul = v.cmul || 1; h.shot = Math.floor(fx.val('peb', 0));
+  h.slots = slots ? v.slotArr : null; h.bosses = v.bossArr; return h;
 }
 // pops: a hit's points show in a side panel below its text; never on the pegs
 function sidePop(v, fx, hx, sy, txt, kind) {
@@ -436,19 +440,35 @@ export function juice(g, c, info, K) {
   if (v.slot) { v.slot.t += dt; if (v.slot.t > 0.7) v.slot = null; }
   if (!g.air.length && v.peb !== 0 && !v.slot && !v.popQ.length) { v.peb = 0; fx.count('peb', 0, true); }
 }
-const sp = (K, g2, key, w, h, paint, x, y, o) => K.sprite(g2, key, w, h, paint, x, y, 1, 1, o);
+// every sprite of the board: key, size, painter (made once; the first draw or warm() builds the canvas, later draws only blit it)
+const SPK = {};
+const spDef = (key, w, h, paint) => SPK[key] = {key, w, h, paint};
+for (const k of [1, 2, 3, 4, 5, 6]) spDef('glow' + k, 20, 20, c => glowSprite(c, GLOW[k] || '#ffffff'));
+for (const lit of [false, true]) spDef('acorn' + (lit ? 'L' : ''), 9, 12, c => acornSprite(c, lit));
+for (const k of [1, 2, 3, 4, 5]) for (const lit of [false, true]) spDef('peg' + k + (lit ? 'L' : ''), 9, 9, c => { discSprite(c, PAL[k], lit); markSprite(c, k, lit); });
+spDef('acornD', 9, 12, c2 => { c2.globalAlpha = 0.9; acornSprite(c2, false); });
+spDef('pebble', 6, 6, pebbleSprite); spDef('mount', 30, 20, baseSprite); spDef('pegbg', 320, 240, bgSprite);
+for (let f = 0; f < LA; f++) spDef('bar' + f, 56, 44, c2 => barrelSprite(c2, (f - (LA - 1) / 2) / ((LA - 1) / 2) * AMAX));
+const spk = (K, g2, key, x, y, o) => { const d = SPK[key]; K.sprite(g2, key, d.w, d.h, d.paint, x, y, 1, 1, o); };
+const BASKETS = new Map();   // basket sprites by half width (the Shrinking basket boss makes it smaller as pebbles are fired)
+const basketDef = hw => { let d = BASKETS.get(hw); if (!d) { const w = 2 * hw + 4; d = {key: 'basket' + hw, w, h: 16, paint: c2 => basketSprite(c2, w)}; BASKETS.set(hw, d); } return d; };
+const OG = {alpha: 1}, OF = {flash: 1}, OA = {alpha: 1};   // option objects reused by every call (K.sprite only reads them while it runs)
+// Build every sprite and glyph the board can show now, when the cabinet opens: a canvas made the first time something appears is a hitch in play.
+export function warm(K) {
+  for (const key in SPK) K.warmSprite(key, SPK[key].w, SPK[key].h, SPK[key].paint, key.startsWith('peg') && key !== 'pegbg' || key.startsWith('acorn'));
+  for (let hw = 7; hw <= 23; hw++) { const d = basketDef(hw); K.warmSprite(d.key, d.w, d.h, d.paint); }
+  const C = K.C; for (const col of [C.ink, C.gold, C.dim, C.green, C.red]) { K.warmText('small', col, 'SCORE PEBBLE SHOT TARGETS CHAIN BOSS 0123456789+-x.%MOVINGSMALFOG'); K.warmText('body', col, '0123456789+x.'); }
+  K.warmText('small', '#3a2460', '0123456789'); K.warmText('body', '#ffd166', 'CLEARBOSMIS0123456789SCORE ');
+}
 function pegDraw(K, g2, x, y, k, lit, age, now, ph) {
-  if (lit) {
-    const a = 0.45 + 0.15 * Math.sin(now * 6 + ph);
-    sp(K, g2, 'glow' + k, 20, 20, c => glowSprite(c, GLOW[k] || '#ffffff'), x, y, {alpha: a});
-  }
-  const fl = lit && age < 0.09 ? 1 : 0;
-  if (k === 6) sp(K, g2, 'acorn' + (lit ? 'L' : ''), 9, 12, c => acornSprite(c, lit), x, y, {flash: fl});
-  else sp(K, g2, 'peg' + k + (lit ? 'L' : ''), 9, 9, c => { discSprite(c, PAL[k], lit); markSprite(c, k, lit); }, x, y, {flash: fl});
+  if (lit && !K.low) { OG.alpha = 0.45 + 0.15 * Math.sin(now * 6 + ph); spk(K, g2, 'glow' + k, x, y, OG); }
+  const o = lit && age < 0.09 ? OF : undefined;
+  if (k === 6) spk(K, g2, 'acorn' + (lit ? 'L' : ''), x, y, o);
+  else spk(K, g2, 'peg' + k + (lit ? 'L' : ''), x, y, o);
 }
 export function draw(g2, g, c, info, K) {
   const {R, T, TC, TR, C} = K, v = info.v, fx = info.fx, pt = g.pt || 0, hp = v.hp || {}, pend = v.pend || {}, now = fx.t, dom = !!info.dom, hd = hud(g, c, info);
-  sp(K, g2, 'pegbg', 320, 240, bgSprite, 160, 120);
+  spk(K, g2, 'pegbg', 160, 120);
   // the pegs: the lit ones glow, the targets (acorns) pulse a little
   let lastT = null;
   for (let n = 0; n < g.pegs.length; n++) {
@@ -462,42 +482,42 @@ export function draw(g2, g, c, info, K) {
   if (g.fog) { g2.globalAlpha = 0.94; R(g2, '#181330', WL, 136, WR - WL, 82); g2.globalAlpha = 1; TC(g2, 'FOG', PX, 178, C.dim); }
   // the bottom: the basket slides along it; when the last target is lit it goes and the row turns into bonus slots
   const showSlots = g.won && (!g.air.length || pt >= g.wonT), showBasket = !g.won || (g.air.length > 0 && pt < g.wonT);
-  if (showBasket) { const hw = Math.round(basketHalf(g)), bx = Math.round(basketX(g, g.air.length ? g.bt0 + pt : g.bt)); sp(K, g2, 'basket' + hw, 2 * hw + 4, 16, c2 => basketSprite(c2, 2 * hw + 4), bx, BY + 6); }
+  if (showBasket) { const hw = Math.round(basketHalf(g)), bx = Math.round(basketX(g, g.air.length ? g.bt0 + pt : g.bt)); const d = basketDef(hw); K.sprite(g2, d.key, d.w, d.h, d.paint, bx, BY + 6, 1, 1); }
   if (showSlots || g.over && g.won) {
     const SW = (WR - WL) / SLOTN;
     for (let s = 0; s < SLOTN; s++) {
       const a = Math.round(WL + s * SW), b2 = Math.round(WL + (s + 1) * SW), val = slotValue(g, s), hot = v.slot && v.slot.s === s, mid = s === 2, lit = hot ? 1 - v.slot.t / 0.7 : 0;
       R(g2, hot && lit > 0.5 ? C.gold : mid ? '#5c4a1a' : val > 150 ? '#2c2a55' : '#201a40', a + 1, SLOT_Y, b2 - a - 1, 12); R(g2, C.line, a, SLOT_Y - 1, 1, 13);
-      if (g.air.length && !hot) { for (const b of g.air) { if (b.paid) continue; const p = posAt(b, pt); if (p && p[1] > BY - 24 && slotOf(p[0]) === s) { g2.globalAlpha = 0.3 + 0.2 * Math.sin(now * 40); R(g2, C.gold, a + 1, SLOT_Y, b2 - a - 1, 12); g2.globalAlpha = 1; } } }
+      if (g.air.length && !hot) { for (const b of g.air) { if (b.paid) continue; const p = posAt(b, pt, PA); if (p && p[1] > BY - 24 && slotOf(p[0]) === s) { g2.globalAlpha = 0.3 + 0.2 * Math.sin(now * 40); R(g2, C.gold, a + 1, SLOT_Y, b2 - a - 1, 12); g2.globalAlpha = 1; } } }
       if (!dom) TC(g2, String(val), (a + b2) / 2, SLOT_Y + 9, hot && lit > 0.5 ? '#3a2460' : mid ? C.gold : C.ink);
     }
     R(g2, C.line, WR - 1, SLOT_Y - 1, 1, 13);
   }
   // the launcher: the barrel frame nearest the aim, the dome over its root, the waiting pebble and the aim guide
   const fr = Math.round(clamp(g.aim / AMAX, -1, 1) * (LA - 1) / 2) + (LA - 1) / 2, fa = (fr - (LA - 1) / 2) / ((LA - 1) / 2) * AMAX;
-  sp(K, g2, 'bar' + fr, 56, 44, c2 => barrelSprite(c2, fa), PIVX, PIVY + 10);
-  sp(K, g2, 'mount', 30, 20, baseSprite, PIVX, PIVY - 2);
+  spk(K, g2, 'bar' + fr, PIVX, PIVY + 10);
+  spk(K, g2, 'mount', PIVX, PIVY - 2);
   if (!g.over && g.left > 0 && !g.air.length) {
     const pts = guide(g, g.aim), ph = Math.floor(now * 14) % 3, nq = pts.length / 2;
     for (let q = 1; q < nq; q++) { const x = pts[2 * q], y = pts[2 * q + 1], end = q === nq - 1; if (!end && (q + ph) % 3 === 0) continue; g2.globalAlpha = end ? 0.9 : Math.max(0.35, 1 - q / nq * 0.6); R(g2, '#fff', Math.round(x) - 1, Math.round(y) - 1, 2, 2); } g2.globalAlpha = 1;
-    sp(K, g2, 'pebble', 6, 6, pebbleSprite, PIVX + Math.sin(fa) * MUZ, PIVY + Math.cos(fa) * MUZ);
+    spk(K, g2, 'pebble', PIVX + Math.sin(fa) * MUZ, PIVY + Math.cos(fa) * MUZ);
   }
   for (const b of g.air) {   // the pebbles: a short smooth trail, then the ball
-    const p = posAt(b, pt); if (!p || (b.paid && pt > b.landT + 0.1) || (b.catch && pt > b.landT - 0.04)) continue;
-    for (let k = 4; k >= 1; k--) { const q = posAt(b, pt - k * 0.025); if (q && pt - k * 0.025 > b.t0) { g2.globalAlpha = 0.34 / k; R(g2, '#e8e0f5', q[0] - 2, q[1] - 2, 4, 4); g2.globalAlpha = 1; } }
-    sp(K, g2, 'pebble', 6, 6, pebbleSprite, Math.round(p[0]), Math.round(p[1]));
+    const p = posAt(b, pt, PA); if (!p || (b.paid && pt > b.landT + 0.1) || (b.catch && pt > b.landT - 0.04)) continue;
+    if (!K.low) for (let k = 4; k >= 1; k--) { const q = posAt(b, pt - k * 0.025, PB); if (q && pt - k * 0.025 > b.t0) { g2.globalAlpha = 0.34 / k; R(g2, '#e8e0f5', q[0] - 2, q[1] - 2, 4, 4); g2.globalAlpha = 1; } }
+    spk(K, g2, 'pebble', Math.round(p[0]), Math.round(p[1]));
   }
   // the side panels: score and pebbles on the left, targets and the chain on the right (numbers move to the DOM strip on a small phone screen)
   const L = 3, RX = WR + 6, lbl = (s, x, y) => { if (!dom) T(g2, s, x, y, C.dim); };
   lbl('SCORE', L, 10); if (!dom) { const s = String(hd.score); T(g2, s, L, 20, C.gold, measure('body', s).w <= 34 ? 'body' : 'small'); }
   lbl('PEBBLE', L, 34);
-  for (let q = 0, nI = Math.min(12, Math.max(g.m.pebbles, hd.left)); q < nI; q++) sp(K, g2, 'pebble', 6, 6, pebbleSprite, L + 3 + (q % 4) * 9, 43 + Math.floor(q / 4) * 9, {alpha: q < hd.left ? 1 : 0.28});
+  for (let q = 0, nI = Math.min(12, Math.max(g.m.pebbles, hd.left)); q < nI; q++) { OA.alpha = q < hd.left ? 1 : 0.28; spk(K, g2, 'pebble', L + 3 + (q % 4) * 9, 43 + Math.floor(q / 4) * 9, OA); }
   if (!dom && hd.left > 12) T(g2, '+' + (hd.left - 12), L, 71, C.ink);
   lbl('SHOT', L, 90); if (!dom) { const s = String(hd.shot); T(g2, s, L, 100, hd.shot ? C.gold : C.dim, measure('body', s).w <= 34 ? 'body' : 'small'); }
   lbl('TARGETS', RX, 10); if (!dom) T(g2, String(hd.tl), RX, 20, hd.tl ? C.ink : C.green, 'body');
   const tot = g.tot;
   const nI = Math.min(18, tot); let litN = tot > 18 ? Math.round((tot - hd.tl) * 18 / tot) : tot - hd.tl; if (hd.tl > 0) litN = Math.min(litN, nI - 1);   // at most 18 acorns in 3 columns; each is a share of the targets
-  for (let q = 0; q < nI; q++) sp(K, g2, 'acorn' + (q < litN ? 'L' : 'D'), 9, 12, c2 => { if (q < litN) acornSprite(c2, true); else { c2.globalAlpha = 0.9; acornSprite(c2, false); } }, RX + 9 + (q % 3) * 9, 36 + Math.floor(q / 3) * 13);
+  for (let q = 0; q < nI; q++) spk(K, g2, 'acorn' + (q < litN ? 'L' : 'D'), RX + 9 + (q % 3) * 9, 36 + Math.floor(q / 3) * 13);
   lbl('CHAIN', RX, 124); if (!dom) T(g2, hd.chain ? 'x' + hd.mul.toFixed(1) : 'x1.0', RX, 134, hd.chain >= 8 ? C.gold : hd.chain ? C.green : C.dim, 'body');
   if (c.bosses.length && !dom) { lbl('BOSS', L, 205); c.bosses.forEach((b, q) => T(g2, BOSSTAG[b] || b.toUpperCase(), L, 214 + 8 * q, C.red)); }
 }

@@ -3,13 +3,30 @@
 // screen (lobby, Prize Counter, Codex, starting kit, floor result, draft, shop, run summary) is DOM inside the same frame. Pad buttons
 // and panes are rebuilt only when their state key changes and patched in place while values tick, so a click is never lost.
 // No hint lines on screen (owner, 2026-11-27): the buttons say what to do.
-import {drawText, measure} from './font.js';
+import {drawText, measure, FONT} from './font.js';
 import {CAB, ARCADE, PRIZES, ARCADE_BONUS, ctxOfRun, itemOf, targetOf} from './arcade.js';
 
 let W = 160, H = 120;   // the size of the canvas now drawn: 160 x 120, or a cabinet's own `size` (Pebble Drop 320 x 240)
 const C = {bg: '#1b1730', bg2: '#120e22', ink: '#f4ecd8', dim: '#8f86b0', gold: '#ffd166', red: '#e0605a', green: '#7ed957', blue: '#5aa9e6', peg: '#8f86b0', line: '#3a3257', purple: '#6d4388'};
 const R = (g, c, x, y, w, h) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), w, h); };
-const T = (g, s, x, y, c, st = 'small') => drawText(g, st, String(s), Math.round(x), Math.round(y), c);
+// Text: each glyph is painted once into a tiny canvas (per style, character and colour) and blitted with one drawImage, so a label costs a few GPU
+// blits instead of a fillRect for every ink pixel (same pixels as drawText in font.js). arcFx.low keeps this too: it is the cheaper way.
+const GLY = new Map();
+function glyphCv(st, ch, col) {
+  const S = FONT[st], key = st + '|' + ch + '|' + col; let cv = GLY.get(key); if (cv) return cv;
+  const q = S.glyphs[S.upper ? ch.toUpperCase() : ch] || S.glyphs['?'], rows = q[2].split('|');
+  cv = document.createElement('canvas'); cv.width = q[0]; cv.height = rows.length; cv.top = q[1];
+  const c = cv.getContext('2d'); c.fillStyle = col; for (let r = 0; r < rows.length; r++) for (let x = 0; x < q[0]; x++) if (rows[r][x] === '#') c.fillRect(x, r, 1, 1);
+  GLY.set(key, cv); return cv;
+}
+function T(g, s, x, y, col, st = 'small') {
+  const S = FONT[st], str = String(s); x = Math.round(x); y = Math.round(y);
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i]; if (ch === ' ') { x += S.space; continue; }
+    const cv = glyphCv(st, ch, col); g.drawImage(cv, x, y - cv.top); x += cv.width + S.gap;
+  }
+}
+const warmText = (st, col, text) => { for (const ch of new Set(text)) if (ch !== ' ') glyphCv(st, ch, col); };
 const TC = (g, s, cx, y, c, st = 'small') => T(g, s, cx - (measure(st, String(s)).w >> 1), y, c, st);
 const TR = (g, s, rx, y, c, st = 'small') => T(g, s, rx - measure(st, String(s)).w, y, c, st);
 function disc(g, c, cx, cy, r) { g.fillStyle = c; for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) if (x * x + y * y <= r * r + r * 0.6) g.fillRect(Math.round(cx) + x, Math.round(cy) + y, 1, 1); }
@@ -114,10 +131,27 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 export const ease = (cur, tgt, k, dt) => cur + (tgt - cur) * (1 - Math.exp(-k * dt));
 export const popScale = (age, dur, peak = 1.4) => (age >= dur ? 1 : 1 + (peak - 1) * (1 - E.outCubic(age / dur)));   // 1.4 -> 1
 export const squash = (age, dur, amt = 0.3) => { if (age >= dur) return [1, 1]; const k = (1 - E.outElastic(age / dur)) * amt; return [1 + k, 1 - k]; };   // [sx, sy]: wide and flat, then springs back
+const NOO = {};
+// QUALITY HOOKS (for the game-wide Low/Medium/High setting that comes later; page address ?arcfx=low and ?arcfarm=picture set them for tests):
+//   arcFx.mode 'high' (default) | 'low': K.low is true in low: lit pegs get no glow sprite and a pebble no trail.
+//   arcFx.farm 'flat' (default) | 'picture': the 3D farm shows through the cabinet's dark glass at 15 %. A live WebGL canvas under the cabinet is
+//     followed by stalls of 100-300 ms (measured 2026-11-28 on the GPU kind). So while the cabinet is open the farm canvas is out of the page and not drawn.
+//     flat: the dark glass is flat. picture: one picture of the farm (taken when the cabinet opens) is the glass's background (the old look; it still stalled in most runs).
+export const arcFx = {mode: new URLSearchParams(location.search).get('arcfx') === 'low' ? 'low' : 'high', farm: new URLSearchParams(location.search).get('arcfarm') === 'picture' ? 'picture' : 'flat'};
 const SPR = new Map();   // cached 1:1 sprites, drawn scaled with nearest neighbour (crisp)
-export function sprite(g2, key, w, h, paint, cx, cy, sx = 1, sy = 1, o = {}) {
+function spriteCv(key, w, h, paint) {
   let cv = SPR.get(key);
   if (!cv) { cv = document.createElement('canvas'); cv.width = w; cv.height = h; paint(cv.getContext('2d')); SPR.set(key, cv); }
+  return cv;
+}
+function whiteCv(key, cv, w, h) {
+  let wv = SPR.get(key + '|w');
+  if (!wv) { wv = document.createElement('canvas'); wv.width = w; wv.height = h; const c = wv.getContext('2d'); c.drawImage(cv, 0, 0); c.globalCompositeOperation = 'source-in'; c.fillStyle = '#fff'; c.fillRect(0, 0, w, h); SPR.set(key + '|w', wv); }
+  return wv;
+}
+export const warmSprite = (key, w, h, paint, flash) => { const cv = spriteCv(key, w, h, paint); if (flash) whiteCv(key, cv, w, h); };   // build a sprite (and its flash variant) now, draw nothing: a cabinet calls this when it opens so no first use hitches in play
+export function sprite(g2, key, w, h, paint, cx, cy, sx = 1, sy = 1, o = NOO) {
+  const cv = spriteCv(key, w, h, paint);
   const dw = Math.round(w * sx), dh = Math.round(h * sy); if (dw < 1 || dh < 1) return;
   const put = img => {
     g2.imageSmoothingEnabled = false;
@@ -127,8 +161,7 @@ export function sprite(g2, key, w, h, paint, cx, cy, sx = 1, sy = 1, o = {}) {
   if (o.alpha !== undefined) g2.globalAlpha = o.alpha;
   put(cv);
   if (o.flash > 0) {   // a white flash on the thing that was hit
-    let wv = SPR.get(key + '|w');
-    if (!wv) { wv = document.createElement('canvas'); wv.width = w; wv.height = h; const c = wv.getContext('2d'); c.drawImage(cv, 0, 0); c.globalCompositeOperation = 'source-in'; c.fillStyle = '#fff'; c.fillRect(0, 0, w, h); SPR.set(key + '|w', wv); }
+    const wv = whiteCv(key, cv, w, h);
     g2.globalAlpha = (o.alpha === undefined ? 1 : o.alpha) * Math.min(1, o.flash); put(wv);
   }
   g2.globalAlpha = 1;
@@ -246,7 +279,7 @@ function hudDraw(g2, info, K, sc, target) {
 
 const symSprite = (g2, id, cx, cy, sx = 1, sy = 1, o) => sprite(g2, 'sym' + id, 16, 16, c => drawSymbol(c, id, 8, 8), cx, cy, sx, sy, o);
 // the drawing kit handed to every cabinet's draw(g2, g, c, info, K) and juice(g, c, info, K); info = {now, cost, v (view scratch of this floor), fx, dt}
-export const K = {get W() { return W; }, get H() { return H; }, C, R, T, TC, TR, ball, disc, symbol: drawSymbol, card, rank: RANK, E, sprite, line, popScale, squash, ease, sym: symSprite, hudTick, hud: hudDraw, CARD, snd: () => {}};
+export const K = {get W() { return W; }, get H() { return H; }, C, R, T, TC, TR, ball, disc, symbol: drawSymbol, card, rank: RANK, E, sprite, warmSprite, warmText, get low() { return arcFx.mode === 'low'; }, line, popScale, squash, ease, sym: symSprite, hudTick, hud: hudDraw, CARD, snd: () => {}};
 
 
 // ---------- small pixel icons for the run strip (1 art px = 2 CSS px) ----------
@@ -284,12 +317,12 @@ export function initArcadeUI(env) {
     if (why) { A.ui('deny'); toast(why + '.'); return false; }
     ui.on = true; fx.reset(); fx.fast = false; ui.vG = null; ui.ph = ''; ui.endT = -1; ui.auto = false; ui.lay = true; ui.cab = kind; ui.tab = 'play'; ui.heat = Math.min(ui.heat, s.arcade.heat[kind]); ui.held = []; ui.keyPane = ui.keyPad = ui.keyStrip = ui.keyOwn = ''; ui.tip = ''; ui.sure = false;
     S.arcadeOpen(s, true); root.classList.add('on'); $('arcTitle').textContent = BUILDINGS[kind].label.toUpperCase(); A.ui('open');
-    setSize(); layout(); if (env.onOpen) env.onOpen(); frame(); return true;
+    setSize(); layout(); if (mod().warm) mod().warm(K); if (env.onOpen) env.onOpen(); frame(); return true;
   }
   function close() {
     if (!ui.on) return;
     const r0 = st().arcade.run; if (r0 && r0.g) r0.g.ts = 1;
-    ui.on = false; S.arcadeOpen(st(), false); root.classList.remove('on'); A.ui('close'); env.save(); if (env.onClose) env.onClose();
+    ui.on = false; showWorld(); S.arcadeOpen(st(), false); root.classList.remove('on'); A.ui('close'); env.save(); if (env.onClose) env.onClose();
   }
   const act = (what, arg) => S.arcadeAct(st(), what, arg);
 
@@ -480,10 +513,16 @@ export function initArcadeUI(env) {
       g2.imageSmoothingEnabled = false; R(g2, C.bg, 0, 0, W, H);
       m.draw(g2, g, cx, info, K); fx.draw(g2);
       if (info.dom && m.hud) {
-        const h = m.hud(g, cx, info), extra = (h.slots ? `<span class="wide">SLOTS${h.slots.map(v => ` <b>${v}</b>`).join('')}</span>` : '') + (h.bosses && h.bosses.length ? `<span class="wide">BOSS${h.bosses.map(v => ` <b>${v}</b>`).join('')}</span>` : '');
-        const html = `<span>SCORE <b>${h.score}</b></span><span>SHOT <b>${h.shot}</b></span><span>PEBBLES <b>${h.left}</b></span><span>TARGETS <b>${h.tl}</b></span><span>CHAIN <b>${h.chain ? 'x' + h.mul.toFixed(1) : 'x1.0'}</b></span>` + extra;
-        if (html !== ui.hudHtml) { const rows = (extra.match(/wide/g) || []).length; ui.hudHtml = html; hudEl.innerHTML = html; if (rows !== ui.hudRows) { ui.hudRows = rows; ui.lay = true; } }   // a new row changes the cabinet's height
-        const cr2 = root.firstElementChild.getBoundingClientRect(); if (ui.lay || cr2.width !== ui.cw || cr2.height !== ui.ch) layout();   // the numbers just changed the cabinet's size: centre it now, not a frame later
+        // the numbers change every frame while a count ticks: patch the text of the five <b> in place (no innerHTML, no forced layout), and look at the cabinet's size only when a number got longer or shorter
+        const h = m.hud(g, cx, info), shape = (h.slots ? h.slots.join() : '') + '|' + (h.bosses ? h.bosses.join() : ''); let sized = false;
+        if (shape !== ui.hudShape) {
+          const extra = (h.slots ? `<span class="wide">SLOTS${h.slots.map(v => ` <b>${v}</b>`).join('')}</span>` : '') + (h.bosses && h.bosses.length ? `<span class="wide">BOSS${h.bosses.map(v => ` <b>${v}</b>`).join('')}</span>` : '');
+          ui.hudShape = shape; hudEl.innerHTML = '<span>SCORE <b></b></span><span>SHOT <b></b></span><span>PEBBLES <b></b></span><span>TARGETS <b></b></span><span>CHAIN <b></b></span>' + extra; ui.hudB = [...hudEl.querySelectorAll('b')].slice(0, 5); ui.hudT = ['', '', '', '', ''];
+          const rows = (extra.match(/wide/g) || []).length; if (rows !== ui.hudRows) { ui.hudRows = rows; ui.lay = true; } sized = true;   // a new row changes the cabinet's height
+        }
+        const nums = ui.hudN || (ui.hudN = ['', '', '', '', '']); nums[0] = String(h.score); nums[1] = String(h.shot); nums[2] = String(h.left); nums[3] = String(h.tl); nums[4] = h.chain ? 'x' + h.mul.toFixed(1) : 'x1.0';
+        for (let i = 0; i < 5; i++) if (nums[i] !== ui.hudT[i]) { if (nums[i].length !== ui.hudT[i].length) sized = true; ui.hudT[i] = nums[i]; ui.hudB[i].textContent = nums[i]; }
+        if (sized) { const cr2 = root.firstElementChild.getBoundingClientRect(); if (ui.lay || cr2.width !== ui.cw || cr2.height !== ui.ch) layout(); }   // the numbers just changed the cabinet's size: centre it now, not a frame later
       }
       const o = fx.off(), t = o[0] || o[1] ? (o[0] * ui.pf).toFixed(2) + 'px,' + (o[1] * ui.pf).toFixed(2) + 'px' : '';   // the canvas moves smoothly; its pixels stay still
       if (t !== ui.shake) { ui.shake = t; cv.style.transform = t ? `translate(${t})` : ''; }
@@ -536,7 +575,7 @@ export function initArcadeUI(env) {
   root.addEventListener('mousedown', e => { if (e.target.closest('.arc-b, .arc-mini, .arc-card, .arc-tab, .arc-chip')) e.preventDefault(); });   // a pressed button never takes keyboard focus
   $('arcX').onclick = () => close();
   root.addEventListener('animationend', e => e.target.classList.remove('sq'));
-  addEventListener('resize', () => { ui.lay = true; });
+  addEventListener('resize', () => { ui.lay = true; showWorld(); });   // the farm's canvas must be in the page to be resized: it is drawn again and pictured again
   addEventListener('keydown', e => {   // capture phase: while the cabinet is open the game's own hotkeys are off
     if (!ui.on || e.ctrlKey || e.metaKey || e.altKey) return;
     e.preventDefault(); e.stopImmediatePropagation();
@@ -562,5 +601,19 @@ export function initArcadeUI(env) {
       if (e.payout > 0) toast(`The cabinet paid ${fmt(e.payout)} coins.`);
     }
   }
-  return {open, close, frame, event, get on() { return ui.on; }};
+  // The 3D farm under the cabinet: main.js draws it only while worldFrame() says yes (until the picture is taken), then snapWorld() takes the picture and takes the canvas out of the page.
+  const world = $('view'); let bgUrl = null, parked = false;
+  const worldFrame = () => !ui.on || !parked;
+  function snapWorld() {   // called right after the farm was drawn (its picture is only readable in the same task)
+    if (!ui.on || parked) return;
+    parked = true;
+    if (arcFx.farm === 'picture') {   // the picture already has the dark glass on it and becomes the cabinet's own background: the page has no see-through layer to blend
+      const c = document.createElement('canvas'); c.width = world.width; c.height = world.height; const gx = c.getContext('2d');
+      gx.drawImage(world, 0, 0); gx.globalAlpha = 0.851; gx.fillStyle = '#141317'; gx.fillRect(0, 0, c.width, c.height);
+      c.toBlob(bl => { if (!bl || !parked) return; bgUrl = URL.createObjectURL(bl); root.style.background = '#141317 url(' + bgUrl + ') center / 100% 100% no-repeat'; }, 'image/jpeg', 0.85);
+    }
+    world.style.display = 'none';
+  }
+  function showWorld() { if (bgUrl) { URL.revokeObjectURL(bgUrl); bgUrl = null; } root.style.background = ''; if (parked) { world.style.display = ''; parked = false; } }
+  return {open, close, frame, event, worldFrame, snapWorld, get on() { return ui.on; }};
 }
