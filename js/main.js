@@ -26,7 +26,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.24.0';
+const VERSION = 'v1.25.0';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -339,6 +339,10 @@ const useKind = t => t && t.startsWith('use:') ? t.slice(4) : null;
 // 'move:<building id>': a building picked up with MOVE, held until you put it down on a free spot (STOP / Esc / right-click: it stays)
 const moveId = t => t && t.startsWith('move:') ? +t.slice(5) : null;
 const movingB = t => { const id = moveId(t); return id == null ? null : s.buildings.find(b => b.id === id) || null; };
+// the turn of the building in your hand (quarter turns clockwise): a new building keeps its kind's last turn this session; a moved one starts as it stands
+const buildRot = {};
+let moveR = 0;
+const heldRot = t => { const bk = buildKind(t); return bk ? buildRot[bk] || 0 : movingB(t) ? moveR : 0; };
 const ghostKind = t => buildKind(t) || (movingB(t) ? movingB(t).kind : null);   // the building a see-through ghost shows for this tool
 const SOIL_ART = ['farmenv8', 8, 4, 0], LAND_ART = ['farmenv8', 8, 0, 0], PATH_ART = ['farmenv8', 8, 4, 1];
 const hoeArt = () => toolArt('hoe', s ? s.tools.hoe : 0);
@@ -366,8 +370,9 @@ function toolInfo(t) {
 // the panel's pieces are built once; changing tools or numbers patches text and icons in place (a tap is never lost to a re-render)
 const chip = $('toolchip');
 chip.innerHTML = `<div class="tc-main"><span class="tc-ic"></span><span class="tc-tx"><b class="tc-nm"></b><span class="tc-facts"></span></span>` +
+  `<button class="tc-rot" aria-label="Rotate" hidden><svg viewBox="0 0 7 7" fill="#fff">${['.XXXX..', 'X....X.', 'X...XXX', 'X....X.', 'X......', '.X.....', '..XXXX.'].map((row, y) => [...row].map((c, x) => c === 'X' ? `<path d="M${x} ${y}h1v1H${x}z"/>` : '').join('')).join('')}</svg></button>` +
   `<button class="tc-stop" aria-label="Stop"><svg viewBox="0 0 7 7" fill="#fff"><path d="M0 0h1v1H0zM1 1h1v1H1zM2 2h1v1H2zM3 3h1v1H3zM4 4h1v1H4zM5 5h1v1H5zM6 6h1v1H6zM6 0h1v1H6zM5 1h1v1H5zM4 2h1v1H4zM2 4h1v1H2zM1 5h1v1H1zM0 6h1v1H0z"/></svg></button></div>`;
-const tcIc = chip.querySelector('.tc-ic'), tcNm = chip.querySelector('.tc-nm'), tcFacts = chip.querySelector('.tc-facts');
+const tcRot = chip.querySelector('.tc-rot'), tcIc = chip.querySelector('.tc-ic'), tcNm = chip.querySelector('.tc-nm'), tcFacts = chip.querySelector('.tc-facts');
 function updateChip() {
   if (!s) return;
   const pt = document.querySelector('.tab[data-tab="crops"]'), held = S.cropById[tool] ? tool : '';   // the Plant tab shows the seed in your hand
@@ -376,6 +381,7 @@ function updateChip() {
     pt.querySelector('.ti').innerHTML = ico(produceArt(held ? S.cropById[held] : CROPS[0]), 30, false);
   }
   if (!tool) { chip._tool = null; return; }
+  tcRot.hidden = !ghostKind(tool);   // a building in your hand can be turned
   const [art, name, hint, facts] = toolInfo(tool), k = tool + '|' + name + '|' + hint + '|' + facts;
   if (chip._k !== k) {
     if (chip._tool !== tool) { chip._tool = tool; tcIc.innerHTML = ico(art, 32); }
@@ -386,6 +392,7 @@ function updateChip() {
 }
 function syncChip() { showUI(chip, !!tool && !menuOpen); }   // the open drawer already shows the pick, so the panel waits
 function setTool(t) {
+  if (t !== tool && moveId(t) != null) { const mb = s.buildings.find(b => b.id === moveId(t)); moveR = mb ? mb.r || 0 : 0; }
   tool = t || null;
   $('view').classList.toggle('paint', !!tool);
   chip._k = null; updateChip(); syncChip();
@@ -395,7 +402,15 @@ function setTool(t) {
 chip.addEventListener('click', e => {
   e.stopPropagation();
   if (e.target.closest('.tc-stop')) { A.ui('click'); setTool(null); }
+  else if (e.target.closest('.tc-rot')) rotateHeld();
 });
+// turns the building in your hand a quarter turn clockwise (the R key and the chip's rotate button)
+let lastHover = null;
+function rotateHeld() {
+  const bk = buildKind(tool);
+  if (bk) buildRot[bk] = ((buildRot[bk] || 0) + 1) % 4; else if (movingB(tool)) moveR = (moveR + 1) % 4; else return;
+  A.ui('click'); if (lastHover) hoverCell(lastHover.tile, lastHover.building); else view.setGhost(null);
+}
 
 // ---------- menu: a hotbar at the bottom, a drawer above it ----------
 // UI look: the farm's own palette and shapes (Hades: UI drawn in the world's art) as a Stardew-style hotbar.
@@ -799,7 +814,7 @@ function sellBtn(b) {
   if (sellArmed(b)) return `<button class="tbtn sl arm" data-sellb="${b.id}"><span>${site ? 'CANCEL FOR' : 'SELL FOR'} ${refundHtml(r)}?</span><span>CONFIRM</span></button>`;
   return `<button class="tbtn sl" data-sellb="${b.id}"><span>${site ? 'CANCEL BUILD' : 'SELL'}</span><span class="c">${refundHtml(r)}</span></button>`;
 }
-const actsRow = b => `<div class="acts"><button class="tbtn mv" data-move="${b.id}"><span>MOVE</span><span class="c">FREE</span></button>${sellBtn(b)}</div>`;
+const actsRow = b => `<div class="acts"><div class="two"><button class="tbtn mv" data-move="${b.id}"><span>MOVE</span></button><button class="tbtn mv" data-rot="${b.id}"><span>ROTATE</span></button></div>${sellBtn(b)}</div>`;
 // the SELL button's look follows the arm timer without redrawing the panel
 function syncSell() {
   const el = $('info').querySelector('[data-sellb]'); if (!el || !s) return;
@@ -808,7 +823,7 @@ function syncSell() {
 }
 function buildingInfo(b) {
   const r = buildingBody(b), i = r.indexOf('|'), rf = S.sellRefund(s, b);
-  return r.slice(0, i) + ',' + [b.x, b.z, S.sellProblem(s, b), rf.coins, !!b.build].join('') + r.slice(i) + actsRow(b);
+  return r.slice(0, i) + ',' + [b.x, b.z, b.r || 0, S.sellProblem(s, b), rf.coins, !!b.build].join('') + r.slice(i) + actsRow(b);
 }
 function buildingBody(b) {
   const d = BUILDINGS[b.kind], head = `<div class="itext"><b>${ico(d.art, 28)}${d.label.toUpperCase()}</b>`;
@@ -1197,12 +1212,12 @@ $('grid').addEventListener('click', e => {
 });
 // the reach of a Greenhouse: while you place or move one, and while it is selected
 let hoverRange = null;
-const rangeFor = (kind, x, z) => BUILDINGS[kind].range ? {x, z, w: BUILDINGS[kind].fw, d: BUILDINGS[kind].fd, range: BUILDINGS[kind].range} : null;
+const rangeFor = (kind, x, z, r = 0) => { const [w, d] = S.footprint(kind, r); return BUILDINGS[kind].range ? {x, z, w, d, range: BUILDINGS[kind].range} : null; };
 function syncRange() {
   if (!view || !s) return;
   if (!ghostKind(tool)) hoverRange = null;
   const b = selB && s.buildings.find(b => b.id === selB);
-  view.setRange(hoverRange || (b && rangeFor(b.kind, b.x, b.z)) || null);
+  view.setRange(hoverRange || (b && rangeFor(b.kind, b.x, b.z, b.r)) || null);
 }
 // with nothing hovered on the seeds tab: a field summary like Rusty's INFO (ripe / planted per crop, average growth)
 function fieldSummary() {
@@ -1597,6 +1612,7 @@ function panelClick(e) {
     else { A.ui('deny'); toast({balloon: 'Build the balloon first.', away: 'The balloon is already away.', level: `Needs Farm level ${EXPEDITIONS[tripTo].fl}.`, crew: 'Pick 1 to 3 pets that can go.', food: `Needs ${EXPEDITIONS[tripTo].food * crew.length} food.`}[why] || 'Can\'t go yet.'); }
   }
   else if (d.move) { const bd = s.buildings.find(x => x.id === +d.move); if (bd) { setTool('move:' + bd.id); selB = null; selP = null; selected = null; A.ui('select'); if (menuOpen) openMenu(false); } }
+  else if (d.rot) { const bd = s.buildings.find(x => x.id === +d.rot); if (bd && S.rotateBuilding(s, bd.id)) { A.ui('place'); infoKey = ''; renderInfo(); save(); } else { A.ui('deny'); toast('No room to turn it here.'); } }
   else if (d.sellb) {
     const bd = s.buildings.find(x => x.id === +d.sellb);
     if (!bd || S.sellProblem(s, bd)) A.ui('deny');
@@ -1913,8 +1929,8 @@ function tileInfo(tile, t) {
     return `Land for sale: ${fmt(S.chunkCost(cx, cz).coins)} coins.`;
   }
   const bk = buildKind(tool), mb = movingB(tool);
-  if (bk) { const g = snapTile(bk, t), why = S.placeProblem(s, bk, g.x, g.z); return why ? placeText(bk, why) : `A free spot for the ${BUILDINGS[bk].label.toLowerCase()}`; }
-  if (mb) { const why = S.moveProblem(s, mb, t.x, t.z); return why ? placeText(mb.kind, why) : `A free spot for the ${BUILDINGS[mb.kind].label.toLowerCase()}`; }
+  if (bk) { const g = snapTile(bk, t), why = S.placeProblem(s, bk, g.x, g.z, heldRot(tool)); return why ? placeText(bk, why) : `A free spot for the ${BUILDINGS[bk].label.toLowerCase()}`; }
+  if (mb) { const why = S.moveProblem(s, mb, t.x, t.z, moveR); return why ? placeText(mb.kind, why) : `A free spot for the ${BUILDINGS[mb.kind].label.toLowerCase()}`; }
   const b = S.buildingAt(s, t.x, t.z);
   if (b) return buildingTip(b);
   if (t.n) return featText(t);
@@ -1968,17 +1984,17 @@ function paintAt(e) {
   if (moveId(tool) != null) {   // putting a held building down
     if (painted.size > 1) return;
     if (!mb) { setTool(null); return; }
-    const d = BUILDINGS[mb.kind], why = t ? S.moveProblem(s, mb, tile.x, tile.z) : 'land';
-    if (!why && mb.x === tile.x && mb.z === tile.z) { setTool(null); selB = mb.id; infoKey = ''; renderInfo(); }
-    else if (!why && S.moveBuilding(s, mb.id, tile.x, tile.z)) { toast(`${d.label} moved.`); A.ui('place'); setTool(null); selB = mb.id; infoKey = ''; renderInfo(); save(); }
+    const d = BUILDINGS[mb.kind], why = t ? S.moveProblem(s, mb, tile.x, tile.z, moveR) : 'land';
+    if (!why && mb.x === tile.x && mb.z === tile.z && moveR === (mb.r || 0)) { setTool(null); selB = mb.id; infoKey = ''; renderInfo(); }
+    else if (!why && S.moveBuilding(s, mb.id, tile.x, tile.z, moveR)) { toast(`${d.label} moved.`); A.ui('place'); setTool(null); selB = mb.id; infoKey = ''; renderInfo(); save(); }
     else { A.ui('deny'); toast(!t ? 'This land is not bought yet.' : placeText(mb.kind, why) + '.'); }
     return;
   }
   if (bk) {   // the tool stays in hand while another one can be built; a drag places 1x1 buildings on each new free tile
     const d = BUILDINGS[bk], small = d.fw === 1 && d.fd === 1;
     if (painted.size > 1 && !small) return;
-    const why = S.placeProblem(s, bk, tile.x, tile.z);
-    if (!why && S.placeBuilding(s, bk, tile.x, tile.z)) {
+    const r = heldRot(tool), why = S.placeProblem(s, bk, tile.x, tile.z, r);
+    if (!why && S.placeBuilding(s, bk, tile.x, tile.z, false, r)) {
       placedRun = placedRun && placedRun.bk === bk ? placedRun : {bk, n: 0}; placedRun.n++;
       A.ui('place');
       const max = S.atBuildMax(s, bk), cost = S.buildCost(s, bk), poor = !S.canPay(s, cost);
@@ -2121,14 +2137,15 @@ function hideTip() { clearTimeout(tipT); showUI(tip, false); tip.style.whiteSpac
 cv.addEventListener('pointerleave', e => { if (e.pointerType === 'touch') return; showUI(tip, false); if (view) { view.setCursor(null); view.setGhost(null); view.highlightSale(null); hoverRange = null; syncRange(); } });
 // what the cell under the pointer would do with what's in your hand
 function hoverCell(tile, building) {   // (a building that sits on the plot grid snaps to it: snapTile)
+  lastHover = {tile, building};
   const t = tile && S.tileAt(s, tile.x, tile.z), bk = buildKind(tool);
-  { const gk = ghostKind(tool); hoverRange = gk && tile ? rangeFor(gk, tile.x, tile.z) : null; syncRange(); }
+  { const gk = ghostKind(tool); hoverRange = gk && tile ? rangeFor(gk, tile.x, tile.z, heldRot(tool)) : null; syncRange(); }
   const [cx, cz] = tile ? S.chunkOf(tile.x, tile.z) : [null, null];
   const sale = tile && !t && tool === 'land' && S.buyableChunks(s).some(c => c[0] === cx && c[1] === cz);
   view.highlightSale(sale ? cx : null, sale ? cz : null);
-  if (bk) { const d = BUILDINGS[bk], g = snapTile(bk, tile), ok = !!g && S.canPlace(s, bk, g.x, g.z); view.setGhost(bk, g, ok); view.setCursor(g, ok, d.fw, d.fd); return; }
+  if (bk) { const r = heldRot(tool), [fw, fd] = S.footprint(bk, r), g = snapTile(bk, tile), ok = !!g && S.canPlace(s, bk, g.x, g.z, r); view.setGhost(bk, g, ok, r); view.setCursor(g, ok, fw, fd); return; }
   const mb = movingB(tool);
-  if (mb) { const g = snapTile(mb.kind, tile), ok = !!g && !S.moveProblem(s, mb, g.x, g.z); view.setGhost(mb.kind, g, ok); view.setCursor(g, ok, mb.fw, mb.fd); return; }
+  if (mb) { const [fw, fd] = S.footprint(mb.kind, moveR), g = snapTile(mb.kind, tile), ok = !!g && !S.moveProblem(s, mb, g.x, g.z, moveR); view.setGhost(mb.kind, g, ok, moveR); view.setCursor(g, ok, fw, fd); return; }
   view.setGhost(null);
   if (!tool && building) { const b = s.buildings.find(b => b.id === building); if (b) { view.setCursor({x: b.x, z: b.z}, true, b.fw, b.fd); return; } }
   if (!t || tool === 'land') { view.setCursor(null); return; }
@@ -2211,7 +2228,7 @@ addEventListener('keydown', e => {
   if (MOVE_KEYS.includes(k)) { view.keys[k] = true; e.preventDefault(); }
   if (e.key === 'Escape') { if (tool) setTool(null); else if (selB || selP || (selected && !menuOpen)) { selB = null; selP = null; selected = null; infoKey = ''; renderInfo(); } else if (menuOpen) openMenu(false); }
   if (k === 'm') openMenu(!menuOpen);
-  if (k === 'r') view.reset();
+  if (k === 'r') { if (ghostKind(tool)) rotateHeld(); else view.reset(); }
   if (e.key === '+' || e.key === '=') view.zoomBy(0.85);
   if (e.key === '-' || e.key === '_') view.zoomBy(1 / 0.85);
   if (k === 'h') setTool(tool === 'hoe' ? null : 'hoe');

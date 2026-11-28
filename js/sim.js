@@ -16,7 +16,7 @@ import {PET_BATTLE, MOVES, HELD, movesAt} from './battle-data.js';
 import {RIBBON_STALL} from './route-data.js';
 import {mods as badgeMods, newBattleSave, normalizeBattleSave, validMoves} from './voyage.js';   // voyage.js also imports sim.js: only functions, used after both have loaded
 
-export const SAVE_VERSION = 28;
+export const SAVE_VERSION = 29;
 export const cropById = Object.fromEntries([...CROPS, ...ORCHARD].map(c => [c.id, c]));   // plants of both kinds; CROPS alone is the 50 plants of the seed list and the Journal
 export const fishById = Object.fromEntries(FISH.map(f => [f.id, f]));
 const CS = CHUNK.size;
@@ -89,9 +89,22 @@ export const tileAt = (s, x, z) => (s.tidx || index(s) || s.tidx).get(key(x, z))
 // caches rebuilt on demand (never saved): plots, feature cells, and which open cells connect to which
 function dirty(s) { s._soil = null; s._feat = null; blockChanged(s); }
 // something started or stopped blocking: walkers find their routes again (_brev), reachability is worked out afresh
-export function blockChanged(s) { s._brev = (s._brev | 0) + 1; s._comp = null; }
+// (x, z) = the cell that changed: only its chunk of the walk grid is rebuilt, and reachability is kept (trees and rocks keep a cell
+// apart, so one new block never walls an area in). No cell: everything is rebuilt and reachability is worked out afresh.
+export function blockChanged(s, x, z) { s._brev = (s._brev | 0) + 1; if (x === undefined) s._comp = null; gridDirty(s, x, z); }
 // a path came or went: routes again, reachability is the same
-function roadChanged(s) { s._brev = (s._brev | 0) + 1; }
+function roadChanged(s, x, z) { s._brev = (s._brev | 0) + 1; gridDirty(s, x, z); }
+// a building came, went, moved or turned: buildings never block walking (see blocked()), so reachability stays; every chunk the
+// footprint touches (the old spot too, as {x, z, fw, fd}, when it moved or turned) is marked, so nothing stale is left anywhere.
+function areaChanged(s, ...areas) {
+  s._brev = (s._brev | 0) + 1;
+  for (const a of areas) for (let cx = Math.floor(a.x / CS); cx <= Math.floor((a.x + a.fw - 1) / CS); cx++)
+    for (let cz = Math.floor(a.z / CS); cz <= Math.floor((a.z + a.fd - 1) / CS); cz++) gridDirty(s, cx * CS, cz * CS);
+}
+function gridDirty(s, x, z) {
+  const g = s._grid; if (!g) return;
+  if (x === undefined) g.all = true; else (g.dirty || (g.dirty = new Set())).add(Math.floor(x / CS) + ',' + Math.floor(z / CS));
+}
 // Soil comes in plots: 2x2 cells on even coordinates (so a plot never crosses a chunk edge). All 4 cells are soil;
 // the plot's crop, sign, fertilizer and reservation live on its anchor, the cell with even x and z.
 export const plotAt = (s, x, z) => { const t = tileAt(s, x & ~1, z & ~1); return t && t.soil ? t : null; };
@@ -131,9 +144,10 @@ export function buyChunk(s, cx, cz) {
 }
 // owned land bounds in cells: [x0, z0, x1, z1] (x1, z1 exclusive)
 export function bounds(s) {
+  const m = s._bnd, n = s.chunks.length; if (m && m.n === n && m.last === s.chunks[n - 1]) return m.b;   // chunks only get added: the same count and last chunk, the same bounds
   let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
   for (const k of s.chunks) { const [cx, cz] = k.split(',').map(Number); x0 = Math.min(x0, cx * CS); z0 = Math.min(z0, cz * CS); x1 = Math.max(x1, cx * CS + CS); z1 = Math.max(z1, cz * CS + CS); }
-  return [x0, z0, x1, z1];
+  const b = [x0, z0, x1, z1]; s._bnd = {n, last: s.chunks[n - 1], b}; return b;
 }
 
 // ---------- natural features (t.n = {k, g, v, mark, o}) ----------
@@ -217,7 +231,7 @@ function growFeature(s, t, dt) {
     if (n.k === 'rock') n.v = rollOre(s);
     if (n.k === 'bush') { const r = BUSHES[n.v].rare; n.o = r && levelOf(s, 'foraging') >= r.lvl && rand(s) < r.chance ? r.item : null; }
   }
-  if (blocksNow(n) !== wasBlock) blockChanged(s);
+  if (blocksNow(n) !== wasBlock) blockChanged(s, t.x, t.z);
   if (featStage(n) !== was) ev(s, {type: 'feat', x: t.x, z: t.z});
 }
 // mark or unmark a tree (axe) or rock (pick) for work; marks stay, so a marked grove keeps giving
@@ -351,13 +365,17 @@ export const buildingAt = (s, x, z) => { const t = tileAt(s, x, z); return t && 
 const DIRS = [[0, 1], [1, 0], [-1, 0], [0, -1]];
 const DIR8 = [[0, 1], [1, 0], [-1, 0], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 // why a building can't go here (null = it can): 'locked' (its Farm level isn't reached), 'land', 'busy', 'tree' (too close to a tree or rock), 'soil'
-export function placeProblem(s, kind, x, z) {
-  const d = BUILDINGS[kind];
+// Turning (v1.26): b.r is the number of quarter turns clockwise (0-3). footprint(kind, r) is the [width, depth] a kind covers when turned r times;
+// the placed building keeps that in b.fw / b.fd (so footOf(b) is the one place that reads it), and b.x, b.z stay the footprint's north-west cell.
+export const footprint = (kind, r = 0) => { const d = BUILDINGS[kind]; return r & 1 ? [d.fd, d.fw] : [d.fw, d.fd]; };
+export const footOf = b => [b.fw, b.fd];
+export function placeProblem(s, kind, x, z, r = 0) {
+  const d = BUILDINGS[kind], [fw, fd] = footprint(kind, r);
   if (!isUnlocked(s, 'build:' + kind)) return 'locked';
   if (kind === 'msign' && !nextSignPlant(s)) return 'nosign';   // every mastered plant already has its sign
   if (kind === 'msign_gold' && !masteryPerk(s, 'gold')) return 'nosign';
   if (d.onGrid && ((x | 0) & 1 || (z | 0) & 1)) return 'grid';
-  for (let i = 0; i < d.fw; i++) for (let j = 0; j < d.fd; j++) {
+  for (let i = 0; i < fw; i++) for (let j = 0; j < fd; j++) {
     const t = tileAt(s, x + i, z + j);
     if (!t) return 'land';
     if (t.soil || t.b || t.n || t.road) return 'busy';
@@ -367,15 +385,16 @@ export function placeProblem(s, kind, x, z) {
   if (d.nearSoil && !DIR8.some(([dx, dz]) => plotAt(s, x + 2 * dx, z + 2 * dz))) return 'soil';
   return null;
 }
-export const canPlace = (s, kind, x, z) => !placeProblem(s, kind, x, z);
-export function placeBuilding(s, kind, x, z, free = false) {
+export const canPlace = (s, kind, x, z, r = 0) => !placeProblem(s, kind, x, z, r);
+export function placeBuilding(s, kind, x, z, free = false, r = 0) {
   const d = BUILDINGS[kind];
-  if (!d || !canPlace(s, kind, x, z)) return false;
+  r = Number.isInteger(r) ? ((r % 4) + 4) % 4 : 0;
+  if (!d || !canPlace(s, kind, x, z, r)) return false;
   const gift = !free && giftCredit(s, kind) > 0;   // a market wagon prize: this one costs nothing
   const cost = free ? {} : buildCost(s, kind);   // (buildCost is already {} for a gift)
   if (!free && (atBuildMax(s, kind) || !pay(s, cost))) return false;
   const need = free ? 0 : buildTime(s, kind);
-  const b = {id: s.nextId++, kind, x, z, fw: d.fw, fd: d.fd};
+  const [fw, fd] = footprint(kind, r), b = {id: s.nextId++, kind, x, z, fw, fd, r};
   if (gift) { s.wagon.credit[kind]--; b.gift = true; }
   if (kind === 'msign') b.plant = nextSignPlant(s);
   if (d.workshop) Object.assign(b, {queue: [], lv: 1, made: 0, loop: true});
@@ -386,8 +405,8 @@ export function placeBuilding(s, kind, x, z, free = false) {
   if (d.quarry) { b.ore = 0; b.lv = 0; }
   if (d.station || kind === 'balloon') b.out = [];
   s.buildings.push(b);
-  for (let i = 0; i < d.fw; i++) for (let j = 0; j < d.fd; j++) tileAt(s, x + i, z + j).b = b.id;
-  blockChanged(s);
+  for (let i = 0; i < fw; i++) for (let j = 0; j < fd; j++) tileAt(s, x + i, z + j).b = b.id;
+  areaChanged(s, b);
   ev(s, {type: 'build', id: b.id}); return true;
 }
 // Cancel a construction site: you get back exactly what you paid.
@@ -397,7 +416,7 @@ export function cancelBuild(s, id) {
   for (const k in b.build.paid.items || {}) putItem(s, k, b.build.paid.items[k]);
   s.buildings.splice(s.buildings.indexOf(b), 1);
   for (const t of s.tiles) if (t.b === b.id) t.b = 0;
-  blockChanged(s);
+  areaChanged(s, b);
   ev(s, {type: 'build', id: b.id}); return true;
 }
 // ---------- moving and selling buildings (v1.6) ----------
@@ -418,25 +437,40 @@ function rehome(s) {
 }
 const cellsOf = (s, b) => { const out = []; for (let i = 0; i < b.fw; i++) for (let j = 0; j < b.fd; j++) { const t = tileAt(s, b.x + i, b.z + j); if (t) out.push(t); } return out; };
 // why a placed building can't go to x, z (same answer as placeProblem, but its own cells count as free)
-export function moveProblem(s, b, x, z) {
+export function moveProblem(s, b, x, z, r = b.r || 0) {
   const own = cellsOf(s, b).filter(t => t.b === b.id); for (const t of own) t.b = 0;
-  const why = placeProblem(s, b.kind, x, z);
+  const why = placeProblem(s, b.kind, x, z, r);
   for (const t of own) t.b = b.id;
   return why;
 }
 const MOVE_REBUILD_MIN = 5, MOVE_REBUILD_FRAC = 0.5;   // seconds, and the share of the build time, a moved building spends rebuilding
 // Moves a building (free; it moves at once, but a finished one then rebuilds b.rb.total s and does no work meanwhile: build progress, contents, recipe, settings and id stay). Returns false if it can't go there.
-export function moveBuilding(s, id, x, z) {
+export function moveBuilding(s, id, x, z, r = undefined) {
   const b = s.buildings.find(b => b.id === id);
-  if (!b || (b.x === x && b.z === z) || moveProblem(s, b, x, z)) return false;
+  r = r === undefined ? b && (b.r || 0) : ((r % 4) + 4) % 4;
+  if (!b || (b.x === x && b.z === z && r === (b.r || 0)) || moveProblem(s, b, x, z, r)) return false;
   releaseWorkers(s, b);
   if (!b.build) { const total = Math.max(MOVE_REBUILD_MIN, MOVE_REBUILD_FRAC * BUILDINGS[b.kind].time(buildingsOf(s, b.kind).length)); b.rb = {t: total, total}; }   // a site just carries on; a finished building rebuilds (t = seconds left)
   const dx = x - b.x, dz = z - b.z;
+  const was = {x: b.x, z: b.z, fw: b.fw, fd: b.fd};
   for (const t of cellsOf(s, b)) if (t.b === b.id) t.b = 0;
-  b.x = x; b.z = z;
+  b.x = x; b.z = z; b.r = r; [b.fw, b.fd] = footprint(b.kind, r);
   for (const t of cellsOf(s, b)) t.b = b.id;
   for (const e of s.eggs) if (e.nest === b.id) { e.x += dx; e.z += dz; }
-  s._hf = null; blockChanged(s); rehome(s);
+  s._hf = null; areaChanged(s, was, b); rehome(s);
+  ev(s, {type: 'build', id: b.id}); return true;
+}
+// Turns a placed building one quarter turn clockwise where it stands (free, no rebuild). Returns false (and changes nothing) if the turned footprint does not fit.
+export function rotateBuilding(s, id) {
+  const b = s.buildings.find(b => b.id === id); if (!b) return false;
+  const r = ((b.r || 0) + 1) % 4;
+  if (moveProblem(s, b, b.x, b.z, r)) return false;
+  releaseWorkers(s, b);
+  const was = {x: b.x, z: b.z, fw: b.fw, fd: b.fd};
+  for (const t of cellsOf(s, b)) if (t.b === b.id) t.b = 0;
+  b.r = r; [b.fw, b.fd] = footprint(b.kind, r);
+  for (const t of cellsOf(s, b)) t.b = b.id;
+  s._hf = null; areaChanged(s, was, b); rehome(s);
   ev(s, {type: 'build', id: b.id}); return true;
 }
 // What selling gives back: half of the price the newest building of its kind cost (so selling and building again never
@@ -480,7 +514,7 @@ export function sellBuilding(s, id) {
   for (const k in r.items) putItem(s, k, r.items[k]);
   s.buildings.splice(s.buildings.indexOf(b), 1);
   for (const t of s.tiles) if (t.b === b.id) t.b = 0;
-  s._hf = null; blockChanged(s); rehome(s);
+  s._hf = null; areaChanged(s, b); rehome(s);
   if (r.coins) ev(s, {type: 'float', x: b.x + b.fw / 2, z: b.z + b.fd / 2, text: '+' + r.coins, color: '#ffd166'});
   ev(s, {type: 'build', id: b.id}); return r;
 }
@@ -490,7 +524,11 @@ export function sellBuilding(s, id) {
 export const POND_SPOT = [0.875, 1];   // where the fisher stands on the jetty, from the pond's corner (7 px and 8 px; models.js `fishpond`)
 const USE_OUT = 0.3;   // how far out from the footprint's edge
 export function useCell(s, b, a) {
-  if (b.kind === 'fishpond') return [b.x + POND_SPOT[0], b.z + POND_SPOT[1]];   // at the end of the jetty, facing the water (east)
+  if (b.kind === 'fishpond') {   // at the end of the jetty, facing the water (east); the jetty turns with the pond (2x2: turn about its centre)
+    let px = POND_SPOT[0] - 1, pz = POND_SPOT[1] - 1;
+    for (let k = b.r || 0; k > 0; k--) [px, pz] = [-pz, px];
+    return [b.x + 1 + px, b.z + 1 + pz];
+  }
   const fx = a ? a.x : b.x + b.fw / 2, fz = a ? a.z : b.z + b.fd + 1, cl = (v, lo) => Math.max(lo + 0.2, Math.min(lo + 0.8, v));
   let best = null, bd = 1e9;
   for (let i = -1; i <= b.fw; i++) for (let j = -1; j <= b.fd; j++) {
@@ -703,9 +741,9 @@ export function paintTile(s, t, tool) {
   if (tool === 'road') {   // a path on empty grass or stone land: nothing on it, never on soil
     if (t.soil || t.n || t.road) return false;
     if (!pay(s, {coins: ROAD.cost})) return 'poor';
-    t.road = true; roadChanged(s); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'path'}); return true;
+    t.road = true; roadChanged(s, t.x, t.z); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'path'}); return true;
   }
-  if (tool === 'clear' && t.road) { delete t.road; roadChanged(s); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'clear'}); return true; }   // no refund
+  if (tool === 'clear' && t.road) { delete t.road; roadChanged(s, t.x, t.z); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'clear'}); return true; }   // no refund
   if (tool === 'hoe') {
     if (!canTill(s, t.x, t.z)) return false;
     if (!pay(s, {coins: hoeCost(s)})) return 'poor';
@@ -717,7 +755,7 @@ export function paintTile(s, t, tool) {
     const n = t.n;
     if (t.res) return false;
     if ((n.k === 'tree' || n.k === 'rock') && featStage(n) > 0 && !pay(s, {coins: CLEAR_COST[n.k]})) return 'poor';
-    t.n = null; s._feat = null; blockChanged(s); ev(s, {type: 'feat', x: t.x, z: t.z}); return true;
+    t.n = null; s._feat = null; blockChanged(s, t.x, t.z); ev(s, {type: 'feat', x: t.x, z: t.z}); return true;
   }
   if (tool === 'flower') {   // wild flowers on grass: pretty (decoration only; bees need orchard plants)
     if (t.soil || t.n || t.road) return false;
@@ -789,7 +827,7 @@ export function useItem(s, id, t) {
     p.fert = USES.fertilizer.fert; t = p;
   } else if (id === 'tonic') {
     if (p && p.crop && p.crop.g < 1) { p.crop.g = 1; t = p; }
-    else if (t.n && t.n.k === 'tree' && t.n.g < 1 && !occupied(s, t) && !t.res) { t.n.g = 1; blockChanged(s); ev(s, {type: 'feat', x: t.x, z: t.z}); }
+    else if (t.n && t.n.k === 'tree' && t.n.g < 1 && !occupied(s, t) && !t.res) { t.n.g = 1; blockChanged(s, t.x, t.z); ev(s, {type: 'feat', x: t.x, z: t.z}); }
     else return false;
   } else if (id === 'sapling') {
     if (t.soil || t.n || t.road || !roomFor(s, t.x, t.z, t)) return false;
@@ -1804,7 +1842,7 @@ function hitJob(kind, cat, ok) {
           s.stats.mined = (s.stats.mined || 0) + 1;
         }
         t.n.g = 0; if (kind === 'mine') t.n.v = null;
-        blockChanged(s); ev(s, {type: 'feat', x: t.x, z: t.z});
+        blockChanged(s, t.x, t.z); ev(s, {type: 'feat', x: t.x, z: t.z});
       }, 'work');
       return true;
     }}),
@@ -1887,17 +1925,29 @@ export function restSpot(s, a, h) {
 // the shortcut is no slower. Buildings don't block (v1.3): walkers go through and past them. Routes are found again
 // when something starts or stops blocking (a tree grows) or a path is laid or cleared (s._brev).
 const RAD = 0.18;   // a walker's half width: lines keep this far from trees, rocks and the island edge
-const PATH_NODES = 8000;   // search guard: more cells than the biggest farm has, so a real route never hits it
+// search guard: a short route never needs more than 8000 pops; a long one gets more (25 per squared cell of distance, at most 60000)
+const pathNodes = d => Math.min(60000, 8000 + 25 * d * d);
 const roadMul = t => t && t.road ? ROAD.speed : 1;
 export const roadSpeedAt = (s, x, z) => roadMul(tileAt(s, Math.floor(x), Math.floor(z)));
-// The walking grid as flat arrays over the land's bounds (fast to look up), rebuilt when _brev changes.
+// The walking grid as flat arrays over the land's bounds (fast to look up), kept per chunk: a changed cell marks its chunk
+// (blockChanged / roadChanged with x, z) and only those chunks are written again; a bought chunk or an unknown change rebuilds all.
 // walk: 0 no land, 1 open, 2 a tree or rock. cost: seconds per cell at speed 1 (a path is quicker).
+function gridChunk(s, g, cx, cz) {
+  const k = cx + ',' + cz; let roads = 0;
+  for (let x = cx * CS; x < cx * CS + CS; x++) for (let z = cz * CS; z < cz * CS + CS; z++) {
+    const t = tileAt(s, x, z), i = x - g.x0 + (z - g.z0) * g.W; if (!t) { g.walk[i] = 0; g.cost[i] = 1; continue; }
+    g.walk[i] = blocked(t) ? 2 : 1; if (t.road) { g.cost[i] = 1 / ROAD.speed; roads++; } else g.cost[i] = 1;
+  }
+  g.roadN += roads - (g.rc.get(k) || 0); g.rc.set(k, roads); g.roads = g.roadN > 0;
+}
 function walkGrid(s) {
-  const g = s._grid; if (g && g.rev === (s._brev | 0)) return g;
-  const [x0, z0, x1, z1] = bounds(s), W = x1 - x0, H = z1 - z0, walk = new Uint8Array(W * H), cost = new Float32Array(W * H).fill(1);
-  let roads = false;
-  for (const t of s.tiles) { const i = t.x - x0 + (t.z - z0) * W; walk[i] = blocked(t) ? 2 : 1; if (t.road) { cost[i] = 1 / ROAD.speed; roads = true; } }
-  return s._grid = {rev: s._brev | 0, x0, z0, W, H, walk, cost, roads};
+  let g = s._grid; const rev = s._brev | 0; if (g && g.rev === rev) return g;
+  if (!g || g.all || g.n !== s.chunks.length) {
+    const [x0, z0, x1, z1] = bounds(s), W = x1 - x0, H = z1 - z0;
+    g = s._grid = {rev, x0, z0, W, H, walk: new Uint8Array(W * H), cost: new Float32Array(W * H).fill(1), roads: false, roadN: 0, rc: new Map(), n: s.chunks.length, all: false, dirty: null};
+    for (const k of s.chunks) { const [cx, cz] = k.split(',').map(Number); gridChunk(s, g, cx, cz); }
+  } else if (g.dirty) { for (const k of g.dirty) { const [cx, cz] = k.split(',').map(Number); gridChunk(s, g, cx, cz); } }
+  g.dirty = null; g.rev = rev; return g;
 }
 // a tiny binary heap of cell indices by cost (two parallel arrays)
 function hpush(hf, hi, f, i) {
@@ -1916,6 +1966,7 @@ function hpop(hf, hi) {
   }
   return top;
 }
+const A = {n: 0, g: null, from: null, st: null, dn: null, gen: 0};
 export function findPath(s, a, tx, tz) {
   const G = walkGrid(s), {x0, z0, W, H, walk, cost, roads} = G;
   const sx = Math.floor(a.x), sz = Math.floor(a.z), gx = Math.floor(tx), gz = Math.floor(tz);
@@ -1927,25 +1978,30 @@ export function findPath(s, a, tx, tz) {
   if (si < 0 || !walk[si]) return [[tx, tz]];   // not on the land (never happens in play): head straight there
   // A*: the guess is the straight distance at path speed, never more than the real cost
   const hk = roads ? 1 / ROAD.speed : 1, h = i => Math.hypot(i % W + x0 - gx, Math.floor(i / W) + z0 - gz) * hk;
-  const N = W * H, g = new Float64Array(N).fill(Infinity), from = new Int32Array(N).fill(-1), done = new Uint8Array(N), hf = [], hi = [];
-  g[si] = 0; hpush(hf, hi, h(si), si);
+  // the search arrays are shared and stamped (a cell is only valid when its stamp is this search's), so a search costs what it visits, not the size of the land
+  const N = W * H; if (A.n < N) { A.n = N; A.g = new Float64Array(N); A.from = new Int32Array(N); A.st = new Int32Array(N); A.dn = new Int32Array(N); A.gen = 0; }
+  const gen = ++A.gen, gA = A.g, from = A.from, st = A.st, dn = A.dn, hf = [], hi = [], vis = [];
+  const gv = i => st[i] === gen ? gA[i] : Infinity;
+  gA[si] = 0; from[si] = -1; st[si] = gen; vis.push(si); hpush(hf, hi, h(si), si);
   let found = si === gi;
-  for (let pops = 0; hf.length && !found && pops < PATH_NODES; pops++) {
-    const i = hpop(hf, hi); if (done[i]) continue;
-    done[i] = 1; if (i === gi) { found = true; break; }
+  const limit = pathNodes(Math.max(Math.abs(sx - gx), Math.abs(sz - gz)));
+  for (let pops = 0; hf.length && !found && pops < limit; pops++) {
+    const i = hpop(hf, hi); if (dn[i] === gen) continue;
+    dn[i] = gen; if (i === gi) { found = true; break; }
     const x = i % W + x0, z = Math.floor(i / W) + z0;
     for (const [dx, dz] of DIR8) {
       const j = idx(x + dx, z + dz);
-      if (j < 0 || done[j] || !okI(j)) continue;
+      if (j < 0 || dn[j] === gen || !okI(j)) continue;
       if (dx && dz && (!ok(x + dx, z) || !ok(x, z + dz))) continue;   // no squeezing between two corners
-      const ng = g[i] + (dx && dz ? Math.SQRT2 : 1) * (cost[i] + cost[j]) / 2;
-      if (ng >= g[j]) continue;
-      g[j] = ng; from[j] = i; hpush(hf, hi, ng + h(j), j);
+      const ng = gA[i] + (dx && dz ? Math.SQRT2 : 1) * (cost[i] + cost[j]) / 2;
+      if (ng >= gv(j)) continue;
+      if (st[j] !== gen) { st[j] = gen; vis.push(j); }
+      gA[j] = ng; from[j] = i; hpush(hf, hi, ng + h(j), j);
     }
   }
   let end = gi;
   if (!found) {   // no way there: walk to the reachable cell closest to it instead of through things
-    let bd = 1e9; for (let i = 0; i < N; i++) if (g[i] < Infinity) { const d = Math.hypot(i % W + x0 - gx, Math.floor(i / W) + z0 - gz); if (d < bd) { bd = d; end = i; } }
+    let bd = 1e9; for (const i of vis) { const d = Math.hypot(i % W + x0 - gx, Math.floor(i / W) + z0 - gz); if (d < bd) { bd = d; end = i; } }
     if (end === si) return [[a.x, a.z]];
   }
   const pts = []; for (let i = end; i >= 0; i = from[i]) pts.unshift([i % W + x0 + 0.5, Math.floor(i / W) + z0 + 0.5]);
@@ -2352,6 +2408,11 @@ export const MIGRATIONS = {
     masteryCheck(s, true);
     s.v = 28;
   },
+  28(s) {
+    // v1.26: buildings can be turned (b.r = quarter turns clockwise); every old building stands as it was (r = 0).
+    for (const b of s.buildings || []) if (b) b.r = 0;
+    s.v = 29;
+  },
   17(s) {
     // v1.13: the farmer has a work list too: catching, farming, hauling, foraging, mining, fishing, all on
     for (const a of s.agents || []) if (a.kind === 'farmer') a.works = makeFarmerWorks();
@@ -2628,7 +2689,9 @@ export function normalize(s) {
   }
   for (const b of s.buildings) {
     const d = BUILDINGS[b.kind];
-    b.fw = num(b.fw, d.fw, 1); b.fd = num(b.fd, d.fd, 1);
+    b.r = Number.isFinite(b.r) ? ((Math.floor(b.r) % 4) + 4) % 4 : 0;
+    const [tw, td] = footprint(b.kind, b.r);
+    b.fw = num(b.fw, tw, 1); b.fd = num(b.fd, td, 1);
     if (b.build && !(Number.isFinite(b.build.t) && Number.isFinite(b.build.need))) delete b.build;
     if (b.build || (b.rb && !(Number.isFinite(b.rb.t) && Number.isFinite(b.rb.total) && b.rb.total > 0))) delete b.rb;
     else if (b.rb) b.rb = {t: Math.min(b.rb.total, Math.max(0, b.rb.t)), total: b.rb.total};
