@@ -7,11 +7,11 @@
 <style>
 /* THE PIXEL RULE (UI): one UI pixel = 2 CSS px. Icons draw at 2 CSS px per art pixel, our Bramble fonts (art/font) at 16px
    (one font pixel = 2 CSS px), borders and outlines in 2px steps. Bramble = mixed-case text, Bramble Small = caps labels. */
-@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.18.0) format('woff2');font-display:block}
-@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.18.0) format('woff2');font-display:block}
+@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.18.1) format('woff2');font-display:block}
+@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.18.1) format('woff2');font-display:block}
 /* UI look (v1.4): the farm's own palette and shape language (Hades: UI drawn in the world's art) as a Stardew-style
    hotbar. Cream paper, wood edges, a dark brown outline, leaf green = can afford / done, soft red = can't. */
-:root{--u:2px;--hb:72px;
+:root{--u:2px;--hb:60px;
   --ink:#3e2a1f;--line:#3e2a1f;--cream:#f3e9d2;--cream2:#e8d8b5;--cream3:#cdb88a;--wood:#8a5a3b;--wood2:#6b4129;--leaf:#6fae4a;--leaf2:#3f7a2c;
   --paper:#f3e9d2;--head:#6b4129;--warn:#8f3524;--good:#3f7a2c;--dim:#cdb88a;--hov:#faf2de;--sel:#fff9ea;--on:#e4f1cd;--gold:#e8b53a;--berry:#c8553d;--berry2:#8f3524;--dark:#3e2a1f;--soft:#6b4a33;--f-body:Bramble,monospace;--f-small:'Bramble Small',Bramble,monospace}
 :root.dark{--ink:#f1e6cc;--line:#0f0a12;--cream:#2a2133;--cream2:#372c44;--cream3:#1c1524;--wood:#6b4a33;--wood2:#3f2a1d;--soft:#c2b296;--paper:#f3e9d2;--head:#e6bf8c;--warn:#ff9a85;--good:#9be36d;--dim:#a99bb8;--hov:#463a56;--sel:#4b3d5e;--on:#2e4a2c;--dark:#0f0a12;--leaf2:#4f9a2c;color-scheme:dark}
@@ -177,6 +177,15 @@ html.mq-land #toolchip{bottom:calc(var(--hb) + 10px)}
 
 .tab.gear{min-width:48px;width:48px;align-self:center;height:48px}
 .tab.on{background:var(--cream);box-shadow:inset 0 -4px 0 var(--leaf),inset 0 2px 0 #fff9,0 0 0 2px var(--line),0 0 0 4px var(--gold)}
+/* Minimal bottom bar (Binaya, 2026-11-27: "make this UI more minimal"): no frame round the buttons, square icon buttons;
+   the name shows in a small tag above a button on hover, a new thing is a small red dot (phones keep their own sizes below) */
+#bottom.panel{background:none;box-shadow:none;padding:4px;gap:6px}
+html:not(.mq-narrow):not(.mq-land) #bottom{overflow:visible}
+html:not(.mq-narrow):not(.mq-land) .tab{min-width:0;width:48px;height:48px;padding:0}
+.tab .tl{pointer-events:none}
+html:not(.mq-narrow):not(.mq-land) .tab .tl{position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);padding:2px 6px 3px;background:var(--cream);box-shadow:0 0 0 2px var(--wood),0 0 0 4px var(--line);display:none}
+html:not(.mq-narrow):not(.mq-land) .tab:hover .tl{display:block}
+.tab .new{font-size:0;line-height:0;width:10px;height:10px;padding:0;right:-3px;top:-3px}
 .new{position:absolute;right:-4px;top:-8px;z-index:1;font:16px/16px var(--f-small);font-style:normal;color:#fff;background:var(--berry);padding:0 4px 1px;box-shadow:0 0 0 2px var(--line);pointer-events:none}
 .new[hidden]{display:none}
 
@@ -711,11 +720,11 @@ applyUI();
 <div id="err">The 3D library did not load. Reload the page to try again.</div>
 <script src="vendor/three.min.js"></script>
 <!-- the version tag on every game file: bump it on each release so browsers fetch fresh copies (sprites follow it too) -->
-<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.18.0", "./js/view.js": "./js/view.js?v=1.18.0", "./js/sim.js": "./js/sim.js?v=1.18.0",
-  "./js/data.js": "./js/data.js?v=1.18.0", "./js/models.js": "./js/models.js?v=1.18.0", "./js/goals.js": "./js/goals.js?v=1.18.0", "./js/dev.js": "./js/dev.js?v=1.18.0", "./js/audio.js": "./js/audio.js?v=1.18.0", "./js/font.js": "./js/font.js?v=1.18.0",
-  "./js/arcade.js": "./js/arcade.js?v=1.18.0", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.18.0", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.18.0", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.18.0", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.18.0", "./js/frame_clock.js": "./js/frame_clock.js?v=1.18.0",
-  "./js/battle.js": "./js/battle.js?v=1.18.0", "./js/battle-data.js": "./js/battle-data.js?v=1.18.0", "./js/battle-ui.js": "./js/battle-ui.js?v=1.18.0", "./js/arena.js": "./js/arena.js?v=1.18.0",
-  "./js/voyage.js": "./js/voyage.js?v=1.18.0", "./js/route-ui.js": "./js/route-ui.js?v=1.18.0", "./js/route.js": "./js/route.js?v=1.18.0", "./js/route-data.js": "./js/route-data.js?v=1.18.0"}}</script>
+<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.18.1", "./js/view.js": "./js/view.js?v=1.18.1", "./js/sim.js": "./js/sim.js?v=1.18.1",
+  "./js/data.js": "./js/data.js?v=1.18.1", "./js/models.js": "./js/models.js?v=1.18.1", "./js/goals.js": "./js/goals.js?v=1.18.1", "./js/dev.js": "./js/dev.js?v=1.18.1", "./js/audio.js": "./js/audio.js?v=1.18.1", "./js/font.js": "./js/font.js?v=1.18.1",
+  "./js/arcade.js": "./js/arcade.js?v=1.18.1", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.18.1", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.18.1", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.18.1", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.18.1", "./js/frame_clock.js": "./js/frame_clock.js?v=1.18.1",
+  "./js/battle.js": "./js/battle.js?v=1.18.1", "./js/battle-data.js": "./js/battle-data.js?v=1.18.1", "./js/battle-ui.js": "./js/battle-ui.js?v=1.18.1", "./js/arena.js": "./js/arena.js?v=1.18.1",
+  "./js/voyage.js": "./js/voyage.js?v=1.18.1", "./js/route-ui.js": "./js/route-ui.js?v=1.18.1", "./js/route.js": "./js/route.js?v=1.18.1", "./js/route-data.js": "./js/route-data.js?v=1.18.1"}}</script>
 <script type="module">import './js/main.js';</script>
 </body>
 </html>
