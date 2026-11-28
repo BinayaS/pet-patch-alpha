@@ -36,7 +36,7 @@ export const items = [
 ];
 export const kits = ['hot', 'peek', 'steady'];
 
-const COPIES = 3, GUESSES = 10, SHORT = 10, FLIP = 0.55, FLIPT = 0.3, MID = [5, 6, 4, 7, 3, 8], FD = 1 / 3;
+const COPIES = 3, GUESSES = 10, SHORT = 10, FLIP = 0.5, FLIPT = 0.2, MID = [5, 6, 4, 7, 3, 8], FD = 1 / 3;
 export const GEO = {COPIES, GUESSES, SHORT, FLIP, FLIPT};
 const count = (list, id) => list.filter(x => x === id).length;
 const rankId = r => 'Rank ' + r;
@@ -63,7 +63,7 @@ function buildDeck(c, m, rand, short) {
 export function newFloor(c, rand) {
   const m = mods(c.items), fd = c.bosses.includes('facedown'), short = c.bosses.includes('short'), greedy = c.bosses.includes('greedy');
   const g = {m, deck: buildDeck(c, m, rand, short), cur: null, hid: false, prev: null, prevHid: false, left: GUESSES + m.steady, pot: 0, streak: 0, score: 0, over: false,
-    fl: 0, t: 0, res: null, fx: null, pv: null, peeks: m.peek, pk: false, dd: false, sc: false, mask: 0, bk: false, fd, short, greedy};
+    fl: 0, ts: 1, t: 0, res: null, fx: null, pv: null, peeks: m.peek, pk: false, dd: false, sc: false, mask: 0, bk: false, fd, short, greedy};
   g.cur = g.deck.pop(); g.hid = fd && rand() < FD;
   return g;
 }
@@ -130,7 +130,7 @@ export function act(g, c, what, arg, rand) {
   return false;
 }
 export function step(g, c, dt, rand) {
-  g.t += dt; if (g.fl > 0) g.fl = Math.max(0, g.fl - dt);
+  g.t += dt; if (g.fl > 0) g.fl = Math.max(0, g.fl - dt * (g.ts === undefined ? 1 : g.ts));
   if (g.fx) { g.fx.t += dt; if (g.fx.t > 1) g.fx = null; }
 }
 
@@ -147,37 +147,79 @@ export const pad = g => {
 };
 
 // ---------- the view (160 x 120) ----------
+// One guess plays in FLIP seconds (g.fl counts down): the next card flips (0 - FLIPT), the result lands (right guess: the card hops and the pot
+// counts up; wrong: red shake, the pot bursts into coins), then the card slides to the left spot while a new deck card slides in (SLIDE - FLIP).
 const CX = [24, 96], CY = 14;   // the two cards: the card shown (left) and the next one (right)
+const REV = FLIPT, SLIDE = 0.36, POT = [50, 80], SCORE = [30, 9];
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 function face(g2, K, x, y, cd, hidden) {
   if (hidden || !cd) return K.card(g2, x, y, null);
   if (cd.f === 1) return K.card(g2, x, y, {r: 'W', k: 6}, K.C.gold);
   return K.card(g2, x, y, cd, cd.f === 2 ? K.C.gold : null);
 }
-function flipDraw(g2, K, x, y, back, fc, hid, t) {   // t 0..1: the card closes like a door and opens on its face (cropped, never scaled: the pixels stay crisp)
+function flipDraw(g2, K, x, y, fc, hid, t) {   // t 0..1: the card closes like a door and opens on its face (cropped, never scaled: the pixels stay crisp)
   const open = t < 0.5 ? 1 - t * 2 : (t - 0.5) * 2, w = Math.round(42 * open);
   if (w < 2) return;
   g2.save(); g2.beginPath(); g2.rect(x + 20 - (w >> 1), y - 1, w, 58); g2.clip();
   if (t < 0.5) K.card(g2, x, y, null); else face(g2, K, x, y, fc, hid);
   g2.restore();
 }
+export const busy = g => g.fl > 0;
+const elapsed = g => (g.fl > 0 ? FLIP - g.fl : 9);
+// presentation: what happened since the last frame (the guess result, a bank) -> sounds, pops, particles, counters
+export function juice(g, c, info, K) {
+  const {fx, v} = info, e = elapsed(g), rev = e >= REV, pv = g.pv && !rev;
+  if (v.init === undefined) { v.init = 1; v.res = g.res; v.fx = g.fx; v.rev = true; v.hold = false; fx.count('pot', g.pot, true); fx.count('score', g.score, true); }
+  if (g.res !== v.res) { v.res = g.res; v.rev = false; K.snd('click', 0.6, 1.4); }   // the card is dealt
+  if (g.fx && g.fx !== v.fx && rev) {   // a bank: coins fly from the pot to the score, then the score counts up
+    v.fx = g.fx; const val = Number(g.fx.txt.slice(1)) || 0, n = Math.min(8, 3 + (val / 5 | 0));
+    v.hold = true; v.old = g.score - val; fx.pop(POT[0], POT[1] - 12, g.fx.txt, 'gold', true); fx.shake(0.2);
+    fx.fly(POT[0], POT[1] - 2, SCORE[0], SCORE[1] + 2, n, '#ffd166', 0.4, i => { K.snd('coin', 0.5, 1 + 0.05 * i); if (i === n - 1) v.hold = false; });
+  }
+  fx.count('pot', pv ? g.pv.pot : g.pot); fx.count('score', pv ? g.pv.score : v.hold ? v.old : g.score);
+  if (!v.rev && rev && g.res) {
+    v.rev = true; const r = g.res, pr = g.pv ? g.pv.pot : 0, st = g.streak;
+    if (r.ok) {
+      K.snd('coin', 0.8, 1 + 0.09 * Math.min(10, st)); fx.shake(0.1 + 0.07 * st); fx.pop(CX[1] + 20, CY + 14, '+' + r.gain, 'gold', true);
+      fx.burst(CX[1] + 20, CY + 28, 4 + Math.min(8, st * 2), ['#ffffff', '#ffd166', '#e8872b'], {speed: 40, life: 0.4, up: true});
+      if (st > 1) { fx.pop(116, 70, 'x' + (st + 1 + g.m.hot), 'orange', true); v.sp = fx.t; }
+      if (st >= 3) fx.confetti(CX[1] + 20, CY + 20, 6 + st);
+    } else if (r.kept) { K.snd('place', 0.7, 1); fx.pop(CX[1] + 20, CY + 14, 'SAVED', 'gold', true); fx.shake(0.2); }
+    else {
+      K.snd('deny', 0.9, 1); fx.shake(0.5); fx.hitstop(0.06); fx.flash(0.25);
+      if (pr > 0) { fx.burst(POT[0], POT[1] - 4, Math.min(18, 4 + (pr / 3 | 0)), ['#ffd166', '#e8a93a', '#8a5a35'], {speed: 55, up: true, life: 0.55}); fx.pop(POT[0], POT[1] - 12, '-' + pr, 'red', true); }
+      fx.burst(148, 12, 8, ['#ff8fb8', '#e0605a', '#a8323f'], {speed: 36, life: 0.4}); fx.pop(146, 20, '-1', 'red');   // a guess is lost
+    }
+  }
+}
 export function draw(g2, g, c, info, K) {
-  const {R, T, TC, TR, C} = K, ft = g.fl > 0 ? (FLIP - g.fl) / FLIPT : 2, flipping = ft < 1, showPv = g.pv && flipping;
-  const pot = showPv ? g.pv.pot : g.pot, streak = showPv ? g.pv.streak : g.streak, sc = Math.floor(showPv ? g.pv.score : g.score), left = showPv ? g.pv.left : g.left;
-  T(g2, 'SCORE ' + sc + '/' + c.target, 4, 9, g.fx && !showPv ? C.gold : sc >= c.target ? C.green : C.ink);
+  const {R, T, TC, TR, C, E} = K, fx = info.fx, e = elapsed(g), rev = e >= REV, pv = g.pv && !rev;
+  const pot = Math.floor(fx.val('pot', g.pot)), streak = pv ? g.pv.streak : g.streak, sc = Math.floor(fx.val('score', g.score)), left = pv ? g.pv.left : g.left;
+  T(g2, 'SCORE ' + sc + '/' + c.target, 4, 9, sc >= c.target ? C.green : C.ink);
   TR(g2, left + (left === 1 ? ' GUESS' : ' GUESSES'), 156, 9, left <= 2 ? C.red : C.dim);
   // the cards
-  const animating = g.fl > 0 && g.prev, lc = animating ? g.prev : g.cur, lh = animating ? g.prevHid : g.hid;
-  face(g2, K, CX[0], CY, lc, lh);
-  if (animating) { if (ft < 1) flipDraw(g2, K, CX[1], CY, null, g.cur, g.hid, ft); else face(g2, K, CX[1], CY, g.cur, g.hid); }
-  else if (g.over || !g.deck.length) R(g2, C.line, CX[1], CY, 40, 56);
+  const animating = g.fl > 0 && g.prev, r = g.res;
+  face(g2, K, CX[0], CY, animating ? g.prev : g.cur, animating ? g.prevHid : g.hid);
+  if (animating) {
+    if (!rev) flipDraw(g2, K, CX[1], CY, g.cur, g.hid, e / REV);
+    else if (e < SLIDE) {   // the result: a right guess hops, a wrong one shakes with a red tint
+      const u = clamp((e - REV) / 0.16, 0, 1), ok = r && (r.ok || r.kept), hop = ok ? -Math.round(5 * Math.sin(Math.PI * u)) : 0, sh = ok ? 0 : Math.round(2 * Math.sin((e - REV) * 70) * (1 - u));
+      face(g2, K, CX[1] + sh, CY + hop, g.cur, g.hid);
+      if (!ok) { g2.globalAlpha = 0.4 * (1 - u); R(g2, C.red, CX[1] + sh, CY + hop, 40, 56); g2.globalAlpha = 1; }
+    } else {   // the card slides to the left spot, a new deck card slides in
+      const u = E.outCubic(clamp((e - SLIDE) / (FLIP - SLIDE), 0, 1));
+      face(g2, K, Math.round(CX[1] + (CX[0] - CX[1]) * u), CY, g.cur, g.hid);
+      if (!g.over && g.deck.length) face(g2, K, Math.round(150 - (150 - CX[1]) * u), CY, null, true);
+    }
+  } else if (g.over || !g.deck.length) R(g2, C.line, CX[1], CY, 40, 56);
   else face(g2, K, CX[1], CY, g.pk ? g.deck[g.deck.length - 1] : null, !g.pk);
-  if (g.fl > 0 && ft >= 1 && g.res) { const r = g.res; TC(g2, r.ok ? '+' + r.gain : r.kept ? 'SAVED' : r.tie ? 'TIE' : 'LOST', 80, 38, r.ok ? C.green : r.kept ? C.gold : C.red); }
+  if (animating && e >= REV && r) TC(g2, r.ok ? '+' + r.gain : r.kept ? 'SAVED' : r.tie ? 'TIE' : 'LOST', 80, 38, r.ok ? C.green : r.kept ? C.gold : C.red);
   else TC(g2, '>', 80, 38, C.line);
   // the pot
-  TC(g2, 'POT ' + pot, 50, 80, pot ? C.gold : C.dim, 'body');
-  TC(g2, 'x' + (streak + 1 + g.m.hot), 116, 80, streak ? C.ink : C.dim, 'body');
+  TC(g2, 'POT ' + pot, POT[0], POT[1], pot ? C.gold : C.dim, 'body');
+  TC(g2, 'x' + (streak + 1 + g.m.hot), 116, 80, streak ? (fx.t - (info.v.sp || -9) < 0.35 ? C.gold : C.ink) : C.dim, 'body');
   // the odds: the deck, and how many of the cards left are higher / lower than the card shown
-  const o = showPv ? g.pv.o : odds(g), blind = g.hid && !showPv;
+  const o = pv ? g.pv.o : odds(g), blind = g.hid && !pv;
   TC(g2, 'DECK ' + o.n, 26, 91, C.dim); TC(g2, 'HIGHER ' + (blind ? '?' : o.hi + o.wild), 80, 91, C.green); TC(g2, 'LOWER ' + (blind ? '?' : o.lo + o.wild), 134, 91, C.blue);
   R(g2, C.line, 20, 94, 120, 4);
   if (!blind && o.n) { const a = Math.round(120 * (o.hi + o.wild) / o.n), b = Math.round(120 * (o.lo + o.wild) / o.n); R(g2, C.green, 20, 94, a, 4); R(g2, C.blue, 140 - b, 94, b, 4); }

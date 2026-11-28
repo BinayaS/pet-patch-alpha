@@ -7,8 +7,8 @@
 <style>
 /* THE PIXEL RULE (UI): one UI pixel = 2 CSS px. Icons draw at 2 CSS px per art pixel, our Bramble fonts (art/font) at 16px
    (one font pixel = 2 CSS px), borders and outlines in 2px steps. Bramble = mixed-case text, Bramble Small = caps labels. */
-@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.18.2) format('woff2');font-display:block}
-@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.18.2) format('woff2');font-display:block}
+@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.18.3) format('woff2');font-display:block}
+@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.18.3) format('woff2');font-display:block}
 /* UI look (v1.4): the farm's own palette and shape language (Hades: UI drawn in the world's art) as a Stardew-style
    hotbar. Cream paper, wood edges, a dark brown outline, leaf green = can afford / done, soft red = can't. */
 :root{--u:2px;--hb:60px;
@@ -251,8 +251,9 @@ html.mq-narrow .lg-arcade .lg-row{grid-template-columns:minmax(0,1.5fr) minmax(0
 html.mq-narrow .lg-arcade .c-bonus{display:none}
 /* Arcade cabinet: a purple pixel cabinet around a 160x120 screen drawn at 2 CSS px per pixel (js/arcade-ui.js). Floors draw on the canvas, every other screen is DOM in .arc-pane. */
 #arc{display:none;position:fixed;inset:0;z-index:20;align-items:center;justify-content:center;background:#141317d9;touch-action:pan-x pan-y;-webkit-user-select:none;user-select:none}
+#arc{--af:2;--u:calc(var(--af)*1px)}
 #arc.on{display:flex}
-.arc-cab{box-sizing:border-box;width:360px;max-width:calc(100% - 12px);padding:8px 12px 10px;background:#4b2a63;box-shadow:inset 0 0 0 2px #6d4388,inset 0 -6px 0 #35194a,0 0 0 2px var(--line),0 0 0 4px var(--gold),0 8px 0 4px #0005}
+.arc-cab{box-sizing:border-box;width:max-content;max-width:calc(100% - 8px);padding:6px 8px 8px;background:#4b2a63;box-shadow:inset 0 0 0 2px #6d4388,inset 0 -6px 0 #35194a,0 0 0 2px var(--line),0 0 0 4px var(--gold),0 8px 0 4px #0005}
 .arc-cab.flash{animation:arcflash .9s steps(6) 1}
 @keyframes arcflash{0%,40%{filter:brightness(1.7) saturate(1.4)}100%{filter:none}}
 .arc-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;padding:2px 2px 2px 10px;background:#241431;box-shadow:inset 0 0 0 2px #0006;color:var(--gold);font:16px/24px var(--f-small)}
@@ -267,35 +268,43 @@ html.mq-narrow .lg-arcade .c-bonus{display:none}
 .ai{display:inline-block;vertical-align:middle}
 .arc-tabs{display:flex;align-items:center;gap:4px;flex:1}.arc-tabs .arc-st{margin-left:auto}
 .arc-tab{min-height:24px;padding:0 8px;background:#3a2460;color:#cdb8e8;font:16px/24px var(--f-small)}.arc-tab.on{background:var(--gold);color:#3a2460}
-.arc-scr{padding:6px;background:#0d0a14;box-shadow:inset 0 0 0 2px #000,0 0 0 2px #6d4388}
-#arcCv{display:block;width:320px;max-width:100%;height:auto;aspect-ratio:4/3;image-rendering:pixelated;background:#1b1730;touch-action:none;cursor:pointer}
-.arc-pane{display:none;box-sizing:border-box;width:320px;max-width:100%;height:240px;overflow-y:auto;overflow-x:hidden;padding:6px;background:#1b1730;color:#cdb8e8;font:16px/20px var(--f-small);scrollbar-width:thin;scrollbar-color:#6d4388 #120e22}
-.arc-pane::-webkit-scrollbar{width:8px}.arc-pane::-webkit-scrollbar-track{background:#120e22}.arc-pane::-webkit-scrollbar-thumb{background:#6d4388}
-.arc-pane b{font:16px/20px var(--f-body);color:#fff;display:block}
-.arc-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;color:var(--gold)}
-.arc-h span,.arc-row em,.arc-mini{display:inline-flex;align-items:center;gap:4px}
-.arc-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;padding:4px 6px;background:#241431;box-shadow:inset 0 0 0 2px #0006}
+/* the screen: 160x120 art pixels, 1 art px = --af CSS px (js/arcade-ui.js picks the whole number that fits); every DOM screen inside uses var(--u) */
+.arc-scr{padding:4px;width:max-content;max-width:100%;background:#0d0a14;box-shadow:inset 0 0 0 2px #000,0 0 0 2px #6d4388}
+.arc-vp{position:relative;width:calc(var(--u)*160);height:calc(var(--u)*120);overflow:hidden;background:#1b1730;touch-action:none}
+.arc-sh{position:absolute;left:0;top:0;width:100%;height:100%}
+#arcCv{display:block;width:100%;height:100%;image-rendering:pixelated;background:#1b1730;touch-action:none;cursor:pointer}
+.arc-pane{display:none;box-sizing:border-box;position:absolute;left:0;top:0;width:100%;height:100%;overflow-y:auto;overflow-x:hidden;padding:calc(var(--u)*2) calc(var(--u)*3);background:#1b1730;color:#cdb8e8;font:calc(var(--u)*8)/calc(var(--u)*10) var(--f-small);scrollbar-width:thin;scrollbar-color:#6d4388 #120e22}
+.arc-pane.in{animation:arcin .2s ease-out 1}
+@keyframes arcin{from{transform:translateY(calc(var(--u)*4));opacity:0}to{transform:none;opacity:1}}
+.arc-pane::-webkit-scrollbar{width:calc(var(--u)*3)}.arc-pane::-webkit-scrollbar-track{background:#120e22}.arc-pane::-webkit-scrollbar-thumb{background:#6d4388}
+.arc-pane b{font:calc(var(--u)*8)/calc(var(--u)*10) var(--f-body);color:#fff;display:block}
+.arc-pane i{font-style:normal}
+.arc-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:calc(var(--u)*2);color:var(--gold)}
+.arc-sub{margin-bottom:calc(var(--u)*2);color:#cdb8e8}
+.arc-h span,.arc-row em,.arc-mini{display:inline-flex;align-items:center;gap:calc(var(--u)*2)}
+.arc-row{display:flex;align-items:center;justify-content:space-between;gap:calc(var(--u)*4);margin-bottom:calc(var(--u)*2);padding:calc(var(--u)*2) calc(var(--u)*3);background:#241431;box-shadow:inset 0 0 0 calc(var(--u)*1) #0006}
 .arc-row>span{min-width:0}.arc-row.own{opacity:.6}.arc-row.dim{opacity:.5}.arc-row em{font-style:normal;color:#9be36d;text-align:right;flex:none}
-.arc-mini{flex:none;min-width:40px;min-height:28px;justify-content:center;padding:0 8px;background:var(--cream2);color:var(--ink);font:16px/24px var(--f-small);box-shadow:inset 0 -4px 0 var(--cream3),0 0 0 2px var(--line)}
-.arc-mini:active{transform:translateY(2px)}.arc-mini:disabled{opacity:.5;cursor:default;transform:none}
-.arc-cards{display:flex;flex-direction:column;gap:6px}
-.arc-card{display:block;width:100%;padding:6px 8px 8px;text-align:left;background:#241431;color:#cdb8e8;font:16px/20px var(--f-small);box-shadow:inset 0 0 0 2px #6d4388}
-.arc-card:hover{background:#2f1b42}.arc-card:active{transform:translateY(2px)}
-.arc-card b{display:flex;justify-content:space-between;align-items:baseline;gap:8px}.arc-card i{font-style:normal;color:#8f86b0}.arc-card span{display:block}
-.arc-card.r-rare{box-shadow:inset 0 0 0 2px #5aa9e6}.arc-card.r-legendary{box-shadow:inset 0 0 0 2px var(--gold),0 0 0 2px #ffd16655}
+.arc-mini{flex:none;min-width:calc(var(--u)*20);min-height:calc(var(--u)*14);justify-content:center;padding:0 calc(var(--u)*4);background:var(--cream2);color:var(--ink);font:calc(var(--u)*8)/calc(var(--u)*12) var(--f-small);box-shadow:inset 0 calc(var(--u)*-2) 0 var(--cream3),0 0 0 calc(var(--u)*1) var(--line)}
+.arc-mini:active{transform:translateY(2px) scale(1.05,.9)}.arc-mini:disabled{opacity:.5;cursor:default;transform:none}
+.arc-cards{display:flex;flex-direction:column;gap:calc(var(--u)*2)}
+.arc-card{display:block;width:100%;padding:calc(var(--u)*2) calc(var(--u)*3) calc(var(--u)*3);text-align:left;background:#241431;color:#cdb8e8;font:calc(var(--u)*8)/calc(var(--u)*9) var(--f-small);box-shadow:inset 0 0 0 calc(var(--u)*1) #6d4388}
+.arc-card:hover{background:#2f1b42}.arc-card:active{transform:translateY(2px) scale(1.02,.94)}
+.arc-card b{display:flex;justify-content:space-between;align-items:baseline;gap:calc(var(--u)*4)}.arc-card i{font-style:normal;color:#8f86b0}.arc-card span{display:block}
+.arc-card.r-rare{box-shadow:inset 0 0 0 calc(var(--u)*1) #5aa9e6}.arc-card.r-legendary{box-shadow:inset 0 0 0 calc(var(--u)*1) var(--gold),0 0 0 calc(var(--u)*1) #ffd16655}
 .arc-card.r-rare i,b.r-rare{color:#5aa9e6}.arc-card.r-legendary i,b.r-legendary{color:var(--gold)}b.r-common{color:#fff}
-.arc-lobby{display:grid;grid-template-columns:1fr 1fr;gap:4px}
-.arc-stat{padding:4px 6px;background:#241431;box-shadow:inset 0 0 0 2px #0006}.arc-stat span{display:block;color:#8f86b0}
+.arc-lobby{display:grid;grid-template-columns:repeat(3,1fr);gap:calc(var(--u)*2)}
+.arc-stat{padding:calc(var(--u)*2) calc(var(--u)*3);background:#241431;box-shadow:inset 0 0 0 calc(var(--u)*1) #0006}.arc-stat span{display:block;color:#8f86b0}
 .arc-stat.bonus{grid-column:1/-1}.arc-stat.bonus.got b{color:#9be36d}
-.arc-heat{grid-column:1/-1;display:flex;align-items:center;justify-content:center;gap:12px;color:var(--gold)}.arc-heat b{color:var(--gold);min-width:80px;text-align:center}
+.arc-heat{grid-column:1/-1;display:flex;align-items:center;justify-content:center;gap:calc(var(--u)*6);color:var(--gold)}.arc-heat b{color:var(--gold);min-width:calc(var(--u)*40);text-align:center}
 .arc-note{grid-column:1/-1;color:#cdb8e8;text-align:center}
-.arc-end{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:8px;text-align:center}
-.arc-big{font:32px/36px var(--f-body);color:#fff}.arc-end.ok .arc-big{color:var(--gold)}.arc-end.bad .arc-big{color:#ff8a7a}
-.arc-line{display:flex;align-items:center;justify-content:center;gap:4px;color:#e8d9ff}.arc-line.gold{color:var(--gold)}
+.arc-end{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:calc(var(--u)*4);text-align:center}
+.arc-big{font:calc(var(--u)*16)/calc(var(--u)*18) var(--f-body);color:#fff}.arc-end.ok .arc-big{color:var(--gold)}.arc-end.bad .arc-big{color:#ff8a7a}
+.arc-line{display:flex;align-items:center;justify-content:center;gap:calc(var(--u)*2);color:#e8d9ff}.arc-line.gold{color:var(--gold)}
 .arc-pad{display:flex;gap:8px;margin-top:8px}
-.arc-lobby{grid-template-columns:repeat(3,1fr)}
-.arc-locks{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:2px}.arc-locks span{width:100%;color:#8f86b0}
-.arc-locks i{width:28px;height:28px;display:grid;place-items:center;font-style:normal;color:#5b5078;background:#241431;box-shadow:inset 0 0 0 2px #0006}
+.arc-locks{display:flex;flex-wrap:wrap;gap:calc(var(--u)*2);align-items:center;margin-top:calc(var(--u)*1)}.arc-locks span{width:100%;color:#8f86b0}
+.arc-locks i{width:calc(var(--u)*14);height:calc(var(--u)*14);display:grid;place-items:center;font-style:normal;color:#5b5078;background:#241431;box-shadow:inset 0 0 0 calc(var(--u)*1) #0006}
+.sq{animation:arcsq .16s ease-out 1}
+@keyframes arcsq{0%{transform:scale(1.08,.86)}60%{transform:scale(.97,1.05)}100%{transform:none}}
 .arc-own{margin-top:8px}
 .arc-chips{display:flex;flex-wrap:wrap;gap:8px 4px;max-height:92px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#6d4388 #120e22}
 .arc-own:empty{display:none}
@@ -312,7 +321,7 @@ html.mq-narrow .arc-chips{gap:10px 4px}
 html.mq-narrow .arc-mini{min-height:44px;min-width:56px}
 html.mq-narrow .arc-card{min-height:44px}
 /* landscape: the screen on the left, the title, run map, charms and buttons in a column on the right (the whole cabinet must fit 390 px) */
-html.mq-land .arc-cab{display:grid;width:min(720px,calc(100% - 12px));grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto auto 1fr auto;column-gap:10px;align-items:start}
+html.mq-land .arc-cab{display:grid;width:max-content;max-width:calc(100% - 8px);grid-template-columns:auto 236px;grid-template-rows:auto auto 1fr auto;column-gap:10px;align-items:start}
 html.mq-land .arc-scr{grid-column:1;grid-row:1/5}
 html.mq-land .arc-top,html.mq-land .arc-strip,html.mq-land .arc-own,html.mq-land .arc-pad{grid-column:2}
 html.mq-land .arc-own{margin-top:0}
@@ -324,7 +333,7 @@ html.mq-land .arc-pad{margin-top:0;align-self:end}
 .arc-b.big:hover{background:#dd6a50}
 .arc-b.go{background:var(--leaf);color:#fff;text-shadow:0 2px 0 #0004;box-shadow:inset 0 -4px 0 var(--leaf2),inset 0 2px 0 #fff5,0 0 0 2px var(--line)}
 .arc-b.go:hover{background:#82c55b}
-.arc-b:active{transform:translateY(2px)}
+.arc-b:active{transform:translateY(2px) scale(1.04,.92)}
 .arc-b:disabled{opacity:.5;cursor:default;transform:none}
 .arc-b:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 /* phones: its own compact Ledger. Each row has two lines (the crop and its coins, then the details); the header becomes a row of SORT chips. */
@@ -736,11 +745,11 @@ applyUI();
 <div id="err">The 3D library did not load. Reload the page to try again.</div>
 <script src="vendor/three.min.js"></script>
 <!-- the version tag on every game file: bump it on each release so browsers fetch fresh copies (sprites follow it too) -->
-<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.18.2", "./js/view.js": "./js/view.js?v=1.18.2", "./js/sim.js": "./js/sim.js?v=1.18.2",
-  "./js/data.js": "./js/data.js?v=1.18.2", "./js/models.js": "./js/models.js?v=1.18.2", "./js/goals.js": "./js/goals.js?v=1.18.2", "./js/dev.js": "./js/dev.js?v=1.18.2", "./js/audio.js": "./js/audio.js?v=1.18.2", "./js/font.js": "./js/font.js?v=1.18.2",
-  "./js/arcade.js": "./js/arcade.js?v=1.18.2", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.18.2", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.18.2", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.18.2", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.18.2", "./js/frame_clock.js": "./js/frame_clock.js?v=1.18.2",
-  "./js/battle.js": "./js/battle.js?v=1.18.2", "./js/battle-data.js": "./js/battle-data.js?v=1.18.2", "./js/battle-ui.js": "./js/battle-ui.js?v=1.18.2", "./js/arena.js": "./js/arena.js?v=1.18.2",
-  "./js/voyage.js": "./js/voyage.js?v=1.18.2", "./js/route-ui.js": "./js/route-ui.js?v=1.18.2", "./js/route.js": "./js/route.js?v=1.18.2", "./js/route-data.js": "./js/route-data.js?v=1.18.2"}}</script>
+<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.18.3", "./js/view.js": "./js/view.js?v=1.18.3", "./js/sim.js": "./js/sim.js?v=1.18.3",
+  "./js/data.js": "./js/data.js?v=1.18.3", "./js/models.js": "./js/models.js?v=1.18.3", "./js/goals.js": "./js/goals.js?v=1.18.3", "./js/dev.js": "./js/dev.js?v=1.18.3", "./js/audio.js": "./js/audio.js?v=1.18.3", "./js/font.js": "./js/font.js?v=1.18.3",
+  "./js/arcade.js": "./js/arcade.js?v=1.18.3", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.18.3", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.18.3", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.18.3", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.18.3", "./js/frame_clock.js": "./js/frame_clock.js?v=1.18.3",
+  "./js/battle.js": "./js/battle.js?v=1.18.3", "./js/battle-data.js": "./js/battle-data.js?v=1.18.3", "./js/battle-ui.js": "./js/battle-ui.js?v=1.18.3", "./js/arena.js": "./js/arena.js?v=1.18.3",
+  "./js/voyage.js": "./js/voyage.js?v=1.18.3", "./js/route-ui.js": "./js/route-ui.js?v=1.18.3", "./js/route.js": "./js/route.js?v=1.18.3", "./js/route-data.js": "./js/route-data.js?v=1.18.3"}}</script>
 <script type="module">import './js/main.js';</script>
 </body>
 </html>

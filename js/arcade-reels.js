@@ -39,7 +39,9 @@ export const kits = ['can', 'lens', 'rain'];
 
 const SYM = {sprout: 1, seed: 0, sun: 1, rain: 0, flower: 2, crow: 2, bee: 1, pumpkin: 6, clover: 1, sunflower: 2, coin: 2, gem: 4};
 const BASE = {sprout: 8, seed: 4}, MIN_BAG = 10, SPINS = 5, LINE_BONUS = 8;
-const STOP = [0.45, 0.67, 0.89], SETTLE = 0.95, END = 1.9;   // seconds: each column stops, the score lands, the last spin shows its points before the floor ends
+// seconds: the reels stop left to right 180 ms apart (the last one BIGWAIT later when the spin sets up a big combo), then the cells score one by one
+// (~150 ms apart, down to ~55 ms), the score lands, and the last spin shows its points for SHOW before the floor ends
+const STOP = [0.42, 0.6, 0.78], LAND = 0.22, SPIN_D = 30, SPIN_V = 560, BIGWAIT = 0.3, SHOW = 0.35;
 const GX = 6, GY = 15, CW = 28;
 const count = (list, id) => list.filter(x => x === id).length;
 const NBS = Array.from({length: 9}, (_, i) => { const r = i / 3 | 0, c = i % 3, o = []; if (r > 0) o.push(i - 3); if (r < 2) o.push(i + 3); if (c > 0) o.push(i - 1); if (c < 2) o.push(i + 1); return o; });
@@ -92,7 +94,7 @@ export function evalGrid(grid, m, spinNo = 2) {
 
 export function newFloor(c, rand) {
   const m = mods(c);
-  return {m, bag: bagOf(c), grid: Array(9).fill(''), idx: Array(9).fill(-1), res: null, n: SPINS, left: SPINS, spinNo: 0, hold: -1, held: -1, holdLeft: 1,
+  return {m, bag: bagOf(c), grid: Array(9).fill(''), idx: Array(9).fill(-1), res: null, sch: null, ts: 1, n: SPINS, left: SPINS, spinNo: 0, hold: -1, held: -1, holdLeft: 1,
     spinT: -1, applied: true, t: 0, score: 0, over: false};
 }
 export const score = g => g.score;
@@ -118,7 +120,7 @@ export function act(g, c, what, arg, rand) {
     if (g.left <= 0 || !settled(g)) return false;
     const keep = g.hold >= 0 && g.holdLeft > 0 && g.spinNo > 0 ? g.hold : -1;
     if (keep >= 0) g.holdLeft--;
-    g.held = keep; g.hold = -1; g.left--; g.spinNo++; g.res = rollSpin(g, rand, keep, g.spinNo); g.spinT = 0; g.applied = false;
+    g.held = keep; g.hold = -1; g.left--; g.spinNo++; g.res = rollSpin(g, rand, keep, g.spinNo); g.spinT = 0; g.applied = false; g.sch = schedule(g, c);
     return true;
   }
   if (what === 'hold') { if (!canHold(g)) return false; g.hold = g.hold >= 2 ? -1 : g.hold + 1; return true; }
@@ -134,13 +136,28 @@ export const pad = g => [
   {id: 'hold', label: g.hold >= 0 ? 'HOLD ' + COLN[g.hold] : 'HOLD', keys: ['h'], disabled: !canHold(g)},
   {id: 'spin', label: 'SPIN', kind: 'big', primary: true, disabled: g.over || g.left <= 0 || !settled(g)},
 ];
+// the timeline of one spin, made with the result: when each reel stops and when each scoring cell lights up (g.spinT seconds)
+function schedule(g, c) {
+  const res = g.res, held = g.held, stops = [0, 1, 2].map(i => (i === held ? 0 : STOP[i])), last = [2, 1, 0].find(i => i !== held);
+  const big = res.total >= Math.max(8, 1.6 * (c.target || 0) / SPINS);
+  if (big) stops[last] += BIGWAIT;   // anticipation: the last reel spins on a moment longer
+  const day = g.m.day && g.spinNo === 1 ? 2 : 1, items = [], steps = [];
+  for (let i = 0; i < 9; i++) if (res.pts[i] > 0) items.push({i, pts: res.pts[i]});
+  for (const l of res.lines) items.push({line: l, pts: LINE_BONUS * day});
+  let at = Math.max(...stops) + 0.2, run = 0;
+  items.forEach((it, k) => { run += it.pts; steps.push({...it, at: +at.toFixed(3), run}); at += Math.max(0.055, 0.15 - 0.016 * k); });
+  const settle = +(steps.length ? at + 0.05 : Math.max(...stops) + 0.3).toFixed(3);
+  return {stops, big, steps, settle, end: +(settle + SHOW).toFixed(3)};
+}
+export const busy = g => g.spinT >= 0 && !g.applied;
 export function step(g, c, dt, rand) {
   if (g.over) return;
   g.t += dt;
   if (g.spinT < 0) return;
-  g.spinT += dt;
-  if (!g.applied && g.spinT >= SETTLE) { g.score += g.res.total; g.applied = true; }
-  if (g.applied && g.left <= 0 && g.spinT >= END) g.over = true;
+  g.spinT += dt * (g.ts === undefined ? 1 : g.ts);
+  const sch = g.sch || (g.sch = schedule(g, c));
+  if (!g.applied && g.spinT >= sch.settle) { g.score += g.res.total; g.applied = true; }
+  if (g.applied && g.left <= 0 && g.spinT >= sch.end) g.over = true;
 }
 
 // ---------- the view (160 x 120) ----------
@@ -156,54 +173,93 @@ const ICON = {
   clover: ['.gg.gg..', 'gGGgGGg.', '.gGGGg..', 'gGGgGGg.', '.gg.gg..', '...G....', '...G....', '..GG....'],
   sunflower: ['.y.yy.y.', '..yyyy..', 'yyyBByyy', '.yyBByy.', '..yyyy..', '...gg...', '...g....', '..gg....'],
 };
-function symbol(K, g2, id, cx, cy) {
+function paintSym(K, c, id) {   // paints a 16 x 16 sprite (the 8 x 8 icon at 2x)
   const rows = ICON[id];
-  if (!rows) { K.symbol(g2, id === 'pumpkin' ? 4 : id === 'coin' ? 5 : 6, cx, cy); return; }
-  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { const ch = rows[y][x]; if (ch !== '.') K.R(g2, PAL[ch], cx - 8 + x * 2, cy - 8 + y * 2, 2, 2); }
+  if (!rows) { K.symbol(c, id === 'pumpkin' ? 4 : id === 'coin' ? 5 : 6, 8, 8); return; }
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { const ch = rows[y][x]; if (ch !== '.') K.R(c, PAL[ch], x * 2, y * 2, 2, 2); }
 }
+const symbol = (K, g2, id, cx, cy, sx = 1, sy = 1, o) => K.sprite(g2, 'rl' + id, 16, 16, c => paintSym(K, c, id), cx, cy, sx, sy, o);
 const cellXY = i => [GX + (i % 3) * CW, GY + (i / 3 | 0) * CW];
+const cellC = i => { const [x, y] = cellXY(i); return [x + CW / 2, y + CW / 2]; };
+const hash = (a, b, c) => { let h = (a * 374761393 + b * 668265263 + c * 1274126177) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return (h ^ (h >>> 16)) >>> 0; };
+const popKind = n => (n >= 12 ? 'orange' : n >= 6 ? 'gold' : n >= 3 ? 'green' : 'ink');
+const stepAt = (sch, sp) => { let k = -1; for (let i = 0; i < sch.steps.length && sch.steps[i].at <= sp; i++) k = i; return k; };
+
+// presentation: what happened since the last frame (reels stopping, cells scoring) -> sounds, pops, sparks, shake
+export function juice(g, c, info, K) {
+  const {fx, v, dt} = info, sp = g.spinT, sch = g.sch;
+  if (v.spin === undefined) { v.spin = g.spinNo; v.si = sch ? sch.steps.length : 0; v.stop = [true, true, true]; v.hint = 0; v.done = true; }
+  fx.count('score', g.applied || !sch ? g.score : g.score + (v.si > 0 ? sch.steps[Math.min(v.si, sch.steps.length) - 1].run : 0));
+  if (g.spinNo !== v.spin) { v.spin = g.spinNo; v.si = 0; v.stop = [false, false, false]; v.hint = 0; v.done = false; fx.count('run', 0, true); K.snd('click', 0.7, 0.7); fx.shake(0.12); }
+  if (!sch || sp < 0) return;
+  for (let col = 0; col < 3; col++) if (!v.stop[col] && sp >= sch.stops[col] + 0.1) { v.stop[col] = true; if (col !== g.held) { K.snd('place', 0.8, 0.7 + 0.08 * col); fx.shake(0.3); } }
+  const last = Math.max(...sch.stops);
+  if (sch.big && sp > sch.stops[0] && sp < last && sp - v.hint > 0.09) { v.hint = sp; K.snd('hover', 0.4, 1 + 0.5 * (sp - sch.stops[0]) / BIGWAIT); }   // anticipation ticks
+  while (v.si < sch.steps.length && sch.steps[v.si].at <= sp) {
+    const s = sch.steps[v.si], i = v.si; v.si++;
+    const [cx, cy] = cellC(s.line ? s.line[1] : s.i);
+    if (s.pts > 0) fx.pop(cx, cy - 4, '+' + s.pts, popKind(s.pts));
+    fx.count('run', s.run); K.snd('coin', 0.5, 1 + 0.07 * i);
+    fx.burst(cx, cy, 3, ['#ffffff', '#ffd166', '#e8872b'], {speed: 24, life: 0.3});
+  }
+  if (g.applied && !v.done) { v.done = true; if (g.res.total >= Math.max(8, 1.6 * (c.target || 0) / SPINS)) { fx.confetti(60, 60, 24); fx.hitstop(0.06); fx.shake(0.6); K.snd('place', 0.7, 1.2); } }
+}
 export function draw(g2, g, c, info, K) {
-  const {R, T, TC, TR, C, ball} = K, sp = g.spinT;
-  T(g2, 'SCORE ' + Math.floor(g.score) + '/' + c.target, 4, 9, g.score >= c.target ? C.green : C.ink);
-  for (let i = 0; i < SPINS; i++) ball(g2, 154 - i * 8, 6, i < g.left ? C.ink : C.line);
+  const {R, T, TC, TR, C, E, line} = K, sp = g.spinT, sch = g.sch, fx = info.fx, now = fx.t;
+  const sc = Math.floor(fx.val('score', g.score));
+  T(g2, 'SCORE ' + sc + '/' + c.target, 4, 9, sc >= c.target ? C.green : C.ink);
+  for (let i = 0; i < SPINS; i++) K.ball(g2, 154 - i * 8, 6, i < g.left ? C.ink : C.line);
   R(g2, C.bg2, GX, GY, CW * 3, CW * 3);
-  const bagIds = g.bag.length ? g.bag : ['sprout'];
-  for (let i = 0; i < 9; i++) {
-    const [x, y] = cellXY(i), col = i % 3, cx = x + CW / 2, cy = y + CW / 2, id = g.grid[i];
-    const rolling = sp >= 0 && sp < STOP[col] && col !== g.held;
-    if (rolling) {   // the reel scrolls bag symbols past the window
-      const ph = sp * 220 + col * 37 + (i / 3 | 0) * 13, k = Math.floor(ph / CW), off = ph % CW;
-      g2.save(); g2.beginPath(); g2.rect(x + 1, y + 1, CW - 1, CW - 1); g2.clip(); g2.globalAlpha = 0.75;
-      symbol(K, g2, bagIds[(k + i * 5) % bagIds.length], cx, cy + off - CW); symbol(K, g2, bagIds[(k + 1 + i * 5) % bagIds.length], cx, cy + off);
-      g2.restore(); g2.globalAlpha = 1;
-    } else if (id) {
-      const since = sp >= 0 && col !== g.held ? sp - STOP[col] : 9, dy = since < 0.14 ? [3, -2, 1, 0][Math.floor(since / 0.035)] : 0;   // a short settle bounce
-      symbol(K, g2, id, cx, cy + dy);
-    } else TC(g2, '?', cx, cy - 2, C.line, 'body');
+  const bagIds = g.bag.length ? g.bag : ['sprout'], cur = sch && sp >= 0 ? stepAt(sch, sp) : -1;
+  const age = cur >= 0 ? sp - sch.steps[cur].at : 9, curCell = cur >= 0 && !sch.steps[cur].line ? sch.steps[cur].i : -1;
+  for (let col = 0; col < 3; col++) {
+    const x = GX + col * CW, held = col === g.held && sp >= 0, stop = sch ? sch.stops[col] : 0;
+    g2.save(); g2.beginPath(); g2.rect(x + 1, GY + 1, CW - 1, CW * 3 - 1); g2.clip();
+    let D = 0, fast = false;
+    if (sch && sp >= 0 && !held) { if (sp < stop) { D = SPIN_D + SPIN_V * (stop - sp); fast = true; } else if (sp < stop + LAND) D = SPIN_D * (1 - E.outBack((sp - stop) / LAND)); }
+    const k1 = 3 + Math.ceil(Math.max(0, D) / CW);   // the strip: filler symbols above (k < 0, shows on the overshoot) and below (k > 2, what scrolls past) the 3 result cells
+    for (let k = -1; k <= k1; k++) {
+      const y = GY + k * CW - Math.round(D), cx = x + CW / 2, cy = y + CW / 2; if (y > GY + CW * 3 || y + CW < GY) continue;
+      if (k >= 0 && k <= 2) {
+        const i = col + 3 * k, id = g.grid[i];
+        if (!id) { TC(g2, '?', cx, cy - 2, C.line, 'body'); continue; }
+        const s = i === curCell && age < 0.14 ? 1.25 - 0.25 * E.outBack(age / 0.14) : 1;
+        symbol(K, g2, id, cx, cy, s, s, i === curCell && age < 0.07 ? {flash: 0.8} : undefined);
+      } else {
+        const id = bagIds[hash(col, k, g.spinNo) % bagIds.length];
+        if (fast) { symbol(K, g2, id, cx, cy - 7, 1, 1.15, {alpha: 0.3}); symbol(K, g2, id, cx, cy + 7, 1, 1.15, {alpha: 0.3}); }   // the streak
+        symbol(K, g2, id, cx, cy, 1, fast ? 1.2 : 1);
+      }
+    }
+    g2.restore();
   }
   for (let i = 0; i <= 3; i++) { R(g2, C.line, GX + i * CW, GY, 1, CW * 3 + 1); R(g2, C.line, GX, GY + i * CW, CW * 3 + 1, 1); }
-  const showT = sp - SETTLE;   // seconds since the score landed
-  if (g.res && sp >= 0) {
-    if (showT >= 0 && showT < 1.3) for (const [a, b] of g.res.links) {   // who helped whom: a gold line from the helper to the cell it boosted
-      const [ax, ay] = cellXY(a), [bx, by] = cellXY(b), x0 = Math.min(ax, bx) + CW / 2, y0 = Math.min(ay, by) + CW / 2;
-      g2.globalAlpha = 0.85 * (1 - showT / 1.5); R(g2, C.gold, x0, y0, Math.abs(ax - bx) + 1, Math.abs(ay - by) + 1); g2.globalAlpha = 1;
+  if (sch && sp >= 0) {
+    for (const [a, b] of g.res.links) {   // a spark line from the helper to the cell it boosts, drawn as that cell scores
+      const si = sch.steps.findIndex(s => !s.line && s.i === b); if (si < 0 || sch.steps[si].at > sp) continue;
+      const u = sp - sch.steps[si].at; if (u > 0.5) continue; const [ax, ay] = cellC(a), [bx, by] = cellC(b), e = Math.min(1, u / 0.1);
+      line(g2, ax, ay, ax + (bx - ax) * e, ay + (by - ay) * e, u < 0.25 ? '#ffffff' : C.gold);
     }
-    if (showT >= 0) for (const l of g.res.lines) for (const i of l) { const [x, y] = cellXY(i); R(g2, C.green, x + 1, y + 1, CW - 1, 1); R(g2, C.green, x + 1, y + CW - 1, CW - 1, 1); }
-    for (let i = 0; i < 9; i++) {
-      const col = i % 3, since = sp - STOP[col] - 0.05; if (col === g.held ? sp < 0.2 : since < 0) continue;
-      const [x, y] = cellXY(i), p = g.res.pts[i], base = (SYM[g.grid[i]] || 0) * (g.m.day && g.spinNo === 1 ? 2 : 1), hot = showT >= 0 && showT < 1.3;
-      const colr = p > base ? C.green : p < base ? C.red : C.ink;
-      if (p > 0 || base > 0) { if (hot) TC(g2, '+' + p, x + CW / 2, y + CW - 9, colr, 'body'); else TR(g2, '+' + p, x + CW - 2, y + CW - 7, p > base ? C.green : C.dim); }
+    for (const s of sch.steps) if (s.line && s.at <= sp) for (const i of s.line) { const [x, y] = cellXY(i); R(g2, C.green, x + 1, y + 1, CW - 1, 1); R(g2, C.green, x + 1, y + CW - 1, CW - 1, 1); }
+    for (const s of sch.steps) if (!s.line && s.at <= sp && s.pts > 0) { const [x, y] = cellXY(s.i); TR(g2, '+' + s.pts, x + CW - 2, y + CW - 7, C.gold); }
+    if (sch.big && sp > sch.stops[0] && sp < Math.max(...sch.stops) + 0.1) {   // anticipation: the last reel flashes a gold frame
+      const last = [2, 1, 0].find(i => i !== g.held), x = GX + last * CW;
+      if (Math.floor(now * 14) % 2) { R(g2, C.gold, x, GY - 2, CW + 1, 2); R(g2, C.gold, x, GY + CW * 3 + 1, CW + 1, 2); R(g2, C.gold, x - 1, GY, 1, CW * 3 + 1); R(g2, C.gold, x + CW, GY, 1, CW * 3 + 1); }
     }
   }
   if (g.m.lock) { const [x, y] = cellXY(4); R(g2, C.red, x + 2, y + 2, CW - 3, 1); R(g2, C.red, x + 2, y + CW - 2, CW - 3, 1); R(g2, C.red, x + 2, y + 2, 1, CW - 3); R(g2, C.red, x + CW - 2, y + 2, 1, CW - 3); }
-  const hc = g.hold >= 0 ? g.hold : g.held >= 0 && sp >= 0 && sp < END ? g.held : -1;   // the column picked for the hold, or the one just kept
-  if (hc >= 0) { const x = GX + hc * CW, k = g.hold >= 0 ? C.gold : C.blue; R(g2, k, x, GY - 2, CW + 1, 2); R(g2, k, x, GY + CW * 3 + 1, CW + 1, 2); }
+  const hc = g.hold >= 0 ? g.hold : g.held >= 0 && sch && sp >= 0 && sp < sch.end ? g.held : -1;   // the column picked for the hold, or the one just kept: a locked frame with a moving shine
+  if (hc >= 0) {
+    const x = GX + hc * CW, k = g.hold >= 0 ? C.gold : C.blue;
+    R(g2, k, x, GY - 2, CW + 1, 2); R(g2, k, x, GY + CW * 3 + 1, CW + 1, 2); R(g2, k, x - 1, GY, 1, CW * 3 + 1); R(g2, k, x + CW, GY, 1, CW * 3 + 1);
+    g2.save(); g2.beginPath(); g2.rect(x + 1, GY + 1, CW - 1, CW * 3 - 1); g2.clip(); g2.globalAlpha = 0.3;
+    const sx = x + ((now * 46) % (CW * 3 + 16)) - 16; for (let w = 0; w < 3; w++) line(g2, sx + w, GY + CW * 3, sx + w + CW, GY, '#ffffff'); g2.restore(); g2.globalAlpha = 1;
+  }
   const px = 98;
   T(g2, 'SPIN ' + g.spinNo + '/' + g.n, px, 19, C.ink); T(g2, 'BAG ' + g.bag.length, px, 29, C.dim);
   if (g.res && sp >= 0) {
     T(g2, 'LAST SPIN', px, 38, C.dim);
-    T(g2, g.applied ? '+' + g.res.total : '...', px, 46, g.applied ? C.gold : C.dim, 'body');
+    T(g2, cur >= 0 || g.applied ? '+' + Math.floor(fx.val('run', 0)) : '...', px, 46, g.applied ? C.gold : C.ink, 'body');
     if (g.res.lines.length) T(g2, g.res.lines.length + ' LINE' + (g.res.lines.length > 1 ? 'S' : '') + ' +' + g.res.lines.length * LINE_BONUS * (g.m.day && g.spinNo === 1 ? 2 : 1), px, 58, C.green);
   }
   T(g2, g.holdLeft <= 0 ? 'HOLD USED' : g.hold >= 0 ? 'HOLD ' + COLN[g.hold] : 'HOLD READY', px, 72, g.holdLeft <= 0 ? C.dim : g.hold >= 0 ? C.gold : C.green);

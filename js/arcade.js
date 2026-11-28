@@ -12,6 +12,9 @@
 //   Prize Counter pack n), packs [3 names], kits [item ids] (the starting-kit choice), removable(c) -> item ids a shop can remove,
 //   newFloor(c, rand) -> g (plain JSON), act(g, c, what, arg, rand) -> bool, step(g, c, dt, rand), score(g), done(g),
 //   draw(ctx, g, c, info, K) (the canvas view; K is the drawing kit from arcade-ui.js).
+//   Presentation (optional, never read by the rules): juice(g, c, info, K) spawns sounds/pops/particles from state changes each frame,
+//   busy(g) -> bool (an animation plays: a tap on the screen then plays it at 3x), g.ts (time scale the UI sets: 0 hit-stop, 0.4 slow-mo,
+//   3 fast) that step() multiplies its animation clocks by. info = {now, cost, v (per-floor view scratch), fx (effects), dt}.
 // c (the run context) = {floor, target, heat, bosses: [ids on this floor], items: [ids taken], removed: [ids removed], packs: {n: bool}}.
 import * as peg from './arcade-peg.js';
 import * as reels from './arcade-reels.js';
