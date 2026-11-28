@@ -10,17 +10,19 @@
 //   - tile lookup: world-anchored tiles (planks, stone... continuous over neighbouring parts) or part-anchored decals (doors,
 //     windows, roofs, screens: tile pixel 0,0 sits on the part face's corner), nearest filtering, no scaling;
 //   - baked ambient occlusion: each model gets a small voxel volume (1 voxel = 1 art pixel, built from its own parts, ground
-//     counts as solid, blurred 7x7x7); the shader steps the colour 0-3 tones darker with a 2x2 ordered dither, so contact shadows
-//     under eaves, at inner corners and at the foot of walls stay pixel-crisp;
+//     counts as solid, blurred 7x7x7). LIGHTING IS SMOOTH, not pixel art (owner, 2026-11-27: high-res shaders are not pixel art):
+//     the shader reads the volume filtered at the true screen position and darkens/cools the texel colour by a continuous
+//     amount (no dither, no per-texel steps), so contact shadows under eaves, at inner corners and at the foot of walls are
+//     soft gradients. Face-direction light and its cool/warm lean are vertex-colour multipliers, also continuous;
 //   - grime: stone, wood and plaster take moss or mud in the bottom 3 rows of a face that stands on the ground;
 //   - the 1 px light (top, left) / dark (bottom, right) edge of every face, as colour steps.
 // A model's origin is the building's corner cell (x, z); its front faces +z (toward the default camera).
 const V3 = THREE.Vector3;
 // The game's three.js build is tree-shaken (tools/build-three.mjs) and has no DataTexture: a Texture holding raw bytes is the same thing.
 const L8 = 1024, LA8 = 1025, RGBA8 = 1023;   // THREE.LuminanceFormat, LuminanceAlphaFormat, RGBAFormat
-function dataTex(data, w, h, format) {
+function dataTex(data, w, h, format, smooth) {
   const t = new THREE.Texture(); t.image = {data, width: w, height: h}; t.isDataTexture = true; t.format = format;
-  t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.flipY = false; t.unpackAlignment = 1; t.needsUpdate = true; return t;
+  t.magFilter = t.minFilter = smooth ? 1006 : THREE.NearestFilter; t.generateMipmaps = false; t.flipY = false; t.unpackAlignment = 1; t.needsUpdate = true; return t;
 }
 const S8 = 1 / 8;
 
@@ -59,7 +61,7 @@ const RAMP = {   // dark, shade, base, light, highlight: shadows lean purple, hi
 const TILES = {}, VARS = {};
 function def(name, w, h, paint, o = {}) {
   const nv = o.variants || 1; VARS[name] = nv;
-  for (let v = 0; v < nv; v++) TILES[v ? name + '~' + v : name] = {name, w, h, paint, v, local: !!o.local, glow: !!o.glow, grime: o.grime || null};
+  for (let v = 0; v < nv; v++) TILES[v ? name + '~' + v : name] = {name, w, h, paint, v, local: !!o.local, glow: !!o.glow, grime: o.grime || null, hi: !!o.hi};
 }
 const solid = (name, hex, o) => def(name, 1, 1, c => c.fill(hex), o);
 const MOSS = ['#52823c', '#3a6030'], MUD = ['#5c4228', '#463220'], SOOT = ['#3c3a4c', '#2c2a3c'];
@@ -79,13 +81,14 @@ function boards(c, R, o = {}) {   // boards bh px thick: lit top row, seam below
       P(x, y0 + bh - 1, R[0]);
     }
     for (const jx of [jA, jB]) { for (let k = 0; k < bh - 1; k++) P(jx, y0 + k, R[0]); P(jx + 2, y0 + 1, R[4]); P(jx - 2, y0 + 1, at(R, 3)); }
-    for (let g = 0; g < 3; g++) {   // grain strokes
-      const gx = c.ri(L), gl = 3 + c.ri(6), gy = y0 + 1 + c.ri(bh - 2), u = (gx - jA + L) % L, tb = u < lenA ? tA : tB, col = c.r() < 0.6 ? at(R, tb - 1) : at(R, tb + 1);
+    for (let g = 0; g < (o.grain || 3); g++) {   // grain strokes
+      const gx = c.ri(L), gl = (o.hi ? 6 : 3) + c.ri(o.hi ? 14 : 6), gy = y0 + 1 + c.ri(bh - 2), u = (gx - jA + L) % L, tb = u < lenA ? tA : tB, col = c.r() < 0.6 ? at(R, tb - 1) : at(R, tb + 1);
       for (let k = 0; k < gl; k++) P(gx + k, gy, col);
     }
   }
   for (let n = 0; n < (o.knots === undefined ? 3 : o.knots); n++) {   // knots: a dark ring
     const b = c.ri(N), x = c.ri(L), y0 = b * bh;
+    if (o.hi) { P(x + 1, y0 + 1, R[1]); P(x + 2, y0 + 1, R[1]); P(x + 3, y0 + 1, R[1]); P(x, y0 + 2, R[1]); P(x + 1, y0 + 2, R[0]); P(x + 2, y0 + 2, R[0]); P(x + 3, y0 + 2, R[0]); P(x + 4, y0 + 2, R[1]); P(x + 1, y0 + 3, R[1]); P(x + 2, y0 + 3, R[1]); P(x + 3, y0 + 3, R[1]); P(x + 5, y0 + 2, at(R, 3)); continue; }
     P(x, y0 + 1, R[1]); P(x + 1, y0 + 1, R[0]); P(x + 2, y0 + 1, R[1]); P(x, y0 + 2, R[0]); P(x + 1, y0 + 2, R[1]); P(x + 2, y0 + 2, R[0]);
   }
 }
@@ -139,6 +142,27 @@ function shingles(c, R, o = {}) {   // local: row 0 is at the eave (the bottom o
     }
   }
 }
+function shinglesHi(c, R, o = {}) {   // 16 px per unit: row 0 is at the eave. Shingles 16 x 8 texels with a lit top, rounded shaded foot, grain, a dark seam
+  const rh = 8, rows = c.h / rh;
+  for (let row = 0; row < rows; row++) {
+    const y0 = c.h - (row + 1) * rh, off = row % 2 ? 8 : 0;
+    for (let t = 0; t < c.w / 16; t++) {
+      const x0 = t * 16 + off, rr = c.r(), tb = rr < 0.2 ? 3 : rr < 0.7 ? 2 : 1;
+      for (let i = 0; i < 16; i++) {
+        const edge = i === 0 ? 1 : i === 15 ? -1 : 0;
+        c.px(x0 + i, y0, at(R, tb + 1)); c.px(x0 + i, y0 + 1, at(R, tb + 1));
+        for (let j = 2; j <= 5; j++) c.px(x0 + i, y0 + j, at(R, tb + (edge > 0 ? 1 : edge < 0 ? -1 : 0)));
+        c.px(x0 + i, y0 + 6, at(R, tb - 1)); c.px(x0 + i, y0 + 7, i < 1 || i > 14 ? R[0] : R[1]);
+      }
+      for (let j = 0; j < 7; j++) c.px(x0 + 15, y0 + j, j < 6 ? R[1] : R[0]);
+      c.px(x0 + 1, y0 + 6, R[1]); c.px(x0 + 14, y0 + 6, R[0]);   // rounded foot
+      for (let g = 0; g < 2; g++) { const gx = x0 + 2 + c.ri(11), gl = 2 + c.ri(4), col = c.r() < 0.5 ? at(R, tb - 1) : at(R, tb + 1); for (let k = 0; k < gl; k++) c.px(gx, y0 + 2 + k, col); }
+      if (c.r() < 0.5) { c.px(x0 + 4 + c.ri(8), y0 + 2, R[4]); c.px(x0 + 3 + c.ri(8), y0 + 5, R[0]); }
+      if (o.moss && c.r() < 0.14) { const mx = x0 + 2 + c.ri(8); for (let k = 0; k < 4; k++) c.px(mx + k, y0 + 5, RAMP.leaf[2]); c.px(mx + 1, y0 + 4, RAMP.leaf[3]); c.px(mx + 2, y0 + 4, RAMP.leaf[2]); c.px(mx + 1, y0 + 3, RAMP.leaf[3]); }
+    }
+  }
+}
+function speckle(c, R, n) { for (let i = 0; i < n; i++) c.px(c.ri(c.w), c.ri(c.h), c.r() < 0.5 ? R[3] : R[1]); }
 function foliage(c, R, o = {}) {   // clumps of leaves 4 x 3: lit top, dark underside
   c.fill(R[2]);
   const n = o.n || 14;
@@ -172,26 +196,28 @@ function waterTex(c, R, o = {}) {
 }
 
 // ---- the tiles ----
-def('planks', 64, 32, c => boards(c, RAMP.wood), {variants: 3, grime: MUD});
-def('planksD', 64, 32, c => boards(c, RAMP.woodD), {variants: 2, grime: MUD});
+def('planks', 128, 64, c => boards(c, RAMP.wood, {bh: 8, grain: 7, knots: 4, hi: true}), {variants: 2, grime: MUD, hi: true});
+def('planksD', 128, 64, c => boards(c, RAMP.woodD, {bh: 8, grain: 5, knots: 3, hi: true}), {variants: 2, grime: MUD, hi: true});
 def('planksV', 32, 32, c => boards(c, RAMP.wood, {vert: true}), {grime: MUD});
 def('sage', 64, 32, c => boards(c, RAMP.sage, {knots: 2}), {grime: MOSS});
 def('planksR', 64, 32, c => boards(c, RAMP.redw, {knots: 2}), {grime: MUD});
 def('beam', 16, 16, c => { const R = RAMP.woodD; c.fill(R[2]); for (let i = 0; i < 7; i++) { const x = c.ri(16), y = c.ri(16); c.rect(x, y, 1, 3, R[1]); c.rect(x + 1, y + 1, 1, 2, R[3]); } c.px(3, 3, R[4]); c.px(10, 9, R[4]); c.px(4, 4, R[0]); c.px(11, 10, R[0]); }, {grime: MUD, variants: 2});
-def('stone', 64, 32, c => blocks(c, RAMP.stone, {min: 7, max: 13}), {variants: 3, grime: MOSS});
+def('stone', 128, 64, c => { blocks(c, RAMP.stone, {rows: [10, 12, 10, 12, 10, 10], min: 14, max: 26, cracks: 3}); speckle(c, RAMP.stone, 90); }, {variants: 2, grime: MOSS, hi: true});
 def('cobble', 32, 32, c => cobbles(c, RAMP.stone), {variants: 2, grime: MOSS});
-def('plaster', 32, 32, c => {
+def('plaster', 64, 64, c => {   // 16 px per unit: trowel swirls, speckle, hairline cracks
   const R = RAMP.plaster; c.fill(R[2]);
-  for (let i = 0; i < 9; i++) { const x = c.ri(32), y = c.ri(32); c.rect(x, y, 4, 2, R[3]); c.rect(x + 1, y + 2, 3, 1, R[1]); }
-  for (let i = 0; i < 6; i++) { const x = c.ri(32), y = c.ri(32); c.rect(x, y, 2, 2, R[1]); c.px(x + 2, y + 1, R[1]); }
-  for (let i = 0; i < 4; i++) { const x = c.ri(32), y = c.ri(32); c.px(x, y, R[4]); c.px(x + 1, y, R[4]); }
-  for (let n = 0; n < 2; n++) { let x = c.ri(32), y = c.ri(26); for (let k = 0; k < 5; k++) { c.px(x, y, R[0]); x += k % 2; y++; } }
-}, {variants: 2, grime: MUD});
-def('roofR', 16, 48, c => shingles(c, RAMP.roofR, {moss: true}), {local: true, variants: 3});
-def('roofB', 16, 48, c => shingles(c, RAMP.roofB, {moss: true}), {local: true, variants: 3});
+  for (let i = 0; i < 34; i++) { const x = c.ri(64), y = c.ri(64), w = 5 + c.ri(8); c.rect(x, y, w, 2, R[3]); c.rect(x + 1, y + 2, w - 2, 1, R[1]); c.px(x, y + 1, R[4]); }
+  for (let i = 0; i < 12; i++) { const x = c.ri(64), y = c.ri(64), w = 3 + c.ri(4); c.rect(x, y, w, 2, R[1]); c.px(x + w, y + 1, R[1]); }
+  speckle(c, R, 110);
+  for (let i = 0; i < 10; i++) { c.px(c.ri(64), c.ri(64), R[4]); }
+  for (let n = 0; n < 3; n++) { let x = c.ri(64), y = c.ri(50); for (let k = 0; k < 11; k++) { c.px(x, y, R[0]); if (k % 3 === 1) x += c.ri(2) ? 1 : -1; y++; } }
+}, {variants: 2, grime: MUD, hi: true});
+def('roofR', 32, 96, c => shinglesHi(c, RAMP.roofR, {moss: true}), {local: true, variants: 2, hi: true});
+def('roofB', 32, 96, c => shinglesHi(c, RAMP.roofB, {moss: true}), {local: true, variants: 2, hi: true});
 def('ridge', 16, 2, c => { const R = RAMP.roofR; for (let x = 0; x < 16; x++) { const k = x % 4; c.px(x, 0, k === 0 ? R[4] : k === 3 ? R[1] : R[3]); c.px(x, 1, k === 3 ? R[0] : k === 0 ? R[3] : R[2]); } }, {local: true});
 def('ridgeB', 16, 2, c => { const R = RAMP.roofB; for (let x = 0; x < 16; x++) { const k = x % 4; c.px(x, 0, k === 0 ? R[4] : k === 3 ? R[1] : R[3]); c.px(x, 1, k === 3 ? R[0] : k === 0 ? R[3] : R[2]); } }, {local: true});
 def('straw', 32, 32, c => strawy(c, RAMP.straw));
+def('lining', 16, 16, c => { const R = ['#5e4128', '#8a6a44', '#a88858', '#c8a878', '#f4ecd8']; c.fill(R[1]); for (let i = 0; i < 40; i++) { const x = c.ri(16), y = c.ri(16); c.px(x, y, i % 4 ? R[2] : i % 8 === 0 ? R[4] : R[3]); c.px(x + 1, y, R[0]); } });
 def('strawD', 32, 32, c => { const R = RAMP.straw; c.fill(R[1]); for (let i = 0; i < 70; i++) { const x = c.ri(32), y = c.ri(32), l = 3 + c.ri(3), col = i % 2 ? R[2] : R[0]; for (let k = 0; k < l; k++) c.px(x + k, y, col); } });
 def('ironL', 32, 32, c => metal(c, RAMP.iron.map((h, i, a) => a[Math.min(4, i + 1)])));
 def('iron', 32, 32, c => metal(c, RAMP.iron, {rivets: true}));
@@ -269,6 +295,7 @@ def('marble', 32, 32, c => {
   for (let i = 0; i < 5; i++) { const x = c.ri(32), y = c.ri(32); c.rect(x, y, 3, 1, R[3]); c.rect(x + 1, y + 1, 2, 1, R[4]); c.rect(x - 2, y + 3, 3, 1, R[1]); }
   for (let n = 0; n < 2; n++) { let x = c.ri(32), y = c.ri(26); for (let k = 0; k < 6; k++) { c.px(x, y, R[1]); x += k % 3 ? 0 : 1; y++; } }
 }, {grime: MOSS});
+def('marbleL', 16, 16, c => { const R = RAMP.marble.map((h, i, a) => a[Math.min(4, i + 1)]); c.fill(R[2]); for (let i = 0; i < 4; i++) { const x = c.ri(16), y = c.ri(16); c.rect(x, y, 3, 1, R[3]); c.rect(x - 1, y + 2, 2, 1, R[1]); } });
 def('skep', 16, 16, c => { const R = RAMP.skep; c.fill(R[2]); for (let y = 3; y < 16; y += 4) for (let x = 0; x < 16; x++) { c.px(x, y, R[1]); c.px(x, y - 1, R[3]); } for (let r = 0; r < 4; r++) for (let i = 0; i < 3; i++) c.px(r * 5 + i, r * 4, R[4]); });
 def('trim', 8, 4, c => { const R = RAMP.trim; c.fill(R[3]); for (let x = 0; x < 8; x++) { c.px(x, 0, R[4]); c.px(x, 3, R[1]); } c.px(2, 1, R[2]); c.px(6, 2, R[2]); });
 def('door', 4, 6, c => {   // vertical boards, two dark iron straps, a brass knob
@@ -398,7 +425,7 @@ function makeVolume(parts) {
     const o = ((z + DZ * Math.floor(y / cols)) * W + x + DX * (y % cols)) * 2, i = id(x, y, z);
     out[o] = Math.round(Math.min(1, f[i]) * 255); out[o + 1] = gri[i];
   }
-  const tex = dataTex(out, W, H, LA8);
+  const tex = dataTex(out, W, H, LA8, true);   // filtered: the shader reads the volume smoothly
   return {tex, org, dim, cols, size: [W, H], bytes: W * H * 2};
 }
 
@@ -416,7 +443,7 @@ function shadeOf(n) {
 function prep(geo, tile) {
   const glow = tile.glow;
   if (geo.index) geo = geo.toNonIndexed();
-  const p = geo.attributes.position, n = p.count, nor = new Float32Array(n * 3), col = new Float32Array(n * 3), fpx = new Float32Array(n * 4), ftl = new Float32Array(n * 4), fgr = new Float32Array(n);
+  const p = geo.attributes.position, n = p.count, nor = new Float32Array(n * 3), col = new Float32Array(n * 3), fpx = new Float32Array(n * 4), ftl = new Float32Array(n * 4), fgr = new Float32Array(n), fhi = new Float32Array(n);
   const a = new V3(), b = new V3(), c = new V3(), e1 = new V3(), e2 = new V3(), nn = new V3(), t = new V3(), bt = new V3(), v = new V3();
   const faces = new Map(), tri = [];
   for (let i = 0; i < n; i += 3) {
@@ -431,7 +458,7 @@ function prep(geo, tile) {
     [a, b, c].forEach((q, j) => {
       nor.set([nn.x, nn.y, nn.z], (i + j) * 3);
       col.set([sh * (1 - 0.07 * w + 0.04 * up), sh * (1 - 0.02 * w + 0.01 * up), sh * (1 + 0.1 * w - 0.07 * up)], (i + j) * 3);
-      ftl.set([tile.x, tile.y, tile.local ? -tile.w : tile.w, tile.h], (i + j) * 4); fgr[i + j] = tile.gr;
+      ftl.set([tile.x, tile.y, tile.local ? -tile.w : tile.w, tile.h], (i + j) * 4); fgr[i + j] = tile.gr; fhi[i + j] = tile.hi ? 1 : 0;
       const u = q.dot(t) / S8, w2 = q.dot(bt) / S8; f.u0 = Math.min(f.u0, u); f.u1 = Math.max(f.u1, u); f.v0 = Math.min(f.v0, w2); f.v1 = Math.max(f.v1, w2);
     });
   }
@@ -440,7 +467,7 @@ function prep(geo, tile) {
     for (let j = 0; j < 3; j++) { v.fromBufferAttribute(p, i + j); fpx.set([v.dot(f.t) / S8 - f.u0, v.dot(f.bt) / S8 - f.v0, f.u1 - f.u0, f.v1 - f.v0], (i + j) * 4); }
   }
   geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3)); geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.setAttribute('fpx', new THREE.BufferAttribute(fpx, 4));
-  geo.setAttribute('ftile', new THREE.BufferAttribute(ftl, 4)); geo.setAttribute('fgr', new THREE.BufferAttribute(fgr, 1));
+  geo.setAttribute('ftile', new THREE.BufferAttribute(ftl, 4)); geo.setAttribute('fgr', new THREE.BufferAttribute(fgr, 1)); geo.setAttribute('fhi', new THREE.BufferAttribute(fhi, 1));
   return geo;
 }
 const ZF = 0.0006;   // sixteen sizes, 0.0006 to 0.0096 of a unit (under 1/12 px)
@@ -449,7 +476,7 @@ function grow(geo, d) {   // scale about its own middle so each side moves out b
   const f = v => v > 1e-6 ? (v + 2 * d) / v : 1;
   geo.translate(-c.x, -c.y, -c.z).scale(f(e.x), f(e.y), f(e.z)).translate(c.x, c.y, c.z);
 }
-const ATTRS = [['position', 3], ['normal', 3], ['color', 3], ['fpx', 4], ['ftile', 4], ['fgr', 1]];
+const ATTRS = [['position', 3], ['normal', 3], ['color', 3], ['fpx', 4], ['ftile', 4], ['fgr', 1], ['fhi', 1]];
 function merge(geos) {
   let n = 0; for (const g of geos) n += g.attributes.position.count;
   const m = new THREE.BufferGeometry();
@@ -463,10 +490,18 @@ function merge(geos) {
 }
 
 // ---------- the shader ----------
-const PP_VERT = '#include <begin_vertex>\nvMp = position * 8.0; vN = normal; vFpx = fpx; vTile = ftile; vGr = fgr;';
+const PP_VERT = '#include <begin_vertex>\nvMp = position * 8.0; vN = normal; vFpx = fpx; vTile = ftile; vGr = fgr; vHi = fhi;';
 const PP_DECL = `
   uniform sampler2D uAtlas, uLut, uVol; uniform vec2 uAtlasSize, uVolSize; uniform vec4 uVolOrg; uniform vec3 uVolDim; uniform float uAO;
-  varying vec3 vMp, vN; varying vec4 vFpx, vTile; varying float vGr;
+  varying vec3 vMp, vN; varying vec4 vFpx, vTile; varying float vGr, vHi;
+  vec2 volAt(vec3 S) {   // filtered read: bilinear in the slice (hardware), linear between two slices; x = fullness, y = grime
+    vec3 v = S - uVolOrg.xyz; if (v.x < 0.0 || v.y < 0.0 || v.z < 0.0 || v.x > uVolDim.x || v.y > uVolDim.y || v.z > uVolDim.z) return vec2(0.0);
+    float yy = clamp(v.y - 0.5, 0.0, uVolDim.y - 1.0), y0 = floor(yy), y1 = min(y0 + 1.0, uVolDim.y - 1.0), fy = yy - y0;
+    vec2 xz = clamp(v.xz, vec2(0.5), uVolDim.xz - 0.5);
+    vec2 a = texture2D(uVol, (xz + vec2(mod(y0, uVolOrg.w) * uVolDim.x, floor(y0 / uVolOrg.w) * uVolDim.z)) / uVolSize).ra;
+    vec2 b = texture2D(uVol, (xz + vec2(mod(y1, uVolOrg.w) * uVolDim.x, floor(y1 / uVolOrg.w) * uVolDim.z)) / uVolSize).ra;
+    return mix(a, b, fy);
+  }
   float h2(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }`;
 const PP_FRAG = `
   vec3 N = normalize(vN);
@@ -474,38 +509,61 @@ const PP_FRAG = `
   vec3 T = isTop ? vec3(1.0, 0.0, 0.0) : normalize(vec3(N.z, 0.0, -N.x));
   vec3 B = isTop ? vec3(0.0, 0.0, -1.0) : cross(N, T);
   vec2 loc = vFpx.xy, fs = floor(vFpx.zw + 0.5), lc = clamp(loc, vec2(0.001), fs - 0.001), fq = floor(lc);
+  float hk = vHi > 0.5 ? 2.0 : 1.0;   // 16 px per unit tiles: the tile lookup runs at twice the pixel grid (texels stay crisp)
   vec2 tx = floor(vec2(dot(vMp, T), dot(vMp, B)) - loc + 0.5) + fq;
-  vec2 tsz = floor(abs(vTile.zw) + 0.5), tm = vTile.z < 0.0 ? mod(fq, tsz) : mod(tx, tsz);   // varyings are rounded: interpolation is off by a hair
+  vec2 fqk = floor(clamp(loc * hk, vec2(0.001), fs * hk - 0.001)), txk = floor(hk * (vec2(dot(vMp, T), dot(vMp, B)) - loc) + 0.5) + fqk;
+  vec2 tsz = floor(abs(vTile.zw) + 0.5), tm = vTile.z < 0.0 ? mod(fqk, tsz) : mod(txk, tsz);   // varyings are rounded: interpolation is off by a hair
   float idx = floor(texture2D(uAtlas, (vec2(floor(vTile.x + 0.5) + tm.x, floor(vTile.y + 0.5) + tsz.y - 1.0 - tm.y) + 0.5) / uAtlasSize).r * 255.0 + 0.5);
-  float aoF = 0.0, gm = 0.0, lv = 0.0;
-  if (uAO > 1.5) { if (abs(N.y) < 0.5) { lv = clamp(2.5 - tx.y, 0.0, 2.5); gm = clamp((3.0 - tx.y) / 3.0, 0.0, 1.0); } }
-  else if (uAO > 0.5) {
-    vec3 S = T * (tx.x + 0.5) + B * (tx.y + 0.5) + N * (dot(vMp, N) + 0.6), vc = floor(S) - uVolOrg.xyz;
-    if (vc.x >= 0.0 && vc.y >= 0.0 && vc.z >= 0.0 && vc.x < uVolDim.x && vc.y < uVolDim.y && vc.z < uVolDim.z) {
-      vec2 a = texture2D(uVol, (vec2(vc.x + mod(vc.y, uVolOrg.w) * uVolDim.x, vc.z + floor(vc.y / uVolOrg.w) * uVolDim.z) + 0.5) / uVolSize).ra;
-      lv = clamp((a.x - 0.46) / 0.2, 0.0, 1.0) * 3.0; gm = abs(N.y) < 0.5 ? a.y : 0.0;
-    }
+  float gm = 0.0, lv = 0.0;
+  if (uAO > 1.5) { if (abs(N.y) < 0.5) { lv = pow(clamp(1.0 - vMp.y / 3.6, 0.0, 1.0), 1.6) * 2.4; gm = clamp((3.0 - txk.y / hk) / 3.0, 0.0, 1.0); } }
+  else if (uAO > 0.5) {   // lighting is smooth: the occlusion is read at the true screen position, filtered (no texel steps, no dither)
+    vec2 sm = volAt(vMp + N * 0.6); lv = smoothstep(0.42, 0.68, sm.x) * 3.0;
+    if (abs(N.y) < 0.5 && vGr > 0.5) gm = volAt(T * ((txk.x + 0.5) / hk) + B * ((txk.y + 0.5) / hk) + N * (dot(vMp, N) + 0.6)).y;   // grime stays per texel (art)
   }
-  if (vGr > 0.5 && gm > 0.01 && gm * 1.2 > h2(floor(tx * 0.5) + 7.0)) idx = floor(vGr + 0.5) + (h2(tx) > 0.55 ? 1.0 : 0.0);
-  vec2 pq = mod(tx, 2.0);
-  float bay = pq.x < 0.5 ? (pq.y < 0.5 ? 0.125 : 0.625) : (pq.y < 0.5 ? 0.875 : 0.375);
-  float stp = -(floor(lv) + (fract(lv) > bay ? 1.0 : 0.0));
+  if (vGr > 0.5 && gm > 0.01 && gm * 1.2 > h2(floor(txk * 0.5 / hk) + 7.0)) idx = floor(vGr + 0.5) + (h2(txk) > 0.55 ? 1.0 : 0.0);
+  float stp = 0.0;
   if (fs.x >= 3.0) { if (fq.x < 1.0) stp += 1.0; else if (fq.x >= fs.x - 1.0) stp -= 1.0; }
   if (fs.y >= 3.0) { if (fq.y >= fs.y - 1.0) stp += 1.0; else if (fq.y < 1.0) stp -= 1.0; }
-  diffuseColor.rgb *= texture2D(uLut, vec2((idx + 0.5) / 256.0, (clamp(stp, -4.0, 3.0) + 4.5) / 8.0)).rgb;
+  vec3 tc = texture2D(uLut, vec2((idx + 0.5) / 256.0, (clamp(stp, -4.0, 3.0) + 4.5) / 8.0)).rgb;
+  tc = mix(tc, vec3(0.227, 0.157, 0.439), 0.12 * lv) * pow(0.9, lv);   // the same cool darkening as the colour table, as a continuous amount
+  diffuseColor.rgb *= tc;
 `;
+// One wind for the whole world: trees, bushes, grass and the wind trails all read this field (view.js sets WIND.time from the
+// view clock). A gust rolls across the land along WDIR; windAmp is 0.3 to 0.9 in a normal breeze and up to about 2.2 in a gust.
+export const WIND = {time: {value: 0}, k: {value: 1}};
+export const WIND_GLSL = `
+  uniform float uWindT, uWindK;
+  const vec2 WDIR = vec2(0.894, 0.447);
+  float windAmp(vec2 p, float t) {
+    float ph = dot(p, WDIR);
+    float w = 0.5 + 0.5 * sin(ph * 0.35 - t * 0.9 + sin(p.x * 0.11 - p.y * 0.07) * 1.2);
+    float g = max(0.0, sin(ph * 0.13 - t * 0.5)); g = g * g * g;
+    float f = 0.5 + 0.5 * sin(t * 2.3 + p.x * 0.8 + p.y * 0.6);
+    return uWindK * (0.3 + 0.55 * w + 0.15 * f * w + 1.2 * g * (0.4 + 0.6 * w));
+  }`;
+// Marks a feature mesh (trees and rocks of a chunk) as one that sways: only its tree parts move, rocks stay.
+export function windy(grp) { grp.traverse(o => { if (o.isMesh) o.material.userData.wind = true; }); return grp; }
 function ppMaterial(ao) {   // ao: {tex, org, dim, cols, size} | 'ground' | null
   const mat = new THREE.MeshBasicMaterial({vertexColors: true});
   mat.onBeforeCompile = sh => {
-    const A = atlas(), U = sh.uniforms, vol = ao && ao.tex ? ao : null;
+    const A = atlas(), U = sh.uniforms, vol = ao && ao.tex ? ao : null, wind = !!mat.userData.wind;
     U.uAtlas = {value: A.tex}; U.uAtlasSize = {value: [A.w, A.h]}; U.uLut = {value: A.lut};
     U.uAO = {value: vol ? 1 : ao === 'ground' ? 2 : 0}; U.uVol = {value: vol ? vol.tex : A.lut};
     U.uVolOrg = {value: vol ? [vol.org[0], vol.org[1], vol.org[2], vol.cols] : [0, 0, 0, 1]};
     U.uVolDim = {value: vol ? vol.dim : [0, 0, 0]}; U.uVolSize = {value: vol ? vol.size : [1, 1]};
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 fpx, ftile; attribute float fgr; varying vec3 vMp, vN; varying vec4 vFpx, vTile; varying float vGr;').replace('#include <begin_vertex>', PP_VERT);
+    let decl = '', bend = '';
+    if (wind) {   // trees lean with the wind, about height squared, so the foot stays put; the texture lookups use the un-moved vMp
+      const rocks = []; for (const t of Object.values(TILES)) if (/^(rock|ore)/.test(t.name)) rocks.push(t.x, t.y);
+      U.uWindT = WIND.time; U.uWindK = WIND.k; U.uRock = {value: new Float32Array(rocks)};
+      decl = WIND_GLSL + `\nuniform vec2 uRock[${rocks.length / 2}];`;
+      bend = `\n{ float rk = 0.0; for (int i = 0; i < ${rocks.length / 2}; i++) if (abs(ftile.x - uRock[i].x) < 0.5 && abs(ftile.y - uRock[i].y) < 0.5) rk = 1.0;
+        float hn = transformed.y / 2.375, a = windAmp(transformed.xz, uWindT) * 0.16 * hn * hn * (1.0 - rk);
+        transformed.xz += WDIR * a + vec2(-WDIR.y, WDIR.x) * a * 0.15 * sin(uWindT * 1.7 + transformed.x); }`;
+    }
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 fpx, ftile; attribute float fgr, fhi; varying vec3 vMp, vN; varying vec4 vFpx, vTile; varying float vGr, vHi;' + decl).replace('#include <begin_vertex>', PP_VERT + bend);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>' + PP_DECL).replace('#include <map_fragment>', PP_FRAG);
   };
-  mat.customProgramCacheKey = () => 'ppTex2';
+  mat.customProgramCacheKey = () => mat.userData.wind ? 'ppTex4w' : 'ppTex4';
   return mat;
 }
 // A model under construction: parts merged into one mesh.
@@ -549,14 +607,14 @@ class Kit {
 // Each returns a Kit; `anim` parts are separate meshes the view animates. h = height in px (for the scaffold).
 const R = Math.round;
 const MODELS = {
-  house: {h: 19, make(k) {
+  house: {h: 22, make(k) {
     k.box('stone', 1, 0, 2, 14, 2, 12);                          // foundation
     k.box('plaster', 2, 2, 3, 12, 8, 10);                        // walls
     for (const [x, z] of [[1, 2], [14, 2], [1, 13], [14, 13]]) k.box('beam', x, 2, z, 1, 8, 1);   // corner posts
     k.box('beam', 1, 9, 2, 14, 1, 12);                           // top beam
     k.prismX('plaster', [[3, 10], [13, 10], [8, 14]], 2, 14);    // gable ends
     k.roof('roofR', 'ridge', 1, 15, 2, 14, 10, 15);
-    k.box('stone', 10, 11, 4, 2, 7, 2); k.box('cobble', 9, 18, 3, 4, 1, 4);   // chimney
+    k.box('stone', 10, 11, 4, 2, 7, 2); k.box('cobble', 9, 18, 3, 4, 1, 4); k.cyl('iron', 11, 19, 5, 1.3, 1.3, 2, 8); k.cyl('ironL', 11, 21, 5, 1.7, 1.7, 1, 8);   // chimney, with a pot and a cap
     k.box('door', 6, 2, 13, 4, 6, 1);                            // door, in a trim frame, with a stone step
     k.box('trim', 5, 2, 13, 1, 7, 2); k.box('trim', 10, 2, 13, 1, 7, 2); k.box('trim', 6, 8, 13, 4, 1, 2); k.box('stone', 5, 0, 14, 6, 1, 2);
     for (const x of [2, 11]) {   // windows with a lintel, a sill and a flower box
@@ -579,7 +637,7 @@ const MODELS = {
     k.box('beam', 2, 0, 7, 1, 13, 1); k.box('beam', 13, 0, 7, 1, 13, 1); k.box('beam', 2, 10, 7, 12, 1, 1);
     k.roof('roofR', 'ridge', 1, 15, 3, 13, 11, 15);
     k.box('rope', 8, 7, 7, 1, 3, 1);
-    k.box('planks', 7, 4, 6, 3, 2, 3); k.box('iron', 7, 6, 6, 3, 1, 3);   // bucket
+    k.box('planks', 7, 4, 6, 3, 2, 3); k.box('iron', 7, 6, 6, 3, 1, 3); k.box('iron', 7, 7, 7, 1, 1, 1); k.box('iron', 9, 7, 7, 1, 1, 1);   // bucket and its handle
     k.box('iron', 14, 9, 7, 2, 1, 1); k.box('iron', 15, 8, 7, 1, 2, 1);   // crank
   }},
   fishpond: {h: 6, make(k) {   // 2 x 2 cells: an earth rim, dark water and a jetty on the west side where the fisher stands (sim POND_SPOT)
@@ -641,10 +699,16 @@ const MODELS = {
     k.box('planksD', 6, 4, 11, 4, 3, 1); k.box('leaves', 7, 4, 12, 2, 2, 1); k.box('leaves', 6, 6, 12, 1, 1, 1); k.box('leaves', 9, 6, 12, 1, 1, 1);   // hanging sign with a sprout
     k.box('burlap', 0, 0, 11, 4, 3, 4); k.box('burlap', 1, 3, 12, 2, 2, 2); k.box('rope', 1, 3, 12, 2, 1, 2);   // a seed sack
   }},
-  nest: {h: 4, make(k) {
-    k.cyl('straw', 8, 0, 8, 7, 6, 2, 10);
-    k.cyl('strawD', 8, 2, 8, 4, 4, 1, 10);
-    for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; k.rbox(i % 4 === 1 ? 'strawD' : 'straw', R(8 + Math.cos(a) * 5.5), 3, R(8 + Math.sin(a) * 5.5), 1, 2, 3, 0, -a); }
+  nest: {h: 7, make(k) {   // a woven bowl: wicker wall, a straw rim, a dark downy lining (the egg and pet sit at 2 px), twigs and wisps poking out, a feather
+    k.cyl('strawD', 8, 0, 8, 7.4, 7.4, 1, 12);                                                // a dark base ring the wall sits on
+    k.cyl('lining', 8, 0, 8, 5.5, 5.5, 2, 12);                                                // the lining
+    for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2, x = 8 + Math.cos(a) * 6, z = 8 + Math.sin(a) * 6;
+      k.rbox('wicker', x, 1.5, z, 4, 3, 2, 0, -a - Math.PI / 2);                              // the woven wall
+      k.rbox(i % 3 ? 'straw' : 'strawD', 8 + Math.cos(a + 0.13) * 6.2, 3.5, 8 + Math.sin(a + 0.13) * 6.2, 4, 1, 3, 0, -a - Math.PI / 2); }   // the rim, a little off the wall's joints
+    for (const [a, o, l, t] of [[0.3, 0.5, 6, 0.25], [1.5, -0.4, 5, 0.2], [2.5, 0.3, 6, 0.3], [3.6, -0.5, 5, 0.2], [4.6, 0.4, 6, 0.25]])   // twigs lie across the rim and poke out, off the radial
+      k.rbox('bark', 8 + Math.cos(a) * 6.6, 4.2, 8 + Math.sin(a) * 6.6, 1, 1, l, -t, Math.PI / 2 - a + o);
+    for (const [a, r] of [[0.9, 6.5], [2, 6.8], [4, 6.6], [5.6, 6.8]]) k.rbox('straw', 8 + Math.cos(a) * r, 4.8, 8 + Math.sin(a) * r, 1, 1, 3, -0.7, Math.PI / 2 - a);   // wisps
+    k.rbox('white', 6, 2.4, 9, 1, 1, 3, 0, 0.6); k.box('pink', 5, 2, 10, 1, 1, 1);             // a feather and its tip
   }},
   bench: {h: 14, make(k) {
     k.box('planks', 1, 6, 4, 14, 2, 8);                                       // top
@@ -677,10 +741,13 @@ const MODELS = {
     k.anim.push(['brew', g => g.cyl('brew', 8, 10, 8, 4, 4, 2)]);
     k.anim.push(['fire', g => { g.box('flame', 5, 2, 10, 2, 2, 2); g.box('flame', 9, 2, 11, 2, 2, 2); }]);
   }},
-  sprinkler: {h: 6, make(k) {
-    k.box('cobble', 2, 0, 2, 4, 1, 4);
-    k.box('copperM', 3, 1, 3, 2, 3, 2);
-    k.anim.push(['head', g => { g.box('copperM', 2, 4, 3, 4, 1, 2); g.box('copperM', 3, 4, 2, 2, 1, 4); g.box('oreCopper', 3, 5, 3, 2, 1, 2); }]);
+  sprinkler: {h: 7, make(k) {   // a copper standpipe on a stone pad: collar, a gold valve with a red wheel, and a spinning four-armed head with bright nozzle tips
+    k.box('cobble', 1, 0, 1, 6, 1, 6); k.box('stone', 2, 1, 2, 4, 1, 4);
+    k.box('copperM', 3, 2, 3, 2, 3, 2); k.box('iron', 2, 4, 2, 4, 1, 4) ;
+    k.box('gold', 5, 2, 3, 2, 1, 2); k.box('red', 7, 2, 3, 1, 2, 2);                           // valve and its wheel
+    k.box('rope', 1, 1, 1, 2, 1, 1); k.box('rope', 1, 1, 2, 1, 1, 2); k.box('rope', 2, 1, 3, 1, 1, 1);   // a coil of hose on the pad
+    k.anim.push(['head', g => { g.box('copperM', 1, 5, 3, 6, 1, 2); g.box('copperM', 3, 5, 1, 2, 1, 6); g.box('oreCopper', 3, 6, 3, 2, 1, 2);
+      g.box('spray', 0, 5, 3, 1, 1, 2); g.box('spray', 7, 5, 3, 1, 1, 2); g.box('spray', 3, 5, 0, 2, 1, 1); g.box('spray', 3, 5, 7, 2, 1, 1); }]);
   }},
   balloon: {h: 35, make(k) {
     k.box('planks', 1, 0, 1, 14, 1, 14);                                       // landing deck
@@ -739,19 +806,24 @@ const MODELS = {
     for (const x of [1, 6]) k.box('beam', x, 0, 2, 1, 8, 1);                   // back legs run up into the backrest
     k.box('planks', 0, 3, 2, 8, 1, 4); k.box('planks', 0, 5, 2, 8, 1, 1); k.box('planks', 0, 7, 2, 8, 1, 1);
   }},
-  statue: {h: 9, make(k) {
-    k.box('stone', 1, 0, 1, 6, 2, 6); k.box('marble', 1, 2, 1, 6, 1, 6);
-    k.box('marble', 2, 3, 2, 4, 3, 3); k.box('marble', 2, 3, 5, 4, 1, 2);   // body and paws
-    k.box('marble', 2, 6, 3, 4, 2, 3); k.box('marble', 2, 8, 3, 1, 1, 1); k.box('marble', 5, 8, 3, 1, 1, 1);   // head and ears
-    k.box('dark', 3, 7, 6, 1, 1, 1); k.box('dark', 5, 7, 6, 1, 1, 1); k.box('pink', 4, 6, 6, 1, 1, 1);
-    k.box('marble', 6, 3, 2, 1, 1, 4); k.box('marble', 6, 3, 6, 1, 2, 1);   // the tail curls round
+  statue: {h: 13, make(k) {   // a marble cat sitting on a two-step plinth: haunches, an upright chest, two front legs, a head with pointed ears, eyes and nose, a tail curling up
+    k.box('stone', 0, 0, 0, 8, 1, 8); k.box('stone', 1, 1, 1, 6, 1, 6); k.box('marble', 1, 2, 1, 6, 1, 6);   // plinth
+    k.box('marble', 2, 3, 1, 4, 3, 4);                                                       // haunches
+    k.box('marble', 3, 3, 4, 2, 5, 2); k.box('marbleL', 3, 3, 6, 2, 3, 1);                   // chest and a lighter bib
+    k.box('marbleL', 2, 3, 5, 1, 3, 1); k.box('marbleL', 5, 3, 5, 1, 3, 1); k.box('marble', 2, 3, 6, 1, 1, 1); k.box('marble', 5, 3, 6, 1, 1, 1);   // front legs and paws
+    k.box('marble', 2, 8, 3, 4, 3, 4);                                                       // head
+    k.box('marble', 2, 11, 4, 1, 2, 2); k.box('marble', 5, 11, 4, 1, 2, 2); k.box('pink', 2, 11, 6, 1, 1, 1); k.box('pink', 5, 11, 6, 1, 1, 1);   // pointed ears, pink in front
+    k.box('dark', 2, 9, 7, 1, 1, 1); k.box('dark', 5, 9, 7, 1, 1, 1); k.box('pink', 3, 8, 7, 2, 1, 1);   // eyes and nose
+    k.box('marble', 6, 3, 1, 1, 1, 4); k.box('marble', 6, 4, 1, 1, 3, 1); k.box('marbleL', 6, 7, 1, 1, 1, 1);   // the tail along the side, then up
   }},
-  pond: {h: 4, make(k) {
-    for (let i = 0; i < 14; i++) { const a = i / 14 * Math.PI * 2; k.rbox(i % 3 ? 'stone' : 'cobble', R(8 + Math.cos(a) * 6.5), 1, R(8 + Math.sin(a) * 6.5), 3, 2, 3, 0, -a); }
-    k.anim.push(['water', g => g.cyl('water', 8, 0, 8, 6, 6, 1, 12)]);
+  pond: {h: 6, make(k) {   // a stone rim of mixed heights with a dirt bank, water with two lily pads (one flowering, one with a frog), reeds with cattail heads
+    k.cyl('dirt', 8, 0, 8, 7.4, 7.4, 1, 14);                                                   // the bank under the stones
+    for (let i = 0; i < 14; i++) { const a = i / 14 * Math.PI * 2, tall = i % 4 === 1; k.rbox(i % 3 ? 'stone' : 'cobble', R(8 + Math.cos(a) * 6.5), tall ? 1.5 : 1, R(8 + Math.sin(a) * 6.5), 3, tall ? 3 : 2, 3, 0, -a); }
+    k.anim.push(['water', g => g.cyl('water', 8, 0.5, 8, 6, 6, 1, 12)]);
     k.cyl('leaves', 5, 1, 10, 2, 2, 1); k.cyl('leaves', 10, 1, 6, 2, 2, 1);
-    k.box('pink', 4, 2, 9, 2, 1, 2); k.box('white', 5, 3, 10, 1, 1, 1);
-    for (const [x, z, h] of [[12, 3, 4], [13, 4, 3], [2, 12, 4]]) k.box('leaves', x, 0, z, 1, h, 1);   // reeds
+    k.box('pink', 4, 2, 9, 2, 1, 2); k.box('white', 5, 3, 10, 1, 1, 1);                          // the flowering pad
+    k.box('lime', 9, 2, 6, 2, 1, 2); k.box('white', 9, 3, 6, 1, 1, 1); k.box('white', 10, 3, 6, 1, 1, 1); k.box('dark', 9, 3, 6, 1, 1, 1); k.box('dark', 10, 3, 6, 1, 1, 1);   // the frog and its eyes
+    for (const [x, z, h] of [[12, 3, 4], [13, 4, 3], [2, 12, 4]]) { k.box('leaves', x, 0, z, 1, h, 1); k.box('dirt', x, h, z, 1, 2, 1); }   // reeds with cattail heads
   }},
   // v1.10: arcade cabinets (1x1): lit screen and marquee, a stick and two buttons on the panel, a coin door
   cab_drop: {h: 16, make(k) { cabinet(k, 'cabT', 'gold', 'scrT', 'mqT', 'pinR', 'gold'); }},
@@ -772,12 +844,12 @@ const MODELS = {
     k.cyl('water', 4, 5.6, 4, 2.6, 2.6, 1);                                                 // water inside the rim
     k.box('pinB', 5, 7, 3, 2, 1, 1); k.box('white', 5, 8, 3, 1, 1, 1); k.box('gold', 7, 7, 3, 1, 1, 1);   // a little blue bird on the rim
   }},
-  sundial: {h: 9, make(k) {
-    k.box('stone', 0, 0, 0, 8, 1, 8); k.cyl('stone', 4, 1, 4, 2, 2.5, 2);                // base and plinth
-    k.cyl('marble', 4, 3, 4, 3.8, 3.8, 1);
-    k.rbox('copperM', 4, 5, 4.5, 1, 3, 3, -0.7, 0);                                         // the gnomon
-    k.box('gold', 3, 4, 4, 1, 1, 1);
+  sundial: {h: 10, make(k) {   // two stone steps, a marble drum under a shaped octagon face, a copper gnomon (a triangle, with a gold tip) and flower tufts in the corners
+    k.box('stone', 0, 0, 0, 8, 1, 8); k.box('cobble', 1, 1, 1, 6, 1, 6);
+    k.cyl('marble', 4, 2, 4, 3.8, 3.8, 2);
     k.add('dial', octagon(4, 4.02, 4, 3.8));   // the face
+    k.prismX('copperM', [[4, 4], [7, 4], [4, 8]], 3, 5); k.box('gold', 4, 8, 3, 2, 1, 1);   // the gnomon: a wedge that points at the pole
+    for (const [x, z, t] of [[0, 0, 'pink'], [7, 0, 'white'], [0, 7, 'white'], [7, 7, 'pink']]) { k.box('leaves', x, 1, z, 1, 1, 1); k.box(t, x, 2, z, 1, 1, 1); }
   }},
   topiary: {h: 14, make(k) {
     k.cyl('terra', 4, 0, 4, 2.5, 2, 3); k.cyl('terraL', 4, 3, 4, 3, 3, 1);                // pot

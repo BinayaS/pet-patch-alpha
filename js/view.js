@@ -1,10 +1,10 @@
 // Three.js 3D view of the farm, drawn like the "Sprite scenes" artifact: a perspective camera looking down at a
 // steep angle, unlit pixel textures and camera-facing sprites with soft round shadows. The land is a grid of 10x10 chunks.
 // The camera eases toward where you steer it, so panning, turning and zooming are smooth. Reads the model; never changes it.
-import {CHUNK, BUILDINGS, CROPS, PETS, FARMER, HATCH_TIME, RECIPES, ITEMS, SKILLS, LANDS, BUSHES, FLOWERS, EXPEDITIONS, CRITTERS, nightness, cropStage, produceArt, toolArt, EGG_COL, ICON} from './data.js';
+import {CHUNK, BUILDINGS, CROPS, PETS, FARMER, HATCH_TIME, RECIPES, ITEMS, SKILLS, LANDS, BUSHES, FLOWERS, EXPEDITIONS, CRITTERS, nightness, cropStage, produceArt, toolArt, EGG_COL, ICON, GRADES, MUTATION_ORDER} from './data.js';
 import {cropById, buyableChunks, chunkCost, chunkLand, chunkLock, bounds, tileAt, plotAt, plots, recipeCount, buildingAt, landOf, featTiles, featStage, isStation, crittersOf} from './sim.js';
 import {measure, drawText} from './font.js';
-import {buildModel, buildScaffold, buildFeatures, modelHeight, setOpacity, setClip, disposeModel} from './models.js';
+import {buildModel, buildScaffold, buildFeatures, modelHeight, setOpacity, setClip, disposeModel, WIND, WIND_GLSL, windy} from './models.js';
 
 // THE PIXEL RULE: art pixels come in a fixed set of sizes, nothing in between.
 //   PX   = 1/8 of a grid cell: everything in the world (a ground tile is 8x8 px, an 8x8 sprite is one cell wide)
@@ -73,11 +73,16 @@ const spriteTilt = {value: 1.6};
 // GLSL: only the depth moves (gl_Position.w stays), so the texture is not bent by perspective (it was, badly, from above)
 const TILT_DEPTH = (mv, h) => `{ float z0 = ${mv}.z; vec4 tp = ${mv}; tp.z = min(z0 + ${h} * spriteTilt, z0 * 0.3); tp.xy *= tp.z / z0;
   vec4 tc = projectionMatrix * tp; gl_Position.z = clamp(tc.z / tc.w, -1.0, 1.0) * gl_Position.w; }`;
-THREE.SpriteMaterial.prototype.onBeforeCompile = sh => {
+THREE.SpriteMaterial.prototype.onBeforeCompile = function (sh) {
   sh.uniforms.spriteTilt = spriteTilt;
-  sh.vertexShader = 'uniform float spriteTilt;\n' + sh.vertexShader.replace('gl_Position = projectionMatrix * mvPosition;',
-    'gl_Position = projectionMatrix * mvPosition; ' + TILT_DEPTH('mvPosition', 'max(rotatedPosition.y, 0.0)'));
+  // userData.sway (crops): the sprite leans smoothly with the shared wind, the top moving in view space (a shader effect, no art-grid snap)
+  const on = this.userData.sway;
+  if (on) { sh.uniforms.uWindT = WIND.time; sh.uniforms.uWindK = WIND.k; }
+  const swayMove = on ? '{ vec2 wd = (viewMatrix * vec4(WDIR.x, 0.0, WDIR.y, 0.0)).xy; vec2 wp = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xz; mvPosition.xy += wd * (max(rotatedPosition.y, 0.0) * 0.035 * windAmp(wp, uWindT)); } ' : '';
+  sh.vertexShader = 'uniform float spriteTilt;\n' + (on ? WIND_GLSL + '\n' : '') + sh.vertexShader.replace('gl_Position = projectionMatrix * mvPosition;',
+    swayMove + 'gl_Position = projectionMatrix * mvPosition; ' + TILT_DEPTH('mvPosition', 'max(rotatedPosition.y, 0.0)'));
 };
+const swayMat = m => { m.userData.sway = true; m.customProgramCacheKey = () => 'sprsway'; return m; };
 
 // Hard black outline `out` px wide around every opaque pixel of `src`, optional soft dark glow. (HUD icons, overlays.)
 function outlined(src, out, glow) {
@@ -145,17 +150,18 @@ function shadowTex() {
   x.fillStyle = g; x.fillRect(0, 0, 64, 64); return shadowTexC = new THREE.CanvasTexture(c);
 }
 
-// Light at night: a round glow drawn in world pixels (8 per cell) with stepped brightness, so it keeps the pixel look.
-// Lamp and fire light goes into the light map (see "day and night"); a firefly's glow is added straight on top.
+// Light at night: a round glow with a smooth radial falloff (a linear-filtered gradient, so it is soft at screen resolution).
+// (1006 = LinearFilter: the slim three build does not export the name.) Lamp and fire light goes into the light map (see "day and night"); a firefly's glow is added straight on top.
 const glowC = new Map();
 function glowTex(r, [R, G, B]) {
   const key = r + ',' + R + ',' + G + ',' + B; if (glowC.has(key)) return glowC.get(key);
-  const n = Math.round(r * 16), c = document.createElement('canvas'); c.width = c.height = n; const x = c.getContext('2d');
+  const n = 64, c = document.createElement('canvas'); c.width = c.height = n; const x = c.getContext('2d'), im = x.createImageData(n, n), d = im.data;
   for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-    const d = Math.hypot(i + 0.5 - n / 2, j + 0.5 - n / 2) / (n / 2), a = Math.max(0, 1 - d);
-    const q = Math.ceil(a * 4) / 4; if (q > 0) { x.fillStyle = `rgba(${R},${G},${B},${(q * q * 0.95).toFixed(2)})`; x.fillRect(i, j, 1, 1); }
+    const q = Math.hypot(i + 0.5 - n / 2, j + 0.5 - n / 2) / (n / 2), a = Math.max(0, 1 - q), f = a * a * (3 - 2 * a), o = (j * n + i) * 4;   // smoothstep falloff, 0 at the rim
+    d[o] = R; d[o + 1] = G; d[o + 2] = B; d[o + 3] = Math.round(f * f * 0.95 * 255);
   }
-  const t = nearest(new THREE.CanvasTexture(c)); glowC.set(key, t); return t;
+  x.putImageData(im, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.magFilter = t.minFilter = 1006; t.generateMipmaps = false; glowC.set(key, t); return t;
 }
 const WARM = [255, 196, 110], FIRE = [255, 140, 60], FLY = [220, 255, 140];
 
@@ -182,11 +188,54 @@ export function createView(canvas) {
 
   // ground: one mesh per owned chunk, 8 px per cell
   const chunkV = new Map();
+  // Cloud shadows: slow soft clouds drift over the ground. Computed in the ground shader from the world position and the
+  // shared time (no per-frame CPU work): the field is smooth, at screen resolution. cloud = 0 at night, in reduced motion and when the player turned the look off.
+  const groundU = {time: {value: 0}, cloud: {value: 0}};
+  function groundMaterial(map, occ) {
+    const m = new THREE.MeshBasicMaterial({map});
+    m.onBeforeCompile = sh => {
+      sh.uniforms.gTime = groundU.time; sh.uniforms.gCloud = groundU.cloud; sh.uniforms.gOcc = {value: occ}; sh.uniforms.gCS = {value: CS};
+      sh.vertexShader = 'varying vec2 vGp;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vGp = (modelMatrix * vec4(position, 1.0)).xz;');
+      sh.fragmentShader = 'varying vec2 vGp; uniform float gTime; uniform float gCloud; uniform sampler2D gOcc; uniform float gCS;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+        // Everything below is smooth, full-resolution shader light (not art pixels). It only touches grass-coloured pixels.
+        float gw = clamp((diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) * 9.0 + 0.15, 0.0, 1.0);
+        // big meadow zones, soft-edged: deeper green, yellow-green dry, mossy blue-green
+        float z1 = sin(vGp.x * 0.115 + 0.7) * sin(vGp.y * 0.095 + 2.1) + 0.5 * sin((vGp.x - vGp.y) * 0.07 + 1.0);
+        float z2 = sin(vGp.x * 0.085 + vGp.y * 0.05 + 4.0) * cos(vGp.y * 0.125 + 1.0);
+        float wDeep = smoothstep(0.1, 0.75, z1), wDry = smoothstep(0.1, 0.75, -z1), wMoss = smoothstep(0.25, 0.7, z2) * (1.0 - wDry);
+        vec3 zt = vec3(1.0) + wDeep * vec3(-0.2, -0.07, -0.12) + wDry * vec3(0.1, 0.04, -0.22) + wMoss * vec3(-0.17, 0.0, 0.03);
+        diffuseColor.rgb *= mix(vec3(1.0), zt, gw);
+        // contact shadow: soft darkening of grass around beds, buildings, trees and rocks (cell grid blurred in JS, bilinear here)
+        vec2 gl = vec2(vUv.x, 1.0 - vUv.y) * gCS;
+        float ao = texture2D(gOcc, (gl + 1.0) / (gCS + 2.0)).r;
+        diffuseColor.rgb *= 1.0 - smoothstep(0.04, 0.42, ao) * 0.4 * gw;
+        if (gCloud > 0.0) {
+          vec2 q = vGp; q.x -= gTime * 0.42; q.y -= gTime * 0.17;
+          float n = sin(q.x * 0.19 + 1.3) * sin(q.y * 0.23) + 0.6 * sin((q.x + q.y * 1.7) * 0.13 + 4.0) + 0.35 * sin(q.x * 0.41 - q.y * 0.37);
+          float sd = smoothstep(0.35, 1.0, n);
+          diffuseColor.rgb *= 1.0 - sd * 0.26 * gCloud; diffuseColor.b += sd * 0.02 * gCloud;
+        }`);
+    };
+    return m;
+  }
+  // occupancy of one chunk plus a 1-cell border (12x12): 1 where soil, a building, a tree or a rock stands; blurred 3x3
+  function updateOcc(c) {
+    const N = CS + 2, raw = [], ctx = c.ocv.getContext('2d'), img = ctx.createImageData(N, N), d = img.data;
+    const occ1 = (x, z) => { const t = tileAt(curS, x, z); if (!t) return 0; return t.b || (t.n && (t.n.k === 'tree' || t.n.k === 'rock')) ? 1 : t.soil ? 0.8 : 0; };
+    for (let j = -2; j < CS + 2; j++) for (let i = -2; i < CS + 2; i++) raw.push(occ1(c.cx * CS + i, c.cz * CS + j));
+    const W = CS + 4;
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      let a = 0; for (let dj = 0; dj < 3; dj++) for (let di = 0; di < 3; di++) a += raw[(j + dj) * W + i + di];
+      const v = Math.min(255, Math.round(a / 9 * 255 * 1.6)), o = (j * N + i) * 4; d[o] = d[o + 1] = d[o + 2] = v; d[o + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0); c.occ.needsUpdate = true;
+  }
   function chunkView(cx, cz) {
     const k = cx + ',' + cz; let c = chunkV.get(k); if (c) return c;
     const cv = document.createElement('canvas'); cv.width = cv.height = CS * 8; const g = cv.getContext('2d'); g.imageSmoothingEnabled = false;
     const t = nearest(new THREE.CanvasTexture(cv));
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(CS, CS), new THREE.MeshBasicMaterial({map: t}));
+    const ocv = document.createElement('canvas'); ocv.width = ocv.height = CS + 2; const occ = new THREE.CanvasTexture(ocv); occ.minFilter = occ.magFilter = THREE.LinearFilter; occ.generateMipmaps = false; occ.flipY = false;
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(CS, CS), groundMaterial(t, occ));
     mesh.rotation.x = -Math.PI / 2; mesh.position.set(cx * CS + CS / 2, 0, cz * CS + CS / 2); root.add(mesh);
     mesh.userData.am = 'xfade'; appear(mesh);   // v1.3: bought land fades in over its for-sale look
     // faint grid lines over the chunk, shown while something is in your hand
@@ -195,7 +244,7 @@ export function createView(canvas) {
     const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
     const grid = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({color: 0xffffff, transparent: true, opacity: 0.16, depthWrite: false}));
     grid.visible = false; root.add(grid);
-    c = {g, t, mesh, grid, keys: new Array(CS * CS).fill(''), dirty: false, deco: null, decoDirty: true, cx, cz}; chunkV.set(k, c); return c;
+    c = {g, t, occ, ocv, mesh, grid, keys: new Array(CS * CS).fill(''), dirty: false, deco: null, decoDirty: true, cx, cz}; chunkV.set(k, c); return c;
   }
   // Meadow look: the 4 grass shades of farmenv8 are stretched to a 6-shade ramp, and a slow value noise moves big
   // patches one shade darker (lush, a bit bluer) or lighter (sunlit, a bit yellower), so the grass is not one flat repeat.
@@ -214,8 +263,9 @@ export function createView(canvas) {
     RAMP = [mix(base[0], -6, 0, 6, 0.84), ...base, mix(base[base.length - 1], 14, 10, -6, 1.04)];
   }
   const vh = (x, z) => (hash(x + 9000, z + 7000) % 1000) / 1000;
-  function vnoise(x, z) {   // smooth value noise, period about 3 cells
-    const sx = x / 22, sz = z / 22, ix = Math.floor(sx), iz = Math.floor(sz), fx = sx - ix, fz = sz - iz;
+  const vnoise = (x, z) => vnoiseP(x, z, 22);
+  function vnoiseP(x, z, per) {   // smooth value noise, period per px (22 = about 3 cells)
+    const sx = x / per, sz = z / per, ix = Math.floor(sx), iz = Math.floor(sz), fx = sx - ix, fz = sz - iz;
     const u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz);
     const a = vh(ix, iz), b = vh(ix + 1, iz), c = vh(ix, iz + 1), d = vh(ix + 1, iz + 1);
     return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
@@ -259,7 +309,10 @@ export function createView(canvas) {
     const road = !t.soil && !!t.road, R = (dx, dz) => isRoad(t.x + dx, t.z + dz);
     const rm = road ? (R(0, -1) ? 0 : 1) | (R(1, 0) ? 0 : 2) | (R(0, 1) ? 0 : 4) | (R(-1, 0) ? 0 : 8) : 0;
     const rc = road ? (!(rm & 3) && !R(1, -1) ? 1 : 0) | (!(rm & 6) && !R(1, 1) ? 2 : 0) | (!(rm & 12) && !R(-1, 1) ? 4 : 0) | (!(rm & 9) && !R(-1, -1) ? 8 : 0) : 0;
-    const flags = (t.b ? 'b' : '') + (t.n ? 'n' : ''), key = (t.soil ? 's' + mask : (road ? 'r' + rm + '.' + rc + '.' : 'g') + rim + (shS ? 'z' : '')) + (wet ? 'w' : '') + '|' + flags;
+    // worn grass: sides that touch a path, a bed or a building are trampled (drier, thinner)
+    const WN = (dx, dz) => { const n = tileAt(curS, t.x + dx, t.z + dz); return !!(n && (n.soil || n.road || n.b)); };
+    const worn = !t.soil && !road ? (WN(0, -1) ? 1 : 0) | (WN(1, 0) ? 2 : 0) | (WN(0, 1) ? 4 : 0) | (WN(-1, 0) ? 8 : 0) : 0;
+    const flags = (t.b ? 'b' : '') + (t.n ? 'n' : '') + (worn ? 'k' + worn : ''), key = (t.soil ? 's' + mask : (road ? 'r' + rm + '.' + rc + '.' : 'g') + rim + (shS ? 'z' : '')) + (wet ? 'w' : '') + '|' + flags;
     const lx = t.x - cx * CS, lz = t.z - cz * CS, i = lx * CS + lz; if (c.keys[i] === key) return;
     if (c.keys[i].split('|')[0].replace(/w$/, '') !== key.split('|')[0].replace(/w$/, '') || c.keys[i].split('|')[1] !== flags) {   // soil, a building, a tree or the rim changed
       c.decoDirty = true;   // and the chunks of the cells around it, whose tufts keep off soil
@@ -288,6 +341,29 @@ export function createView(canvas) {
         const cx = 1 + (h3 >>> 16) % 5, cy = 1 + (h3 >>> 19) % 5;
         at(cx, cy, 2); at(cx + 2, cy, 2); at(cx + 1, cy + 1, 2); at(cx + 1, cy + 2, -2);
       }
+      // v1.11 variety: a bald dry patch (short, sun-bleached grass), a lush dark clump, a buttercup, short-grass flecks
+      const h4 = hash(t.x * 13 + 5, t.z * 17 + 23), kind = h4 % 17;
+      if (kind <= 1) {   // dry patch: blob of the sun-bleached tone (tone 3)
+        const bx = 1 + (h4 >>> 4) % 3, by = 2 + (h4 >>> 7) % 3;
+        for (const [dx, dy] of [[1, 0], [2, 0], [0, 1], [1, 1], [2, 1], [3, 1], [1, 2], [2, 2]]) at(bx + dx, by + dy, 3);
+      } else if (kind === 2 || kind === 3 || kind === 6) {   // lush clump: dark blob with two light blade tips
+        const bx = 1 + (h4 >>> 4) % 3, by = 2 + (h4 >>> 7) % 3;
+        for (const [dx, dy] of [[0, 1], [1, 1], [2, 1], [3, 1], [0, 2], [1, 2], [2, 2], [1, 0], [2, 0]]) at(bx + dx, by + dy, -2);
+        at(bx + 1, by - 1, 2); at(bx + 2, by - 1, 2);
+      } else if (kind === 4 && land !== 'woods') {   // a bluebell: 2x2, pale blue-violet (never yellow: coins are yellow)
+        const bx = 1 + (h4 >>> 4) % 5, by = 1 + (h4 >>> 7) % 5;
+        ov[by * 8 + bx] = [226, 232, 255]; ov[by * 8 + bx + 1] = ov[(by + 1) * 8 + bx] = ov[(by + 1) * 8 + bx + 1] = [138, 150, 226];
+      } else if (kind === 5) {   // short-grass flecks: light blades with a dark foot in a loose line
+        const bx = 1 + (h4 >>> 4) % 4, by = 1 + (h4 >>> 7) % 4;
+        for (let q = 0; q < 3; q++) { at(bx + q * 2 - (q > 1 && bx > 2 ? 1 : 0), by + (q & 1), 2); at(bx + q * 2 - (q > 1 && bx > 2 ? 1 : 0), by + (q & 1) + 1, -1); }
+      }
+      if (worn) for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {   // trampled edge: 1-3 px deep, ragged, with soil specks
+        const dd = Math.min(worn & 1 ? y : 9, worn & 2 ? 7 - x : 9, worn & 4 ? 7 - y : 9, worn & 8 ? x : 9);
+        if (dd > 2) continue;
+        const q = hash(t.x * 8 + x + 41, t.z * 8 + y + 59) % 10;
+        if (dd === 0 ? q < 7 : dd === 1 ? q < 4 : q < 1) tone[y * 8 + x] = 3;
+        if (dd < 2 && q === 9) ov[y * 8 + x] = [140, 118, 76];
+      }
       if ((h3 >>> 22) % 24 === 0 && land !== 'woods') {   // a pebble: two pale pixels over two shadow pixels
         const px2 = 1 + (h3 >>> 25) % 5, py2 = 1 + (h3 >>> 28) % 5;
         ov[py2 * 8 + px2] = ov[py2 * 8 + px2 + 1] = [178, 176, 160]; ov[(py2 + 1) * 8 + px2] = ov[(py2 + 1) * 8 + px2 + 1] = [118, 124, 104];
@@ -312,10 +388,16 @@ export function createView(canvas) {
           // v1.6: the sheet's speckle is nearly gone (25%); the big soft patches (noise sampled in 2x2 px blocks, so they have
           // chunky edges) carry the variation, and the baked clusters above add the small life
           r = GM[0] + (r - GM[0]) * 0.25; g = GM[1] + (g - GM[1]) * 0.25; b = GM[2] + (b - GM[2]) * 0.25;
-          const mp = meadow(((t.x * 8 + x) >> 1) << 1, ((t.z * 8 + y) >> 1) << 1), s2 = mp < 0.3 ? -2 : mp < 0.42 ? -1 : mp > 0.7 ? 2 : mp > 0.58 ? 1 : 0;
-          const st = s2 + tone[y * 8 + x];
+          const X2 = ((t.x * 8 + x) >> 1) << 1, Z2 = ((t.z * 8 + y) >> 1) << 1, mp = meadow(X2, Z2), s2 = mp < 0.33 ? -2 : mp < 0.43 ? -1 : mp > 0.67 ? 2 : mp > 0.57 ? 1 : 0;
+          const tn = tone[y * 8 + x], st = s2 + (tn === 3 ? 0 : tn);
           for (let q = st; q < 0; q++) { r *= 0.93; g *= 0.95; b += 3; }
           for (let q = st; q > 0; q--) { r = r * 1.04 + 3; g = g * 1.04 + 3; b *= 0.96; }
+          if (tn === 3) { r = r * 1.03 + 12; g = g + 5; b = b * 0.86; }   // dry, sun-bleached
+          // big zones (about 10 cells across): warm yellow-green meadow, cool blue-green meadow. The edge is ragged: the
+          // threshold jitters per 2x2 px block, so the border is a dither of art pixels, never a gradient
+          const zn = vnoiseP(X2 + 400, Z2 + 250, 96) * 0.7 + vnoiseP(X2 * 1.9 + 90, Z2 * 1.9 + 30, 96) * 0.3, jit = (hash((X2 >> 1) + 5, (Z2 >> 1) + 9) % 100) / 100 * 0.08 - 0.04;
+          const zs = zn + jit > 0.58 ? 1 : zn + jit < 0.42 ? -1 : 0;
+          if (zs > 0) { r += 8; g += 2; b -= 8; } else if (zs < 0) { r -= 8; g -= 1; b += 8; }
           if (land === 'woods') { r = r * 0.74; g = g * 0.88 + 2; b = b * 0.86 + 14; }   // mossy, cooler shade under the trees
           const o2 = ov[y * 8 + x]; if (o2) [r, g, b] = land === 'woods' ? [o2[0] * 0.8, o2[1] * 0.9, o2[2] * 0.95] : o2;
           if (shS && y === 0) { r *= 0.8; g *= 0.84; b *= 0.86; }   // the bed's shadow
@@ -355,7 +437,7 @@ export function createView(canvas) {
     for (const t of s.tiles) drawTile(t);
     const q = yawQ(); if (q !== decoQ) { decoQ = q; for (const c of chunkV.values()) c.decoDirty = true; }   // turned: tufts move
     for (const c of chunkV.values()) {
-      if (c.dirty) { c.t.needsUpdate = true; c.dirty = false; }
+      if (c.dirty) { c.t.needsUpdate = true; c.dirty = false; updateOcc(c); }
       if (c.decoDirty) { buildDeco(c); c.decoDirty = false; }
     }
   }
@@ -372,15 +454,16 @@ export function createView(canvas) {
   const decoMats = {};
   function decoMaterial(sheet = 'farmdeco8') {   // one per sheet; time and tilt are shared
     if (decoMats[sheet]) return decoMats[sheet];
-    const u = {time: decoU.time, spriteTilt, map: {value: nearest(new THREE.Texture(imgs[sheet]))}}; u.map.value.needsUpdate = true;
+    const u = {time: decoU.time, uWindT: WIND.time, uWindK: WIND.k, spriteTilt, map: {value: nearest(new THREE.Texture(imgs[sheet]))}}; u.map.value.needsUpdate = true;
     return decoMats[sheet] = new THREE.ShaderMaterial({
       uniforms: u,
       vertexShader: `attribute vec2 corner; attribute float sway; uniform float time; uniform float spriteTilt; varying vec2 vUv;
+        ${WIND_GLSL}
         void main() {
           vUv = uv;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          float gust = 0.6 + 0.4 * sin(time * 0.5 + position.x * 0.15);
-          mv.xy += corner + vec2(sway * corner.y * gust * 0.07 * sin(time * 2.1 + position.x * 0.9 + position.z * 0.7), 0.0);
+          vec2 wd = (viewMatrix * vec4(WDIR.x, 0.0, WDIR.y, 0.0)).xy;   // the shared wind, in view space
+          mv.xy += corner + wd * (sway * corner.y * 0.045 * windAmp(position.xz, uWindT));
           gl_Position = projectionMatrix * mv;
           ${TILT_DEPTH('mv', 'corner.y')}
         }`,
@@ -406,6 +489,58 @@ export function createView(canvas) {
     const m = new THREE.Mesh(g, decoMaterial(sheet)); m.frustumCulled = false; return m;
   }
 
+  // ---------- wind trails: thin white streaks that drift across the farm with the wind, now and then ----------
+  // One mesh, one draw call, nothing rebuilt: six slots (a new streak every 8 to 21 s, each alive about 6 s, so there are
+  // about two on the 20 x 20 patch at any time). The shader works out where each slot's streak is from the shared wind
+  // clock alone (start spot, height, length, an optional curl loop), so it is the same on every run of the virtual clock.
+  // Shader effect, so it is smooth at screen resolution: no snapping to the pixel grid, a thin line whose alpha falls off softly
+  // along it and across it (anti-aliased by the falloff itself).
+  const TR_N = 6, TR_S = 40, trailU = {uArea: {value: [0, 0, 16, 16]}, uDim: {value: 1}};
+  const trailMesh = (() => {
+    const tr = [], idx = [];
+    for (let s = 0; s < TR_N; s++) for (let j = 0; j <= TR_S; j++) {
+      const i = tr.length / 3; tr.push(s, j / TR_S, -1, s, j / TR_S, 1);
+      if (j < TR_S) idx.push(i, i + 1, i + 2, i + 1, i + 3, i + 2);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(tr.length), 3)); g.setAttribute('tr', new THREE.Float32BufferAttribute(tr, 3)); g.setIndex(idx);
+    const m = new THREE.Mesh(g, new THREE.ShaderMaterial({
+      uniforms: {uWindT: WIND.time, uWindK: WIND.k, ...trailU}, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      vertexShader: `attribute vec3 tr; uniform vec4 uArea; varying float vA, vX;
+        ${WIND_GLSL}
+        float hh(float n) { return fract(sin(n * 127.1 + 311.7) * 43758.5); }
+        vec3 pathAt(float d, vec4 q, vec2 p0, float y0) {
+          float al = d, up = 0.0;
+          if (q.y > 0.5) { float th = clamp((d - q.x) / 0.8, 0.0, 1.0) * 6.2832; al -= 0.25 * sin(th); up = 0.25 * (1.0 - cos(th)); }   // one curl loop
+          vec2 xz = p0 + WDIR * al + vec2(-WDIR.y, WDIR.x) * (0.18 * sin(d * 1.3 + q.z));
+          return vec3(xz.x, y0 + up + 0.08 * sin(d * 0.9 + q.z), xz.y);
+        }
+        void main() {
+          float slot = tr.x, per = 8.0 + 2.6 * slot, life = 6.0, tt = uWindT + slot * 4.3, c = floor(tt / per), age = tt - c * per;
+          float sd = slot * 31.7 + c * 7.13;
+          vec2 p0 = uArea.xy + vec2(hh(sd + 1.0), hh(sd + 2.0)) * uArea.zw - WDIR * 3.0;
+          float y0 = 0.45 + 0.9 * hh(sd + 3.0), speed = 0.75 + 0.35 * hh(sd + 7.0), len = 2.6 + 1.6 * hh(sd + 8.0);
+          vec4 q = vec4(1.2 + 1.6 * hh(sd + 4.0), step(0.45, hh(sd + 5.0)), hh(sd + 6.0) * 6.28, 0.0);
+          float d = age * speed + 0.2 - (1.0 - tr.y) * len;
+          vA = smoothstep(0.0, 0.8, age) * (1.0 - smoothstep(life - 1.0, life, age)) * smoothstep(0.0, 0.3, tr.y) * smoothstep(1.0, 0.7, tr.y) * step(age, life);
+          vec3 p = pathAt(d, q, p0, y0), t3 = pathAt(d + 0.03, q, p0, y0) - pathAt(d - 0.03, q, p0, y0);
+          vec4 mv = viewMatrix * vec4(p, 1.0);
+          vec2 tv = (viewMatrix * vec4(t3, 0.0)).xy; tv = length(tv) < 1e-4 ? vec2(1.0, 0.0) : normalize(tv);
+          mv.xy += vec2(-tv.y, tv.x) * tr.z * ${PX_S * 1.2}; vX = tr.z;   // about 2.4 status pixels wide, the soft edge is inside it
+          gl_Position = projectionMatrix * mv;
+        }`,
+      fragmentShader: `uniform float uDim; varying float vA, vX;
+        void main() { float x = abs(vX), a = vA * (1.0 - x * x) * (1.0 - x * x); if (a < 0.003) discard; gl_FragColor = vec4(1.0, 1.0, 1.0, 0.9 * a * uDim); }`,
+    }));
+    m.frustumCulled = false; m.renderOrder = 1; return m;
+  })();
+  root.add(trailMesh);
+  function stepWind(now) {   // the shared wind clock, and the trails' area and night dimming; reduced motion: no sway, no trails
+    const calm = calmMQ.matches; WIND.time.value = now / 1000; WIND.k.value = calm ? 0 : 1; trailMesh.visible = !calm;
+    // streaks start in a 20 x 20 patch around the view, which moves in 10-unit steps (so a streak never slides with the camera)
+    const a = trailU.uArea.value; a[0] = Math.round(view.x / 10) * 10 - 10; a[1] = Math.round(view.z / 10) * 10 - 10; a[2] = a[3] = 20; trailU.uDim.value = 1 - 0.6 * nightK;
+  }
+
   // ---------- natural features: trees and rocks as merged 3D models, bushes and flowers as cards, per chunk ----------
   // Rebuilt only when something in the chunk changes (a stage, a mark, a pick), checked a few times a second.
   const featV = new Map();   // chunk key -> {key, grp, cards}
@@ -425,7 +560,7 @@ export function createView(canvas) {
       sig: t.n.k + stage + (t.n.k === 'rock' ? t.n.v : '') + (art ? art.join() : '')};
   };
   function featObj(f) {   // one feature on its own: a model, or a sprite drawn like its card
-    if (f.solid) return buildFeatures([f]);
+    if (f.solid) return windy(buildFeatures([f]));
     if (!f.art) return null;
     const sp = makeSprite(f.art); setArt(sp, f.art, undefined, !!f.flip); sp.position.set(f.x + 0.5, 0, f.z + 0.55); return sp;
   }
@@ -451,9 +586,9 @@ export function createView(canvas) {
       if (v) dropFeat(v);
       v = {key: sig}; featV.set(k, v);
       const solid = list.filter(t => t.n.k === 'tree' || t.n.k === 'rock').map(t => ({k: t.n.k, stage: featStage(t.n), v: t.n.v, x: t.x, z: t.z, j: hash(t.x, t.z) % 5 - 2}));
-      if (solid.length) { v.grp = buildFeatures(solid); v.grp.traverse(o => { if (o.isMesh) o.userData.feat = true; }); root.add(v.grp); }
+      if (solid.length) { v.grp = windy(buildFeatures(solid)); v.grp.traverse(o => { if (o.isMesh) o.userData.feat = true; }); root.add(v.grp); }
       const cards = [];
-      for (const t of list) { const a = featArt(t.n); if (a) cards.push({art: a, x: t.x + 0.5, z: t.z + 0.55, sway: t.n.k === 'flower' ? 1 : 0, flip: hash(t.x, t.z) & 1}); }
+      for (const t of list) { const a = featArt(t.n); if (a) cards.push({art: a, x: t.x + 0.5, z: t.z + 0.55, sway: t.n.k === 'flower' ? 1 : t.n.k === 'bush' ? 0.4 : 0, flip: hash(t.x, t.z) & 1}); }
       v.cards = cards.length ? cardMesh('wild8', cards) : null; if (v.cards) root.add(v.cards);
     }
     for (const o of done) dropFeatObj(o);
@@ -626,34 +761,36 @@ export function createView(canvas) {
   }
   const islandRoot = new THREE.Group(); root.add(islandRoot);
 
-  // ---------- sky: pixel clouds drifting below the island and a few small islets floating around it ----------
-  // One cloud per mesh (not a screen-wide layer), so only the clouds themselves cost pixels to draw.
-  function cloudTex(seed, wUnits) {   // drawn at the world pixel size: wUnits * 8 px wide
-    const W = Math.round(wUnits / PX), H = Math.round(W * 0.4), cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
-    let r = seed; const rnd = () => (r = (r * 16807) % 2147483647) / 2147483647;
-    // puffs round an ellipse, so the cloud reads as a cloud from the side and from straight above (no flat base)
-    g.fillStyle = '#fff'; const n = 6 + Math.floor(rnd() * 4), cx = W / 2, cy = H / 2;
-    g.beginPath(); g.ellipse(cx, cy, W * 0.3, H * 0.26, 0, 0, 7); g.fill();
-    for (let k = 0; k < n; k++) {
-      const a = k / n * 6.283 + rnd() * 0.5, rad = H * (0.16 + rnd() * 0.1);
-      g.beginPath(); g.arc(cx + Math.cos(a) * W * 0.3, cy + Math.sin(a) * H * 0.24, rad, 0, 7); g.fill();
-    }
-    const d = g.getImageData(0, 0, W, H);   // hard pixels; the lower part is a cool pale blue-grey, so a cloud has a lit top and a shaded belly
-    for (let i = 0; i < d.data.length; i += 4) {
-      const y = (i / 4 / W) | 0, f = y / H;
-      d.data[i + 3] = d.data[i + 3] > 100 ? 255 : 0;
-      if (f > 0.58) { d.data[i] = 226; d.data[i + 1] = 232; d.data[i + 2] = 246; } else if (f > 0.5) { d.data[i] = 240; d.data[i + 1] = 244; d.data[i + 2] = 252; }
-    }
-    g.putImageData(d, 0, 0);
-    return nearest(new THREE.CanvasTexture(cv));
-  }
+  // ---------- sky: soft clouds drifting below the island and a few small islets floating around it ----------
+  // One cloud per mesh (not a screen-wide layer), so only the clouds themselves cost pixels to draw. A cloud is a shader effect,
+  // so it is smooth at screen resolution (not art pixels): a soft-edged union of puffs round an ellipse (so it reads as a cloud
+  // from the side and from straight above), a lit warm top and a cool shaded belly, a little wobble on the edge.
+  const CLOUD_FRAG = `uniform vec3 uColor; uniform float uOp, uSeed; varying vec2 vUv;
+    float ch(float n) { return fract(sin(n * 127.1 + uSeed * 17.3) * 43758.5); }
+    void main() {
+      vec2 p = (vUv - 0.5) * vec2(2.5, 1.0);   // 1 = the cloud's height; the quad is 2.5 high-units wide
+      p += 0.025 * vec2(sin(p.y * 9.0 + uSeed), sin(p.x * 7.0 + uSeed * 2.0));   // lumpy edge
+      float m = 1.0 - length(p / vec2(0.78, 0.27));   // the body: an ellipse
+      for (int k = 0; k < 9; k++) {
+        float fk = float(k), a = fk / 9.0 * 6.2832 + ch(fk) * 0.5, r = 0.16 + ch(fk + 20.0) * 0.1;
+        m = max(m, 1.0 - length(p - vec2(cos(a) * 0.75, sin(a) * 0.24)) / r);
+      }
+      float al = smoothstep(0.0, 0.16, m);
+      if (al < 0.004) discard;
+      float lit = smoothstep(0.3, 0.62, vUv.y + 0.16 * smoothstep(0.0, 0.5, m));   // top lit, belly shaded; a puff's core is lighter
+      vec3 c = mix(vec3(0.87, 0.90, 0.96), vec3(1.0, 0.99, 0.97), lit);
+      gl_FragColor = vec4(c * uColor, al * uOp);
+    }`;
+  const CLOUD_VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
   const CLOUD_R = 46;   // clouds drift in a square this far around the farm and wrap around
   const clouds = [];
   // [height, count, opacity, speed, size, haze]: a near layer just under the island, a big one below it, a far soft one. Their colour follows the sky.
   for (const [y, n, op, speed, sc, haze] of [[-5.5, 6, 0.95, 0.7, 0.7, 1], [-9.5, 9, 0.9, 0.5, 1, 0.97], [-17, 8, 0.6, 0.3, 1.6, 0.92]]) {
     for (let i = 0; i < n; i++) {
-      const w = Math.round((9 + Math.random() * 7) * sc), t = cloudTex(11 + i * 13 + (-y | 0), w);
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, t.image.height * PX), new THREE.MeshBasicMaterial({map: t, transparent: true, opacity: op, depthWrite: false}));
+      const w = Math.round((9 + Math.random() * 7) * sc), uni = {uColor: {value: new THREE.Color(1, 1, 1)}, uOp: {value: op}, uSeed: {value: (11 + i * 13 + (-y | 0)) % 97}};
+      const mat = new THREE.ShaderMaterial({uniforms: uni, vertexShader: CLOUD_VERT, fragmentShader: CLOUD_FRAG, transparent: true, depthWrite: false});
+      mat.color = uni.uColor.value;   // stepSky tints it
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, w * 0.4), mat);
       m.rotation.x = -Math.PI / 2; m.position.y = y; m.renderOrder = -1; m.userData = {u: (Math.random() * 2 - 1) * CLOUD_R, v: (Math.random() * 2 - 1) * CLOUD_R, speed, haze};
       root.add(m); clouds.push(m);
     }
@@ -750,8 +887,9 @@ export function createView(canvas) {
   }
 
   // ---------- sprites: screen-facing, as the artifact draws them, with a soft oval shadow ----------
-  function makeSprite(art, col, over = false, px = PX) {   // px: PX, or PX_S for status markers (the pixel rule)
+  function makeSprite(art, col, over = false, px = PX, sway = false) {   // px: PX, or PX_S for status markers (the pixel rule)
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({transparent: true, alphaTest: 0.02, depthTest: !over}));
+    if (sway) swayMat(sp.material);
     sp.userData.px = px; if (over) sp.renderOrder = 10;
     if (px === PX_S) sp.layers.set(1);   // status markers stay readable at night, like the Zz and HUNGRY text
     setArt(sp, art, col); return sp;
@@ -972,9 +1110,102 @@ export function createView(canvas) {
     }
     artCol.set(k, best); return best;
   }
+  // ---- crop grade + mutation shader: ONE shared program (per-material uniforms), only for crops that have a grade or a mutation ----
+  // The art texels (colours, outline, edge pixels) stay on the sprite's own grid (12 art px across: 8 + 2 px pad each side). The
+  // animated effects on top are shader effects: smooth in time and in screen space (continuous coordinate sc), never stepped.
+  const cropFxT = {value: 0}, cropFxNight = {value: 0};
+  const CROP_FX_FRAG = `
+uniform float cfT, cfNight, cfQ, cfSeed, cfMut; uniform vec3 cfCol;
+float cfH(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+bool cfM(float b) { return mod(floor(cfMut / b), 2.0) >= 1.0; }
+float cfA(vec2 p) { return texture2D(map, p).a > 0.5 ? 1.0 : 0.0; }
+// true when one of the four straight lines from this texel is clear for 3 texels (so the texel is outside the art, not in a gap)
+bool cfOpen(vec2 u) { vec2 px = vec2(1.0 / 12.0); for (int i = 0; i < 4; i++) { vec2 d = i == 0 ? vec2(px.x, 0.0) : i == 1 ? vec2(-px.x, 0.0) : i == 2 ? vec2(0.0, px.y) : vec2(0.0, -px.y);
+    if (cfA(u + d) + cfA(u + 2.0 * d) + cfA(u + 3.0 * d) < 0.5) return true; } return false; }
+// soft coverage of the art around a point: 0 far away, near 1 touching it (12 samples, two rings)
+float cfCov(vec2 u) { vec2 px = vec2(1.0 / 12.0); float a = 0.0, b = 0.0;
+  a += cfA(u + vec2(px.x, 0.0) * 0.6) + cfA(u - vec2(px.x, 0.0) * 0.6) + cfA(u + vec2(0.0, px.y) * 0.6) + cfA(u - vec2(0.0, px.y) * 0.6);
+  a += cfA(u + px * 0.45) + cfA(u - px * 0.45) + cfA(u + vec2(px.x, -px.y) * 0.45) + cfA(u + vec2(-px.x, px.y) * 0.45);
+  b += cfA(u + vec2(px.x, 0.0) * 1.6) + cfA(u - vec2(px.x, 0.0) * 1.6) + cfA(u + vec2(0.0, px.y) * 1.6) + cfA(u - vec2(0.0, px.y) * 1.6);
+  return a * 0.0875 + b * 0.075; }
+vec4 cropFx() {
+  const float N = 12.0; vec2 px = vec2(1.0 / N), sc = vUv * N, g = floor(sc), uv = (g + 0.5) / N;
+  vec4 c = texture2D(map, uv); float t = cfT, sd = cfSeed;
+  bool gi = cfM(1.0), go = cfM(2.0), qu = cfM(4.0), ha = cfM(8.0), he = cfM(16.0), gl = cfM(32.0), sw = cfM(64.0), tw = cfM(128.0);
+  if (c.a > 0.5) {
+    vec3 col = c.rgb; float add = 0.0;
+    if (go) { col *= vec3(1.2, 1.0, 0.5); float s = cfH(g + sd); add += 0.3 * step(0.8, s) * pow(0.5 + 0.5 * sin(t * 5.0 + s * 60.0), 3.0); float bd = mod(sc.x + sc.y - t * 6.0 + sd, 9.0); add += 0.15 * smoothstep(0.0, 0.7, bd) * smoothstep(1.9, 0.9, bd); }
+    if (ha) { col *= vec3(0.9, 0.98, 1.1); float bd = mod(sc.y + t * 3.0 + sd, 8.0); col = mix(col, vec3(0.6, 0.85, 1.0), 0.4 * smoothstep(0.0, 0.8, bd) * smoothstep(2.8, 1.8, bd)); }
+    if (he) { float b = fract(t / 1.3 + sd * 0.1); float p = smoothstep(0.0, 0.04, b) * smoothstep(0.17, 0.08, b) + 0.6 * smoothstep(0.2, 0.26, b) * smoothstep(0.38, 0.3, b); col = mix(col, vec3(1.0, 0.3, 0.28), 0.32 * p); }
+    if (gl) { float p = sin(t * 2.4 + sd) * 0.5 + 0.5; add += (0.08 + 0.15 * p) * (1.0 + cfNight); col = mix(col, vec3(0.6, 1.0, 0.75), 0.1 + 0.15 * p); }
+    if (qu) { float cy = fract(t / 1.1 + sd * 0.07); float sy = cy / 0.85 * 12.0; add += 0.3 * smoothstep(1.3, 0.2, abs(sc.y - sy)) * step(cy, 0.85); }
+    if (cfQ >= 2.0) { float per = cfQ > 2.5 ? 2.2 : 3.4, wd = cfQ > 2.5 ? 2.0 : 1.2; float ph = fract((t + sd * 0.3) / per); float pos = ph * (24.0 + wd * 2.0) - wd; float d = sc.x + (12.0 - sc.y) - 1.0; add += (cfQ > 2.5 ? 0.3 : 0.2) * smoothstep(wd, wd * 0.2, abs(d - pos)); }
+    if (cfQ > 0.5) { float h = cfH(g * 1.7 + sd * 3.1); if (h > 0.97) col = mix(col, vec3(1.0), 0.5 * pow(0.5 + 0.5 * sin(t * 2.6 + h * 400.0), 12.0) * smoothstep(0.8, 0.1, length(sc - g - 0.5))); }   // a rare soft glint
+    return vec4(min(col * (1.0 + min(add, 0.35)), 1.0), 1.0);   // brighten by at most 35%: dark pixels stay dark
+  }
+  // transparent texels. Nothing here may fill a gap inside the art's outline: only an OUTSIDE EDGE texel (exactly one opaque
+  // axis neighbour, and open air for 3 texels straight away from it) gets a colour, so the crop keeps its own shape.
+  float nl = cfA(uv - vec2(px.x, 0.0)), nr = cfA(uv + vec2(px.x, 0.0)), nu = cfA(uv + vec2(0.0, px.y)), nd = cfA(uv - vec2(0.0, px.y));
+  float na = nl + nr + nu + nd; bool edge = false;
+  if (na > 0.5 && na < 1.5) { vec2 o = nl > 0.5 ? vec2(px.x, 0.0) : nr > 0.5 ? vec2(-px.x, 0.0) : nu > 0.5 ? vec2(0.0, -px.y) : vec2(0.0, px.y);
+    edge = cfA(uv + o) + cfA(uv + 2.0 * o) + cfA(uv + 3.0 * o) < 0.5; }
+  bool ck = mod(g.x + g.y, 2.0) < 1.0;
+  if (sw && cfOpen(uv)) { float sa = 0.0;   // Sweet: three soft little stars that swell and fade, each in a new spot every cycle
+    for (int k = 0; k < 3; k++) { float fk = float(k); float cyc = t * 2.2 + fk * 0.37 + sd, st = floor(cyc), env = sin(fract(cyc) * 3.14159);
+      vec2 p = floor(vec2(cfH(vec2(fk, st + sd)), cfH(vec2(st, fk * 3.1 + sd))) * 10.0) + 1.5, dd = abs(sc - p);
+      float star = smoothstep(0.75, 0.0, length(dd)) + 0.7 * max(smoothstep(1.5, 0.0, dd.x) * smoothstep(0.3, 0.0, dd.y), smoothstep(1.5, 0.0, dd.y) * smoothstep(0.3, 0.0, dd.x));
+      sa = max(sa, env * env * min(star, 1.0)); }
+    if (sa > 0.02) return vec4(mix(vec3(1.0, 0.45, 0.72), vec3(1.0, 0.85, 0.94), sa), sa); }
+  if (edge && gi && !ck) return vec4(0.16, 0.1, 0.07, 1.0);   // Giant: a dark outline (every other edge texel)
+  // Grade: a soft thin glow around the silhouette (alpha falls off with distance from the art; shaders may be finer than the art pixels)
+  float cv = min(cfCov(vUv) * 2.4, 1.0);
+  if (cv > 0.01) {
+    float ga = cfQ > 2.5 ? 0.95 : (cfQ > 1.5 ? 0.8 : (cfQ > 0.5 ? 0.6 : 0.0));
+    if (cfQ > 0.5 && cfQ < 1.5) ga *= 0.3 + 0.7 * smoothstep(7.0, 3.0, vUv.y * 12.0);   // Uncommon: mostly on the ground side
+    ga *= cv * (cfQ > 1.5 ? 0.85 + 0.15 * sin(t * 2.5 + sd) : 1.0);
+    vec3 gc = cfCol;
+    if (cfQ > 2.5) gc = mix(gc, vec3(1.0, 0.97, 0.8), 0.5 * smoothstep(-0.15, 0.15, sin((vUv.x - vUv.y) * 30.0 - t * 4.0)) * smoothstep(0.6, 0.8, sin(t * 1.3 + sd)));   // Special: a glint runs round the edge
+    float wa = 0.0;
+    if (gl) { float p = sin(t * 2.4 + sd) * 0.5 + 0.5; wa = cv * (0.25 + 0.4 * p) * (1.0 + cfNight * 0.6); gc = mix(gc, vec3(0.55, 1.0, 0.75), wa / max(wa + ga, 0.001)); }
+    float al = min(max(ga, 0.0) + wa, 0.85);
+    if (al > 0.03) return vec4(gc, al);
+  }  // Twin: a ghost echo on the right-hand fringe only (nothing opaque to its right, so it never fills a gap)
+  if (tw && cfA(uv + vec2(px.x, 0.0)) + cfA(uv + vec2(2.0 * px.x, 0.0)) < 0.5 && cfA(uv - vec2(2.0 * px.x, 0.0)) > 0.5 && na < 0.5) { vec4 e = texture2D(map, uv - vec2(2.0 * px.x, 0.0)); return vec4(e.rgb * vec3(0.8, 0.9, 1.0) + 0.12, 1.0); }
+  return vec4(0.0);
+}`;
+  const fxMats = new Set();
+  function cropFxMat(plain, seed) {
+    const m = new THREE.SpriteMaterial({transparent: true, alphaTest: 0.02, map: plain.map}); m.userData.sway = true;
+    const u = {cfT: cropFxT, cfNight: cropFxNight, cfQ: {value: 0}, cfSeed: {value: seed}, cfMut: {value: 0}, cfCol: {value: new THREE.Color()}};
+    m.userData.fx = u;
+    m.onBeforeCompile = function (sh) {
+      THREE.SpriteMaterial.prototype.onBeforeCompile.call(this, sh);
+      Object.assign(sh.uniforms, u);
+      sh.fragmentShader = sh.fragmentShader.replace('void main() {', CROP_FX_FRAG + '\nvoid main() {').replace('#include <map_fragment>', 'diffuseColor *= cropFx();');
+    };
+    m.customProgramCacheKey = () => 'cropfxsway';
+    return m;
+  }
+  // choose plain or fx material for a crop sprite and feed it the crop's grade and mutations (a few uniform writes per crop per frame)
+  function cropFxApply(sp, c, i) {
+    const u = sp.userData, ms = c.m || [], want = (c.q | 0) > 0 || ms.length > 0;
+    if (want) {
+      if (!u.fxMat) u.fxMat = cropFxMat(sp.material, (i * 0.6180339) % 1 * 9);
+      if (sp.material !== u.fxMat) { if (!u.plainMat) u.plainMat = sp.material; u.fxMat.map = u.plainMat.map; u.fxMat.opacity = u.plainMat.opacity; sp.material = u.fxMat; }
+      const f = u.fxMat.userData.fx, q = Math.min(3, c.q | 0); let mask = 0;
+      for (const id of ms) { const k = MUTATION_ORDER.indexOf(id); if (k >= 0) mask += 1 << k; }
+      f.cfQ.value = q; f.cfMut.value = mask; f.cfCol.value.set(GRADES[q].col);
+      if (mask & 32) { if (cropFxNight.value > 0.4) u.fxLit = u.fxLit || (sp.layers.enable(1), 1); else if (u.fxLit) { sp.layers.disable(1); u.fxLit = 0; } }
+      else if (u.fxLit) { sp.layers.disable(1); u.fxLit = 0; }
+    } else if (u.plainMat && sp.material !== u.plainMat) {
+      u.plainMat.map = sp.material.map; u.plainMat.opacity = sp.material.opacity; sp.material = u.plainMat;
+      if (u.fxLit) { sp.layers.disable(1); u.fxLit = 0; }
+    }
+  }
   // one crop per plot at the plot's middle, its feet a little toward the camera so the standing sprite looks centred
   function syncTiles(s, now) {
     const seen = new Set(), [bx, bz] = BEHIND[yawQ()];
+    cropFxT.value = now / 1000; cropFxNight.value = nightK;   // the view clock (virtual in tests), never the wall clock
     for (const t of plots(s)) {
       const i = t.x * 1000 + t.z, c = t.crop; seen.add(i);
       const was = tileWas.get(i), wet = !!(c && c.wet > 0), cx = t.x + 1 - bx * 0.3, cz = t.z + 1 - bz * 0.3;
@@ -990,17 +1221,17 @@ export function createView(canvas) {
       if (c) {
         const crop = cropById[c.id], ripe = c.g >= 1;
         const art = cropStage(crop, ripe ? 3 : c.g < 0.2 ? 0 : c.g < 0.55 ? 1 : 2);
-        if (!sp) { sp = makeSprite(art); root.add(sp); cropSp.set(i, sp); }
-        swapArt(sp, art); show(sp, true, false);   // v1.3: a new stage pops (planting pops below)
+        if (!sp) { sp = makeSprite(art, undefined, false, PX, true); root.add(sp); cropSp.set(i, sp); }
+        swapArt(sp, art); cropFxApply(sp, c, i); show(sp, true, false);   // v1.3: a new stage pops (planting pops below)
         sp.position.set(cx, 0, cz);
-        // a new crop pops up out of the soil; grown ones lean a little in the wind, and ripe ones rustle now and then
+        // a new crop pops up out of the soil; grown ones lean smoothly in the shared wind (sprite shader), and ripe ones rustle now and then
         // (rooted: they turn about their feet, never leave the ground)
         const pt = popT.get(i), k = pt === undefined ? 1 : Math.min(1, (now - pt) / 320);
         if (k >= 1 && pt !== undefined) popT.delete(i);
         const f = k < 1 ? 0.3 + 0.7 * k + 0.3 * Math.sin(k * Math.PI) : 1;
         sp.scale.set(sp.userData.w * f, sp.userData.w * f, 1);
         const rp = ripe ? ((now / 1000 + (i % 97) * 0.37) % 3.5) / 0.45 : 1;   // a 0.45 s rustle every 3.5 s
-        sp.material.rotation = Math.sin(now / 900 + t.x * 0.9 + t.z * 0.6) * 0.045 + (rp < 1 ? Math.sin(rp * Math.PI * 4) * 0.12 * (1 - rp) : 0);
+        sp.material.rotation = (rp < 1 ? Math.sin(rp * Math.PI * 4) * 0.12 * (1 - rp) : 0);
       } else if (sp) show(sp, false);   // picked or cleared: shrinks away
       if (!c && t.sign) {
         const art = produceArt(cropById[t.sign]);
@@ -1538,6 +1769,11 @@ export function createView(canvas) {
     return {agent, building: !agent && bh ? bh.object.userData.bld : null, tile, pt, critter: ch ? ch.object.userData.critter : null};
   }
 
+  {   // compile the crop fx program now, so the first graded crop does not hitch (a shader that compiles in play is a bug)
+    const w = makeSprite(['crops8', 8, 3, 0]), plain = w.material; w.material = cropFxMat(plain, 0); root.add(w);
+    const w2 = makeSprite(['crops8', 8, 3, 0], undefined, false, PX, true); root.add(w2);   // the plain swaying crop program
+    renderer.compile(scene, camera); root.remove(w, w2); w.material.dispose(); plain.dispose(); w2.material.dispose();
+  }
   let vt = performance.now(), groundT = 0;   // view time (ms): advances by the frame dt the loop gives, never by the wall clock
   return {
     cam, camera, scene, renderer, resize, pick, clampCam, keys,
@@ -1574,14 +1810,14 @@ export function createView(canvas) {
     critterAt(id) { const v = critV.get(id); return v ? {x: v.x, z: v.z} : null; },
     redrawGround, landRise, get landBusy() { return landAnims.length; },
     render(s, selected, draw = true, dt = 0) {
-      vt += dt * 1000; const now = vt; decoU.time.value = now / 1000;
+      vt += dt * 1000; const now = vt; decoU.time.value = now / 1000; groundU.time.value = now / 1000;
       for (const e of s.events) onEvent(s, e);
       groundT -= dt; if (groundT <= 0 || s.events.some(e => e.type === 'tile' || e.type === 'ground' || e.type === 'feat')) { curS = s; const snaps = groundBefore(s.events); redrawGround(s); groundAfter(snaps); syncFeatures(s, now); groundT = 0.25; }
       s.events.length = 0; renderer.info.reset();
       lim = bounds(s); curS = s;
       syncSale(s); syncIsland(s); syncSky(s, now, dt); stepCam(dt); stepSale();
       spriteTilt.value = Math.tan(view.pitch * Math.PI / 180);
-      nightK = nightOn ? nightness(s.time) : 0; stepSky(nightK, now);
+      nightK = nightOn ? nightness(s.time) : 0; stepSky(nightK, now); stepWind(now); groundU.cloud.value = calmMQ.matches ? 0 : Math.max(0, 1 - nightK * 1.6);
       syncTiles(s, now); syncBuildings(s, now, dt); syncEggs(s, now); syncAgents(s, now, selected); syncCritters(s, now, dt); stepMarks(now); stepFloats(dt); stepParts(dt); stepAnims(now); stepLand(dt); warm = true;
       if (!draw) return;   // test mode steps many frames and draws only the last
       renderer.autoClear = false; renderer.clear();
@@ -1603,3 +1839,5 @@ export function iconCanvas(art, cssPx, outline = true) {
   c.getContext('2d').drawImage(src, up, up, c.width, c.height, 0, 0, c.width, c.height);
   c.style.width = c.style.height = ((cell + 2) * UI_PX) + 'px'; c.style.imageRendering = 'pixelated'; return c;
 }
+
+

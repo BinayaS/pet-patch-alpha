@@ -21,7 +21,14 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.10.1';
+const VERSION = 'v1.11.0';
+const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
+// the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
+const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
+const QS = new URLSearchParams(location.search), agentPage = QS.has('dev') || QS.has('test');
+const skipTitle = ss.get('bramble.skiptitle') === '1', newFarmFlag = ss.get('bramble.newfarm') === '1';   // set when a slot switch reloads the page
+ss.del('bramble.skiptitle'); ss.del('bramble.newfarm');
+let titled = !skipTitle && (QS.has('title') || !agentPage);
 const $ = id => document.getElementById(id);
 // a phone or tablet (no mouse): the game says "tap" instead of "click"
 const coarse = matchMedia('(pointer: coarse)').matches;
@@ -38,21 +45,70 @@ const QTY = [1, 10, 100];
 // bramble.save is the game. Older saves (petpatch.v2) are migrated and their raw text is kept in bramble.backup.v2.
 // bramble.save.bak is a known-good copy (refreshed every 5 minutes); bramble.save.broken keeps text that failed to load.
 // A save from a newer version is never loaded or overwritten: the game runs read-only and says so.
-const KEY = 'bramble.save', BAK = 'bramble.save.bak', BROKEN = 'bramble.save.broken', OLD = 'petpatch.v2', OLD_BAK = 'bramble.backup.v2';
+const OLD = 'petpatch.v2', OLD_BAK = 'bramble.backup.v2';
 let readOnly = false, saveBlocked = false, lastSaved = 0;
 const ls = {
   get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return e; } },
+  del(k) { try { localStorage.removeItem(k); } catch (e) {} },
 };
 const pref = {get(k, d) { return ls.get('bramble.pref.' + k) ?? d; }, set(k, v) { ls.set('bramble.pref.' + k, v); }};
+// colour theme (Settings: light / dark / auto), a UI preference kept in localStorage like the volumes, not in the save
+const THEMES = ['light', 'dark', 'auto'];
+const theme = () => { const m = pref.get('theme', 'light'); return THEMES.includes(m) ? m : 'light'; };
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => window.applyTheme());
+// ---------- save slots ----------
+// Up to 99 farms. The farm you are playing lives in localStorage (bramble.save.<id>, written at once, so closing the tab never loses
+// progress) and is copied to IndexedDB on every save; every other farm lives only in IndexedDB (localStorage holds about 5 MB).
+// A small list in localStorage (bramble.slots) holds each farm's name and summary, so the picker never opens a whole save.
+// The old single save (bramble.save) becomes slot 1; its keys stay until slot 1 has saved once. ?dev and ?test pages use slot 1.
+const SLOT_MAX = 99, IDX = 'bramble.slots', LEGACY = ['bramble.save', 'bramble.save.bak', 'bramble.save.broken'];
+const metaOf = st => ({day: Math.floor(st.time / DAY) + 1, fl: S.farmLevel(st), coins: Math.floor(st.coins), pets: st.agents.filter(a => a.kind !== 'farmer').length, play: Math.floor(st.time)});
+let idx = null; try { const j = JSON.parse(ls.get(IDX)); if (j && Array.isArray(j.list)) idx = j; } catch (e) {}
+const writeIdx = () => { const r = ls.set(IDX, JSON.stringify(idx)); if (r !== true && !writeIdx.w) { writeIdx.w = 1; toast('Could not write the farm list: the browser storage is full or blocked.', 7000, 3); } };
+if (!idx) {
+  idx = {cur: null, next: 1, list: []};
+  const lg = ls.get(LEGACY[0]);
+  if (lg || ls.get(OLD) || agentPage) {
+    const e = {id: 1, name: 'FARM 1', made: Date.now(), at: 0}; idx.list.push(e); idx.next = 2; idx.cur = 1;
+    if (lg) { ls.set('bramble.save.1', lg); for (const k of ['.bak', '.broken']) { const v = ls.get('bramble.save' + k); if (v) ls.set('bramble.save.1' + k, v); } try { Object.assign(e, metaOf(S.deserialize(lg))); } catch (err) {} }
+  }
+  writeIdx();
+}
+if (agentPage && !idx.list.some(e => e.id === 1)) { idx.list.push({id: 1, name: 'FARM 1', made: Date.now(), at: 0}); idx.next = Math.max(idx.next, 2); }
+const entryOf = id => idx.list.find(e => e.id === id);
+const byPlayed = () => [...idx.list].sort((a, b) => (b.at || b.made || 0) - (a.at || a.made || 0));
+let curId = agentPage && !QS.has('title') ? 1 : entryOf(idx.cur) ? idx.cur : (byPlayed()[0] || {}).id ?? null;   // the farm in memory (null: a new farm nobody has picked yet)
+let KEY, BAK, BROKEN, memClean = true, lostSlot = false;
+const setKeys = () => { KEY = 'bramble.save.' + (curId ?? 'none'); BAK = KEY + '.bak'; BROKEN = KEY + '.broken'; };
+setKeys();
+const backupKey = v => 'bramble.backup.' + (curId === 1 ? '' : 's' + curId + '.') + 'v' + v;
+// IndexedDB: one store, key = slot id (a number) for a save, 'b' + id for its backup; each value is {txt, at}
+let dbp = null;
+const idb = () => dbp || (dbp = new Promise((res, rej) => { try { const r = indexedDB.open('bramble', 1); r.onupgradeneeded = () => r.result.createObjectStore('saves'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } }));
+const idbDo = (mode, fn) => idb().then(db => new Promise((res, rej) => { const tx = db.transaction('saves', mode), r = fn(tx.objectStore('saves')); tx.oncomplete = () => res(r && r.result); tx.onerror = tx.onabort = () => rej(tx.error); }));
+const idbGet = k => idbDo('readonly', st => st.get(k)), idbPut = (k, v) => idbDo('readwrite', st => st.put(v, k)), idbDel = k => idbDo('readwrite', st => st.delete(k));
+function idbFail(e) { console.warn('IndexedDB:', e); if (!idbFail.w) { idbFail.w = 1; toast('Extra farm slots could not be stored: the browser storage failed. Your current farm is still saved.', 8000, 3); } }
+const idbLast = {};
+function idbSave(id, txt, at) { if (idbLast[id] === txt) return; idbLast[id] = txt; idbPut(id, {txt, at}).catch(e => { idbLast[id] = null; idbFail(e); }); }
+// before the first load: if IndexedDB holds a newer copy of this farm than localStorage (or localStorage has none), use it
+async function prepareSlot() {
+  if (curId == null) return;
+  const e = entryOf(curId);
+  try {
+    const rec = await idbGet(curId), have = ls.get(KEY);
+    if (rec && rec.txt && (!have || (e && rec.at > (e.at || 0)))) { ls.set(KEY, rec.txt); const b = await idbGet('b' + curId); if (b && b.txt && !ls.get(BAK)) ls.set(BAK, b.txt); }
+    else if (!rec && !have && e && e.at && !(curId === 1 && ls.get(OLD))) lostSlot = true;
+  } catch (err) { idbFail(err); if (!ls.get(KEY) && e && e.at) lostSlot = true; }
+}
 petView = pref.get('petview', 'cards') === 'sheet' ? 'sheet' : 'cards';
 function load() {
-  const cur = ls.get(KEY), old = !cur && ls.get(OLD), bak = ls.get(BAK);
+  const cur = ls.get(KEY), old = !cur && curId === 1 && ls.get(OLD), bak = ls.get(BAK);
   for (const [src, txt] of [[KEY, cur], [OLD, old], [BAK, bak]]) {
     if (!txt) continue;
     try {
       // an older save is migrated: keep its raw text once (bramble.backup.v<version>) in case a migration is wrong
-      if (src !== OLD) { let v = null; try { v = JSON.parse(txt).v; } catch (e) {} if (Number.isInteger(v) && v < S.SAVE_VERSION && !ls.get('bramble.backup.v' + v)) ls.set('bramble.backup.v' + v, txt); }
+      if (src !== OLD) { let v = null; try { v = JSON.parse(txt).v; } catch (e) {} if (Number.isInteger(v) && v < S.SAVE_VERSION && !ls.get(backupKey(v))) ls.set(backupKey(v), txt); }
       const st = S.deserialize(txt);
       if (src === OLD) { if (!ls.get(OLD_BAK)) ls.set(OLD_BAK, txt); toast('Your farm moved to the new version. Crops now go into storage, and buildings build themselves.', 8000); }
       if (src === BAK) { if (cur) ls.set(BROKEN, cur); toast('Your last save could not be read, so the backup from a few minutes earlier was loaded.', 8000); }
@@ -71,18 +127,22 @@ function load() {
   return S.newGame(TEST ? 1234 : undefined);
 }
 function save(force) {
-  if (!s || readOnly || !active || saveBlocked) return false;
+  if (!s || readOnly || !active || saveBlocked || curId == null) return false;
   const bad = S.checkSave(s);
   if (bad.length) {   // never write broken state over a good save
     saveBlocked = true; console.error('save blocked:', bad);
     banner('Something went wrong, so the game stopped saving to protect your farm. Reload the page to continue.');
     return false;
   }
-  const r = ls.set(KEY, S.serialize(s));
+  const txt = S.serialize(s), r = ls.set(KEY, txt);
   if (r !== true) { if (!save.warned) { save.warned = true; toast('Could not save: the browser storage is full or blocked.', 7000); } return false; }
-  lastSaved = Date.now(); return true;
+  lastSaved = Date.now();
+  const e = entryOf(curId); if (e) { Object.assign(e, metaOf(s), {at: lastSaved}); writeIdx(); }
+  if (curId === 1 && ls.get(LEGACY[0]) !== null) for (const k of LEGACY) ls.del(k);   // slot 1 has saved: the old single-save keys can go
+  idbSave(curId, txt, lastSaved);
+  return true;
 }
-function backup() { if (save()) ls.set(BAK, ls.get(KEY)); }
+function backup() { if (save()) { const b = ls.get(KEY); ls.set(BAK, b); idbPut('b' + curId, {txt: b, at: Date.now()}).catch(idbFail); } }
 function exportSave() {
   save(); const txt = S.serialize(s);
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], {type: 'application/json'}));
@@ -474,16 +534,14 @@ function renderMenu() {
         html += card({id: 'log:' + id, icon: s.log[id] ? ico(e.art, 32) : ico(UI.lock, 20, false), name: s.log[id] ? e.name.toUpperCase() : '???', lvb: s.log[id] ? fmt(s.log[id]) : '', state: s.log[id] ? '' : 'dim', title: s.log[id] ? e.name : 'Not found yet'}); }
     }
   } else {
-    key = JSON.stringify([tab, s.stats, Math.floor((Date.now() - lastSaved) / 10000), readOnly, nightLook, dayPart(), uiZ(), pref.get('ui', '1')]);
+    key = JSON.stringify([tab, s.stats, Math.floor((Date.now() - lastSaved) / 10000), readOnly, nightLook, dayPart(), uiZ(), pref.get('ui', '1'), theme()]);
     if (key === menuKey) return;
-    html = `<div class="set"><button class="sb" data-act="cam">RESET CAMERA</button><button class="sb" data-act="help">HOW TO PLAY</button></div>
+    html = `<div class="set"><button class="sb" data-act="title">TITLE MENU</button><button class="sb" data-act="cam">RESET CAMERA</button><button class="sb" data-act="help">HOW TO PLAY</button></div>
       <div class="set"><span>SOUND</span>${[['master', 'MASTER'], ['music', 'MUSIC'], ['sfx', 'EFFECTS']].map(([k, n]) => `<div class="vol" data-vol="${k}"><span>${n}</span><div class="vtrack" role="slider" aria-label="${n} volume" aria-valuemin="0" aria-valuemax="100"><i></i><u></u></div><b></b></div>`).join('')}</div>
       <div class="set"><button class="sb" data-act="export">EXPORT SAVE</button><button class="sb" data-act="import">IMPORT FILE</button><button class="sb" data-act="paste">PASTE SAVE</button><button class="sb" data-act="reset">NEW FARM</button>
         <p>${readOnly ? 'Not saving (see the message at the top).' : lastSaved ? 'Saved ' + secs((Date.now() - lastSaved) / 1000) + ' ago. ' : ''}Saves stay in this browser; export one to keep a copy or move it.</p></div>
       <div class="set"><button class="sb" data-act="ui">UI SIZE: ${Math.round(uiZ() * 100)}%</button><p>Bigger buttons and text. ${UI_SIZES.filter(uiFits).length > 1 ? 'Sizes that would not fit this screen are skipped.' : 'This screen is too small for a bigger size.'}</p></div>
-      <div class="set"><button class="sb${nightLook ? ' on' : ''}" data-act="night">NIGHT LOOK: ${nightLook ? 'ON' : 'OFF'}</button><p>${dayPart()}. A day is ${DAY / 60} minutes of play; some critters only come out at night. Turning the look off keeps the clock.</p></div>
-      <div class="set"><p>${coarse ? 'One finger: move, or use the tool · pinch: zoom · twist: turn · two fingers up or down: tilt · tap: see what it is'
-        : 'Drag: move (shift-drag with a tool) · right-drag: turn and tilt · wheel: zoom · WASD/arrows: move · R: reset view · 1-9: seeds · H: hoe · T: path · X: axe · P: pickaxe · F: flowers · N: bug net · Esc: stop · M: menu'}</p></div>
+      <div class="set"><button class="sb" data-act="theme">THEME: ${theme().toUpperCase()}</button><button class="sb${nightLook ? ' on' : ''}" data-act="night">NIGHT LOOK: ${nightLook ? 'ON' : 'OFF'}</button><p>${dayPart()}. A day is ${DAY / 60} minutes of play; some critters only come out at night. Turning the look off keeps the clock.</p></div>
       <div class="set"><p>Crops picked: ${fmt(s.stats.harvested)} · fish caught: ${fmt(s.stats.caught)} · trees chopped: ${fmt(s.stats.chopped || 0)} · rocks mined: ${fmt(s.stats.mined || 0)} · orders: ${fmt(s.stats.orders || 0)} · trips: ${fmt(s.stats.trips || 0)} · honey: ${fmt(s.stats.honey || 0)} · critters caught: ${fmt(s.stats.critters || 0)} · flowers planted: ${fmt(s.stats.flowers || 0)} · coins earned: ${fmt(s.stats.earned)} · food cooked: ${fmt(s.stats.cooked)} · ${VERSION}</p></div>`;
   }
   menuKey = key;
@@ -1155,12 +1213,14 @@ $('menu').addEventListener('click', e => {
   else if (b.dataset.act === 'pview') { petView = b.dataset.v === 'sheet' ? 'sheet' : 'cards'; pref.set('petview', petView); A.ui('click');
     if (petView === 'sheet') queueMicrotask(() => { const g = $('grid'), t = g.querySelector('.ptab'); if (t) g.scrollTop += t.getBoundingClientRect().top - g.getBoundingClientRect().top - 44; }); }   // after the redraw: bring the table into view
   else if (b.dataset.act === 'psort') { const c = b.dataset.col; petSort = petSort.col === c ? {col: c, dir: -petSort.dir} : {col: c, dir: PCOLS.find(x => x.id === c).text ? 1 : -1}; A.ui('click'); }
+  else if (b.dataset.act === 'title') { save(); A.ui('click'); showTitle(); }
   else if (b.dataset.act === 'cam') { view.reset(); A.ui('click'); }
   else if (b.dataset.act === 'help') { showUI($('help'), true); pref.set('help', '1'); A.ui('click'); }
   else if (b.dataset.act === 'ui') {   // the next size that fits this screen, then back to 100%
     const fit = UI_SIZES.filter(uiFits), next = fit[(fit.indexOf(uiZ()) + 1) % fit.length] || 1;
     window.uiWant = next; pref.set('ui', String(next)); onResize(); A.ui('click');   // uiWant: still works if storage is blocked
   }
+  else if (b.dataset.act === 'theme') { pref.set('theme', THEMES[(THEMES.indexOf(theme()) + 1) % THEMES.length]); window.applyTheme(); A.ui('click'); }
   else if (b.dataset.act === 'night') { nightLook = !nightLook; pref.set('night', nightLook ? '1' : '0'); view.setNight(nightLook); A.ui('click'); }
   else if (b.dataset.act === 'export') exportSave();
   else if (b.dataset.act === 'import') $('importFile').click();
@@ -1225,7 +1285,94 @@ function panelClick(e) {
 $('info').addEventListener('click', panelClick); $('detail').addEventListener('click', panelClick);
 if (coarse) for (const el of $('help').querySelectorAll('p')) el.innerHTML = say(el.innerHTML);
 $('helpX').onclick = $('helpOk').onclick = () => { showUI($('help'), false); pref.set('help', '0'); A.ui('click'); };
-if (pref.get('help', ls.get('petpatch.v2.help') ?? '1') === '0') $('help').classList.remove('on');
+const helpWanted = () => pref.get('help', ls.get('petpatch.v2.help') ?? '1') !== '0';
+if (titled || (!helpWanted() && !newFarmFlag)) $('help').classList.remove('on');   // with the title menu, HOW TO PLAY waits for the farm pick
+else if (newFarmFlag) $('help').classList.add('on');
+// title menu: the live farm shows behind it; PLAY opens the farm list, a pick closes the menu (and opens HOW TO PLAY on a new farm)
+const esc = x => String(x).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const ago = at => { if (!at) return 'NEW'; const m = Math.max(0, (Date.now() - at) / 60000); return m < 1 ? 'JUST NOW' : m < 60 ? Math.floor(m) + ' MIN AGO' : m < 1440 ? Math.floor(m / 60) + ' H AGO' : Math.floor(m / 1440) + ' D AGO'; };
+const playT = sec => { const m = Math.floor(sec / 60); return m >= 60 ? Math.floor(m / 60) + ' H ' + (m % 60) + ' MIN' : m + ' MIN'; };
+let pk = {};   // the picker's one open card: {mode: 'ren' | 'del', id}
+function showTitle() {
+  titled = true; const html = document.documentElement; html.classList.add('titled'); $('title').classList.remove('out');
+  if (menuOpen) openMenu(false);
+  $('tPlay').firstChild.textContent = idx.list.length ? 'CONTINUE' : 'PLAY'; $('tVer').textContent = VER_LABEL;
+  setPick(false);
+}
+function setPick(on) {
+  $('tCard').classList.toggle('pick', on); $('title').classList.toggle('pickmode', on); pk = {};
+  if (on) { renderSlots(); $('tList').scrollTop = 0; }
+}
+function renderSlots() {
+  const L = $('tList'), top = L.scrollTop, list = byPlayed();
+  L.innerHTML = list.length ? list.map(e => {
+    const id = e.id, nm = esc(e.name);
+    if (pk.id === id && pk.mode === 'del') return `<div class="slot"><div class="slotc pf"><span>DELETE ${nm}? THIS CANNOT BE UNDONE.</span><div class="slotr"><button class="tbtn" data-a="keep">KEEP</button><button class="tbtn del" data-a="yes" data-id="${id}">DELETE</button></div></div></div>`;
+    if (pk.id === id && pk.mode === 'ren') return `<div class="slot"><div class="slotc pf"><input class="sin" maxlength="20" value="${nm}" aria-label="Farm name"><div class="slotr"><button class="tbtn" data-a="keep">CANCEL</button><button class="tbtn go" data-a="ok" data-id="${id}">SAVE NAME</button></div></div></div>`;
+    const info = e.day ? `<span>DAY ${e.day} · LEVEL ${e.fl} · ${e.pets} PET${e.pets === 1 ? '' : 'S'}</span><span>${fmt(e.coins)} COINS · ${playT(e.play || 0)}</span>` : '<span>NO DETAILS YET</span>';
+    return `<div class="slot"><button class="tbtn slotb${id === curId ? ' cur' : ''}" data-a="pick" data-id="${id}"><b>${nm}</b>${info}<span class="ago">${e.at ? 'PLAYED ' : ''}${ago(e.at)}</span></button><div class="sact"><button class="tbtn" data-a="ren" data-id="${id}" aria-label="Rename ${nm}">NAME</button><button class="tbtn del" data-a="del" data-id="${id}" aria-label="Delete ${nm}">DEL</button></div></div>`;
+  }).join('') : '<p class="slotnone">NO FARMS YET</p>';
+  L.scrollTop = top; $('tNew').disabled = idx.list.length >= SLOT_MAX;
+  const inp = L.querySelector('.sin'); if (inp) { inp.focus(); inp.select(); }
+}
+function deleteSlot(id) {
+  const k = 'bramble.save.' + id;
+  for (const x of [k, k + '.bak', k + '.broken']) ls.del(x);
+  for (let v = 2; v <= S.SAVE_VERSION; v++) ls.del('bramble.backup.' + (id === 1 ? '' : 's' + id + '.') + 'v' + v);
+  if (id === 1) for (const x of [...LEGACY, OLD, OLD_BAK]) ls.del(x);
+  delete idbLast[id]; idbDel(id).catch(idbFail); idbDel('b' + id).catch(idbFail);
+  idx.list = idx.list.filter(e => e.id !== id);
+  if (id === curId) { curId = null; memClean = false; idx.cur = null; setKeys(); }   // what is in memory is now nobody's farm: it is never saved
+  writeIdx();
+}
+function beginPlay(fresh) {
+  titled = false; A.ui('click'); if (menuOpen) openMenu(false);
+  $('title').classList.add('out'); document.documentElement.classList.remove('titled');
+  setTimeout(() => { $('title').classList.remove('out'); }, 200);
+  if (fresh || helpWanted()) showUI($('help'), true);
+  save(true);
+}
+// leave this farm (saved, and copied to IndexedDB before it leaves localStorage) and reload into another one
+let switching = false;
+async function switchTo(id) {
+  if (switching) return; switching = true;
+  try {
+    if (curId != null) {
+      save(); const txt = ls.get(KEY);
+      if (txt) try {
+        await idbPut(curId, {txt, at: lastSaved || Date.now()}); const bk = ls.get(BAK); if (bk) await idbPut('b' + curId, {txt: bk, at: Date.now()});
+        for (const x of [KEY, BAK, BROKEN]) ls.del(x);   // only after IndexedDB has it: a failed copy keeps the localStorage one
+      } catch (e) { idbFail(e); }
+    }
+    idx.cur = id; writeIdx(); saveBlocked = true; ss.set('bramble.skiptitle', '1'); location.reload();
+  } catch (e) { switching = false; toast('Could not switch farms. Your farm is still saved.', 6000, 3); }
+}
+function newFarm() {
+  if (idx.list.length >= SLOT_MAX) { toast(`${SLOT_MAX} farms is the most. Delete one first.`); return; }
+  const id = idx.next++; idx.list.push({id, name: 'FARM ' + id, made: Date.now(), at: 0});
+  if (curId == null && memClean) { curId = id; idx.cur = id; setKeys(); writeIdx(); beginPlay(true); }   // the new farm already in memory is this farm
+  else { ss.set('bramble.newfarm', '1'); switchTo(id); }
+}
+$('tPlay').onclick = () => { A.ui('click'); setPick(true); };
+$('tSet').onclick = () => { A.ui('click'); openMenu(true, 'settings'); };
+$('tBack').onclick = () => { A.ui('click'); setPick(false); };
+$('tNew').onclick = () => { A.ui('click'); newFarm(); };
+$('tList').addEventListener('click', ev => {
+  const b = ev.target.closest('button'); if (!b || b.disabled) return;
+  const a = b.dataset.a, id = +b.dataset.id; A.ui('click');
+  if (a === 'pick') { if (id === curId) beginPlay(false); else switchTo(id); return; }
+  if (a === 'ren' || a === 'del') pk = {mode: a, id};
+  else if (a === 'keep') pk = {};
+  else if (a === 'yes') { deleteSlot(id); pk = {}; }
+  else if (a === 'ok') { const e = entryOf(id), v = b.closest('.slotc').querySelector('.sin').value.trim().slice(0, 20); if (e && v) { e.name = v; writeIdx(); } pk = {}; }
+  renderSlots();
+});
+$('tList').addEventListener('keydown', ev => {
+  if (!ev.target.classList.contains('sin')) return;
+  if (ev.key === 'Enter') ev.target.closest('.slotc').querySelector('[data-a="ok"]').click();
+  else if (ev.key === 'Escape') { ev.stopPropagation(); ev.target.closest('.slotc').querySelector('[data-a="keep"]').click(); }
+});
+if (titled) showTitle();
 
 // ---------- next goal: one hint at a time for what to try next (the list and rewards live in goals.js) ----------
 // Finished goals and full log pages pay once; an old save is paid for what it already did, in one toast.
@@ -1469,7 +1616,7 @@ cv.addEventListener('pointermove', e => {
 function tipText(e) {
   const {tile, agent, building, critter} = view.pick(e.clientX, e.clientY), t = tile && S.tileAt(s, tile.x, tile.z);
   const cr = critter ? S.crittersOf(s).find(c => c.id === critter) : tool === 'net' || coarse ? S.crittersOf(s).find(c => c.id === critterNear(e)) : null;
-  if (cr) { const C = CRITTERS[cr.k]; return s._net === cr.id ? `${C.name}: the farmer is on the way` : tool === 'net' ? `${C.name}: click to catch` : `${C.name} · catch it with the bug net (${coarse ? 'Plant tab' : 'N'})`; }
+  if (cr) { const C = CRITTERS[cr.k]; return s._net === cr.id ? `${C.name}: the farmer is on the way` : tool === 'net' ? `${C.name}: click to catch` : `${C.name} · catch it with the bug net (Plant tab)`; }
   if (agent) { const a = s.agents.find(a => a.id === agent); if (a) return a.kind === 'farmer' ? 'You, the farmer' : `${a.name} the ${PETS[a.kind].name.toLowerCase()} · ${statusOf(a)}`; }
   if (building && !tool) { const b = s.buildings.find(b => b.id === building); if (b) return buildingTip(b); }
   return tileInfo(tile, t);
@@ -1568,6 +1715,7 @@ cv.addEventListener('wheel', e => {
 const MOVE_KEYS = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'];
 addEventListener('keydown', e => {
   if (!view || e.target.closest('input,textarea')) return;
+  if (titled) { if (e.key === 'Escape' && !menuOpen && $('tCard').classList.contains('pick')) setPick(false); if (e.key !== 'Escape') return; }
   const k = e.key.toLowerCase();
   if (MOVE_KEYS.includes(k)) { view.keys[k] = true; e.preventDefault(); }
   if (e.key === 'Escape') { if (tool) setTool(null); else if (selB || selP || (selected && !menuOpen)) { selB = null; selP = null; selected = null; infoKey = ''; renderInfo(); } else if (menuOpen) openMenu(false); }
@@ -1636,7 +1784,7 @@ addEventListener('pageshow', e => { if (e.persisted) lastSim = Date.now(); });
 
 // ---------- tutorial: a yellow arrow points at the next thing to click ----------
 function tutTarget() {
-  if (!s || s.tut >= 2 || shownUI($('help'))) return null;   // wait until the help box is closed
+  if (!s || s.tut >= 2 || titled || shownUI($('help'))) return null;   // wait until the help box is closed
   if (S.cropById[tool]) {
     const t = S.plots(s).find(t => !t.crop); if (!t) return null;
     const p = view.project(t.x + 1, 0.1, t.z + 1); return {x: p.x, y: p.y, text: 'CLICK A PLOT'};
@@ -1685,11 +1833,13 @@ function testTimers(dt, last) {
   if ((uiT += dt) >= 0.2 || last) { uiT = 0; refreshUI(); }
 }
 
-$('ver').textContent = VERSION;
-Promise.all([loadSheets(SHEETS), document.fonts.load('16px Bramble').catch(() => {}), document.fonts.load('16px "Bramble Small"').catch(() => {}), otherTab()]).then(([, , , busy]) => {
+$('ver').textContent = VER_LABEL;
+Promise.all([loadSheets(SHEETS), document.fonts.load('16px Bramble').catch(() => {}), document.fonts.load('16px "Bramble Small"').catch(() => {}), otherTab(), prepareSlot()]).then(([, , , busy]) => {
   addSheet('ui8', uiSheet());
   if (busy) pause();
   s = load(); lastSim = Date.now(); owed = 0;
+  if (lostSlot) { saveBlocked = true; banner('This farm could not be read from the browser storage. Reload the page to try again. Until then nothing here is saved.'); }
+  if (!agentPage && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});   // ask the browser not to clear the saved farms
   if (s.notice && s.notice.dockRefund) { const n = s.notice.dockRefund; delete s.notice.dockRefund; toast(`Docks are now Fishing ponds: your ${n} coins for the docks were refunded.`, 7000, 3); save(true); }   // pri 3: shown first, milestones wait their turn
   view = createView(cv);
   addEventListener('resize', onResize); new ResizeObserver(onResize).observe(cv);
