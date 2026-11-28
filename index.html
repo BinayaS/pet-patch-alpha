@@ -7,8 +7,8 @@
 <style>
 /* THE PIXEL RULE (UI): one UI pixel = 2 CSS px. Icons draw at 2 CSS px per art pixel, our Bramble fonts (art/font) at 16px
    (one font pixel = 2 CSS px), borders and outlines in 2px steps. Bramble = mixed-case text, Bramble Small = caps labels. */
-@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.14.1) format('woff2');font-display:block}
-@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.14.1) format('woff2');font-display:block}
+@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.15.0) format('woff2');font-display:block}
+@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.15.0) format('woff2');font-display:block}
 /* UI look (v1.4): the farm's own palette and shape language (Hades: UI drawn in the world's art) as a Stardew-style
    hotbar. Cream paper, wood edges, a dark brown outline, leaf green = can afford / done, soft red = can't. */
 :root{--u:2px;--hb:72px;
@@ -447,10 +447,22 @@ html.mq-narrow .dact .jobs{grid-template-columns:1fr 1fr}
 .jobs .tbtn{justify-content:center}
 /* a pet's work list: draggable cards (grip, switch, rank, name); a switched-off work is dim */
 .works{display:flex;flex-direction:column;gap:8px;margin:4px 2px 10px}
-.wrow{position:relative;display:flex;align-items:center;gap:6px;padding:4px 8px 4px 0;background:var(--cream);box-shadow:inset 0 -4px 0 var(--cream3),inset 0 2px 0 #fff9,0 0 0 2px var(--wood);color:var(--ink);user-select:none;-webkit-user-select:none}
+.wrow{position:relative;display:block;padding:0;background:var(--cream);box-shadow:inset 0 -4px 0 var(--cream3),inset 0 2px 0 #fff9,0 0 0 2px var(--wood);color:var(--ink);user-select:none;-webkit-user-select:none}
+.wtop{display:flex;align-items:center;gap:6px;padding:4px 8px 4px 0}
 .wrow:not(.away){cursor:grab}
+/* sub-task cards: smaller cards nested in the work card, one line each; they drag only inside it. A switched-off work dims them. */
+.wsubs{display:flex;flex-direction:column;gap:6px;padding:0 8px 8px 22px}
+.srow{position:relative;display:flex;align-items:center;gap:4px;padding:0 6px 0 0;background:var(--cream2);box-shadow:inset 0 -2px 0 var(--cream3),0 0 0 2px var(--cream3);color:var(--ink);cursor:grab}
+.srow.drag{cursor:grabbing;background:var(--sel);box-shadow:inset 0 -2px 0 var(--cream3),0 0 0 2px var(--leaf2),0 4px 0 2px #0003}
+.wrow .srow .wgrip{min-width:24px}
+.wrow .srow .tbtn{min-width:38px;min-height:0;height:26px;padding:0 6px;font-size:16px;line-height:22px;box-shadow:inset 0 -2px 0 var(--cream3),0 0 0 2px var(--wood)}
+.wrow .srow .tbtn.on{box-shadow:inset 0 -2px 0 var(--leaf),0 0 0 2px var(--leaf2)}
+.srow.off .wn,.wrow.off .srow .wn{color:var(--soft)}
+.wrow.off .wsubs{opacity:.6}
+.wrow.away .srow{cursor:default}
 .wrow.drag{cursor:grabbing;background:var(--sel);box-shadow:inset 0 -4px 0 var(--cream3),inset 0 2px 0 #fff9,0 0 0 2px var(--leaf2),0 6px 0 2px #0003}
 .wgrip{display:flex;align-items:center;justify-content:center;align-self:stretch;flex:0 0 auto;min-width:32px;touch-action:none;cursor:grab;outline:none}
+.wgrip img{pointer-events:none;-webkit-user-drag:none}
 .wgrip:focus-visible{box-shadow:inset 0 0 0 2px var(--leaf2)}
 .wrow.away .wgrip{opacity:.4;cursor:default}
 .wrow .tbtn{width:auto;flex:0 0 auto;justify-content:center;min-width:46px;margin-top:0}
@@ -702,9 +714,9 @@ applyUI();
 <div id="err">The 3D library did not load. Reload the page to try again.</div>
 <script src="vendor/three.min.js"></script>
 <!-- the version tag on every game file: bump it on each release so browsers fetch fresh copies (sprites follow it too) -->
-<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.14.1", "./js/view.js": "./js/view.js?v=1.14.1", "./js/sim.js": "./js/sim.js?v=1.14.1",
-  "./js/data.js": "./js/data.js?v=1.14.1", "./js/models.js": "./js/models.js?v=1.14.1", "./js/goals.js": "./js/goals.js?v=1.14.1", "./js/dev.js": "./js/dev.js?v=1.14.1", "./js/audio.js": "./js/audio.js?v=1.14.1", "./js/font.js": "./js/font.js?v=1.14.1",
-  "./js/arcade.js": "./js/arcade.js?v=1.14.1", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.14.1", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.14.1", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.14.1", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.14.1", "./js/frame_clock.js": "./js/frame_clock.js?v=1.14.1"}}</script>
+<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.15.0", "./js/view.js": "./js/view.js?v=1.15.0", "./js/sim.js": "./js/sim.js?v=1.15.0",
+  "./js/data.js": "./js/data.js?v=1.15.0", "./js/models.js": "./js/models.js?v=1.15.0", "./js/goals.js": "./js/goals.js?v=1.15.0", "./js/dev.js": "./js/dev.js?v=1.15.0", "./js/audio.js": "./js/audio.js?v=1.15.0", "./js/font.js": "./js/font.js?v=1.15.0",
+  "./js/arcade.js": "./js/arcade.js?v=1.15.0", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.15.0", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.15.0", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.15.0", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.15.0", "./js/frame_clock.js": "./js/frame_clock.js?v=1.15.0"}}</script>
 <script type="module">import './js/main.js';</script>
 </body>
 </html>

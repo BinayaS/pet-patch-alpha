@@ -3,7 +3,7 @@
 // Buildings stand on cells and build themselves over time; workers walk the grid around them.
 // Saves are versioned (SAVE_VERSION): old saves walk up through MIGRATIONS, then normalize() repairs anything odd.
 import {CHUNK, HOE_COST, BUILDINGS, CROPS, FISH, ITEMS, RECIPES, SKILLS, SKILL_ORDER, PERKS, MAX_LEVEL, xpToNext, PET_XP, WET_FOR,
-  PETS, PET_AFFINITY, WORKS, FARMER_WORKS, EGG_GROWTH, HATCH_TIME, BABY_TRIPS, BABY_SPEED, REST_TIME, TRAIN, FARMER, START, PET_NAMES,
+  PETS, PET_AFFINITY, WORKS, WORK_SUBS, FARMER_WORKS, EGG_GROWTH, HATCH_TIME, BABY_TRIPS, BABY_SPEED, REST_TIME, TRAIN, FARMER, START, PET_NAMES,
   FOOD_PRICE, UPGRADES, FISHING, SELL_RATE, LANDS, landAt, LAND_SPAWN, FEATURES, TREE_STAGE, TREE_YIELD, BUSHES, ORES,
   ROCK_STONE, TOOL_ORDER, TIERS, STATIONS, recipesFor, USES, ORDERS, EXPEDITIONS, MAX_CREW, PET_LV, HIT_TIME, CHARM, HIVE,
   CRITTERS, CRITTER_ORDER, CATCH, FLOWER_COST, ROAD, isNight, PLOT_YIELD, UNLOCKS, FARM_XP,
@@ -11,7 +11,7 @@ import {CHUNK, HOE_COST, BUILDINGS, CROPS, FISH, ITEMS, RECIPES, SKILLS, SKILL_O
   STAT_ORDER, STATS, MOOD, PLAY, TRAITS, TRAIT_POOL, SOIL} from './data.js';
 import {CABS, CAB, ARCADE_BONUS, newArcade, normalizeArcade, playCost, startRun, act as arcAct, step as arcStep} from './arcade.js';
 
-export const SAVE_VERSION = 19;
+export const SAVE_VERSION = 20;
 export const cropById = Object.fromEntries(CROPS.map(c => [c.id, c]));
 export const fishById = Object.fromEntries(FISH.map(f => [f.id, f]));
 const CS = CHUNK.size;
@@ -482,16 +482,19 @@ const nearestB = (a, list) => {
 };
 
 // ---------- agents ----------
+// unknown and repeated sub-tasks dropped, missing ones added on at the end (so a new sub-task of a work shows up)
+const fixSubs = (w, l) => { const all = WORK_SUBS[w] || [], seen = new Set(), r = []; for (const x of Array.isArray(l) ? l : []) if (x && all.includes(x.j) && !seen.has(x.j)) { seen.add(x.j); r.push({j: x.j, on: x.on !== false}); } for (const j of all) if (!seen.has(j)) r.push({j, on: true}); return r; };
+const makeSubs = w => (WORK_SUBS[w] || []).map(j => ({j, on: true}));   // v1.15: the sub-tasks of a work, in the order the jobs ran before
 // A pet's work list: every work once, top = highest priority. `top` is switched on (null: all off); the pet's favourite
 // comes next, then the rest in WORKS order, all off.
 function makeWorks(kind, top) {
   const fav = PETS[kind] && PETS[kind].fav, order = [top, fav, ...Object.keys(WORKS)].filter((w, i, l) => WORKS[w] && l.indexOf(w) === i);
-  return order.map(w => ({w, on: w === top}));
+  return order.map(w => ({w, on: w === top, subs: makeSubs(w)}));
 }
 export const enabledWorks = a => (a.works || []).filter(e => e.on).map(e => e.w);
 // the work the pet does now, else its top enabled work, else null (day off)
 export const workNow = a => a._doing || enabledWorks(a)[0] || null;
-const makeFarmerWorks = () => FARMER_WORKS.map(w => ({w, on: true}));
+const makeFarmerWorks = () => FARMER_WORKS.map(w => ({w, on: true, subs: makeSubs(w)}));
 function makeAgent(s, kind, opts = {}) {
   const pet = PETS[kind];
   const a = {
@@ -775,8 +778,20 @@ const petOf = (s, id) => { const a = s.agents.find(a => a.id === id); return a &
 export function setWork(s, agentId, work) {
   const a = petOf(s, agentId); if (!a || !a.works.some(e => e.w === work)) return false;
   const l = enabledWorks(a); if (l.length === 1 && l[0] === work && a.works[0].w === work) return false;
-  a.works = [{w: work, on: true}, ...a.works.filter(e => e.w !== work).map(e => ({w: e.w, on: false}))];
+  a.works = [{...a.works.find(e => e.w === work), on: true}, ...a.works.filter(e => e.w !== work).map(e => ({...e, on: false}))];
   reworked(s, a); return true;
+}
+const subOf = (a, work, job) => { const e = a && a.works.find(e => e.w === work); return e ? [e, e.subs.findIndex(x => x.j === job)] : [null, -1]; };
+// puts sub-task `job` of `work` at place `to` inside that work; the pet looks for a job again
+export function orderSub(s, agentId, work, job, to) {
+  const a = petOf(s, agentId), [e, i] = subOf(a, work, job);
+  if (i < 0 || !(to >= 0 && to < e.subs.length) || to === i) return false;
+  e.subs.splice(to, 0, e.subs.splice(i, 1)[0]); reworked(s, a); return true;
+}
+export function toggleSub(s, agentId, work, job, on) {
+  const a = petOf(s, agentId), [e, i] = subOf(a, work, job); if (i < 0) return false;
+  const x = e.subs[i]; on = on === undefined ? !x.on : !!on; if (x.on === on) return false;
+  x.on = on; reworked(s, a); return true;
 }
 export function toggleWork(s, agentId, work, on) {
   const a = petOf(s, agentId), e = a && a.works.find(e => e.w === work); if (!e) return false;
@@ -1379,14 +1394,12 @@ function hitJob(kind, cat, ok) {
     }}),
   };
 }
-const PET_JOBS = {farming: ['harvest', 'plant', 'water'], foraging: ['chop', 'honey', 'forage'], fishing: ['fish'], mining: ['mine'],
-  hauling: ['haul', 'collect'], training: ['train']};
-// marked trees and rocks are your own orders, so they come before picking bushes
-const FARMER_JOBS = ['net', 'harvest', 'plant', 'water', 'haul', 'collect', 'chop', 'mine', 'honey', 'forage', 'fish'];
-// the farmer's work list decides: enabled works top-down, FARMER_JOBS order inside one work
-const farmerList = a => enabledWorks(a).flatMap(w => FARMER_JOBS.filter(k => JOBS[k].cat === w));
+// the work list decides: enabled works top-down, and inside one work its enabled sub-tasks in their own order
+// (marked trees and rocks are your own orders, so chop comes before picking bushes in the default order)
+const jobList = a => a.works.filter(e => e.on).flatMap(e => e.subs.filter(x => x.on).map(x => x.j));
+const farmerList = jobList;
 function farmerHasBetter(s, a) { for (const k of farmerList(a)) { if (k === 'fish') return false; if (JOBS[k].find(s, a)) return true; } return false; }
-export const jobsFor = (s, a) => a.kind === 'farmer' ? farmerList(a) : enabledWorks(a).flatMap(w => PET_JOBS[w]);   // top work first
+export const jobsFor = (s, a) => jobList(a);   // top work first
 
 function startJob(s, a) {
   if (a.kind !== 'farmer' && wantsPlay(s, a)) { a.job = JOBS.play.make(); if (a.job.next(a, s)) return true; a.job = null; }
@@ -1810,6 +1823,11 @@ export const MIGRATIONS = {
     for (const e of moved) { const n = pick(e); if (n) { const [x, z] = c(n); e.nest = n.id; e.x = x; e.z = z + 0.1; } }
     s.v = 19;
   },
+  19(s) {
+    // v1.15: each work has an ordered list of sub-tasks (a.works[i].subs), all on, in the order the jobs ran before
+    for (const a of s.agents || []) for (const e of a.works || []) if (e && !Array.isArray(e.subs)) e.subs = makeSubs(e.w);
+    s.v = 20;
+  },
   17(s) {
     // v1.13: the farmer has a work list too: catching, farming, hauling, foraging, mining, fishing, all on
     for (const a of s.agents || []) if (a.kind === 'farmer') a.works = makeFarmerWorks();
@@ -2132,9 +2150,9 @@ export function normalize(s) {
     if (typeof a.name !== 'string') a.name = a.kind === 'farmer' ? 'You' : PET_NAMES[a.id % PET_NAMES.length];
     {   // the work list: every work once; unknown and repeated ones dropped, missing ones added off
       const farmer = a.kind === 'farmer', all = farmer ? FARMER_WORKS : Object.keys(WORKS), seen = new Set(), l = [];
-      for (const e of arr(a.works)) if (e && all.includes(e.w) && !seen.has(e.w)) { seen.add(e.w); l.push({w: e.w, on: !!e.on}); }
+      for (const e of arr(a.works)) if (e && all.includes(e.w) && !seen.has(e.w)) { seen.add(e.w); l.push({w: e.w, on: !!e.on, subs: fixSubs(e.w, e.subs)}); }
       if (!Array.isArray(a.works)) a.works = farmer ? makeFarmerWorks() : makeWorks(a.kind, PETS[a.kind].fav);
-      else { for (const w of all) if (!seen.has(w)) l.push({w, on: false}); a.works = l; }
+      else { for (const w of all) if (!seen.has(w)) l.push({w, on: false, subs: makeSubs(w)}); a.works = l; }
     }
     delete a.work;
     const onTrip = s.trip && s.trip.crew.includes(a.id);

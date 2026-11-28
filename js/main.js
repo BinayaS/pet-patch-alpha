@@ -2,7 +2,7 @@
 // tab), never while it is closed. The UI copies the layout of Rusty's Retirement: a 3D farm diorama on the "desktop", a
 // blue wallet bar, a right-docked menu with a stamped tab column, a vertical tab label, a grid of slots and a dark INFO panel.
 import {SHEETS, CROPS, FISH, PETS, TRAIN, ICON, produceArt, EGG_COL, BUILDINGS, BUILD_ORDER, UPGRADES, FOOD_PRICE, WET_FOR,
-  MAX_GAP, ITEMS, SKILLS, SKILL_ORDER, PERKS, RECIPES, WORKS, WORK_LABELS, FARMER, LANDS, TOOLS, TOOL_ORDER, TIERS, toolArt, USES, EXPEDITIONS,
+  MAX_GAP, ITEMS, SKILLS, SKILL_ORDER, PERKS, RECIPES, WORKS, WORK_LABELS, SUB_LABELS, FARMER, LANDS, TOOLS, TOOL_ORDER, TIERS, toolArt, USES, EXPEDITIONS,
   EXPEDITION_ORDER, MAX_CREW, PET_LV, recipesFor, ORES, BUSHES, FEATURES, CRITTERS, CRITTER_ORDER, DECOR_ORDER, CHARM, HIVE, FLOWER_COST,
   NET_ART, FLOWER_ART, DAY, nightness, isNight, ROAD, PLOT_YIELD, CHUNK, UNLOCKS, GRADES, MUTATIONS, MUTATION_ORDER, GREENHOUSE, SOIL, MOOD, STATS, STAT_ORDER, TRAITS} from './data.js';
 import {GOALS, LOG_PAGES, logEntry, checkGoals, goalDone, pageDone, nextGoals} from './goals.js';
@@ -21,7 +21,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.14.1';
+const VERSION = 'v1.15.0';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -225,6 +225,7 @@ const UI_CELLS = [
   ['...y....', '..yyy...', 'yyyyyyy.', '.yyyyy..', '.yy.yy..', 'yy...yy.', '........', '........'],   // 7 star (skills)
   ['.kkkkkk.', 'k......k', 'k.gggg.k', 'k......k', 'k.ggg..k', 'k......k', 'k.gggg.k', '.kkkkkk.'],   // 8 page (goal)
   ['.gg..gg.', '.gg..gg.', '........', '.gg..gg.', '.gg..gg.', '........', '.gg..gg.', '.gg..gg.'],   // 9 grip (drag handle)
+  ['........', '........', '...g.g..', '........', '...g.g..', '........', '...g.g..', '........'],   // 10 small grip (sub-task cards)
 ];
 const UI_PAL = {k: '#3b3435', o: '#ec8b2e', d: '#9c4a1c', g: '#6f6861', y: '#f2c14e', w: '#4b4446'};
 function uiSheet() {
@@ -233,7 +234,7 @@ function uiSheet() {
   return c;
 }
 const UI = {lock: ['ui8', 8, 0, 0], gear: ['ui8', 8, 1, 0], wrench: ['ui8', 8, 2, 0], clock: ['ui8', 8, 3, 0], menu: ['ui8', 8, 4, 0], arrow: ['ui8', 8, 5, 0],
-  box: ['ui8', 8, 6, 0], star: ['ui8', 8, 7, 0], page: ['ui8', 8, 8, 0], grip: ['ui8', 8, 9, 0]};
+  box: ['ui8', 8, 6, 0], star: ['ui8', 8, 7, 0], page: ['ui8', 8, 8, 0], grip: ['ui8', 8, 9, 0], grip2: ['ui8', 8, 10, 0]};
 const icoMemo = new Map();
 function ico(art, css = 32, outline = true) {
   const k = art.join(',') + '|' + css + outline; let u = icoMemo.get(k);
@@ -846,7 +847,8 @@ function infoFor(id) {
     const d = PETS[a.kind], sc = d && S.trainCost(a.speedLv), cc = d && S.trainCost(a.carryLv);
     const tb = (stat, lvl, c, label) => bbtn(`data-train="${stat}" data-id="${a.id}"`, `<span>${label} ${lvl}/${TRAIN.max}</span><span class="c">${lvl < TRAIN.max ? costHtml(c) : 'MAX'}</span>`, false, lvl >= TRAIN.max || !S.canPay(s, c));
     const away = a.mode === 'away';
-    const jobs = a.works.map((e, i) => `<div class="wrow${e.on ? '' : ' off'}${away ? ' away' : ''}" data-w="${e.w}" data-id="${a.id}"><span class="wgrip" ${away ? '' : 'tabindex="0" role="button"'} aria-label="Move ${WORK_LABELS[e.w]}">${ico(UI.grip, 16, false)}</span>${bbtn(`data-tog="${e.w}" data-id="${a.id}"`, `<span>${e.on ? 'ON' : 'OFF'}</span>`, e.on, away)}<span class="wn"><span class="wk">${i + 1}</span>${WORK_LABELS[e.w].toUpperCase()}${d && e.w === d.fav ? ' ' + ico(ICON.heart, 14) : ''}</span></div>`).join('');
+    const subHtml = e => e.subs.length < 2 ? '' : `<div class="wsubs">${e.subs.map(x => `<div class="srow${x.on ? '' : ' off'}" data-w="${e.w}" data-j="${x.j}" data-id="${a.id}"><span class="wgrip" ${away ? '' : 'tabindex="0" role="button"'} aria-label="Move ${SUB_LABELS[x.j]}">${ico(UI.grip2, 16, false)}</span>${bbtn(`data-stog="${x.j}" data-w="${e.w}" data-id="${a.id}"`, `<span>${x.on ? 'ON' : 'OFF'}</span>`, x.on, away)}<span class="wn">${SUB_LABELS[x.j].toUpperCase()}</span></div>`).join('')}</div>`;
+    const jobs = a.works.map((e, i) => `<div class="wrow${e.on ? '' : ' off'}${away ? ' away' : ''}" data-w="${e.w}" data-id="${a.id}"><div class="wtop"><span class="wgrip" ${away ? '' : 'tabindex="0" role="button"'} aria-label="Move ${WORK_LABELS[e.w]}">${ico(UI.grip, 16, false)}</span>${bbtn(`data-tog="${e.w}" data-id="${a.id}"`, `<span>${e.on ? 'ON' : 'OFF'}</span>`, e.on, away)}<span class="wn"><span class="wk">${i + 1}</span>${WORK_LABELS[e.w].toUpperCase()}${d && e.w === d.fav ? ' ' + ico(ICON.heart, 14) : ''}</span></div>${subHtml(e)}</div>`).join('');
     if (!d) return [id, statusOf(a), worksKey(a)].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}YOU</b>The farmer · ${statusOf(a)}</div>
       <div class="works">${jobs}</div>`;
     const [pl, pxp, pneed] = S.petLevelInfo(a);
@@ -1136,7 +1138,7 @@ function syncPetTable() {
     }
   }
 }
-const worksKey = a => S.workNow(a) + ':' + a.works.map(e => e.w + (e.on ? '+' : '-')).join();
+const worksKey = a => S.workNow(a) + ':' + a.works.map(e => e.w + (e.on ? '+' : '-') + e.subs.map(x => x.j[0] + (x.on ? '+' : '-')).join('')).join();
 const workLabel = a => a.mode === 'away' ? 'Away' : S.workNow(a) ? WORK_LABELS[S.workNow(a)] : 'Day off';
 function statusOf(a) {
   if (a.mode === 'rest') return 'resting';
@@ -1248,6 +1250,7 @@ function panelClick(e) {
   else if (d.do) { pickSlot(d.do, true); }
   else if (d.train) { if (a && S.train(s, a, d.train)) { toast(`${a.name} trained!`); A.ui('buy'); } else A.ui('deny'); }
   else if (d.tog) { if (a && S.toggleWork(s, a.id, d.tog)) toast(`${a.name}: ${WORK_LABELS[d.tog].toLowerCase()} ${a.works.find(e => e.w === d.tog).on ? 'on' : 'off'}.`); A.ui('click'); }
+  else if (d.stog) { if (a) S.toggleSub(s, a.id, d.w, d.stog); A.ui('click'); }
   else if (d.rel) {
     if (d.rel === 'ask') { if (a && a.kind !== 'farmer' && a.mode !== 'away') { relAsk = a.id; A.ui('click'); } else A.ui('deny'); }
     else if (d.rel === 'no') { relAsk = null; A.ui('click'); }
@@ -1314,15 +1317,16 @@ function wEnd(commit) {
   try { d.row.releasePointerCapture(d.pid); } catch (_) {}
   wClear(d); d.row.classList.remove('drag');
   wSwallow = true; setTimeout(() => { wSwallow = false; }, 0);   // the click that ends a drag is not a press on the switch
-  if (commit && d.to !== d.from && S.orderWorks(s, +d.row.dataset.id, d.row.dataset.w, d.to)) { A.ui('click'); save(); }
+  const dd = d.row.dataset;
+  if (commit && d.to !== d.from && (dd.j ? S.orderSub(s, +dd.id, dd.w, dd.j, d.to) : S.orderWorks(s, +dd.id, dd.w, d.to))) { A.ui('click'); save(); }
   menuKey = ''; infoKey = ''; renderMenu(); renderInfo();
 }
 function wKey(e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); wEnd(false); } }
 function wDown(e) {
   if ((wDrag && wDrag.live) || (e.pointerType === 'mouse' && e.button !== 0)) return;
-  const row = e.target.closest('.wrow'); if (!row || row.classList.contains('away')) return;
+  const row = e.target.closest('.srow') || e.target.closest('.wrow'); if (!row || row.closest('.wrow').classList.contains('away')) return;   // a sub-card inside a work card drags only inside it
   const grip = e.target.closest('.wgrip'); if (e.pointerType !== 'mouse' && !grip) return;
-  const rows = [...row.parentNode.children].filter(r => r.classList.contains('wrow'));
+  const rows = [...row.parentNode.children].filter(r => r.classList.contains(row.classList.contains('srow') ? 'srow' : 'wrow'));
   wDrag = {row, rows, from: rows.indexOf(row), to: rows.indexOf(row), pid: e.pointerId, x0: e.clientX, y0: e.clientY, y: e.clientY, live: false, sc: null, sc0: 0, step: 0, raf: 0};
 }
 function wMove(e) {
@@ -1346,10 +1350,10 @@ for (const id of ['info', 'detail']) {
   el.addEventListener('pointercancel', e => { if (wDrag && e.pointerId === wDrag.pid) wEnd(false); });
   el.addEventListener('keydown', e => {   // keyboard: focus a grip, ArrowUp / ArrowDown moves the card one place
     const g = e.target.closest && e.target.closest('.wgrip'); if (!g || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
-    e.preventDefault(); const row = g.closest('.wrow'), i = [...row.parentNode.children].indexOf(row);
-    if (S.orderWorks(s, +row.dataset.id, row.dataset.w, i + (e.key === 'ArrowUp' ? -1 : 1))) {
+    e.preventDefault(); const row = g.closest('.srow') || g.closest('.wrow'), dd = row.dataset, i = [...row.parentNode.children].indexOf(row), to = i + (e.key === 'ArrowUp' ? -1 : 1);
+    if (dd.j ? S.orderSub(s, +dd.id, dd.w, dd.j, to) : S.orderWorks(s, +dd.id, dd.w, to)) {
       A.ui('click'); save(); menuKey = ''; infoKey = ''; renderMenu(); renderInfo();
-      const f = el.querySelector(`.wrow[data-w="${row.dataset.w}"] .wgrip`); if (f) f.focus();
+      const f = el.querySelector(dd.j ? `.srow[data-w="${dd.w}"][data-j="${dd.j}"] .wgrip` : `.wrow[data-w="${dd.w}"] > .wtop .wgrip`); if (f) f.focus();
     }
   });
 }

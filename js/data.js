@@ -366,6 +366,9 @@ export const WORKS = {farming: 'Farming', foraging: 'Foraging', fishing: 'Fishin
 // the farmer's own works (default order), and every work's label
 export const FARMER_WORKS = ['catching', 'farming', 'hauling', 'foraging', 'mining', 'fishing'];
 export const WORK_LABELS = {...WORKS, catching: 'Catching'};
+// each work's sub-tasks (job ids) in their default order, and their names in the work cards
+export const WORK_SUBS = {farming: ['harvest', 'plant', 'water'], foraging: ['chop', 'honey', 'forage'], hauling: ['haul', 'collect'], catching: ['net'], mining: ['mine'], fishing: ['fish'], training: ['train']};
+export const SUB_LABELS = {harvest: 'Harvest', plant: 'Plant', water: 'Water', chop: 'Chop', honey: 'Honey', forage: 'Forage', haul: 'Haul to storage', collect: 'Collect', net: 'Net', mine: 'Mine', fish: 'Fish', train: 'Train'};
 export const PETS = {
   frog:     {name: 'Frog',     role: 'water', fav: 'fishing',   cycles: 5, speed: 1.1, cap: 4, capStep: 2, art: ['pets8', 8, 0, 0],
              egg: {coins: 40, food: 4},  blurb: 'Loves fishing. Can also water, harvest and replant (with a Seed Shed), or haul.'},
