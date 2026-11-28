@@ -81,7 +81,7 @@ export const BUILDINGS = {
            blurb: 'Your home. Workers drop what they pick here, and the pump out front fills the watering can.'},
   crate:  {label: 'Crate',    art: ['farmprops16', 16, 2, 0], fw: 2, fd: 2, max: 6, cost: n => ({coins: grow(50, 1.7)(n)}), time: grow(15, 1.25), store: true,
            blurb: 'A drop-off spot close to your fields, so workers carry less far.'},
-  well:   {label: 'Well',     art: ['farmprops16', 16, 1, 0], fw: 2, fd: 2, max: 4, cost: n => ({coins: grow(40, 1.8)(n)}), time: grow(20, 1.25),
+  well:   {label: 'Well',     art: ['farmprops16', 16, 1, 0], fw: 2, fd: 2, max: 4, cost: n => ({coins: grow(150, 1.8)(n)}), time: grow(20, 1.25),
            blurb: 'Water closer to your fields, so watering trips are shorter.'},
   fishpond: {label: 'Fishing pond', art: ['farmprops16', 16, 0, 3], fw: 2, fd: 2, max: 3, cost: n => ({coins: grow(150, 1.8)(n)}), time: grow(28, 1.25),
            blurb: 'A pond with a little jetty on grass. Workers fish here, one at a time.'},
@@ -109,7 +109,7 @@ export const BUILDINGS = {
            blurb: 'Pets with the Training job practise here and level up faster than by working.'},
   greenhouse: {label: 'Greenhouse', art: ['farmprops16', 16, 1, 3], fw: 2, fd: 2, max: 2, cost: n => ({coins: grow(900, 1.8)(n), items: {plank: 6 + 4 * n, stone: 4 + 2 * n}}), time: grow(45, 1.25), range: GREENHOUSE.range,
            blurb: 'Plots within 4 cells grow better crops: +0.5 luck, and only here can a Special crop grow. Its range shows when you click it.'},
-  hive:   {label: 'Beehive', art: D(0), fw: 1, fd: 1, max: 6, cost: n => ({coins: grow(300, 1.6)(n), items: {plank: 3}}), time: () => 30, hive: true,
+  hive:   {label: 'Beehive', art: D(0), fw: 1, fd: 1, max: 6, cost: n => ({coins: grow(600, 1.6)(n), items: {plank: 3}}), time: () => 30, hive: true,
            blurb: 'Bees make honey, and sometimes wax, from the flowers nearby: wild flowers, flower pots and crops in bloom.'},
   // decor: no work, just charm (see CHARM). Flat prices.
   fence:  {label: 'Fence', art: D(1), fw: 1, fd: 1, max: 40, cost: () => ({coins: 12, items: {plank: 1}}), time: () => 4, decor: 1, blurb: 'A bit of fence.'},
@@ -117,7 +117,7 @@ export const BUILDINGS = {
   lamp:   {label: 'Lamp post', art: D(2), fw: 1, fd: 1, max: 12, cost: () => ({coins: 60, items: {copper: 1, plank: 1}}), time: () => 8, decor: 3, blurb: 'Lights up the night.'},
   seat:   {label: 'Garden seat', art: D(4), fw: 1, fd: 1, max: 6, cost: () => ({coins: 90, items: {plank: 3}}), time: () => 10, decor: 4, blurb: 'A place to sit and watch the farm.'},
   statue: {label: 'Statue', art: D(5), fw: 1, fd: 1, max: 4, cost: () => ({coins: 900, items: {stone: 10}}), time: () => 20, decor: 8, blurb: 'A stone cat keeps watch.'},
-  pond:   {label: 'Pond', art: D(6), fw: 2, fd: 2, max: 2, cost: () => ({coins: 600, items: {stone: 6}}), time: () => 25, decor: 10, blurb: 'A little pond with a lily pad.'},
+  pond:   {label: 'Pond', art: D(6), fw: 2, fd: 2, max: 2, cost: () => ({coins: 1200, items: {stone: 6}}), time: () => 25, decor: 10, blurb: 'A little pond with a lily pad.'},
   // arcade cabinets (see ARCADE below): 1x1, coins only, one of each
   cab_drop:  {label: 'Pebble Drop', art: A(0), fw: 1, fd: 1, max: 1, cost: () => ({coins: 400}), time: () => 20, arcade: true,
            blurb: 'A peg-board run: 5 pebbles a floor, 8 floors, draft charms. Clear all 8 for lasting luck on every plot.'},
@@ -229,12 +229,12 @@ export const PET_XP = 0.5;
 // total XP needed to be at Farm level L (FARM_XP[1] = 0). Tuned with tools/pace.mjs to the pacing plan; XP of the first
 // minutes is Farming only, later every skill adds to it.
 export const FARM_XP = [
-  0, 0, 30, 80, 280, 475, 795, 1245, 1695, 2340,
-  3050, 3755, 5390, 7020, 8720, 10420, 13335, 16250, 22190, 28130,
-  35455, 42780, 50100, 58150, 67010, 76750, 87470, 99260, 112230, 126490,
-  142180, 159440, 178430, 199310, 222280, 247550, 275350, 305930, 339570, 376570,
-  417270, 462040, 511290, 565460, 625050, 690600, 762700, 842010, 929250, 1025220,
-  1130780,
+  0, 0, 30, 80, 220, 400, 680, 1140, 1695, 2330,
+  2960, 3625, 4565, 5830, 7450, 9360, 11675, 14935, 19025, 23280,
+  28260, 33970, 39485, 45350, 51845, 58365, 69085, 80875, 93845, 108105,
+  123795, 141055, 160045, 180925, 203895, 229165, 256965, 287545, 321185, 358185,
+  398885, 443655, 492905, 547075, 606665, 672215, 744315, 823625, 910865, 1006835,
+  1112395,
 ];
 // What each level unlocks (shown in the Skills tab). Crop, fish and recipe gates read their own `lvl`.
 export const PERKS = {
@@ -362,7 +362,7 @@ export const ICON = {coin: ['items8', 8, 0, 2], food: ['items8', 8, 1, 2], drop:
 // Pet kinds (pets8: adult row, baby = the row below). fav = favourite activity (+30% speed there, and its first job).
 // cycles = trips before it must rest and eat. `role` is only read by the version-2 save migration.
 export const PET_AFFINITY = 1.3;
-export const WORKS = {farming: 'Farming', foraging: 'Foraging', fishing: 'Fishing', mining: 'Mining', hauling: 'Hauling', training: 'Training', off: 'Day off'};
+export const WORKS = {farming: 'Farming', foraging: 'Foraging', fishing: 'Fishing', mining: 'Mining', hauling: 'Hauling', training: 'Training'};
 export const PETS = {
   frog:     {name: 'Frog',     role: 'water', fav: 'fishing',   cycles: 5, speed: 1.1, cap: 4, capStep: 2, art: ['pets8', 8, 0, 0],
              egg: {coins: 40, food: 4},  blurb: 'Loves fishing. Can also water, harvest and replant (with a Seed Shed), or haul.'},

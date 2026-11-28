@@ -21,7 +21,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.11.2';
+const VERSION = 'v1.12.0';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -456,7 +456,7 @@ function renderMenu() {
     const nests = S.builtOf(s, 'nest').length, kinds = Object.keys(PETS).filter(k => S.isUnlocked(s, 'egg:' + k));
     const homeFull = nests > 0 && S.homesFree(s) <= 0;
     key = JSON.stringify([tab, selCard, nests, S.homesUsed(s), fl, kinds.map(k => [S.eggCost(s, k), S.canPay(s, S.eggCost(s, k)), S.eggLocked(s, k)]), s.eggs.length,
-      pets.map(a => [a.name, a.baby, a.energy, a.speedLv, a.carryLv, a.mode, a.work, S.petLevel(a)]), nk, petView, petView === 'sheet' ? [petSort, petRows(s, petSort).map(a => a.id)] : 0]);
+      pets.map(a => [a.name, a.baby, a.energy, a.speedLv, a.carryLv, a.mode, worksKey(a), S.petLevel(a)]), nk, petView, petView === 'sheet' ? [petSort, petRows(s, petSort).map(a => a.id)] : 0]);
     if (key === menuKey) return;
     let eggs = hd(`${ico(['items8', 8, 0, 0], 20)} EGGS`, nests ? `<span class="rw">HOMES ${S.homesUsed(s)}/${nests}</span>` : '<span class="rw">BUILD A NEST FIRST</span>');
     if (homeFull) eggs += `<div class="note">Every pet needs a home. Build another Nest (Build tab) to hatch more.</div>`;
@@ -472,7 +472,7 @@ function renderMenu() {
     else for (const a of pets) {
       const d = PETS[a.kind];
       mine += card({id: 'pet:' + a.id, icon: ico(petArt(a), 32), lvb: S.petLevel(a), name: a.name.toUpperCase(), bar: Math.max(0, a.energy) / S.cyclesOf(a, s),
-        sub: a.mode === 'away' ? 'AWAY' : WORKS[a.work].toUpperCase(), title: `${a.name} the ${d.name.toLowerCase()}, level ${S.petLevel(a)}`});
+        sub: workLabel(a).toUpperCase(), title: `${a.name} the ${d.name.toLowerCase()}, level ${S.petLevel(a)}`});
     }
     html = pets.length ? mine + eggs : eggs + mine;   // your pets first once you have some: they are what you come back to
   } else if (tab === 'farm') {
@@ -724,10 +724,10 @@ function buildingBody(b) {
       <div class="itext small">${msg} Pets that are babies, tired or hungry can't go.</div>`;
   }
   if (b.kind === 'yard') {
-    const tr = s.agents.filter(a => a.kind !== 'farmer' && a.work === 'training');
+    const tr = s.agents.filter(a => a.kind !== 'farmer' && S.enabledWorks(a).includes('training'));
     return [b.id, tr.map(a => a.id + ':' + S.petLevel(a)).join()].join() + `|${head}${d.blurb}</div>
       <div class="cells"><span class="w">${tr.length ? 'TRAINING: ' + tr.map(a => a.name.toUpperCase() + ' LV ' + S.petLevel(a)).join(', ') : 'NOBODY TRAINING'}</span></div>
-      <div class="itext small">Give a pet the Training job in the Pets tab. Every ${PET_LV.yardTime} s of training is worth ${PET_LV.yard} pet XP.</div>${bbtn('data-goto="pets"', '<span>OPEN PETS</span>')}`;
+      <div class="itext small">Switch Training on for a pet in the Pets tab. Every ${PET_LV.yardTime} s of training is worth ${PET_LV.yard} pet XP.</div>${bbtn('data-goto="pets"', '<span>OPEN PETS</span>')}`;
   }
   if (b.kind === 'fishpond') {
     const who = s.agents.find(a => a.job && a.job.pond === b);
@@ -841,14 +841,14 @@ function infoFor(id) {
     const d = PETS[a.kind], sc = S.trainCost(a.speedLv), cc = S.trainCost(a.carryLv);
     const tb = (stat, lvl, c, label) => bbtn(`data-train="${stat}" data-id="${a.id}"`, `<span>${label} ${lvl}/${TRAIN.max}</span><span class="c">${lvl < TRAIN.max ? costHtml(c) : 'MAX'}</span>`, false, lvl >= TRAIN.max || !S.canPay(s, c));
     const away = a.mode === 'away';
-    const jobs = Object.keys(WORKS).map(w => bbtn(`data-work="${w}" data-id="${a.id}"`, `<span>${WORKS[w].toUpperCase()}${w === d.fav ? ' ' + ico(ICON.heart, 14) : ''}</span>`, a.work === w, away)).join('');
+    const jobs = a.works.map((e, i) => `<div class="wrow${e.on ? '' : ' off'}">${bbtn(`data-tog="${e.w}" data-id="${a.id}"`, `<span>${e.on ? 'ON' : 'OFF'}</span>`, e.on, away)}<span class="wn"><span class="wk">${i + 1}</span>${WORKS[e.w].toUpperCase()}${e.w === d.fav ? ' ' + ico(ICON.heart, 14) : ''}</span>${bbtn(`data-mv="-1" data-work="${e.w}" data-id="${a.id}"`, `<span class="wup">${ico(UI.arrow, 14, false)}</span>`, false, away || i === 0)}${bbtn(`data-mv="1" data-work="${e.w}" data-id="${a.id}"`, `<span class="wdn">${ico(UI.arrow, 14, false)}</span>`, false, away || i === a.works.length - 1)}</div>`).join('');
     const [pl, pxp, pneed] = S.petLevelInfo(a);
     const moodOn = S.isUnlocked(s, 'sys:mood'), funOn = S.isUnlocked(s, 'sys:fun'), trOn = S.isUnlocked(s, 'sys:traits');
     const mv = moodOn ? (a._mv ?? S.moodValue(s, a)) : null, tier = mv == null ? '' : S.moodTier(mv), shown = (a.traits || []).filter(t => TRAITS[t] && !TRAITS[t].later);
     const bonus = moodOn ? S.petBonuses(s, a) : [];
-    return [id, statusOf(a), moodOn ? 'm' : a.energy, a.speedLv, a.carryLv, a.baby, a.work, S.canPay(s, sc), S.canPay(s, cc), pl, Math.floor(pxp), tier, funOn, trOn, shown.join('+'), S.arcadeXpBonus(s)].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}${a.name.toUpperCase()}</b>
+    return [id, statusOf(a), moodOn ? 'm' : a.energy, a.speedLv, a.carryLv, a.baby, worksKey(a), S.canPay(s, sc), S.canPay(s, cc), pl, Math.floor(pxp), tier, funOn, trOn, shown.join('+'), S.arcadeXpBonus(s)].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}${a.name.toUpperCase()}</b>
       ${d.name}${a.baby ? ' (baby)' : ''} · level ${pl} · ${statusOf(a)}</div>
-      <div class="jobs">${jobs}</div>
+      <div class="works">${jobs}</div>
       ${moodOn ? petStatsHtml(a, funOn) : `<div class="irow"><span>${ico(ICON.heart, 18)}</span>${bar(Math.max(0, a.energy) / S.cyclesOf(a, s))}</div>`}
       ${bonus.map(b => `<div class="pb"><span>${b.text}</span><i>${b.src}</i></div>`).join('')}
       ${trOn ? shown.map(t => `<div class="pb tr"><b>${TRAITS[t].label.toUpperCase()}</b><span>${TRAITS[t].text}</span></div>`).join('') : ''}
@@ -1083,7 +1083,7 @@ function petCell(s, a, id) {
   if (id === 'lv') return {t: String(S.petLevel(a)), n: S.petLevel(a)};
   if (id === 'mood') { const v = a._mv ?? S.moodValue(s, a); if (v == null) return {t: '-', n: -1}; const t = MOOD.tiers[S.moodTier(v)]; return {t: t.label.toUpperCase(), n: v, col: t.col}; }
   if (id === 'traits') return {t: (a.traits || []).filter(x => TRAITS[x] && !TRAITS[x].later).map(x => TRAITS[x].label).join(', ') || '-'};
-  if (id === 'job') return {t: a.mode === 'away' ? 'Away' : WORKS[a.work]};
+  if (id === 'job') return {t: workLabel(a)};
   const v = Math.round(S.statValue(s, a, id)); return {t: String(v), n: v, pct: v};
 }
 const petCols = s => PCOLS.filter(c => !c.open || S.isUnlocked(s, c.open));
@@ -1122,11 +1122,13 @@ function syncPetTable() {
     }
   }
 }
+const worksKey = a => S.workNow(a) + ':' + a.works.map(e => e.w + (e.on ? '+' : '-')).join();
+const workLabel = a => a.mode === 'away' ? 'Away' : S.workNow(a) ? WORKS[S.workNow(a)] : 'Day off';
 function statusOf(a) {
   if (a.mode === 'rest') return 'resting';
   if (a.mode === 'hungry') return s.food >= S.upkeepOf(a) ? 'going to eat' : 'hungry: needs ' + S.upkeepOf(a) + ' food';
   if (a.mode === 'tohome') return 'tired, heading to bed';
-  if (a.work === 'off') return 'day off';
+  if (!S.enabledWorks(a).length) return 'day off';
   if (a.mode === 'away') return 'away on an expedition';
   if (a.mode === 'work') return a.job ? {harvest: 'harvesting', water: 'watering', plant: 'planting', haul: 'hauling', fish: 'fishing', store: 'storing',
     chop: 'chopping a tree', mine: 'mining a rock', forage: 'foraging', train: 'training', play: 'playing', honey: 'collecting honey', collect: 'carrying made things to storage', net: 'catching a critter'}[a.job.kind] || 'working' : 'working';
@@ -1230,7 +1232,8 @@ function panelClick(e) {
   else if (d.soil) { const [x, z] = d.soil.split(',').map(Number), t = S.tileAt(s, x, z); if (t && S.buySoil(s, t)) { toast(`Soil level ${S.soilOf(t)}.`); A.ui('buy'); } else { toast('Not enough coins.'); A.ui('deny'); } }
   else if (d.do) { pickSlot(d.do, true); }
   else if (d.train) { if (a && S.train(s, a, d.train)) { toast(`${a.name} trained!`); A.ui('buy'); } else A.ui('deny'); }
-  else if (d.work) { if (a && S.setWork(s, a.id, d.work)) toast(`${a.name}: ${WORKS[d.work].toLowerCase()}.`); A.ui('click'); }
+  else if (d.tog) { if (a && S.toggleWork(s, a.id, d.tog)) toast(`${a.name}: ${WORKS[d.tog].toLowerCase()} ${a.works.find(e => e.w === d.tog).on ? 'on' : 'off'}.`); A.ui('click'); }
+  else if (d.mv) { if (a) S.moveWork(s, a.id, d.work, +d.mv); A.ui('click'); }
   else if (d.recipe) {
     const bd = s.buildings.find(x => x.id === +d.id), r = d.recipe === '-' ? null : d.recipe;
     if (bd && S.setRecipe(s, bd.id, r)) toast(r ? `${BUILDINGS[bd.kind].label}: ${RECIPES[r].name.toLowerCase()}.` : `${BUILDINGS[bd.kind].label} stopped.`);

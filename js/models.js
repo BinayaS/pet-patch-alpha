@@ -983,7 +983,9 @@ export function buildScaffold(fw, fd, kind) {
 export function setOpacity(grp, op, tint) {
   grp.traverse(o => {
     if (!o.isMesh) return;
-    const m = o.material; m.transparent = op < 1; m.opacity = op; m.depthWrite = op >= 1; if (tint) m.color.set(tint);
+    const m = o.material;
+    if (o.userData.sh) { m.opacity = o.userData.sh * op; return; }   // a soft shadow stays see-through, it only fades with its model
+    m.transparent = op < 1; m.opacity = op; m.depthWrite = op >= 1; if (tint) m.color.set(tint);
   });
 }
 export function setClip(grp, plane) {

@@ -11,7 +11,7 @@ import {CHUNK, HOE_COST, BUILDINGS, CROPS, FISH, ITEMS, RECIPES, SKILLS, SKILL_O
   STAT_ORDER, STATS, MOOD, PLAY, TRAITS, TRAIT_POOL, SOIL} from './data.js';
 import {CABS, CAB, ARCADE_BONUS, newArcade, normalizeArcade, playCost, startRun, act as arcAct, step as arcStep} from './arcade.js';
 
-export const SAVE_VERSION = 16;
+export const SAVE_VERSION = 17;
 export const cropById = Object.fromEntries(CROPS.map(c => [c.id, c]));
 export const fishById = Object.fromEntries(FISH.map(f => [f.id, f]));
 const CS = CHUNK.size;
@@ -465,16 +465,25 @@ const nearestB = (a, list) => {
 };
 
 // ---------- agents ----------
+// A pet's work list: every work once, top = highest priority. `top` is switched on (null: all off); the pet's favourite
+// comes next, then the rest in WORKS order, all off.
+function makeWorks(kind, top) {
+  const fav = PETS[kind] && PETS[kind].fav, order = [top, fav, ...Object.keys(WORKS)].filter((w, i, l) => WORKS[w] && l.indexOf(w) === i);
+  return order.map(w => ({w, on: w === top}));
+}
+export const enabledWorks = a => (a.works || []).filter(e => e.on).map(e => e.w);
+// the work the pet does now, else its top enabled work, else null (day off)
+export const workNow = a => a.kind === 'farmer' ? null : a._doing || enabledWorks(a)[0] || null;
 function makeAgent(s, kind, opts = {}) {
   const pet = PETS[kind];
   const a = {
     id: s.nextId++, kind, name: opts.name || (kind === 'farmer' ? 'You' : PET_NAMES[(s.nextId * 7) % PET_NAMES.length]),
     x: Math.floor(opts.x ?? 2) + 0.5, z: Math.floor(opts.z ?? 3) + 0.5, facing: 1,
     energy: pet ? pet.cycles : 0, mode: 'idle', restT: 0, carry: [], water: 0,
-    baby: !!opts.baby, trips: 0, speedLv: 0, carryLv: 0, work: opts.work || 'farming', xp: 0,
+    baby: !!opts.baby, trips: 0, speedLv: 0, carryLv: 0, xp: 0,
     steps: [], job: null, anim: 'stand', held: null,
   };
-  if (pet) { a.st = {belly: MOOD.start, comfort: MOOD.start, fun: MOOD.start, social: MOOD.start}; a.traits = [rollTrait(s, [])]; }
+  if (pet) { a.works = makeWorks(kind, opts.work || 'farming'); a.st = {belly: MOOD.start, comfort: MOOD.start, fun: MOOD.start, social: MOOD.start}; a.traits = [rollTrait(s, [])]; }
   return a;
 }
 // ---------- pet stats, mood and traits (v1.7) ----------
@@ -541,7 +550,7 @@ function stepStats(s, dt) {
       let f = 0;
       if (play) f = PLAY.rate;
       else if (j && j.kind === 'train' && a.anim === 'work') f = MOOD.funTrain;
-      else if (a.mode === 'work') f = a.work === PETS[a.kind].fav ? MOOD.funFav : MOOD.funWork;
+      else if (a.mode === 'work') f = a._doing === PETS[a.kind].fav ? MOOD.funFav : MOOD.funWork;
       if (night && traits && a.traits.includes('nightowl')) f += MOOD.funNight;
       if (f < 0 && traits && a.traits.includes('playful')) f *= MOOD.playfulDrain;
       st.fun = clamp100(st.fun + f * d);
@@ -554,7 +563,7 @@ function stepStats(s, dt) {
 }
 // a pet with low Fun goes to a free Play mat
 function freeMat(s, a) { return nearestB(a, readyOf(s, 'playmat').filter(m => !m.res || m.res === a.id)); }
-const wantsPlay = (s, a) => a.st && s._funOn && a.st.fun < PLAY.below && a.work !== 'off' && !!freeMat(s, a);
+const wantsPlay = (s, a) => a.st && s._funOn && a.st.fun < PLAY.below && enabledWorks(a).length > 0 && !!freeMat(s, a);
 // pet level from its pet XP: [level, xp into it, xp it needs]
 export function petLevelInfo(a) {
   let xp = a.xp || 0, L = 1;
@@ -572,7 +581,7 @@ function petXP(s, a, n) {
 export function speedOf(a) {
   if (a.kind === 'farmer') return FARMER.speed;
   const p = PETS[a.kind], L = petLevel(a);
-  return p.speed * (1 + TRAIN.speedStep * a.speedLv) * (a.baby ? BABY_SPEED : 1) * (a.work === p.fav ? PET_AFFINITY : 1) *
+  return p.speed * (1 + TRAIN.speedStep * a.speedLv) * (a.baby ? BABY_SPEED : 1) * (a._doing === p.fav ? PET_AFFINITY : 1) *
     (1 + PET_LV.speed * (L - 1)) * (petPerk(a, 3) ? 1.1 : 1) * (1 + (a._mt ? MOOD.tiers[a._mt].speed : 0));
 }
 export function capOf(a) {
@@ -738,11 +747,29 @@ export function setRecipe(s, id, recipe) {
   for (const it of [...b.items, ...b.reserved]) putItem(s, it);
   b.items = []; b.reserved = []; b.t = 0; b.recipe = recipe; b.hauler = null; return true;
 }
-export function setWork(s, agentId, work) {
-  const a = s.agents.find(a => a.id === agentId); if (!a || a.kind === 'farmer' || a.mode === 'away' || !WORKS[work] || a.work === work) return false;
-  dropJob(s, a); a.work = work; a.steps = []; a.job = null;
+function reworked(s, a) {   // the pet drops what it was doing and looks for a job again
+  dropJob(s, a); a._doing = null; a.steps = []; a.job = null;
   if (a.mode === 'work') a.mode = 'idle';
+}
+const petOf = (s, id) => { const a = s.agents.find(a => a.id === id); return a && a.kind !== 'farmer' && a.mode !== 'away' ? a : null; };
+// makes `work` the pet's only enabled work, at the top
+export function setWork(s, agentId, work) {
+  const a = petOf(s, agentId); if (!a || !WORKS[work]) return false;
+  const l = enabledWorks(a); if (l.length === 1 && l[0] === work && a.works[0].w === work) return false;
+  a.works = [{w: work, on: true}, ...a.works.filter(e => e.w !== work).map(e => ({w: e.w, on: false}))];
+  reworked(s, a); return true;
+}
+export function toggleWork(s, agentId, work, on) {
+  const a = petOf(s, agentId), e = a && a.works.find(e => e.w === work); if (!e) return false;
+  on = on === undefined ? !e.on : !!on; if (e.on === on) return false;
+  e.on = on; if (!on && a._doing === work) reworked(s, a);
   return true;
+}
+// dir -1: one place up (higher priority), +1: one place down
+export function moveWork(s, agentId, work, dir) {
+  const a = petOf(s, agentId), i = a ? a.works.findIndex(e => e.w === work) : -1, j = i + (dir < 0 ? -1 : 1);
+  if (i < 0 || j < 0 || j >= a.works.length) return false;
+  [a.works[i], a.works[j]] = [a.works[j], a.works[i]]; return true;
 }
 export function setPondFarmer(s, id, on) { const d = s.buildings.find(b => b.id === id); if (!d || d.kind !== 'fishpond') return false; d.farmer = !!on; return true; }
 
@@ -1308,19 +1335,19 @@ function hitJob(kind, cat, ok) {
   };
 }
 const PET_JOBS = {farming: ['harvest', 'plant', 'water'], foraging: ['chop', 'honey', 'forage'], fishing: ['fish'], mining: ['mine'],
-  hauling: ['haul', 'collect'], training: ['train'], off: []};
+  hauling: ['haul', 'collect'], training: ['train']};
 // marked trees and rocks are your own orders, so they come before picking bushes
 const FARMER_JOBS = ['net', 'harvest', 'plant', 'water', 'haul', 'collect', 'chop', 'mine', 'honey', 'forage', 'fish'];
 // activities some working pet already covers: the farmer does the others first, then helps out with these
-const covered = s => new Set(s.agents.filter(b => b.kind !== 'farmer' && !['hungry', 'tohome', 'rest', 'away'].includes(b.mode)).map(b => b.work));
+const covered = s => new Set(s.agents.filter(b => b.kind !== 'farmer' && !['hungry', 'tohome', 'rest', 'away'].includes(b.mode)).flatMap(enabledWorks));
 const farmerList = s => { const c = covered(s); return [...FARMER_JOBS.filter(k => !c.has(JOBS[k].cat)), ...FARMER_JOBS.filter(k => c.has(JOBS[k].cat))]; };
 function farmerHasBetter(s, a) { for (const k of farmerList(s)) { if (k === 'fish') return false; if (JOBS[k].find(s, a)) return true; } return false; }
-export const jobsFor = (s, a) => a.kind === 'farmer' ? farmerList(s) : PET_JOBS[a.work] || [];
+export const jobsFor = (s, a) => a.kind === 'farmer' ? farmerList(s) : enabledWorks(a).flatMap(w => PET_JOBS[w]);   // top work first
 
 function startJob(s, a) {
   if (a.kind !== 'farmer' && wantsPlay(s, a)) { a.job = JOBS.play.make(); if (a.job.next(a, s)) return true; a.job = null; }
   for (const k of jobsFor(s, a)) {
-    if (JOBS[k].find(s, a)) { a.job = JOBS[k].make(); if (a.job.next(a, s)) return true; a.job = null; }
+    if (JOBS[k].find(s, a)) { a.job = JOBS[k].make(); a._doing = JOBS[k].cat; if (a.job.next(a, s)) return true; a.job = null; a._doing = null; }
   }
   if (a.carry.length && deposit(s, a)) { a.job = {kind: 'store', next: () => false}; return true; }
   return false;
@@ -1341,10 +1368,10 @@ function dropJob(s, a) {
     if (j.kind === 'haul' && j.x && a.carry.length && stillFor(s, j.x)) { j.h.reserved.unshift(...a.carry); a.carry = []; }
   }
   if (a.carry.length) { storeItems(s, a.carry, a, !(j && (j.kind === 'haul' || j.kind === 'collect'))); a.carry = []; }
-  a.held = null;
+  a.held = null; a._doing = null;
 }
 function finishTrip(s, a) {
-  const j = a.job; a.job = null;
+  const j = a.job; a.job = null; a._doing = null;
   if (a.kind === 'farmer' || (j && j.kind === 'play')) return;   // playing is not a work trip: no energy, no XP
   a.trips++; petXP(s, a, 1);
   if (a.baby && a.trips >= BABY_TRIPS) { a.baby = false; ev(s, {type: 'float', x: a.x, z: a.z, text: 'grew up!', color: '#9be564'}); }
@@ -1721,6 +1748,12 @@ export class SaveError extends Error { constructor(code, msg) { super(msg || cod
 
 // MIGRATIONS[n] turns a version-n save into version n+1. Never edit a step once it has shipped: add a new one.
 export const MIGRATIONS = {
+  16(s) {
+    // v1.12: a pet has a priority list of works (a.works) instead of one job (a.work). The old job goes first and stays on;
+    // the favourite follows, then the rest, all off. Day off: all off.
+    for (const a of s.agents || []) if (a.kind !== 'farmer') { a.works = makeWorks(a.kind, WORKS[a.work] ? a.work : null); delete a.work; }
+    s.v = 17;
+  },
   2(s) {
     // the crop bin became the Crate (storage); its contents became the shared item storage
     for (const b of s.buildings || []) if (b.kind === 'bin') b.kind = 'crate';
@@ -2036,7 +2069,13 @@ export function normalize(s) {
     a.energy = num(a.energy, a.kind === 'farmer' ? 0 : cyclesOf(a, s), 0);
     a.facing = a.facing === -1 ? -1 : 1; a.baby = !!a.baby; a.anim = 'stand';
     if (typeof a.name !== 'string') a.name = a.kind === 'farmer' ? 'You' : PET_NAMES[a.id % PET_NAMES.length];
-    if (a.kind !== 'farmer' && !WORKS[a.work]) a.work = PETS[a.kind].fav;
+    if (a.kind !== 'farmer') {   // the work list: every work once; unknown and repeated ones dropped, missing ones added off
+      const seen = new Set(), l = [];
+      for (const e of arr(a.works)) if (e && WORKS[e.w] && !seen.has(e.w)) { seen.add(e.w); l.push({w: e.w, on: !!e.on}); }
+      if (!Array.isArray(a.works)) a.works = makeWorks(a.kind, PETS[a.kind].fav);
+      else { for (const w of Object.keys(WORKS)) if (!seen.has(w)) l.push({w, on: false}); a.works = l; }
+    } else delete a.works;
+    delete a.work;
     const onTrip = s.trip && s.trip.crew.includes(a.id);
     if (onTrip) a.mode = 'away';
     else if (!['idle', 'work', 'rest', 'hungry', 'tohome'].includes(a.mode)) a.mode = 'idle';

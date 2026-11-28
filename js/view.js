@@ -610,8 +610,31 @@ export function createView(canvas) {
     return {solid, art, k: t.n.k, stage, v: t.n.v, x: t.x, z: t.z, j: hash(t.x, t.z) % 5 - 2, flip: hash(t.x, t.z) & 1,
       sig: t.n.k + stage + (t.n.k === 'rock' ? t.n.v : '') + (art ? art.join() : '')};
   };
+  // Soft round shadows under the trees and rocks of a chunk, one merged mesh (one draw call); the size follows the crown or
+  // the stone. Same soft round look as the farmer's and the pets' shadows (Binaya, 2026-11-27: "fix the shadows on trees and rocks").
+  const FEAT_SH = {tree0: 0.55, tree1: 0.9, tree2: 1.25, tree3: 1.75, rock0: 0.8, rock1: 1.3};
+  let featShTex = null;
+  function featShadowTex() {   // a fuller soft disc than the sprites' shadow: dark under the crown, a long soft edge
+    if (featShTex) return featShTex;
+    const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
+    const g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(0,0,0,0.42)'); g.addColorStop(0.45, 'rgba(0,0,0,0.3)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = g; x.fillRect(0, 0, 64, 64); return featShTex = new THREE.CanvasTexture(c);
+  }
+  let featShMat = null;
+  function featShadows(list, own) {   // own: its own material (a feature drawn alone fades in and out, and is disposed with its model)
+    const pos = [], uv = [], idx = [];
+    for (const f of list) {
+      const r = (FEAT_SH[f.k + f.stage] || 0) / 2; if (!r) continue;
+      const cx = f.x + 0.5 + Math.round(f.j * 0.8) * PX, cz = f.z + 0.5 + Math.round(((f.j * 7) % 5 - 2) * 0.32) * PX, n = pos.length / 3;
+      pos.push(cx - r, 0.012, cz - r, cx + r, 0.012, cz - r, cx + r, 0.012, cz + r, cx - r, 0.012, cz + r); uv.push(0, 0, 1, 0, 1, 1, 0, 1);
+      idx.push(n, n + 2, n + 1, n, n + 3, n + 2);
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+    const mk = () => new THREE.MeshBasicMaterial({map: featShadowTex(), transparent: true, depthWrite: false});
+    const m = new THREE.Mesh(g, own ? mk() : featShMat || (featShMat = mk())); m.renderOrder = 1; m.userData.sh = 1; return m;
+  }
   function featObj(f) {   // one feature on its own: a model, or a sprite drawn like its card
-    if (f.solid) return windy(buildFeatures([f]));
+    if (f.solid) { const g = windy(buildFeatures([f])), sh = featShadows([f], true); g.add(sh); return g; }
     if (!f.art) return null;
     const sp = makeSprite(f.art); setArt(sp, f.art, undefined, !!f.flip); sp.position.set(f.x + 0.5, 0, f.z + 0.55); return sp;
   }
@@ -637,7 +660,7 @@ export function createView(canvas) {
       if (v) dropFeat(v);
       v = {key: sig}; featV.set(k, v);
       const solid = list.filter(t => t.n.k === 'tree' || t.n.k === 'rock').map(t => ({k: t.n.k, stage: featStage(t.n), v: t.n.v, x: t.x, z: t.z, j: hash(t.x, t.z) % 5 - 2}));
-      if (solid.length) { v.grp = windy(buildFeatures(solid)); v.grp.traverse(o => { if (o.isMesh) o.userData.feat = true; }); root.add(v.grp); }
+      if (solid.length) { v.grp = windy(buildFeatures(solid)); v.grp.traverse(o => { if (o.isMesh) o.userData.feat = true; }); root.add(v.grp); v.sh = featShadows(solid); root.add(v.sh); }
       const cards = [];
       for (const t of list) { const a = featArt(t.n); if (a) cards.push({art: a, x: t.x + 0.5, z: t.z + 0.55, sway: t.n.k === 'flower' ? 1 : t.n.k === 'bush' ? 0.4 : 0, flip: hash(t.x, t.z) & 1}); }
       v.cards = cards.length ? cardMesh('wild8', cards) : null; if (v.cards) root.add(v.cards);
@@ -655,6 +678,7 @@ export function createView(canvas) {
   }
   function dropFeat(v) {
     if (v.grp) { root.remove(v.grp); disposeModel(v.grp); }
+    if (v.sh) { root.remove(v.sh); v.sh.geometry.dispose(); }
     if (v.cards) { root.remove(v.cards); v.cards.geometry.dispose(); }
   }
   function stepMarks(now) {
