@@ -560,17 +560,20 @@ export function createView(canvas) {
         ${WIND_GLSL}
         float hh(float n) { return fract(sin(n * 127.1 + 311.7) * 43758.5); }
         vec3 pathAt(float d, vec4 q, vec2 p0, float y0) {
-          float al = d, up = 0.0;
-          if (q.y > 0.5) { float th = clamp((d - q.x) / 0.8, 0.0, 1.0) * 6.2832; al -= 0.25 * sin(th); up = 0.25 * (1.0 - cos(th)); }   // one curl loop
-          vec2 xz = p0 + WDIR * al + vec2(-WDIR.y, WDIR.x) * (0.18 * sin(d * 1.3 + q.z));
-          return vec3(xz.x, y0 + up + 0.08 * sin(d * 0.9 + q.z), xz.y);
+          // One curl loop: the line enters it along its own direction, goes once round a 0.25-unit circle and leaves the same way
+          // (no sharp corner), drifting a little forward so it reads as a curl. The loop lies almost flat (0.95 to the side, 0.3 up),
+          // so from every camera pitch (25 to 85 degrees) it shows as an open loop; an upright loop folded into a hook from above.
+          float al = d, lp = 0.0;
+          if (q.y > 0.5) { float r = 0.25, e = clamp(d - q.x, 0.0, 6.2832 * r), ph = e / r; al = d - 0.7 * e + r * sin(ph); lp = r * (1.0 - cos(ph)) * q.w; }
+          vec2 xz = p0 + WDIR * al + vec2(-WDIR.y, WDIR.x) * (0.18 * sin(d * 1.3 + q.z) + 0.95 * lp);
+          return vec3(xz.x, y0 + 0.3 * abs(lp) + 0.08 * sin(d * 0.9 + q.z), xz.y);
         }
         void main() {
           float slot = tr.x, per = 8.0 + 2.6 * slot, life = 6.0, tt = uWindT + slot * 4.3, c = floor(tt / per), age = tt - c * per;
           float sd = slot * 31.7 + mod(c, 997.0) * 7.13;   // mod: the hash stays accurate after hours of play
           vec2 p0 = uOrg[int(slot + 0.5)] + vec2(hh(sd + 1.0), hh(sd + 2.0)) * 20.0 - WDIR * 3.0;
           float y0 = 0.45 + 0.9 * hh(sd + 3.0), speed = 0.75 + 0.35 * hh(sd + 7.0), len = 2.6 + 1.6 * hh(sd + 8.0);
-          vec4 q = vec4(1.2 + 1.6 * hh(sd + 4.0), step(0.45, hh(sd + 5.0)), hh(sd + 6.0) * 6.28, 0.0);
+          vec4 q = vec4(1.2 + 1.6 * hh(sd + 4.0), step(0.45, hh(sd + 5.0)), hh(sd + 6.0) * 6.28, hh(sd + 9.0) < 0.5 ? -1.0 : 1.0);   // w: which side the loop curls to
           float d = age * speed + 0.2 - (1.0 - tr.y) * len;
           vA = smoothstep(0.0, 0.8, age) * (1.0 - smoothstep(life - 1.0, life, age)) * smoothstep(0.0, 0.3, tr.y) * smoothstep(1.0, 0.7, tr.y) * step(age, life);
           vec3 p = pathAt(d, q, p0, y0), t3 = pathAt(d + 0.03, q, p0, y0) - pathAt(d - 0.03, q, p0, y0);
