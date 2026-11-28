@@ -177,7 +177,7 @@ html.rt-on #help,html.rt-on #lvl,html.rt-on #tut,html.rt-on #tip,html.rt-on #ban
 .rt-loot{display:flex;flex-direction:column;gap:4px}.rt-lt{display:flex;align-items:center;gap:8px}
 .rt .bt-rr{margin:0}.rt .bt-rr .px:first-child{flex:none}
 #rtchip{position:fixed;z-index:4;right:12px;top:52px;width:auto;min-height:44px;margin:0;padding:0 12px;white-space:nowrap}#rtchip span{gap:8px}#rtchip[hidden],html.bt-on #rtchip{display:none}
-/* the Balloon panel's VOYAGE section and the Journal pages */
+/* the Battle Ring panel's VOYAGE section and the Journal pages */
 .vy-routes{display:flex;flex-direction:column;gap:4px}
 .vy-heat{display:flex;gap:4px}.vy-heat .tbtn{flex:1;min-width:0;justify-content:center}.vy-heat .tbtn span{justify-content:center}
 .vbag,.vmv{display:flex;flex-direction:column;gap:4px}

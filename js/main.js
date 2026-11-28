@@ -14,7 +14,7 @@ import {CABS, CAB, ARCADE_BONUS, ARCADE} from './arcade.js';
 import {initRouteUI} from './route-ui.js';
 import {BADGES, RIBBON_STALL, ROUTES} from './route-data.js';
 import * as V from './voyage.js';
-let RUI = null;   // Sky Routes (js/route-ui.js): the Balloon's VOYAGE section, the route map, the Journal's Badges and Field Guide pages
+let RUI = null;   // Sky Routes (js/route-ui.js): the Battle Ring's VOYAGE section, the route map, the Journal's Badges and Field Guide pages
 import {initArcadeUI} from './arcade-ui.js';
 import {createFrameClock} from './frame_clock.js';
 import {CHANGELOG} from './changelog.js';
@@ -27,7 +27,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.26.0';
+const VERSION = 'v1.27.0';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -996,27 +996,31 @@ function buildingBody(b) {
       ${rows || '<div class="itext">No orders yet. Traders ask for things you have gathered or made before; a new order comes once a minute (up to 3).</div>'}
       <div class="itext small">Haulers carry deliveries over (any pet on Hauling, or the farmer).</div>`;
   }
+  if (b.kind === 'ring') {   // the Battle Ring: every Sky Route run starts here (route, party, bag, meal, START), with the badges and the run status
+    const vp = RUI.panel(s), bt = s.battle;
+    return [b.id, bt.badges.length, bt.ribbons, vp.key].join() + `|${head}${d.blurb}</div>
+      <div class="cells"><span class="w">BADGES ${bt.badges.length}/${Object.keys(BADGES).length}</span><span class="w">RIBBONS ${fmt(bt.ribbons)}</span>${bt.run ? '<span class="w">A RUN IS ON</span>' : ''}</div>` + vp.html;
+  }
   if (b.kind === 'balloon') {
-    const vp = RUI.panel(s);
     if (s.trip) {
       const e = EXPEDITIONS[s.trip.to], crew = s.trip.crew.map(id => s.agents.find(a => a.id === id)).filter(Boolean);
-      return [b.id, 'trip', Math.ceil(e.time - s.trip.t), vp.key].join() + `|${head}Away at the ${e.name.toLowerCase()}.</div>
+      return [b.id, 'trip', Math.ceil(e.time - s.trip.t)].join() + `|${head}Away at the ${e.name.toLowerCase()}.</div>
         <div class="irow"><span>${ico(UI.clock, 18, false)}</span>${bar(s.trip.t / e.time)}</div>
         <div class="cells"><span class="w">BACK IN ${secs(e.time - s.trip.t)}</span><span class="w">${crew.map(a => ico(petArt(a), 18) + a.name.toUpperCase()).join(' ')}</span></div>
-        <div class="itext small">The trip only moves on while the game is open.</div>` + vp.html;
+        <div class="itext small">The trip only moves on while the game is open.</div>`;
     }
     const fl = S.farmLevel(s), dest = EXPEDITIONS[tripTo] ? tripTo : EXPEDITION_ORDER[0], e = EXPEDITIONS[dest];
     const pets = s.agents.filter(a => a.kind !== 'farmer'), crew = [...tripCrew].filter(id => pets.some(a => a.id === id && S.canCrew(a)));
     const why = S.tripProblem(s, dest, crew);
     const msg = {level: `Needs Farm level ${e.fl} (you are ${fl}).`, crew: crew.length ? `Up to ${MAX_CREW} pets.` : 'A trip takes 1 to 3 pets.', food: `Needs ${e.food * crew.length} food.`}[why] || `${e.food * crew.length} food for the trip.`;
-    return [b.id, dest, crew.join(), fl, s.food >= e.food * Math.max(1, crew.length), pets.map(a => a.mode + S.canCrew(a)).join(), (b.out || []).length, vp.key].join() + `|${head}${d.blurb}</div>
+    return [b.id, dest, crew.join(), fl, s.food >= e.food * Math.max(1, crew.length), pets.map(a => a.mode + S.canCrew(a)).join(), (b.out || []).length].join() + `|${head}${d.blurb}</div>
       ${(b.out || []).length ? `<div class="cells"><span class="w">LOOT TO CARRY ${b.out.slice(0, 6).map(id => itemIco(id, 18)).join('')} ${b.out.length}</span></div>` : ''}
       ${EXPEDITION_ORDER.map(id => { const x = EXPEDITIONS[id], lock = fl < x.fl;
         return bbtn(`data-dest="${id}"`, `<span>${x.name.toUpperCase()}</span><span class="c">${lock ? ico(UI.lock, 16, false) + 'FL ' + x.fl : clock(x.time)}</span>`, dest === id); }).join('')}
       <div class="itext small">${lootText(e)}</div>
       <div class="jobs">${pets.map(a => bbtn(`data-crew="${a.id}"`, `<span>${ico(petArt(a), 16)}${a.name.toUpperCase()}</span>`, crew.includes(a.id), !S.canCrew(a))).join('') || '<div class="itext">No pets yet.</div>'}</div>
       ${bbtn('data-send="1"', `<span>SEND</span><span class="c">${foodI()}${e.food * crew.length}</span>`, false, !!why)}
-      <div class="itext small">${msg} Pets that are babies, tired or hungry can't go.</div>` + vp.html;
+      <div class="itext small">${msg} Pets that are babies, tired or hungry can't go.</div>`;
   }
   if (b.kind === 'yard') {
     const tr = s.agents.filter(a => a.kind !== 'farmer' && S.enabledWorks(a).includes('training'));
@@ -2060,6 +2064,7 @@ function buildingTip(b) {
   if (b.rb) return `${d.label}: rebuilding, ${secs(b.rb.t)} left`;
   if (S.isStation(b)) return `${d.label}: ${b.recipe ? RECIPES[b.recipe].name.toLowerCase() : 'idle'}`;
   if (b.kind === 'board') return `${d.label}: ${s.orders.length} order${s.orders.length === 1 ? '' : 's'}`;
+  if (b.kind === 'ring') return s.battle.run ? `${d.label}: a run is on` : `${d.label}: ready for a run`;
   if (b.kind === 'balloon') return s.trip ? `${d.label}: away, back in ${secs(EXPEDITIONS[s.trip.to].time - s.trip.t)}` : `${d.label}: ready for a trip`;
   if (d.store) return `${d.label}: ${S.storedCount(s)} stored`;
   if (b.kind === 'fishpond') return `${d.label}: fishing spot`;
@@ -2534,6 +2539,7 @@ Promise.all([loadSheets([...SHEETS, 'battleui8', 'battle16', 'battle32']), docum
     get s() { return s; }, get view() { return view; }});
   if (lostSlot) { saveBlocked = true; banner('This farm could not be read from the browser storage. Reload the page to try again. Until then nothing here is saved.'); }
   if (!agentPage && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});   // ask the browser not to clear the saved farms
+  if (s.notice && s.notice.ring) { const r = s.notice.ring; delete s.notice.ring; toast(r === 'built' ? 'Sky Route runs now start at the Battle Ring. A free one stands near the balloon.' : `Sky Route runs now start at the Battle Ring. You got ${fmt(r)} coins to build one.`, 9000, 3); save(true); }
   if (s.notice && s.notice.dockRefund) { const n = s.notice.dockRefund; delete s.notice.dockRefund; toast(`Docks are now Fishing ponds: your ${n} coins for the docks were refunded.`, 7000, 3); save(true); }   // pri 3: shown first, milestones wait their turn
   view = createView(cv);
   { const q = GFX_PICKS.includes(gfxQuery) && gfxQuery !== 'auto' ? gfxQuery : null, c = ls.get('bramble.gfx.auto'); view.setGfx(q || (TEST && gfxPref() === 'auto' ? 'high' : gfxPref()), q || TEST ? 'high' : c || 'high'); }   // tests draw the same on every machine: High unless ?gfx= says otherwise

@@ -1,6 +1,11 @@
 // What's new: one entry per released version, newest first. Written for players: plain short sentences.
 // To add a release, put a new entry on top (v, date, title, 2-6 items).
 export const CHANGELOG = [
+  {v: '1.27.0', date: '2026-11-28', title: 'The Battle Ring', items: [
+    'Build the Battle Ring to start Sky Route battles. The balloon now does only trips.',
+    'A trip and a Sky Route run can be out at the same time.',
+    'Farms that already fought on the Sky Route get a free Battle Ring.',
+  ]},
   {v: '1.26.0', date: '2026-11-28', title: 'The guide book', items: [
     'Read the new guide book in the book tab. It explains the whole farm.',
     'Panels have tabs, so you scroll less.',

@@ -75,11 +75,11 @@ export function candidates(s) {
     return {id: a.id, name: a.name, kind: a.kind, level, moves: movesOf(a, level), hold: a.hold || null, sore, can, why: can ? null : sore ? 'sore' : 'busy'};
   });
 }
-// why no run can start now (null = one can): 'balloon' (not built), 'away' (a trip is out), 'run' (a run is on), 'pets' (no pet can fight)
+// why no run can start now (null = one can): 'ring' (the Battle Ring is not built), 'run' (a run is on), 'pets' (no pet can fight)
+// A trip out on the balloon does not stop a run: its pets are 'away' and so cannot be picked (canCrew).
 export function voyageProblem(s) {
-  if (!S.readyOf(s, 'balloon').length) return 'balloon';
+  if (!S.readyOf(s, 'ring').length) return 'ring';
   if (s.battle.run) return 'run';
-  if (s.trip) return 'away';
   if (!candidates(s).some(c => c.can)) return 'pets';
   return null;
 }

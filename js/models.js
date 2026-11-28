@@ -812,6 +812,19 @@ const MODELS = {
       g.cyl('canvasR', 8, 27, 8, 6, 7.5, 4, 12); g.cyl('canvasR', 8, 31, 8, 3, 6, 3, 12); g.cyl('red', 8, 34, 8, 1.5, 3, 1, 12);
     }]);
   }},
+  ring: {h: 17, make(k) {   // a low sparring platform: plank sides, a red and a blue half on the mat, four corner posts with two ropes, steps at the front and a pennant
+    k.box('planksD', 1, 0, 1, 14, 3, 14);                                      // raised stage, 3 px high
+    k.box('red', 2, 3, 2, 5, 1, 12); k.box('pinB', 9, 3, 2, 5, 1, 12);        // the mat: red corner and blue corner
+    k.box('planks', 7, 3, 2, 2, 1, 12);                                        // a white-wood line down the middle
+    k.box('planksD', 6, 0, 15, 4, 1, 1); k.box('planksD', 7, 1, 14, 2, 1, 1);  // two steps at the front
+    for (const [x, z] of [[1, 1], [13, 1], [1, 13], [13, 13]]) k.box('beam', x, 3, z, 2, 8, 2);   // corner posts
+    for (const y of [6, 9]) {                                                  // ropes (a gap at the front for the steps)
+      k.box('rope', 3, y, 1, 10, 1, 1); k.box('rope', 3, y, 14, 3, 1, 1); k.box('rope', 10, y, 14, 3, 1, 1);
+      k.box('rope', 1, y, 3, 1, 1, 10); k.box('rope', 14, y, 3, 1, 1, 10);
+    }
+    k.box('red', 1, 11, 1, 2, 1, 2); k.box('pinB', 13, 11, 1, 2, 1, 2);       // post caps in the two corner colours
+    k.box('beam', 13, 12, 13, 1, 5, 1); k.box('pinR', 14, 14, 13, 2, 2, 1);   // a pennant on the front right post
+  }},
   yard: {h: 10, make(k) {
     k.box('gravel', 1, 0, 1, 14, 1, 14);
     for (let i = 0; i < 4; i++) { const t = i * 5; k.box('beam', t, 0, 0, 1, 4, 1); k.box('beam', t, 0, 15, 1, 4, 1); if (i % 3) { k.box('beam', 0, 0, t, 1, 4, 1); k.box('beam', 15, 0, t, 1, 4, 1); } }   // corners once

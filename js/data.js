@@ -119,6 +119,8 @@ export const BUILDINGS = {
            blurb: 'Takes one plot space. Waters the 8 plots around it when they dry.'},
   balloon: {label: 'Sky balloon', art: G(5, 7), fw: 2, fd: 2, max: 1, cost: () => ({coins: 1500, items: {plank: 8}}), time: () => 60,
            blurb: 'Send pets on expeditions to far islands. They bring back rare seeds, ores, gems and eggs.'},
+  ring:   {label: 'Battle Ring', art: G(6, 7), fw: 2, fd: 2, max: 1, cost: () => ({coins: 1000, items: {plank: 6, stone: 4}}), time: () => 45,
+           blurb: 'Your pets spar here. Start Sky Route runs from this ring: pick a route and a party, and win badges.'},
   yard:   {label: 'Training yard', art: G(3, 7), fw: 2, fd: 2, max: 1, cost: () => ({coins: 800, items: {plank: 4, stone: 4}}), time: () => 40,
            blurb: 'Pets with the Training job practise here and level up faster than by working.'},
   greenhouse: {label: 'Greenhouse', art: ['farmprops16', 16, 1, 3], fw: 2, fd: 2, cost: n => ({coins: grow(900, 1.8)(n), items: {plank: 6 + 4 * n, stone: 4 + 2 * n}}), time: grow(45, 1.25), range: GREENHOUSE.range,
@@ -167,13 +169,13 @@ export const BUILDINGS = {
   msign_gold: {label: 'Gold sign', art: TR(6, 1), fw: 1, fd: 1, max: 1, cost: () => ({}), time: () => 8, decor: 12, sign: true,
              blurb: 'The gold mastery sign, for 150 mastery stars. It shows one of your mastered plants.'},
 };
-export const BUILD_ORDER = ['crate', 'well', 'pot', 'kennel', 'playmat', 'shed', 'nest', 'bench', 'fishpond', 'board', 'cauldron', 'sprinkler', 'balloon', 'yard', 'greenhouse', 'quarry', 'hive', 'mill', 'jamhouse', 'press', 'loom', 'wagon', 'cab_drop', 'cab_reels', 'cab_hilo'];
+export const BUILD_ORDER = ['crate', 'well', 'pot', 'kennel', 'playmat', 'shed', 'nest', 'bench', 'fishpond', 'board', 'cauldron', 'sprinkler', 'balloon', 'ring', 'yard', 'greenhouse', 'quarry', 'hive', 'mill', 'jamhouse', 'press', 'loom', 'wagon', 'cab_drop', 'cab_reels', 'cab_hilo'];
 export const DECOR_ORDER = ['fence', 'fpot', 'lamp', 'seat', 'statue', 'pond', 'gnome', 'birdbath', 'sundial', 'topiary', 'arch', 'fountain', 'windmill', 'gazebo', 'msign', 'msign_gold'];
 // Build drawer tabs: every id of BUILD_ORDER and DECOR_ORDER is in exactly one (a sim test fails if one is missing).
 // A kind with no entry still shows, in the first tab.
 export const BUILD_TABS = [['farm', 'FARM'], ['pets', 'PETS'], ['make', 'MAKE'], ['gather', 'GATHER'], ['fun', 'FUN'], ['decor', 'DECOR']];
 export const BUILD_CAT = {
-  crate: 'farm', well: 'farm', shed: 'farm', sprinkler: 'farm', greenhouse: 'farm', board: 'farm', balloon: 'farm', yard: 'farm',
+  crate: 'farm', well: 'farm', shed: 'farm', sprinkler: 'farm', greenhouse: 'farm', board: 'farm', balloon: 'farm', ring: 'farm', yard: 'farm',
   kennel: 'pets', playmat: 'pets', nest: 'pets', pot: 'pets',
   bench: 'make', cauldron: 'make', mill: 'make', jamhouse: 'make', press: 'make', loom: 'make', wagon: 'make',
   fishpond: 'gather', hive: 'gather', quarry: 'gather',

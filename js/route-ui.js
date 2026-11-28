@@ -1,10 +1,10 @@
-// Sky Route screens (claude_BATTLE_DESIGN.md sections 7, 10, 11): the Balloon's VOYAGE section, the route map overlay with its panels
+// Sky Route screens (claude_BATTLE_DESIGN.md sections 7, 10, 11): the Battle Ring's VOYAGE section, the route map overlay with its panels
 // (camp, shop, event, boon pick, run end), the way into a run's battle, and the Journal pages (Badges, Field Guide).
 // Rules and state live in voyage.js / route.js; this file only draws them and forwards clicks. No hint lines on screen: descriptions only.
 // Look: the game's wood-and-cream pixel panels (css/battle.css), Bramble fonts, art at UI_PX (2 CSS px per art pixel), nothing scaled.
 //
 //   const RUI = initRouteUI({S, V, A, toast, save, get s(), get view(), refresh, secs, itemIco})   (main.js, once the farm is loaded)
-//   RUI.panel(s) -> {key, html}   the VOYAGE section of the Balloon panel     RUI.panelClick(dataset) -> true when it was ours
+//   RUI.panel(s) -> {key, html}   the VOYAGE section of the Battle Ring panel     RUI.panelClick(dataset) -> true when it was ours
 //   RUI.journal(s, openPage) -> {key, html}   Badges + Field Guide rows       RUI.start(opts) / resume() / open() / close()
 //   RUI.on   the route overlay is up (the farm draws nothing)                 RUI.run  a run exists
 // The overlay is built once; its three parts (bar + side strip, map, modal) are redrawn only when an action changed the run, never on a
@@ -18,7 +18,7 @@ import {iconCanvas} from './view.js';
 
 // battleui8.png cells (art/battleui8/NOTES.md)
 const IC = {wild: 28, elite: 29, camp: 30, shop: 31, event: 32, forage: 33, rival: 34, keeper: 35, here: 36, acorn: 37, ribbon: 38, badge: 39, pep: 27};
-const KIND = {wild: ['Wild battle', 'Wild creatures stand in the way.'], elite: ['Rival', 'A trainer with a small team. Better loot.'], camp: ['Camp', 'Heal, train or change moves. The balloon can fly home from here.'],
+const KIND = {wild: ['Wild battle', 'Wild creatures stand in the way.'], elite: ['Rival', 'A trainer with a small team. Better loot.'], camp: ['Camp', 'Heal, train or change moves. The pets can fly home from here.'],
   shop: ['Pedlar', 'Brews and scrolls for Acorns.'], event: ['Event', 'A short scene with a choice.'], forage: ['Forage', 'Farm items to take home.'], keeper: ['Keeper', 'The boss of the route.']};
 const KIND_ORDER = ['wild', 'elite', 'camp', 'shop', 'event', 'forage', 'keeper'];
 const TYPE_COL = {leaf: '#5fa044', water: '#3f86d8', fire: '#e0702a', ground: '#a06c36', stone: '#858b99', sky: '#6bb8e8', steel: '#9aa6b6', bug: '#8fbc32', fairy: '#e27eba', night: '#6b4c9c'};
@@ -58,7 +58,7 @@ const sv = () => C.s;
 const rv = () => V.runView(sv());
 const act = fn => { fn(); C.save(); };
 
-// ============ the Balloon's VOYAGE section ============
+// ============ the Battle Ring's VOYAGE section ============
 function itemFact(d) {
   const f = [];
   if (d.heal) f.push('Heals ' + Math.round(d.heal * 100) + '% HP');
@@ -68,7 +68,7 @@ function itemFact(d) {
   if (d.dmg) f.push(d.dmg + ' ' + d.type + ' damage to all foes' + (d.status ? ', may ' + d.status : ''));
   return f.join('. ') + '.';
 }
-const PROBLEM = {balloon: 'The balloon is not built yet.', run: 'A Sky Route run is on.', away: 'The balloon is away on a trip.', pets: 'No pet can fight right now.',
+const PROBLEM = {ring: 'Build the Battle Ring first.', run: 'A Sky Route run is on.', pets: 'No pet can fight right now.',
   route: 'That route is not open.', party: 'A run takes 1 to 3 pets that can fight.', bag: 'The bag holds up to ' + RUN.bag + ' brews.', meal: 'That meal is not available.'};
 function panel(s) {
   const run = s.battle.run, routes = V.routes(s), cands = V.candidates(s), pr = V.voyageProblem(s);

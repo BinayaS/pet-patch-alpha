@@ -16,7 +16,7 @@ import {PET_BATTLE, MOVES, HELD, movesAt} from './battle-data.js';
 import {RIBBON_STALL} from './route-data.js';
 import {mods as badgeMods, newBattleSave, normalizeBattleSave, validMoves} from './voyage.js';   // voyage.js also imports sim.js: only functions, used after both have loaded
 
-export const SAVE_VERSION = 30;
+export const SAVE_VERSION = 31;
 export const cropById = Object.fromEntries([...CROPS, ...ORCHARD].map(c => [c.id, c]));   // plants of both kinds; CROPS alone is the 50 plants of the seed list and the Journal
 export const fishById = Object.fromEntries(FISH.map(f => [f.id, f]));
 const CS = CHUNK.size;
@@ -482,11 +482,12 @@ export function sellRefund(s, b) {
   for (const [id, n] of Object.entries(c.items || {})) if (Math.floor(n / 2) > 0) items[id] = Math.floor(n / 2);
   return {coins: Math.floor((c.coins || 0) / 2), food: Math.floor((c.food || 0) / 2), items};
 }
-// why a building can't be sold (null = it can): 'house' (your home), 'away' (the balloon is out on a trip), 'homes' (a nest the pets and eggs still need)
+// why a building can't be sold (null = it can): 'house' (your home), 'away' (the balloon is out on a trip, or the ring has a Sky Route run), 'homes' (a nest the pets and eggs still need)
 export function sellProblem(s, b) {
   if (b.kind === 'house') return 'house';
   if (b.build) return null;
-  if (b.kind === 'balloon' && (s.trip || (s.battle && s.battle.run))) return 'away';
+  if (b.kind === 'balloon' && s.trip) return 'away';
+  if (b.kind === 'ring' && s.battle && s.battle.run) return 'away';
   if (b.kind === 'nest' && homesTotal(s) - 1 < homesUsed(s)) return 'homes';   // every pet and egg needs a home
   return null;
 }
@@ -1148,7 +1149,7 @@ export const canCrew = a => a.kind !== 'farmer' && !a.baby && a.mode !== 'away';
 export function tripProblem(s, to, ids) {
   const e = EXPEDITIONS[to], bl = readyOf(s, 'balloon')[0];
   if (!e || !bl) return 'balloon';
-  if (s.trip || (s.battle && s.battle.run)) return 'away';   // the balloon is out on a trip or a Sky Route run
+  if (s.trip) return 'away';   // the balloon is out on a trip (a Sky Route run does not use it)
   if (farmLevel(s) < e.fl) return 'level';
   const crew = ids.map(id => s.agents.find(a => a.id === id));
   if (!crew.length || crew.length > MAX_CREW || crew.some(a => !a || !canCrew(a)) || new Set(ids).size !== ids.length) return 'crew';
@@ -1197,7 +1198,7 @@ function landTrip(s) {
   ev(s, {type: 'trip', back: true, to: tr.to, loot: got});
 }
 
-// Sky Route runs (voyage.js): the pets leave the island like a trip crew, and step off at the balloon when the run ends.
+// Sky Route runs (voyage.js): the pets leave the island like a trip crew, and step off at the Battle Ring when the run ends.
 export function sendAway(s, ids) {
   for (const id of ids) {
     const a = s.agents.find(a => a.id === id); if (!a) continue;
@@ -1206,7 +1207,7 @@ export function sendAway(s, ids) {
   }
 }
 export function landPets(s, ids) {
-  const bl = readyOf(s, 'balloon')[0] || s.buildings.find(b => b.kind === 'house');
+  const bl = readyOf(s, 'ring')[0] || s.buildings.find(b => b.kind === 'house');
   const [ux, uz] = useCell(s, bl);
   for (const id of ids) {
     const a = s.agents.find(a => a.id === id); if (!a || a.mode !== 'away') continue;
@@ -2314,6 +2315,14 @@ export class SaveError extends Error { constructor(code, msg) { super(msg || cod
 
 const OLD_LANDS = {meadow: {soil: true}, woods: {soil: true}, stone: {soil: false}, flowers: {soil: true}};   // the land types before v1.24 (the old steps below read them)
 // MIGRATIONS[n] turns a version-n save into version n+1. Never edit a step once it has shipped: add a new one.
+// v31: the free Battle Ring, on the free grass nearest to the balloon (the game's own placeProblem rules, nearest spot first). With no
+// spot the ring's price in coins is paid instead. s.notice.ring tells main.js what happened ('built' or the coins); it is shown once.
+function giveRing(s) {
+  const bl = s.buildings.find(b => b.kind === 'balloon' && !b.build); if (!bl || buildingsOf(s, 'ring').length) return;
+  const spots = s.tiles.filter(t => !placeProblem(s, 'ring', t.x, t.z)).sort((a, b) => Math.hypot(a.x - bl.x, a.z - bl.z) - Math.hypot(b.x - bl.x, b.z - bl.z));
+  if (spots.length && placeBuilding(s, 'ring', spots[0].x, spots[0].z, true)) { s.notice.ring = 'built'; return; }
+  const c = BUILDINGS.ring.cost().coins; s.coins += c; s.notice.ring = c;
+}
 export const MIGRATIONS = {
   26(s) {
     // v1.24 (one land type): every chunk is meadow; trees, rocks, bushes, flowers, plots and paths stay where they are, and what was
@@ -2438,6 +2447,14 @@ export const MIGRATIONS = {
     }
     delete s.freeEggs;
     s.v = 30;
+  },
+  30(s) {
+    // v1.28: Sky Route runs start at the Battle Ring, not the balloon. A farm with a finished balloon and any Sky Route progress
+    // gets a built ring for free (placed in normalize(), once the farm is checked): a run that is on carries on.
+    const bt = s.battle || {}, hasBalloon = (s.buildings || []).some(b => b && b.kind === 'balloon' && !b.build);
+    if (hasBalloon && (bt.run || (bt.badges || []).length || (bt.ribbons | 0) > 0 || Object.keys(bt.guide || {}).length || Object.keys(bt.heat || {}).length))
+      s.notice = {...(s.notice && typeof s.notice === 'object' ? s.notice : {}), ringGift: true};
+    s.v = 31;
   },
   17(s) {
     // v1.13: the farmer has a work list too: catching, farming, hauling, foraging, mining, fishing, all on
@@ -2757,6 +2774,8 @@ export function normalize(s) {
     const spot = s.tiles.find(t => canPlace(s, 'house', t.x, t.z));
     if (spot) placeBuilding(s, 'house', spot.x, spot.z, true);
   }
+  if (s.notice.ringGift) { delete s.notice.ringGift; giveRing(s); }   // v31: the free Battle Ring for a farm with Sky Route progress
+  else if (s.notice.ring !== 'built' && !(Math.floor(num(s.notice.ring, 0, 0)) > 0)) delete s.notice.ring;
   s.orders = arr(s.orders).filter(o => {
     if (o && ITEMS[o.item] && Number.isFinite(o.n) && o.n > 0 && SKILLS[o.skill]) return true;
     orphan('orders', o); return false;

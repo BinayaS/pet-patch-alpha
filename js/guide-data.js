@@ -83,7 +83,8 @@ const HOW = {
   board: ['Traders pin orders here. A hauler carries the item to the board when you deliver. See [[orders]].'],
   cauldron: ['The Cauldron brews fertilizer and grow tonic from what you forage and grow. See [[brewing]].'],
   sprinkler: ['It stands on the plot grid and takes one plot space. When any of the 8 plots around it is dry and growing, it waters that plot.'],
-  balloon: ['Pets climb in and fly to far islands. The trip takes real game time and costs pet food. See [[trips]].', 'The same balloon starts Sky Route runs. See [[route]].'],
+  balloon: ['Pets climb in and fly to far islands. The trip takes real game time and costs pet food. See [[trips]].'],
+  ring: ['Open its panel to start a Sky Route run: pick a route, up to 3 pets, a bag and a trail meal. The pets leave for the run and step off at the ring when it ends. A trip and a run can be out at the same time. See [[route]].'],
   yard: ['A pet with the Training job practises here. A session is short, counts as a trip and gives more pet XP than normal work. See [[training]].'],
   greenhouse: ['Plots near it get extra luck. Only plots in its range can grow a Special crop. See [[grades]].'],
 };
@@ -303,7 +304,7 @@ E({id: 'b-house', ch: 'buildings', title: 'House', art: bld('house').art, pics: 
   body: g => [bld('house').blurb, ...HOW.house, {facts: [['Size', '2 x 2 cells'], ['How many', 'Only one']]}], see: ['b-crate', 'b-well']});
 for (const k of BUILD_ORDER) if (!SKIP.has(k)) E({id: 'b-' + k, ch: 'buildings', title: bld(k).label, art: bld(k).art, u: 'build:' + k, pics: [{plate: k, cap: bld(k).label.toUpperCase()}],
   body: g => [bld(k).blurb, ...(HOW[k] || []), {facts: buildFacts(k)}],
-  see: {pot: ['cooking', 'stations'], bench: ['crafting', 'stations'], cauldron: ['brewing', 'stations'], nest: ['hatching'], fishpond: ['ponds'], board: ['orders'], balloon: ['trips', 'route'], yard: ['training'], greenhouse: ['grades'], shed: ['plant'], kennel: ['pet-care'], playmat: ['moods'], sprinkler: ['water'], well: ['water'], crate: ['money'], quarry: ['quarry'], mill: ['workshops'], jamhouse: ['workshops'], press: ['workshops'], loom: ['workshops'], wagon: ['wagon']}[k] || []});
+  see: {pot: ['cooking', 'stations'], bench: ['crafting', 'stations'], cauldron: ['brewing', 'stations'], nest: ['hatching'], fishpond: ['ponds'], board: ['orders'], balloon: ['trips'], ring: ['route', 'battles'], yard: ['training'], greenhouse: ['grades'], shed: ['plant'], kennel: ['pet-care'], playmat: ['moods'], sprinkler: ['water'], well: ['water'], crate: ['money'], quarry: ['quarry'], mill: ['workshops'], jamhouse: ['workshops'], press: ['workshops'], loom: ['workshops'], wagon: ['wagon']}[k] || []});
 E({id: 'decor', ch: 'buildings', title: 'Decor & charm', art: bld('lamp').art, u: 'build:fence', pics: [{sp: DECOR_ORDER.slice(0, 8).map(k => bld(k).art), cap: 'DECOR'}],
   body: g => ['Decor has no job. Each piece adds charm, and every ' + CHARM.per + ' charm gives every pet 1 more trip before it rests, up to ' + CHARM.max + ' more. Decor also makes the farm yours.',
     {rows: DECOR_ORDER.filter(k => !UNLOCKS['build:' + k] || g.fl >= UNLOCKS['build:' + k]).map(k => ({art: bld(k).art, name: bld(k).label, text: costText(bld(k).cost(0)) + ' · charm ' + bld(k).decor}))},
@@ -411,18 +412,18 @@ for (const k of EXPEDITION_ORDER) { const X = EXPEDITIONS[k]; E({id: k === 'grov
     'It takes ' + mins(X.time) + ' and costs ' + X.food + ' pet food for each pet. Rare seeds and an egg can turn up too, and some coins. An egg of a kind you already have pays coins instead.', {facts: [['Needs', 'Farm level ' + X.fl, UIA.lock], ['Time', mins(X.time), UIA.clock], ['Food per pet', String(X.food), ICON.food]]}], see: ['trips']}); }
 
 // ===== Sky Route & battles =====
-E({id: 'route', ch: 'sky', title: 'Sky Routes', art: ITEMS.iron_shell.art, u: 'build:balloon', pics: [{plate: 'balloon', cap: 'THE BALLOON TAKES YOU TO A ROUTE'}, {sp: [PETS.frog.art, PETS.raccoon.art, PETS.hedgehog.art], cap: 'THREE PETS GO ALONG'}],
+E({id: 'route', ch: 'sky', title: 'Sky Routes', art: ITEMS.iron_shell.art, u: 'build:ring', pics: [{plate: 'ring', cap: 'THE BATTLE RING STARTS A ROUTE'}, {sp: [PETS.frog.art, PETS.raccoon.art, PETS.hedgehog.art], cap: 'THREE PETS GO ALONG'}],
   body: g => ['A Sky Route is a short run on a map of ' + RUN.rows + ' rows. Pick up to 3 pets and a bag of ' + RUN.bag + ' items, and fly. At each step you choose a path: a wild fight, an elite, a camp, a shop, an event or a forage.',
     'The last stop is a Keeper. Beat it to win the route\'s badge. Acorns are the run\'s money; Ribbons go back with you to the farm. If the whole party is knocked out, you keep half of the loot.',
-    {facts: [['Map rows', String(RUN.rows)], ['Bag', RUN.bag + ' items'], ['Heat levels', 'up to ' + RUN.heatMax + ', harder and richer']]}, 'Routes open from the Balloon panel.'], see: ['battles', 'gear', 'badges']});
-E({id: 'battles', ch: 'sky', title: 'Battles', art: PETS.frog.art, u: 'build:balloon', pics: [{sp: [PETS.frog.art, PETS.raccoon.art], cap: 'A TURN-BASED FIGHT'}],
+    {facts: [['Map rows', String(RUN.rows)], ['Bag', RUN.bag + ' items'], ['Heat levels', 'up to ' + RUN.heatMax + ', harder and richer']]}, 'Routes start from the Battle Ring panel. The balloon only goes on trips, so a trip and a run can be out at the same time.'], see: ['battles', 'gear', 'badges']});
+E({id: 'battles', ch: 'sky', title: 'Battles', art: PETS.frog.art, u: 'build:ring', pics: [{sp: [PETS.frog.art, PETS.raccoon.art], cap: 'A TURN-BASED FIGHT'}],
   body: g => ['A battle is turn-based. A timeline shows who acts next, and every foe shows what it will do. Moves cost Pep, which refills every turn. Types matter: a move of a type that is strong against a foe hits x' + STRONG + ' hard, and a weak one only x' + WEAK + '. A pet\'s own type adds x' + STAB + '.',
     'Hitting a weakness cracks a shield pip on the foe. When all pips are gone the foe is Broken and stunned. Statuses like Burn, Sting, Sleep, Slow, Soak and Daze last a few turns.',
     {facts: [['Types', TYPES.length + ': ' + TYPES.join(', ')], ['Strong hit', 'x' + STRONG], ['Weak hit', 'x' + WEAK]]}, 'A happy pet fights a little better. A pet\'s FIGHT LV grows from battles only. See [[pet-levels]].'], see: ['gear', 'moods']});
-E({id: 'gear', ch: 'sky', title: 'Gear, brews & meals', art: ITEMS.iron_shell.art, u: 'build:balloon', pics: [{sp: ['iron_shell', 'wind_chime', 'brew_heal', 'fish_pie'].map(id => ITEMS[id].art), cap: 'HELD ITEMS, A BREW AND A MEAL'}],
+E({id: 'gear', ch: 'sky', title: 'Gear, brews & meals', art: ITEMS.iron_shell.art, u: 'build:ring', pics: [{sp: ['iron_shell', 'wind_chime', 'brew_heal', 'fish_pie'].map(id => ITEMS[id].art), cap: 'HELD ITEMS, A BREW AND A MEAL'}],
   body: g => ['The farm feeds the fights. A pet can hold one item: made at the Workbench. A bag carries brews from the Cauldron. A trail meal from the Feed pot helps every pet for the whole run.',
     {rows: ['iron_shell', 'wind_chime', 'brew_heal', 'fish_pie'].map(id => ({art: ITEMS[id].art, name: ITEMS[id].name, text: RECIPES[id].blurb}))}, 'Charms add 20% to one type of move.'], see: ['crafting', 'brewing', 'cooking']});
-E({id: 'badges', ch: 'sky', title: 'Badges & Ribbons', art: ITEMS.fossil_charm.art, u: 'build:balloon', pics: [{sp: [ICON.star, ICON.heart], cap: 'A BADGE IS FOR GOOD'}],
+E({id: 'badges', ch: 'sky', title: 'Badges & Ribbons', art: ITEMS.fossil_charm.art, u: 'build:ring', pics: [{sp: [ICON.star, ICON.heart], cap: 'A BADGE IS FOR GOOD'}],
   body: g => { const got = BADGE_ORDER.filter(b => g.s.battle && g.s.battle.badges.includes(b));
     return ['Beating a route\'s Keeper wins its badge for good. A badge gives a permanent buff to the farm, raises the FIGHT LV cap of every pet by ' + PET_LV.badgeCap + ', and sometimes opens a pet.',
       {rows: got.length ? got.map(b => ({art: ICON.star, name: BADGES[b].name, text: BADGES[b].text})) : [{art: UIA.lock, name: '???', text: 'Win a route to get the first badge'}]},
