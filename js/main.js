@@ -2,7 +2,7 @@
 // tab), never while it is closed. The UI copies the layout of Rusty's Retirement: a 3D farm diorama on the "desktop", a
 // blue wallet bar, a right-docked menu with a stamped tab column, a vertical tab label, a grid of slots and a dark INFO panel.
 import {SHEETS, CROPS, FISH, PETS, TRAIN, ICON, produceArt, EGG_COL, BUILDINGS, BUILD_ORDER, UPGRADES, FOOD_PRICE, WET_FOR,
-  MAX_GAP, ITEMS, SKILLS, SKILL_ORDER, PERKS, RECIPES, WORKS, LANDS, TOOLS, TOOL_ORDER, TIERS, toolArt, USES, EXPEDITIONS,
+  MAX_GAP, ITEMS, SKILLS, SKILL_ORDER, PERKS, RECIPES, WORKS, WORK_LABELS, FARMER, LANDS, TOOLS, TOOL_ORDER, TIERS, toolArt, USES, EXPEDITIONS,
   EXPEDITION_ORDER, MAX_CREW, PET_LV, recipesFor, ORES, BUSHES, FEATURES, CRITTERS, CRITTER_ORDER, DECOR_ORDER, CHARM, HIVE, FLOWER_COST,
   NET_ART, FLOWER_ART, DAY, nightness, isNight, ROAD, PLOT_YIELD, CHUNK, UNLOCKS, GRADES, MUTATIONS, MUTATION_ORDER, GREENHOUSE, SOIL, MOOD, STATS, STAT_ORDER, TRAITS} from './data.js';
 import {GOALS, LOG_PAGES, logEntry, checkGoals, goalDone, pageDone, nextGoals} from './goals.js';
@@ -21,7 +21,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.12.0';
+const VERSION = 'v1.13.0';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -241,7 +241,7 @@ const coinI = () => ico(ICON.coin, 18), foodI = () => ico(ICON.food, 18);
 // each part (icon + number) is one .cp piece, so a long cost wraps between parts, never inside one
 const costHtml = c => (c.coins ? `<span class="cp">${coinI()}${fmt(c.coins)}</span>` : '') + (c.food ? `<span class="cp">${foodI()}${fmt(c.food)}</span>` : '') +
   Object.entries(c.items || {}).map(([id, n]) => `<span class="cp">${itemIco(id, 18)}${n}</span>`).join('') || 'FREE';
-const petArt = a => { const r = PETS[a.kind].art; return a.baby ? [r[0], r[1], r[2], r[3] + 1] : r; };
+const petArt = a => { if (a.kind === 'farmer') return FARMER.art; const r = PETS[a.kind].art; return a.baby ? [r[0], r[1], r[2], r[3] + 1] : r; };
 function itemIco(id, css = 24) { return ITEMS[id] ? ico(ITEMS[id].art, css) : ''; }
 const bar = (k, cls = '') => `<div class="gbar ${cls}"><i style="width:${Math.round(100 * Math.max(0, Math.min(1, k)))}%"></i></div>`;
 
@@ -354,9 +354,9 @@ const teaserCard = id => { const u = unlockInfo(id);
   return card({id: 'tease:' + id, icon: ico(u.art, 36), name: u.name.toUpperCase(), sub: `<span class="lk">${ico(UI.lock, 20, false)}FARM LV ${S.unlockLevel(id)}</span>`, state: 'tease'}); };
 function openMenu(open, t) {
   if (t && !tabOpen(t)) t = 'crops';
-  const wasOpen = menuOpen; if (wasOpen && t && t !== tab) { clearNew(tab); if (tab === 'pets' && selCard && selCard.startsWith('pet:')) selected = null; }
+  const wasOpen = menuOpen; if (wasOpen && t && t !== tab) { clearNew(tab); if (tab === 'pets' && selCard && /^(pet|farmer):/.test(selCard)) selected = null; }
   menuOpen = open; if (t) tab = t;
-  if (!open && wasOpen) { clearNew(tab); if (tab === 'pets' && selCard && selCard.startsWith('pet:')) selected = null; }
+  if (!open && wasOpen) { clearNew(tab); if (tab === 'pets' && selCard && /^(pet|farmer):/.test(selCard)) selected = null; }
   if (open !== wasOpen) A.ui(open ? 'open' : 'close');
   // the drawer slides in and out of the hotbar; the hotbar stays and closes it again
   const m = $('menu'); clearTimeout(openMenu.t);
@@ -453,10 +453,11 @@ function renderMenu() {
     }
     const tz = teaserId(id => id.startsWith('skill:')); if (tz) html += teaserCard(tz);
   } else if (tab === 'pets') {
-    const nests = S.builtOf(s, 'nest').length, kinds = Object.keys(PETS).filter(k => S.isUnlocked(s, 'egg:' + k));
+    const farmer = s.agents.find(a => a.kind === 'farmer');
+    const nests = S.builtOf(s, 'nest').length, kinds =Object.keys(PETS).filter(k => S.isUnlocked(s, 'egg:' + k));
     const homeFull = nests > 0 && S.homesFree(s) <= 0;
     key = JSON.stringify([tab, selCard, nests, S.homesUsed(s), fl, kinds.map(k => [S.eggCost(s, k), S.canPay(s, S.eggCost(s, k)), S.eggLocked(s, k)]), s.eggs.length,
-      pets.map(a => [a.name, a.baby, a.energy, a.speedLv, a.carryLv, a.mode, worksKey(a), S.petLevel(a)]), nk, petView, petView === 'sheet' ? [petSort, petRows(s, petSort).map(a => a.id)] : 0]);
+      pets.map(a => [a.name, a.baby, a.energy, a.speedLv, a.carryLv, a.mode, worksKey(a), S.petLevel(a)]), farmer ? [farmer.mode, worksKey(farmer)] : 0, nk, petView, petView === 'sheet' ? [petSort, petRows(s, petSort).map(a => a.id)] : 0]);
     if (key === menuKey) return;
     let eggs = hd(`${ico(['items8', 8, 0, 0], 20)} EGGS`, nests ? `<span class="rw">HOMES ${S.homesUsed(s)}/${nests}</span>` : '<span class="rw">BUILD A NEST FIRST</span>');
     if (homeFull) eggs += `<div class="note">Every pet needs a home. Build another Nest (Build tab) to hatch more.</div>`;
@@ -467,6 +468,7 @@ function renderMenu() {
     }
     const tz = teaserId(id => id.startsWith('egg:')); if (tz) eggs += teaserCard(tz);
     let mine = hd(`${ico(ICON.heart, 20)} PETS ${pets.length}`, pets.length ? `<span class="pv"><button class="sb${petView === 'cards' ? ' on' : ''}" data-act="pview" data-v="cards">CARDS</button><button class="sb${petView === 'sheet' ? ' on' : ''}" data-act="pview" data-v="sheet">SHEET</button></span>` : '');
+    if (farmer && (petView === 'cards' || !pets.length)) mine += card({id: 'farmer:' + farmer.id, icon: ico(FARMER.art, 32), name: 'YOU', sub: workLabel(farmer).toUpperCase(), title: 'You, the farmer'});
     if (!pets.length) mine += `<div class="note">No pets yet. Build a Nest (Build tab), then hatch an egg above. Pets do the work you give them.</div>`;
     else if (petView === 'sheet') mine += petTableHtml(s, petSort);
     else for (const a of pets) {
@@ -836,12 +838,14 @@ function infoFor(id) {
       ${S.builtOf(s, 'nest').length ? (S.homesFree(s) > 0 ? '' : '<div class="itext">Every pet needs a home: build another Nest (Build tab).</div>') : '<div class="itext">Build a Nest first (Build tab).</div>'}
       <div class="cells"><span class="w">LOVES: ${WORKS[d.fav].toUpperCase()}</span><span class="w">${costHtml(c)}</span><span class="w">OWNED: ${n}${s.eggs.length ? ` · NEST: ${s.eggs.length}` : ''}</span><span class="w">HOMES ${S.homesUsed(s)}/${S.homesTotal(s)}</span></div>`;
   }
-  if (kind === 'pet') {
+  if (kind === 'pet' || kind === 'farmer') {
     const a = s.agents.find(a => a.id === +v); if (!a) return null;
-    const d = PETS[a.kind], sc = S.trainCost(a.speedLv), cc = S.trainCost(a.carryLv);
+    const d = PETS[a.kind], sc = d && S.trainCost(a.speedLv), cc = d && S.trainCost(a.carryLv);
     const tb = (stat, lvl, c, label) => bbtn(`data-train="${stat}" data-id="${a.id}"`, `<span>${label} ${lvl}/${TRAIN.max}</span><span class="c">${lvl < TRAIN.max ? costHtml(c) : 'MAX'}</span>`, false, lvl >= TRAIN.max || !S.canPay(s, c));
     const away = a.mode === 'away';
-    const jobs = a.works.map((e, i) => `<div class="wrow${e.on ? '' : ' off'}">${bbtn(`data-tog="${e.w}" data-id="${a.id}"`, `<span>${e.on ? 'ON' : 'OFF'}</span>`, e.on, away)}<span class="wn"><span class="wk">${i + 1}</span>${WORKS[e.w].toUpperCase()}${e.w === d.fav ? ' ' + ico(ICON.heart, 14) : ''}</span>${bbtn(`data-mv="-1" data-work="${e.w}" data-id="${a.id}"`, `<span class="wup">${ico(UI.arrow, 14, false)}</span>`, false, away || i === 0)}${bbtn(`data-mv="1" data-work="${e.w}" data-id="${a.id}"`, `<span class="wdn">${ico(UI.arrow, 14, false)}</span>`, false, away || i === a.works.length - 1)}</div>`).join('');
+    const jobs = a.works.map((e, i) => `<div class="wrow${e.on ? '' : ' off'}">${bbtn(`data-tog="${e.w}" data-id="${a.id}"`, `<span>${e.on ? 'ON' : 'OFF'}</span>`, e.on, away)}<span class="wn"><span class="wk">${i + 1}</span>${WORK_LABELS[e.w].toUpperCase()}${d && e.w === d.fav ? ' ' + ico(ICON.heart, 14) : ''}</span>${bbtn(`data-mv="-1" data-work="${e.w}" data-id="${a.id}"`, `<span class="wup">${ico(UI.arrow, 14, false)}</span>`, false, away || i === 0)}${bbtn(`data-mv="1" data-work="${e.w}" data-id="${a.id}"`, `<span class="wdn">${ico(UI.arrow, 14, false)}</span>`, false, away || i === a.works.length - 1)}</div>`).join('');
+    if (!d) return [id, statusOf(a), worksKey(a)].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}YOU</b>The farmer · ${statusOf(a)}</div>
+      <div class="works">${jobs}</div>`;
     const [pl, pxp, pneed] = S.petLevelInfo(a);
     const moodOn = S.isUnlocked(s, 'sys:mood'), funOn = S.isUnlocked(s, 'sys:fun'), trOn = S.isUnlocked(s, 'sys:traits');
     const mv = moodOn ? (a._mv ?? S.moodValue(s, a)) : null, tier = mv == null ? '' : S.moodTier(mv), shown = (a.traits || []).filter(t => TRAITS[t] && !TRAITS[t].later);
@@ -1123,12 +1127,12 @@ function syncPetTable() {
   }
 }
 const worksKey = a => S.workNow(a) + ':' + a.works.map(e => e.w + (e.on ? '+' : '-')).join();
-const workLabel = a => a.mode === 'away' ? 'Away' : S.workNow(a) ? WORKS[S.workNow(a)] : 'Day off';
+const workLabel = a => a.mode === 'away' ? 'Away' : S.workNow(a) ? WORK_LABELS[S.workNow(a)] : 'Day off';
 function statusOf(a) {
   if (a.mode === 'rest') return 'resting';
   if (a.mode === 'hungry') return s.food >= S.upkeepOf(a) ? 'going to eat' : 'hungry: needs ' + S.upkeepOf(a) + ' food';
   if (a.mode === 'tohome') return 'tired, heading to bed';
-  if (!S.enabledWorks(a).length) return 'day off';
+  if (!S.enabledWorks(a).length) return a.kind === 'farmer' ? 'idle: all work off' : 'day off';
   if (a.mode === 'away') return 'away on an expedition';
   if (a.mode === 'work') return a.job ? {harvest: 'harvesting', water: 'watering', plant: 'planting', haul: 'hauling', fish: 'fishing', store: 'storing',
     chop: 'chopping a tree', mine: 'mining a rock', forage: 'foraging', train: 'training', play: 'playing', honey: 'collecting honey', collect: 'carrying made things to storage', net: 'catching a critter'}[a.job.kind] || 'working' : 'working';
@@ -1188,7 +1192,7 @@ function pickSlot(id, sure) {
     else if (S.eggProblem(s, v) === 'home') { toast('Build a Nest: every pet needs a home.'); A.ui('deny'); }
     else if (S.buyEgg(s, v)) { toast('Egg in the nest! It hatches soon.'); A.ui('buy'); } else { toast('Not enough coins or food yet.'); A.ui('deny'); }
   }
-  else if (kind === 'pet') { selected = +v; const a = s.agents.find(a => a.id === selected); if (a) view.focus(a.x, a.z); A.ui('select'); }
+  else if (kind === 'pet' || kind === 'farmer') { selected = +v; const a = s.agents.find(a => a.id === selected); if (a) view.focus(a.x, a.z); A.ui('select'); }
   else A.ui('select');   // item, log, skill: just shows its details
 }
 $('menu').addEventListener('click', e => {
@@ -1232,7 +1236,7 @@ function panelClick(e) {
   else if (d.soil) { const [x, z] = d.soil.split(',').map(Number), t = S.tileAt(s, x, z); if (t && S.buySoil(s, t)) { toast(`Soil level ${S.soilOf(t)}.`); A.ui('buy'); } else { toast('Not enough coins.'); A.ui('deny'); } }
   else if (d.do) { pickSlot(d.do, true); }
   else if (d.train) { if (a && S.train(s, a, d.train)) { toast(`${a.name} trained!`); A.ui('buy'); } else A.ui('deny'); }
-  else if (d.tog) { if (a && S.toggleWork(s, a.id, d.tog)) toast(`${a.name}: ${WORKS[d.tog].toLowerCase()} ${a.works.find(e => e.w === d.tog).on ? 'on' : 'off'}.`); A.ui('click'); }
+  else if (d.tog) { if (a && S.toggleWork(s, a.id, d.tog)) toast(`${a.name}: ${WORK_LABELS[d.tog].toLowerCase()} ${a.works.find(e => e.w === d.tog).on ? 'on' : 'off'}.`); A.ui('click'); }
   else if (d.mv) { if (a) S.moveWork(s, a.id, d.work, +d.mv); A.ui('click'); }
   else if (d.recipe) {
     const bd = s.buildings.find(x => x.id === +d.id), r = d.recipe === '-' ? null : d.recipe;
@@ -1665,7 +1669,7 @@ function endPointer(e) {
   } else if (drag.touch && drag.mode === 'paint') view.setCursor(null);
   if (tap && drag.agent) {
     const a = s.agents.find(a => a.id === drag.agent);
-    if (a && a.kind !== 'farmer') { selected = a.id; selB = null; selP = null; A.ui('select'); infoKey = ''; renderInfo(); }
+    if (a) { selected = a.id; selB = null; selP = null; A.ui('select'); infoKey = ''; renderInfo(); }
     else if (drag.touch) tapTip(e);
   } else if (tap && drag.building && !tool && e.button === 0) {
     if (menuOpen) openMenu(false);

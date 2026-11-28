@@ -363,6 +363,9 @@ export const ICON = {coin: ['items8', 8, 0, 2], food: ['items8', 8, 1, 2], drop:
 // cycles = trips before it must rest and eat. `role` is only read by the version-2 save migration.
 export const PET_AFFINITY = 1.3;
 export const WORKS = {farming: 'Farming', foraging: 'Foraging', fishing: 'Fishing', mining: 'Mining', hauling: 'Hauling', training: 'Training'};
+// the farmer's own works (default order), and every work's label
+export const FARMER_WORKS = ['catching', 'farming', 'hauling', 'foraging', 'mining', 'fishing'];
+export const WORK_LABELS = {...WORKS, catching: 'Catching'};
 export const PETS = {
   frog:     {name: 'Frog',     role: 'water', fav: 'fishing',   cycles: 5, speed: 1.1, cap: 4, capStep: 2, art: ['pets8', 8, 0, 0],
              egg: {coins: 40, food: 4},  blurb: 'Loves fishing. Can also water, harvest and replant (with a Seed Shed), or haul.'},
