@@ -21,7 +21,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.14.0';
+const VERSION = 'v1.14.1';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -35,7 +35,8 @@ const coarse = matchMedia('(pointer: coarse)').matches;
 const say = t => coarse ? t.replace(/\bClick/g, 'Tap').replace(/\bclick/g, 'tap').replace(/\bCLICK/g, 'TAP') : t;
 let s = null, view = null, tool = null, selected = null, tab = 'crops', menuOpen = false, hover = null, qtyI = 0;
 let selP = null;   // the planted plot clicked in the world ('x,z'): its plant panel
-let relAsk = null;   // the pet id whose RELEASE question is open
+let wDrag = null, wSwallow = false;   // the work card being dragged (see wDown); true for the click that ends a drag
+let relAsk = null;  // the pet id whose RELEASE question is open
 let selB = null, selCard = null;   // the building clicked in the world (info panel), and the card picked in the drawer (detail pane)
 let tripTo = 'grove', tripCrew = new Set();          // the balloon panel's picks (not saved)
 let petView = 'cards', petSort = {col: 'name', dir: 1};   // Pets tab: cards or the SHEET table (the view is remembered, set once pref is ready)
@@ -223,6 +224,7 @@ const UI_CELLS = [
   ['........', '.dddddd.', 'dooooood', 'dkkkkkkd', 'dooooood', 'dooooood', 'dooooood', '.dddddd.'],   // 6 box (storage)
   ['...y....', '..yyy...', 'yyyyyyy.', '.yyyyy..', '.yy.yy..', 'yy...yy.', '........', '........'],   // 7 star (skills)
   ['.kkkkkk.', 'k......k', 'k.gggg.k', 'k......k', 'k.ggg..k', 'k......k', 'k.gggg.k', '.kkkkkk.'],   // 8 page (goal)
+  ['.gg..gg.', '.gg..gg.', '........', '.gg..gg.', '.gg..gg.', '........', '.gg..gg.', '.gg..gg.'],   // 9 grip (drag handle)
 ];
 const UI_PAL = {k: '#3b3435', o: '#ec8b2e', d: '#9c4a1c', g: '#6f6861', y: '#f2c14e', w: '#4b4446'};
 function uiSheet() {
@@ -231,7 +233,7 @@ function uiSheet() {
   return c;
 }
 const UI = {lock: ['ui8', 8, 0, 0], gear: ['ui8', 8, 1, 0], wrench: ['ui8', 8, 2, 0], clock: ['ui8', 8, 3, 0], menu: ['ui8', 8, 4, 0], arrow: ['ui8', 8, 5, 0],
-  box: ['ui8', 8, 6, 0], star: ['ui8', 8, 7, 0], page: ['ui8', 8, 8, 0]};
+  box: ['ui8', 8, 6, 0], star: ['ui8', 8, 7, 0], page: ['ui8', 8, 8, 0], grip: ['ui8', 8, 9, 0]};
 const icoMemo = new Map();
 function ico(art, css = 32, outline = true) {
   const k = art.join(',') + '|' + css + outline; let u = icoMemo.get(k);
@@ -844,7 +846,7 @@ function infoFor(id) {
     const d = PETS[a.kind], sc = d && S.trainCost(a.speedLv), cc = d && S.trainCost(a.carryLv);
     const tb = (stat, lvl, c, label) => bbtn(`data-train="${stat}" data-id="${a.id}"`, `<span>${label} ${lvl}/${TRAIN.max}</span><span class="c">${lvl < TRAIN.max ? costHtml(c) : 'MAX'}</span>`, false, lvl >= TRAIN.max || !S.canPay(s, c));
     const away = a.mode === 'away';
-    const jobs = a.works.map((e, i) => `<div class="wrow${e.on ? '' : ' off'}">${bbtn(`data-tog="${e.w}" data-id="${a.id}"`, `<span>${e.on ? 'ON' : 'OFF'}</span>`, e.on, away)}<span class="wn"><span class="wk">${i + 1}</span>${WORK_LABELS[e.w].toUpperCase()}${d && e.w === d.fav ? ' ' + ico(ICON.heart, 14) : ''}</span>${bbtn(`data-mv="-1" data-work="${e.w}" data-id="${a.id}"`, `<span class="wup">${ico(UI.arrow, 14, false)}</span>`, false, away || i === 0)}${bbtn(`data-mv="1" data-work="${e.w}" data-id="${a.id}"`, `<span class="wdn">${ico(UI.arrow, 14, false)}</span>`, false, away || i === a.works.length - 1)}</div>`).join('');
+    const jobs = a.works.map((e, i) => `<div class="wrow${e.on ? '' : ' off'}${away ? ' away' : ''}" data-w="${e.w}" data-id="${a.id}"><span class="wgrip" ${away ? '' : 'tabindex="0" role="button"'} aria-label="Move ${WORK_LABELS[e.w]}">${ico(UI.grip, 16, false)}</span>${bbtn(`data-tog="${e.w}" data-id="${a.id}"`, `<span>${e.on ? 'ON' : 'OFF'}</span>`, e.on, away)}<span class="wn"><span class="wk">${i + 1}</span>${WORK_LABELS[e.w].toUpperCase()}${d && e.w === d.fav ? ' ' + ico(ICON.heart, 14) : ''}</span></div>`).join('');
     if (!d) return [id, statusOf(a), worksKey(a)].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}YOU</b>The farmer · ${statusOf(a)}</div>
       <div class="works">${jobs}</div>`;
     const [pl, pxp, pneed] = S.petLevelInfo(a);
@@ -1014,9 +1016,10 @@ function renderInfo() {
   // a building or pet clicked in the world: its panel sits above the hotbar, at the left
   if (selB) selP = null;
   const w = selB ? infoFor('bld:' + selB) : selP ? infoFor('plot:' + selP) : (selected && !(menuOpen && tab === 'pets') ? infoFor('pet:' + selected) : null);
-  patchPanel($('info'), w, '<button class="xbtn ix" data-closeinfo="1" aria-label="Close">X</button>');
+  const wLive = !!(wDrag && wDrag.live);
+  if (!wLive) patchPanel($('info'), w, '<button class="xbtn ix" data-closeinfo="1" aria-label="Close">X</button>');   // never rebuilt under a dragged work card
   syncRange();
-  if (!menuOpen) return;
+  if (!menuOpen || wLive) return;
   // the drawer's detail pane: the hovered card, else the picked one, else the tool in hand
   if (relAsk !== null && selCard !== 'pet:' + relAsk) relAsk = null;   // picking another card puts the RELEASE button back
   const id = hover || selCard, shown = infoFor(id);
@@ -1237,7 +1240,8 @@ $('grid').addEventListener('pointerup', volEnd); $('grid').addEventListener('poi
 $('importFile').addEventListener('change', e => { const f = e.target.files[0]; if (f) f.text().then(importSave); e.target.value = ''; });
 // the buttons inside the detail pane and the world info panel
 function panelClick(e) {
-  const b = e.target.closest('button'); if (!b || b.disabled) return;
+  if (wSwallow) return;
+  const b =e.target.closest('button'); if (!b || b.disabled) return;
   const d = b.dataset, a = d.id && s.agents.find(a => a.id === +d.id);
   if (d.closeinfo) { selB = null; selP = null; if (!(menuOpen && tab === 'pets')) selected = null; A.ui('click'); }
   else if (d.soil) { const [x, z] = d.soil.split(',').map(Number), t = S.tileAt(s, x, z); if (t && S.buySoil(s, t)) { toast(`Soil level ${S.soilOf(t)}.`); A.ui('buy'); } else { toast('Not enough coins.'); A.ui('deny'); } }
@@ -1250,7 +1254,6 @@ function panelClick(e) {
     else if (a && S.releasePet(s, a.id)) { relAsk = null; selCard = null; if (selected === a.id) selected = null; menuKey = ''; infoKey = ''; toast(`${a.name} waves goodbye and hops off.`); A.ui('click'); }
     else { relAsk = null; A.ui('deny'); }
   }
-  else if (d.mv) { if (a) S.moveWork(s, a.id, d.work, +d.mv); A.ui('click'); }
   else if (d.recipe) {
     const bd = s.buildings.find(x => x.id === +d.id), r = d.recipe === '-' ? null : d.recipe;
     if (bd && S.setRecipe(s, bd.id, r)) toast(r ? `${BUILDINGS[bd.kind].label}: ${RECIPES[r].name.toLowerCase()}.` : `${BUILDINGS[bd.kind].label} stopped.`);
@@ -1286,6 +1289,70 @@ function panelClick(e) {
   save(); menuKey = ''; infoKey = ''; renderMenu(); renderInfo();
 }
 $('info').addEventListener('click', panelClick); $('detail').addEventListener('click', panelClick);
+// work cards: drag to reorder with pointer events. Touch drags from the grip only (the list still scrolls); the mouse drags from the grip
+// or the card body. A press that moves under 4 px stays a click. The panel is not rebuilt while wDrag is set (renderInfo skips it).
+const W_SLOP = 4, W_EDGE = 28, W_SCROLL = 10;
+const wClear = d => d.rows.forEach(r => { r.style.transform = ''; r.style.transition = ''; r.style.zIndex = ''; r.classList.remove('lift'); });
+const wScroller = el => { for (let p = el.parentElement; p; p = p.parentElement) { const o = getComputedStyle(p).overflowY; if ((o === 'auto' || o === 'scroll') && p.scrollHeight > p.clientHeight) return p; } return null; };
+function wLay(d) {   // the lifted card follows the pointer; the cards between its old and new place slide one step
+  const dy = d.y - d.y0 + (d.sc ? d.sc.scrollTop - d.sc0 : 0);
+  d.to = Math.max(0, Math.min(d.rows.length - 1, Math.round(d.from + dy / d.step)));
+  d.rows.forEach((r, i) => {
+    if (i === d.from) { r.style.transform = `translateY(${dy}px)`; return; }
+    r.style.transform = d.from < d.to && i > d.from && i <= d.to ? `translateY(${-d.step}px)` : d.from > d.to && i >= d.to && i < d.from ? `translateY(${d.step}px)` : '';
+  });
+}
+function wTick() {   // frame-pacing-ok: UI auto-scroll at the list edge, not game motion
+  const d = wDrag; if (!d || !d.live) return;
+  if (d.sc) { const r = d.sc.getBoundingClientRect(), up = d.y < r.top + W_EDGE, dn = d.y > r.bottom - W_EDGE; if (up || dn) { d.sc.scrollTop += up ? -W_SCROLL : W_SCROLL; wLay(d); } }
+  d.raf = requestAnimationFrame(wTick);
+}
+function wEnd(commit) {
+  const d = wDrag; if (!d) return;
+  wDrag = null; cancelAnimationFrame(d.raf); removeEventListener('keydown', wKey, true);
+  if (!d.live) return;
+  try { d.row.releasePointerCapture(d.pid); } catch (_) {}
+  wClear(d); d.row.classList.remove('drag');
+  wSwallow = true; setTimeout(() => { wSwallow = false; }, 0);   // the click that ends a drag is not a press on the switch
+  if (commit && d.to !== d.from && S.orderWorks(s, +d.row.dataset.id, d.row.dataset.w, d.to)) { A.ui('click'); save(); }
+  menuKey = ''; infoKey = ''; renderMenu(); renderInfo();
+}
+function wKey(e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); wEnd(false); } }
+function wDown(e) {
+  if ((wDrag && wDrag.live) || (e.pointerType === 'mouse' && e.button !== 0)) return;
+  const row = e.target.closest('.wrow'); if (!row || row.classList.contains('away')) return;
+  const grip = e.target.closest('.wgrip'); if (e.pointerType !== 'mouse' && !grip) return;
+  const rows = [...row.parentNode.children].filter(r => r.classList.contains('wrow'));
+  wDrag = {row, rows, from: rows.indexOf(row), to: rows.indexOf(row), pid: e.pointerId, x0: e.clientX, y0: e.clientY, y: e.clientY, live: false, sc: null, sc0: 0, step: 0, raf: 0};
+}
+function wMove(e) {
+  const d = wDrag; if (!d || e.pointerId !== d.pid) return;
+  d.y = e.clientY;
+  if (!d.live) {
+    if (Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < W_SLOP) return;
+    d.live = true; d.sc = wScroller(d.row); d.sc0 = d.sc ? d.sc.scrollTop : 0;
+    d.step = d.rows.length > 1 ? d.rows[1].offsetTop - d.rows[0].offsetTop : d.row.offsetHeight;
+    try { d.row.setPointerCapture(d.pid); } catch (_) {}
+    d.rows.forEach(r => { r.style.transition = r === d.row ? 'none' : 'transform .12s'; });
+    d.row.classList.add('drag'); d.row.style.zIndex = 2; addEventListener('keydown', wKey, true); d.raf = requestAnimationFrame(wTick);
+  }
+  e.preventDefault(); wLay(d);
+}
+for (const id of ['info', 'detail']) {
+  const el = $(id);
+  el.addEventListener('pointerdown', wDown);
+  el.addEventListener('pointermove', wMove);
+  el.addEventListener('pointerup', e => { if (wDrag && e.pointerId === wDrag.pid) wEnd(true); });
+  el.addEventListener('pointercancel', e => { if (wDrag && e.pointerId === wDrag.pid) wEnd(false); });
+  el.addEventListener('keydown', e => {   // keyboard: focus a grip, ArrowUp / ArrowDown moves the card one place
+    const g = e.target.closest && e.target.closest('.wgrip'); if (!g || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    e.preventDefault(); const row = g.closest('.wrow'), i = [...row.parentNode.children].indexOf(row);
+    if (S.orderWorks(s, +row.dataset.id, row.dataset.w, i + (e.key === 'ArrowUp' ? -1 : 1))) {
+      A.ui('click'); save(); menuKey = ''; infoKey = ''; renderMenu(); renderInfo();
+      const f = el.querySelector(`.wrow[data-w="${row.dataset.w}"] .wgrip`); if (f) f.focus();
+    }
+  });
+}
 if (coarse) for (const el of $('help').querySelectorAll('p')) el.innerHTML = say(el.innerHTML);
 $('helpX').onclick = $('helpOk').onclick = () => { showUI($('help'), false); pref.set('help', '0'); A.ui('click'); };
 const helpWanted = () => pref.get('help', ls.get('petpatch.v2.help') ?? '1') !== '0';

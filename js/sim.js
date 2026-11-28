@@ -784,11 +784,12 @@ export function toggleWork(s, agentId, work, on) {
   e.on = on; if (!on && a._doing === work) reworked(s, a);
   return true;
 }
-// dir -1: one place up (higher priority), +1: one place down
-export function moveWork(s, agentId, work, dir) {
-  const a = petOf(s, agentId), i = a ? a.works.findIndex(e => e.w === work) : -1, j = i + (dir < 0 ? -1 : 1);
-  if (i < 0 || j < 0 || j >= a.works.length) return false;
-  [a.works[i], a.works[j]] = [a.works[j], a.works[i]]; return true;
+// puts `work` at place `to` (0 = top priority) of the agent's list; the others keep their order. The pet looks for a job again.
+export function orderWorks(s, agentId, work, to) {
+  const a = petOf(s, agentId), i = a ? a.works.findIndex(e => e.w === work) : -1;
+  if (i < 0 || !(to >= 0 && to < a.works.length) || to === i) return false;
+  a.works.splice(to, 0, a.works.splice(i, 1)[0]);
+  reworked(s, a); return true;
 }
 // Let a pet go for good: its job and reservations are dropped, what it carries goes to storage, its home slot frees up.
 // Not the farmer, and not a pet that is away on a trip. No refund; the journal and codex keep what it was.
