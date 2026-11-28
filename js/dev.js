@@ -143,6 +143,28 @@ export function startDev(pp) {
     focus(x, z) { view.focus(x, z); },
     cine(on) { return pp.cine(on !== false); },   // cinematic orbit on/off (title menu and, once play starts, the Settings option); test pages orbit only after this
     ui(on) { document.body.classList.toggle('dev-noui', !on); },
+    // visible UI and cabinet art (img, canvas, svg) that sits off the device-pixel grid. Running CSS animations are finished first (an art element mid-slide is not at
+    // rest). Chrome lays out in 1/64 px, so device-px rects drift by a few hundredths (up to ~0.4 at dpr 2.625). A value (left, top, width, height) is on the grid when it is
+    // within 0.15 device px of a whole one; otherwise, in the cabinet it is on the grid within 0.45; elsewhere it must be a whole CSS px of the page (within 0.3, the drift)
+    // and, when one UI pixel (2 CSS px) is an odd number of device px, an even one (an odd CSS px is half a device px). Rule 1, layer 3.
+    pxgrid() {
+      const clipped = (e, r) => { for (let p = e.parentElement; p && p !== document.body; p = p.parentElement) { if (getComputedStyle(p).overflow === 'visible') continue; const q = p.getBoundingClientRect(); if (r.bottom <= q.top || r.top >= q.bottom || r.right <= q.left || r.left >= q.right) return true; } return false; };
+      for (const a of document.getAnimations()) { try { if (a.effect.getTiming().iterations !== Infinity) a.finish(); } catch (e) { /* not finishable */ } }
+      const d = devicePixelRatio, rz = window.rectZ || 1, n = window.uiPxDev || 2, out = [], fr = v => { const dv = v * d; return Math.abs(dv - Math.round(dv)); };
+      // v: the edge; base: the nearest ancestor's edge that is on the device grid (the layout's 1/64 px steps add up down a long panel, so the place is judged from there)
+      const off = (v, arc, base) => { if (fr(v) <= 0.15) return false; if (arc) return fr(v) > 0.45; const c = (v - base) / rz, k = Math.round(c); return Math.abs(c - k) > 0.3 || (k * n) % 2 !== 0; };
+      const baseOf = (e, side) => { for (let p = e.parentElement; p; p = p.parentElement) { const q = p.getBoundingClientRect()[side]; if (fr(q) <= 0.15) return q; } return 0; };
+      for (const e of document.querySelectorAll('#hud *, #wallet *, #goal *, #toolchip *, #menu *, #tabs *, #bottom *, #info *, #arc canvas, .arc-cab *')) {
+        if (!['IMG', 'CANVAS', 'svg'].includes(e.tagName)) continue;
+        const r = e.getBoundingClientRect(); if (!r.width || !r.height || r.bottom < 0 || r.right < 0 || r.top > innerHeight || r.left > innerWidth) continue;
+        const cs = getComputedStyle(e); if (cs.visibility === 'hidden' || cs.display === 'none') continue;
+        const v = [r.left, r.top, r.width, r.height];
+        const arc = !!e.closest('#arc');
+        if (clipped(e, r)) continue;   // scrolled out of its panel: not visible
+        const bx = baseOf(e, 'left'), by = baseOf(e, 'top'); if (v.some((x, i) => off(x, arc, i === 0 ? bx : i === 1 ? by : 0))) out.push(`${e.tagName}.${(e.className && e.className.baseVal !== undefined ? e.className.baseVal : e.className) || ''}#${e.id} ${v.map(x => (x * d).toFixed(2)).join(',')}`);
+      }
+      return out;
+    },
     grid(on) { view.showGrid(!!on); },
     menu(tab) { pp.openMenu(!!tab, tab || undefined); },
     // ---- time ----
@@ -242,6 +264,7 @@ export function startDev(pp) {
     'cam(...names)': 'camera angles, applied in order: ' + Object.keys(ANGLES).join(', ') + ' (e.g. cam("top","near"))',
     'camSet({x,z,yaw,pitch,dist})': 'set the camera exactly (pitch 25-85, dist 6-70)',
     'focus(x,z)': 'move the camera to a cell', 'cine(on)': 'slow cinematic orbit on/off (title menu and in play; test pages orbit only after cine(true), on stepped time)', 'ui(on)': 'show/hide the HUD (for clean screenshots)', 'grid(on)': 'grid lines',
+    'pxgrid()': 'list the visible UI and cabinet art (img, canvas, svg) that is off the device-pixel grid; [] when all is on it',
     'menu(tab)': 'open the menu on a tab (crops, storage, skills, eggs, pets, farm, settings); no tab closes it',
     'time(part)': 'jump forward to ' + Object.keys(TIMES).join(', '), 'run(seconds)': 'run the sim that many seconds now',
     'speed(n)': 'keep the game running n times as fast (1 = normal)',

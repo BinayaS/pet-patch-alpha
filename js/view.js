@@ -6,14 +6,20 @@ import {cropById, buyableChunks, chunkCost, chunkLand, chunkLock, bounds, tileAt
 import {measure, drawText} from './font.js';
 import {buildModel, buildScaffold, buildFeatures, modelHeight, setOpacity, setClip, disposeModel, WIND, WIND_GLSL, windy} from './models.js';
 
-// THE PIXEL RULE: art pixels come in a fixed set of sizes, nothing in between.
-//   PX   = 1/8 of a grid cell: everything in the world (a ground tile is 8x8 px, an 8x8 sprite is one cell wide)
-//   PX_S = 1/16 of a cell: status markers only (needs water, carrying water, Zz, HUNGRY, the tool mark on a tree)
-// Sprites are never scaled to anything else: something smaller needs smaller art or the status size.
-const PX = 1 / 8, PX_S = PX / 2, CS = CHUNK.size;
+// THE PIXEL RULE (CLAUDE.md, Rule 1: crisp, consistent pixels): art pixels come in a fixed set of sizes, nothing in between.
+//   PX   = 1/8 of a grid cell: world art (a ground tile is 8x8 px, an 8x8 sprite is one cell wide)
+//   PX_S = 1/16 of a cell: only the texel density of the 3D models (their textures, 16 px per unit); no sprite or text uses it
+//   UI   = the READABLE LAYER: world text (pop-ups, Z z, HUNGRY, land signs) and status markers (drop, heart, cloud, gems,
+//          tool marks, station ingredient icons, honey jar, out-box item, work bars) are drawn in screen space: one font or art
+//          pixel = window.uiPxDev device pixels (one UI pixel), at every camera zoom, pinned to a world point. The vertex shader
+//          (SCREEN_VS) snaps each marker to whole device pixels, so every art pixel is exactly uiPxDev x uiPxDev (no blur, no
+//          uneven widths). They live on layer 1 (drawn after the night tint, on top of the world).
+// World sprites are never scaled to anything else: something smaller needs smaller art.
+const PX = 1 / 8, PX_S = PX / 2, UI = 'ui', CS = CHUNK.size;
+const FAR_PX = 1.5;   // far camera: when one world art pixel is under this many device pixels, minor pop-ups (+12, -1 food) are hidden
 const STATUS = {drop: ['status8', 8, 0, 0], heart: ['status8', 8, 1, 0], cloud: ['status8', 8, 2, 0],
   gem: [null, ['status8', 8, 3, 0], ['status8', 8, 4, 0], ['status8', 8, 5, 0]]};   // gem[q]: the grade gem on a ripe graded crop
-// status icons, drawn at PX_S, side by side in one 48 x 8 sheet: o outline, b blue, l light, w white (drop);
+// status icons (drawn at one UI pixel per art pixel, see UI above), side by side in one 48 x 8 sheet: o outline, b blue, l light, w white (drop);
 // r red, R light red (heart: a Joyful pet); g grey-blue, G light grey (cloud: a Glum pet); then the 3 grade gems
 const STATUS_DROP = [
   '...oo...',
@@ -64,6 +70,23 @@ export function loadSheets(names) {
 }
 export function addSheet(name, canvas) { imgs[name] = canvas; }
 const nearest = t => { t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; return t; };
+// Anti-aliased nearest sampling for pixel art at any zoom or angle (brain lesson "anti-aliased nearest-neighbour sampling"): the
+// texture is LINEAR filtered and premultiplied; the shader moves the sample point to the texel centre, except in the one screen
+// pixel that straddles a texel edge (width from fwidth), where it blends the two texels. Every art pixel then has the same
+// width (no 9 or 10 px columns, no shimmer) and an unchanged, crisp look at whole zooms. A texel's own colour is unpremultiplied again.
+const NOAA = /[?&]noaa/.test(location.search);   // dev: plain nearest sampling, to compare the anti-aliased lookup against
+const AA_GLSL = `
+vec4 aaTex(sampler2D s, vec2 uv) {
+  vec2 ts = vec2(textureSize(s, 0)), p = uv * ts, fw = ${NOAA ? 'vec2(1e-3)' : 'max(fwidth(p), vec2(1e-3))'}, n = floor(p), g = p - n;
+  vec2 c = n + 0.5 + clamp(g / fw, 0.0, 0.5) - clamp((1.0 - g) / fw, 0.0, 0.5);
+  vec4 t = texture2D(s, c / ts);
+  return vec4(t.a > 0.0 ? t.rgb / t.a : t.rgb, t.a);
+}`;
+const AA_MAP = '#ifdef USE_MAP\n diffuseColor *= aaTex(map, vUv);\n#endif';
+export const aa = t => { t.magFilter = t.minFilter = 1006; t.generateMipmaps = false; t.premultiplyAlpha = true; t.isAA = true; return t; };   // 1006 = LinearFilter
+const aaFrag = src => AA_GLSL + src.replace('#include <map_fragment>', AA_MAP);
+function aaBC(sh) { sh.fragmentShader = aaFrag(sh.fragmentShader); }
+const aaMat = m => { m.onBeforeCompile = aaBC; return m; };   // a MeshBasicMaterial whose map is an aa() texture
 // Sprites face the camera, so their tops lean back into whatever stands behind them (a 3D building would cut them off).
 // Every sprite's depth is corrected as if it were an upright card: a point h above the feet moves h * tan(pitch)
 // toward the camera along its view ray, so it stays on the same spot on screen and only its depth changes.
@@ -73,8 +96,29 @@ const spriteTilt = {value: 1.6};
 // GLSL: only the depth moves (gl_Position.w stays), so the texture is not bent by perspective (it was, badly, from above)
 const TILT_DEPTH = (mv, h) => `{ float z0 = ${mv}.z; vec4 tp = ${mv}; tp.z = min(z0 + ${h} * spriteTilt, z0 * 0.3); tp.xy *= tp.z / z0;
   vec4 tc = projectionMatrix * tp; gl_Position.z = clamp(tc.z / tc.w, -1.0, 1.0) * gl_Position.w; }`;
+// The readable layer (see the top of this file). A screen sprite's scale is its size in ART pixels; the anchor is the world point,
+// snapped to whole device pixels, and every corner lies a whole number of art pixels (x uPxS buffer pixels) from it, so each art pixel
+// is exactly uPxS x uPxS pixels. uOff: an extra offset in art pixels (rising pop-ups, side-by-side markers).
+const SCR = {size: {value: new THREE.Vector2(1, 1)}, px: {value: 2}};
+const SCREEN_VS = `vec4 mvPosition = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+  vec4 cp = projectionMatrix * mvPosition;
+  vec2 size = vec2(length(vec3(modelMatrix[0].x, modelMatrix[0].y, modelMatrix[0].z)), length(vec3(modelMatrix[1].x, modelMatrix[1].y, modelMatrix[1].z)));
+  vec2 o0 = floor(-center * size + 0.5);
+  vec2 a = floor((cp.xy / cp.w * 0.5 + 0.5) * uScr + uOff * uPxS + 0.5);
+  vec2 q = a + (o0 + (position.xy + 0.5) * size) * uPxS;
+  gl_Position = vec4((q / uScr * 2.0 - 1.0) * cp.w, cp.z, cp.w);
+  if (cp.w <= 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  `;
+const screenMat = m => { m.userData.screen = true; m.userData.off = {value: new THREE.Vector2()}; m.depthTest = false; return m; };
 THREE.SpriteMaterial.prototype.onBeforeCompile = function (sh) {
+  if (this.userData.screen) {
+    sh.uniforms.uScr = SCR.size; sh.uniforms.uPxS = SCR.px; sh.uniforms.uOff = this.userData.off;
+    sh.vertexShader = 'uniform vec2 uScr; uniform float uPxS; uniform vec2 uOff;\n' + sh.vertexShader.replace(/vec4 mvPosition = modelViewMatrix[\s\S]*?(#include <logdepthbuf_vertex>)/, SCREEN_VS + '$1');
+    if (this.map && this.map.isAA) sh.fragmentShader = aaFrag(sh.fragmentShader);   // the 1 texel per art pixel texture needs the aa lookup
+    return;
+  }
   sh.uniforms.spriteTilt = spriteTilt;
+  if (this.map && this.map.isAA && !this.userData.fx) sh.fragmentShader = aaFrag(sh.fragmentShader);
   // userData.sway (crops): the sprite leans smoothly with the shared wind, the top moving in view space (a shader effect, no art-grid snap)
   const on = this.userData.sway;
   if (on) { sh.uniforms.uWindT = WIND.time; sh.uniforms.uWindK = WIND.k; }
@@ -82,7 +126,8 @@ THREE.SpriteMaterial.prototype.onBeforeCompile = function (sh) {
   sh.vertexShader = 'uniform float spriteTilt;\n' + (on ? WIND_GLSL + '\n' : '') + sh.vertexShader.replace('gl_Position = projectionMatrix * mvPosition;',
     swayMove + 'gl_Position = projectionMatrix * mvPosition; ' + TILT_DEPTH('mvPosition', 'max(rotatedPosition.y, 0.0)'));
 };
-const swayMat = m => { m.userData.sway = true; m.customProgramCacheKey = () => 'sprsway'; return m; };
+const swayMat = m => { m.userData.sway = true; return m; };
+THREE.SpriteMaterial.prototype.customProgramCacheKey = function () { return (this.userData.screen ? 'scr' : '') + (this.userData.sway ? 'sw' : '') + (this.map && this.map.isAA && (this.userData.screen || !this.userData.fx) ? 'aa' : ''); };
 
 // Hard black outline `out` px wide around every opaque pixel of `src`, optional soft dark glow. (HUD icons, overlays.)
 function outlined(src, out, glow) {
@@ -118,7 +163,7 @@ export function cellCanvas(sheet, cell, col, row, flip = false, up = 1, outline 
   frameCache.set(key, res); return res;
 }
 // Text in the world (pop-ups, status words, land signs) uses our Bramble font (js/font.js, drawn from art/font): one
-// font pixel = one canvas pixel, drawn at PX_S. o.style: 'body' (mixed case, default) or 'small' (caps); o.out: outline colour.
+// font pixel = one canvas pixel, drawn at one UI pixel (the readable layer). o.style: 'body' (mixed case, default) or 'small' (caps); o.out: outline colour.
 // The canvas has `below` px under the baseline (outline + descenders): makeText anchors the sprite on the baseline.
 function worldText(text, color, bg, o = {}) {
   const st = o.style || 'body', m = measure(st, text), pad = bg ? 2 : 1;
@@ -131,11 +176,11 @@ function worldText(text, color, bg, o = {}) {
 
 // ---------- textures ----------
 // Sprites are drawn like the "Sprite scenes" artifact: each cell upscaled UP times with hard pixels, no outline, unlit.
-const UP = 5;
+const UP = 1;   // 1 canvas pixel per art pixel: every sprite shader samples with aaTex, so no upscaling is needed
 const texCache = new Map();
 function tex(art, col, flip) {
   const key = [art[0], art[1], col, art[3], !!flip].join('|'); if (texCache.has(key)) return texCache.get(key);
-  const t = nearest(new THREE.CanvasTexture(cellCanvas(art[0], art[1], col, art[3], !!flip, UP, false))); texCache.set(key, t); return t;
+  const t = aa(new THREE.CanvasTexture(cellCanvas(art[0], art[1], col, art[3], !!flip, UP, false))); texCache.set(key, t); return t;
 }
 function pixCanvas(rows, pal) {
   const c = document.createElement('canvas'); c.width = rows[0].length; c.height = rows.length; const x = c.getContext('2d');
@@ -196,7 +241,7 @@ export function createView(canvas) {
     m.onBeforeCompile = sh => {
       sh.uniforms.gTime = groundU.time; sh.uniforms.gCloud = groundU.cloud; sh.uniforms.gOcc = {value: occ}; sh.uniforms.gCS = {value: CS}; sh.uniforms.gLand = {value: landT}; sh.uniforms.gOrg = {value: org};
       sh.vertexShader = 'varying vec2 vGp;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vGp = (modelMatrix * vec4(position, 1.0)).xz;');
-      sh.fragmentShader = 'varying vec2 vGp; uniform float gTime; uniform float gCloud; uniform sampler2D gOcc; uniform float gCS; uniform sampler2D gLand; uniform vec2 gOrg;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      sh.fragmentShader = AA_GLSL + 'varying vec2 vGp; uniform float gTime; uniform float gCloud; uniform sampler2D gOcc; uniform float gCS; uniform sampler2D gLand; uniform vec2 gOrg;\n' + sh.fragmentShader.replace('#include <map_fragment>', `${AA_MAP}
         // Everything below is smooth, full-resolution shader light (not art pixels). It only touches grass-coloured pixels.
         float gw = clamp((diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) * 9.0 + 0.15, 0.0, 1.0);
         // big meadow zones, soft-edged: deeper green, yellow-green dry, mossy blue-green
@@ -282,7 +327,7 @@ export function createView(canvas) {
   function chunkView(cx, cz) {
     const k = cx + ',' + cz; let c = chunkV.get(k); if (c) return c;
     const cv = document.createElement('canvas'); cv.width = cv.height = CS * 8; const g = cv.getContext('2d'); g.imageSmoothingEnabled = false;
-    const t = nearest(new THREE.CanvasTexture(cv));
+    const t = aa(new THREE.CanvasTexture(cv));
     const ocv = document.createElement('canvas'); ocv.width = ocv.height = CS + 2; const occ = new THREE.CanvasTexture(ocv); occ.minFilter = occ.magFilter = 1006; occ.generateMipmaps = false; occ.flipY = false;
     const lcv = document.createElement('canvas'); lcv.width = lcv.height = (CS + 2) * 2; const landT = new THREE.CanvasTexture(lcv); landT.minFilter = landT.magFilter = 1006; landT.generateMipmaps = false; landT.flipY = false;
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(CS, CS), groundMaterial(t, occ, landT, new THREE.Vector2(cx * CS - 1, cz * CS - 1)));
@@ -504,7 +549,7 @@ export function createView(canvas) {
   const decoMats = {};
   function decoMaterial(sheet = 'farmdeco8') {   // one per sheet; time and tilt are shared
     if (decoMats[sheet]) return decoMats[sheet];
-    const u = {time: decoU.time, uWindT: WIND.time, uWindK: WIND.k, spriteTilt, map: {value: nearest(new THREE.Texture(imgs[sheet]))}}; u.map.value.needsUpdate = true;
+    const u = {time: decoU.time, uWindT: WIND.time, uWindK: WIND.k, spriteTilt, map: {value: aa(new THREE.Texture(imgs[sheet]))}}; u.map.value.needsUpdate = true;
     return decoMats[sheet] = new THREE.ShaderMaterial({
       uniforms: u,
       vertexShader: `attribute vec2 corner; attribute float sway; uniform float time; uniform float spriteTilt; varying vec2 vUv;
@@ -518,7 +563,8 @@ export function createView(canvas) {
           ${TILT_DEPTH('mv', 'corner.y')}
         }`,
       fragmentShader: `uniform sampler2D map; varying vec2 vUv;
-        void main() { vec4 c = texture2D(map, vUv); if (c.a < 0.5) discard; gl_FragColor = vec4(c.rgb, 1.0); }`,
+        ${AA_GLSL}
+        void main() { vec4 c = aaTex(map, vUv); if (c.a < 0.5) discard; gl_FragColor = vec4(c.rgb, 1.0); }`,
     });
   }
   // a merged mesh of ground-standing cards: items [{art, x, z, sway, flip}] (cells of one sheet)
@@ -579,7 +625,7 @@ export function createView(canvas) {
           vec3 p = pathAt(d, q, p0, y0), t3 = pathAt(d + 0.03, q, p0, y0) - pathAt(d - 0.03, q, p0, y0);
           vec4 mv = viewMatrix * vec4(p, 1.0);
           vec2 tv = (viewMatrix * vec4(t3, 0.0)).xy; tv = length(tv) < 1e-4 ? vec2(1.0, 0.0) : normalize(tv);
-          mv.xy += vec2(-tv.y, tv.x) * tr.z * ${PX_S * 1.2}; vX = tr.z;   // about 2.4 status pixels wide, the soft edge is inside it
+          mv.xy += vec2(-tv.y, tv.x) * tr.z * ${PX_S * 1.2}; vX = tr.z;   // a thin line about 0.15 of a cell wide (a shader effect, not art pixels), the soft edge is inside it
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: `uniform float uDim; varying float vA, vX;
@@ -679,7 +725,7 @@ export function createView(canvas) {
     for (const t of tiles) if (t.n.mark) {
       const c = t.x + ',' + t.z, tool = t.n.k === 'tree' ? 'axe' : 'pick', art = toolArt(tool, s.tools[tool] || 0); marked.add(c);
       let sp = markSp.get(c);
-      if (!sp) { sp = makeSprite(art, undefined, true, PX_S); root.add(sp); markSp.set(c, sp); appear(sp); } else swapArt(sp, art);
+      if (!sp) { sp = makeSprite(art, undefined, true, UI); root.add(sp); markSp.set(c, sp); appear(sp); } else swapArt(sp, art);
       sp.userData.at = [t.x + 0.5, t.z + 0.5, modelHeight(t.n.k + featStage(t.n))];   // sits on top of the model
     }
     for (const [c, sp] of markSp) if (!marked.has(c)) { markSp.delete(c); vanish(sp, () => unroot(sp)); }
@@ -746,10 +792,10 @@ export function createView(canvas) {
     if (!saleGrass) {
       const cv = document.createElement('canvas'); cv.width = cv.height = CS * 8; const g = cv.getContext('2d'); g.imageSmoothingEnabled = false;
       for (let x = 0; x < CS; x++) for (let z = 0; z < CS; z++) g.drawImage(E(), (hash(x, z) % 4) * 8, 0, 8, 8, x * 8, z * 8, 8, 8);
-      saleGrass = nearest(new THREE.CanvasTexture(cv));
+      saleGrass = aa(new THREE.CanvasTexture(cv));
     }
     for (const [cx, cz] of list) {
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(CS, CS), new THREE.MeshBasicMaterial({map: saleGrass, transparent: true, opacity: 0.32, depthWrite: false}));
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(CS, CS), aaMat(new THREE.MeshBasicMaterial({map: saleGrass, transparent: true, opacity: 0.32, depthWrite: false})));
       mesh.rotation.x = -Math.PI / 2; mesh.position.set(cx * CS + CS / 2, -0.002, cz * CS + CS / 2); mesh.userData.chunk = [cx, cz]; mesh.userData.am = 'fade'; root.add(mesh);
       const lock = chunkLock(s, cx, cz), L = LANDS[chunkLand(s, cx, cz)];
       const label = makeText(L.label + ' ' + (lock === 'soon' ? 'SOON' : lock ? 'FARM LV ' + lock : chunkCost(cx, cz).coins), lock ? '#c9c2d6' : '#ffe6a0', 'rgba(20,16,24,.8)'); label.position.set(cx * CS + CS / 2, 0.3, cz * CS + CS / 2); root.add(label);
@@ -781,7 +827,7 @@ export function createView(canvas) {
         if (sx < mnX) mnX = sx; if (sx > mxX) mxX = sx; if (sy < mnY) mnY = sy; if (sy > mxY) mxY = sy;
       }
       sP.set(x0 + CS / 2, 0.3, z0 + CS / 2).applyMatrix4(camera.matrixWorldInverse);
-      const ppu = h / (2 * Math.max(0.1, -sP.z) * sTan), hw = lb.scale.x * ppu / 2, hh = lb.scale.y * ppu / 2;
+      const ppu = h / (2 * Math.max(0.1, -sP.z) * sTan), cssArt = SCR.px.value / renderer.getPixelRatio(), hw = lb.scale.x * cssArt / 2, hh = lb.scale.y * cssArt / 2;   // the label is a screen sprite: its scale is art pixels
       const a = anims.get(lb);
       if (!a && Math.min(mxX, w) - Math.max(mnX, 0) < hw || Math.min(mxY, h - sK.bot) - Math.max(mnY, sK.top) < hh) { if (!a) lb.visible = false; continue; }
       if (!a) lb.visible = true;
@@ -797,7 +843,7 @@ export function createView(canvas) {
       cx = Math.min(w - hw - 4, Math.max(hw + 4, cx)); cy = Math.min(h - sK.bot - hh, Math.max(sK.top + hh, cy));   // always whole on screen
       sD.set(cx / w * 2 - 1, 1 - cy / h * 2, 0.5).unproject(camera).sub(camera.position);
       const t = (0.3 - camera.position.y) / sD.y;
-      lb.position.set(Math.min(x0 + CS + lb.scale.x / 2, Math.max(x0 - lb.scale.x / 2, camera.position.x + sD.x * t)), 0.3, Math.min(z0 + CS + lb.scale.x / 2, Math.max(z0 - lb.scale.x / 2, camera.position.z + sD.z * t)));
+      const hu = hw / ppu; lb.position.set(Math.min(x0 + CS + hu, Math.max(x0 - hu, camera.position.x + sD.x * t)), 0.3, Math.min(z0 + CS + hu, Math.max(z0 - hu, camera.position.z + sD.z * t)));
     }
   }
 
@@ -836,7 +882,7 @@ export function createView(canvas) {
     if (li === LAYERS.length - 1) {   // ragged underside: knock out pixels at the bottom
       for (let x = 0; x < W; x++) { const n = Math.floor(rnd() * 3); g.clearRect(x, H - n, 1, n); }
     }
-    const t = nearest(new THREE.CanvasTexture(cv)); t.wrapS = THREE.RepeatWrapping; return t;
+    const t = aa(new THREE.CanvasTexture(cv)); t.wrapS = THREE.RepeatWrapping; return t;
   }
   const islandRoot = new THREE.Group(); root.add(islandRoot);
 
@@ -879,11 +925,11 @@ export function createView(canvas) {
     const grp = new THREE.Group();
     const top = document.createElement('canvas'); top.width = top.height = w * 8; const tg = top.getContext('2d'); tg.imageSmoothingEnabled = false;
     for (let x = 0; x < w; x++) for (let z = 0; z < w; z++) tg.drawImage(E(), (hash(x + 40, z + w) % 4) * 8, 0, 8, 8, x * 8, z * 8, 8, 8);
-    const topM = new THREE.MeshBasicMaterial({map: nearest(new THREE.CanvasTexture(top))});
+    const topM = aaMat(new THREE.MeshBasicMaterial({map: aa(new THREE.CanvasTexture(top))}));
     let y = 0;
     LAYERS.slice(0, 3).forEach(([h], li) => {
       const ww = w - [0, 0.5, 1.25][li], st = cliffTex(li); st.repeat.x = ww / 4;
-      const side = k => new THREE.MeshBasicMaterial({map: st, alphaTest: 0.5, color: new THREE.Color(k, k, k)});
+      const side = k => aaMat(new THREE.MeshBasicMaterial({map: st, alphaTest: 0.5, color: new THREE.Color(k, k, k)}));
       const mats = [side(0.8), side(0.8), li ? side(0.4) : topM, side(0.3), side(1), side(0.62)];
       const b = new THREE.Mesh(new THREE.BoxGeometry(ww, h, ww), mats); b.position.y = y - h / 2; grp.add(b); y -= h;
     });
@@ -953,7 +999,7 @@ export function createView(canvas) {
       const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.setIndex(idx);
       parts.push({geo, ranges});
-      islandRoot.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({map: cliffTex(li), alphaTest: 0.5, vertexColors: true})));   // one mesh per layer: the side shade is a vertex colour
+      islandRoot.add(new THREE.Mesh(geo, aaMat(new THREE.MeshBasicMaterial({map: cliffTex(li), alphaTest: 0.5, vertexColors: true}))));   // one mesh per layer: the side shade is a vertex colour
       yT = yB;
     });
     if (ri.length) {
@@ -966,18 +1012,19 @@ export function createView(canvas) {
   }
 
   // ---------- sprites: screen-facing, as the artifact draws them, with a soft oval shadow ----------
-  function makeSprite(art, col, over = false, px = PX, sway = false) {   // px: PX, or PX_S for status markers (the pixel rule)
+  function makeSprite(art, col, over = false, px = PX, sway = false) {   // px: PX (world art), or UI (a status marker in screen space: the pixel rule)
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({transparent: true, alphaTest: 0.02, depthTest: !over}));
     if (sway) swayMat(sp.material);
     sp.userData.px = px; if (over) sp.renderOrder = 10;
-    if (px === PX_S) sp.layers.set(1);   // status markers stay readable at night, like the Zz and HUNGRY text
+    if (px === UI) { screenMat(sp.material); sp.renderOrder = 10; sp.layers.set(1); sp.userData.pad = 2; }   // markers stay readable at night, drawn after the night tint
     setArt(sp, art, col); return sp;
   }
   function setArt(sp, art, col, flip = false) {
     const u = sp.userData, c = col ?? art[2], key = art.join() + c + flip;
     if (u.key === key) return; u.key = key;
     sp.material.map = tex(art, c, flip); sp.material.needsUpdate = true;
-    const w = (art[1] + 4) * (u.px || PX); sp.center.set(0.5, 2 / (art[1] + 4)); sp.scale.set(w, w, 1); u.w = w;
+    const w = (art[1] + 4) * (u.px === UI ? 1 : u.px || PX);   // a screen sprite's scale is its size in art pixels
+    sp.center.set(0.5, 2 / (art[1] + 4)); sp.scale.set(w, w, 1); u.w = w;
   }
   const spriteTop = art => art[1] * PX;   // top edge of the cell above the feet
   const shadowGeo = new THREE.PlaneGeometry(1, 1);   // shared by every shadow (never disposed)
@@ -990,27 +1037,27 @@ export function createView(canvas) {
     const sp = makeSprite(art); sp.position.set(x, 0, z); root.add(sp);
     const sh = makeShadow(art); sh.position.set(x, 0.01, z); root.add(sh); return sp;
   }
-  function makeText(text, color = '#fff', bg = null, px = PX_S, o) {   // Bramble font, one font pixel = PX_S (the pixel rule)
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({depthTest: false, transparent: true})); sp.renderOrder = 11; sp.layers.set(1);   // drawn after the night tint
+  function makeText(text, color = '#fff', bg = null, o) {   // Bramble font, one font pixel = one UI pixel, in screen space (the readable layer)
+    const sp = new THREE.Sprite(screenMat(new THREE.SpriteMaterial({depthTest: false, transparent: true}))); sp.renderOrder = 11; sp.layers.set(1);   // drawn after the night tint
     const c = worldText(text, color, bg, o); sp.center.set(0.5, c.below / c.height); sp.material.map = nearest(new THREE.CanvasTexture(c));
-    sp.scale.set(c.width * px, c.height * px, 1); return sp;
+    sp.userData.pad = bg ? 2 : 1; sp.scale.set(c.width, c.height, 1); return sp;   // scale = size in art (font) pixels
   }
 
   // hover cursor + "for sale" marker
   const cursor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({color: 0xffffff, transparent: true, opacity: 0.25, depthWrite: false}));
   cursor.rotation.x = -Math.PI / 2; cursor.visible = false; cursor.renderOrder = 2; root.add(cursor);
   // the reach of a building (Greenhouse): a flat sheet of 8 px per cell over the cells within r of its footprint, a lighter edge line
-  const rangeMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({transparent: true, depthWrite: false}));
+  // A world overlay, so it is smooth: the fill and the lighter edge line are drawn by a shader at screen resolution (the line is 0.2 cell wide with a one-pixel soft edge from fwidth).
+  const rangeU = {uSize: {value: new THREE.Vector2(1, 1)}};
+  const rangeMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({uniforms: rangeU, transparent: true, depthWrite: false,
+    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'uniform vec2 uSize; varying vec2 vUv; void main() { vec2 q = min(vUv, 1.0 - vUv) * uSize; float d = min(q.x, q.y); float e = 1.0 - clamp((d - 0.2) / max(fwidth(d), 1e-4) + 0.5, 0.0, 1.0); vec4 c = mix(vec4(1.0, 0.886, 0.431, 0.36), vec4(1.0, 0.941, 0.627, 0.95), e); gl_FragColor = c; }'}));
   rangeMesh.rotation.x = -Math.PI / 2; rangeMesh.visible = false; rangeMesh.renderOrder = 2; root.add(rangeMesh);
   let rangeKey = '';
   function setRange(r) {   // r: {x, z, w, d, range} or null
     const k = r ? [r.x, r.z, r.w, r.d, r.range].join() : '';
     if (k === rangeKey) return; rangeKey = k; rangeMesh.visible = !!r; if (!r) return;
-    const W = r.w + 2 * r.range, D = r.d + 2 * r.range, c = document.createElement('canvas'); c.width = W * 8; c.height = D * 8; const x = c.getContext('2d');
-    x.fillStyle = 'rgba(255,226,110,0.36)'; x.fillRect(0, 0, c.width, c.height);
-    x.fillStyle = 'rgba(255,240,160,0.95)'; x.fillRect(0, 0, c.width, 2); x.fillRect(0, c.height - 2, c.width, 2); x.fillRect(0, 0, 2, c.height); x.fillRect(c.width - 2, 0, 2, c.height);
-    if (rangeMesh.material.map) rangeMesh.material.map.dispose();
-    rangeMesh.material.map = nearest(new THREE.CanvasTexture(c)); rangeMesh.material.needsUpdate = true;
+    const W = r.w + 2 * r.range, D = r.d + 2 * r.range; rangeU.uSize.value.set(W, D);
     rangeMesh.scale.set(W, D, 1); rangeMesh.position.set(r.x - r.range + W / 2, 0.03, r.z - r.range + D / 2);
   }
   // a see-through building under the pointer while you place one
@@ -1018,6 +1065,7 @@ export function createView(canvas) {
 
   // ---------- buildings: 3D models. A site rises out of the ground inside a scaffold while it builds itself ----------
   const bldV = new Map();
+  const BAR_W = 16, barW = k => Math.max(0.001, Math.round(Math.min(1, k) * BAR_W));   // the fill is a whole number of art pixels
   let movingId = null;   // the building picked up with MOVE: it stays drawn dimmed where it was until you put it down
   const STEAM = ['#e8e4ef', '#cfcadb', '#ffffff'];
   // a kind with no 3D model yet (models.js has none) is drawn as its icon, standing upright in the middle of its cells
@@ -1031,20 +1079,50 @@ export function createView(canvas) {
     v.model.traverse(o => { if (o.isMesh) o.userData.bld = b.id; });
     const cx = b.x + b.fw / 2, top = modelHeight(b.kind);
     if (BUILDINGS[b.kind].station) {   // ingredient icons over a station (up to 3 kinds), and a work bar
-      v.icons = [0, 1, 2].map(k => { const ic = makeSprite(produceArt(CROPS[0]), undefined, true); ic.position.set(cx + (k - 1) * 0.8, top - 0.1, b.z + b.fd / 2 + 0.1); ic.visible = false; root.add(ic); return ic; });
+      v.icons = [0, 1, 2].map(k => { const ic = makeSprite(produceArt(CROPS[0]), undefined, true, UI); ic.position.set(cx, top - 0.1, b.z + b.fd / 2 + 0.1); ic.visible = false; root.add(ic); return ic; });
     }
     v.barBg = barSprite(0x1a1418, 0.85); v.bar = barSprite(0x7ed957, 1);
-    v.barBg.scale.set(1.0, 2 * PX, 1); v.bar.scale.set(1.0, PX, 1); v.bar.center.set(0, 0.5); v.bar.renderOrder = 11;
+    v.barBg.scale.set(BAR_W + 2, 4, 1); v.bar.scale.set(BAR_W, 2, 1); v.bar.center.set(0, 0.5); v.bar.renderOrder = 11; v.bar.material.userData.off.value.x = -BAR_W / 2;   // 16 x 2 art pixels in a 1 px frame
     root.add(v.barBg, v.bar);
     v.barY = top + 0.8; v.barBg.visible = v.bar.visible = false;
     const d = BUILDINGS[b.kind];
     if (d.hive) {   // a honey jar over a hive with a full jar, and three bees (one art pixel each) buzzing round it
-      v.jar = makeSprite(ITEMS.honey.art, undefined, true); v.jar.position.set(cx, top + 0.1, b.z + 0.6); v.jar.visible = false; root.add(v.jar);
+      v.jar = makeSprite(ITEMS.honey.art, undefined, true, UI); v.jar.position.set(cx, top + 0.1, b.z + 0.6); v.jar.visible = false; root.add(v.jar);
       v.bees = [0, 1, 2].map(i => { const sp = new THREE.Sprite(new THREE.SpriteMaterial({color: i === 1 ? 0x2a2026 : 0xf2c14e})); sp.scale.set(PX, PX, 1); sp.visible = false; sp.userData.am = 'fade'; root.add(sp); return sp; });
     }
     if (b.kind === 'lamp') { v.glow = makeGlow(3.25, WARM, cx, 0.9, b.z + 0.5, 3); v.bulb = makeGlow(0.5, WARM, cx, 1.45, b.z + 0.5); }
     if (b.kind === 'pot' || b.kind === 'cauldron') v.glow = makeGlow(2.25, FIRE, cx, 0.35, b.z + b.fd / 2, 3);
     return v;
+  }
+  // fire: drawn frames (models.js FLAME_FRAMES), one shown at a time, never a stretched model; a second flame layer runs a frame apart
+  const flame = (an, name, on, now, shift = 0) => {
+    const at = Math.floor(now / 110 + shift) % 3;
+    for (let i = 0; i < 3; i++) { const m = an[name + (i || '')]; if (m) m.visible = on && i === at; }
+  };
+  // Station icons, the out-box item, the honey jar and the work bar are pinned to the TOP of the model in screen space: the highest
+  // point of the model's top rectangle on screen (the far edge), then a stack going up from 2 art pixels above it (icon row, then the
+  // out item or jar, then the bar). At any zoom they never cover the model.
+  const pinV = new THREE.Vector3(), pinS = [0, 0, 0, 0];
+  const pinBoxes = [];   // each pinned stack's top on screen (art px, y up): pop-ups start above it
+  function pinBuilding(v, b, h, now) {
+    if (!(v.icons || v.jar || v.outSp || v.bar.visible)) return;
+    let top = -1e9, ax = 0, az = 0, n = 0;
+    for (let i = 0; i < 4; i++) { pinV.set(b.x + (i & 1) * b.fw, h, b.z + (i >> 1) * b.fd).project(camera); pinS[i] = pinV.y; if (pinV.y > top) top = pinV.y; }
+    for (let i = 0; i < 4; i++) if (pinS[i] > top - 1e-4) { ax += b.x + (i & 1) * b.fw; az += b.z + (i >> 1) * b.fd; n++; }
+    ax /= n; az /= n;
+    let y = 2;   // art px above the top point where the next thing's visible bottom goes
+    const put = (sp, bob = 0) => { sp.position.set(ax, h, az); sp.material.userData.off.value.y = y - 2 + bob; };   // a sprite's art starts 2 px above its anchor (its padding)
+    if (v.icons) { let any = false; for (const ic of v.icons) if (ic.visible) { put(ic); any = true; } if (any) y += 10; }
+    const bob = Math.round(Math.sin(now / 500 + b.id));   // a whole art pixel up and down
+    if (v.outSp && v.outSp.visible) { put(v.outSp, bob); y += 10; }
+    if (v.jar && v.jar.visible) { put(v.jar, bob); y += 10; }
+    if (v.barBg.visible || v.bar.visible) {
+      for (const sp of [v.barBg, v.bar]) { sp.position.set(ax, h, az); sp.material.userData.off.value.y = y + 2; }   // 4 px frame, centred: its bottom is at y
+      y += 4;
+    }
+    pinV.set(ax, h, az).project(camera); const u = SCR.px.value, hw = Math.max(9, (v.icons ? v.icons.length * 5 : 0));
+    const cx = (pinV.x * 0.5 + 0.5) * SCR.size.value.x / u;
+    pinBoxes.push({x0: cx - hw, x1: cx + hw, y0: (pinV.y * 0.5 + 0.5) * SCR.size.value.y / u, y1: (pinV.y * 0.5 + 0.5) * SCR.size.value.y / u + y});
   }
   function dropBldView(v) {
     if (v.fb) v.fb.material.dispose();
@@ -1076,8 +1154,8 @@ export function createView(canvas) {
       if (sb) {
         const k = Math.min(1, sb.t / sb.need);
         v.clip.constant = -0.4 + k * (h + 0.6);   // keeps y < constant (a little under 0 so low parts show from the start)
-        show(v.bar, true); show(v.barBg, true); v.bar.scale.x = Math.max(0.001, k);
-        v.barBg.position.set(cx, v.barY, cz); v.bar.position.set(cx - 0.5, v.barY, cz);
+        show(v.bar, true); show(v.barBg, true); v.bar.scale.x = barW(k);
+        v.barBg.position.set(cx, v.barY, cz); v.bar.position.set(cx, v.barY, cz);
         if (now - (v.dustT || 0) > 700) { v.dustT = now; burst(cx + (Math.random() - 0.5) * b.fw * 0.6, Math.min(h, k * h) + 0.05, cz + b.fd * 0.3, ['#d8cfae', '#bfb48e', '#a87547'], 3, {up: 1, spread: 0.5, life: 0.5}); }
       } else if (v.site) {   // just finished: drop the scaffold, pop
         const sc = v.scaf; v.site = false; setClip(v.model, null); v.scaf = null; v.popT = now;
@@ -1086,7 +1164,7 @@ export function createView(canvas) {
         burst(cx, 0.1, cz, ['#d8cfae', '#bfb48e', '#fff3b0', '#ffd166'], 22, {up: 2.6, spread: 1.6, life: 0.8});
       }
       if (v.popT !== undefined) {   // a little squash-and-stretch when a building is done (whole pixels stay square)
-        const k = (now - v.popT) / 450;
+        const k = (now - v.popT) / 300;   // 0.3 s, ends at exactly scale 1
         const f = k >= 1 ? 1 : 1 + Math.sin(k * Math.PI) * 0.08;
         v.model.scale.set(1 / Math.sqrt(f), f, 1 / Math.sqrt(f)); v.model.position.set(b.fw / 2 * (1 - 1 / Math.sqrt(f)), 0, b.fd / 2 * (1 - 1 / Math.sqrt(f)));
         if (k >= 1) delete v.popT;
@@ -1106,19 +1184,19 @@ export function createView(canvas) {
         // what is in it: one icon per kind of item (a tool needs 7 things; 3 icons read better than 7)
         const r = RECIPES[b.recipe], need = r ? recipeCount(r) : 3; cooking = !sb && !!r && b.items.length >= need;
         const kinds = [...new Set(b.items)].slice(0, 3);
-        v.icons.forEach((ic, j) => { const id = kinds[j], on = !!id && !!ITEMS[id]; show(ic, on); if (on) { swapArt(ic, ITEMS[id].art); ic.position.x = cx + (j - (kinds.length - 1) / 2) * 0.8; } });
+        v.icons.forEach((ic, j) => { const id = kinds[j], on = !!id && !!ITEMS[id]; show(ic, on); if (on) { swapArt(ic, ITEMS[id].art); ic.material.userData.off.value.x = (j - (kinds.length - 1) / 2) * 10; } });   // side by side on screen, 10 art px apart
         if (!sb) {
-          show(v.bar, cooking); show(v.barBg, cooking); v.bar.scale.x = Math.max(0.001, cooking ? Math.min(1, b.t / r.time) : 0);
-          v.barBg.position.set(cx, v.barY, cz); v.bar.position.set(cx - 0.5, v.barY, cz);
+          show(v.bar, cooking); show(v.barBg, cooking); v.bar.scale.x = barW(cooking ? b.t / r.time : 0);
+          v.barBg.position.set(cx, v.barY, cz); v.bar.position.set(cx, v.barY, cz);
         }
       }
       if (b.kind === 'bench' && cooking && now - (v.chipT || 0) > 420) { v.chipT = now; burst(cx + 0.1, 0.95, cz, ['#c08f5c', '#a87547', '#e8d2a8'], 3, {up: 1.4, spread: 0.6, life: 0.5}); }
       if (b.kind === 'cauldron') {
-        show(an.brew, b.items.length > 0); show(an.fire, cooking);
+        show(an.brew, b.items.length > 0); flame(an, 'fire', cooking, now);
         if (cooking) {
-          an.fire.scale.y = 0.75 + 0.25 * Math.sin(now / 80); an.brew.position.y = Math.sin(now / 180) * 0.01;
+          an.brew.position.y = Math.sin(now / 180) * 0.01;
           if (now - (v.steamT || 0) > 300) { v.steamT = now; burst(cx + (Math.random() - 0.5) * 0.7, 1.3, cz + 0.1, ['#8ae06a', '#c8f5b0', '#5fbf4a'], 1, {up: 0.8, spread: 0.2, life: 1, grav: -0.5}); }
-        }
+        } else an.brew.position.y = 0;   // at rest on the exact art pixel
       }
       if (b.kind === 'sprinkler' && !b.build) {
         const on = now - (v.sprayT || -1e9) < 1500; an.head.rotation.y = on ? now / 120 : an.head.rotation.y;
@@ -1134,13 +1212,11 @@ export function createView(canvas) {
         an.ship.visible = e < 0.999;
       }
       if (b.kind === 'pot') {
-        show(an.stew, b.items.length > 0); show(an.fire, !!cooking); show(an.fireY, !!cooking); show(an.ember, !cooking && !b.build);
+        show(an.stew, b.items.length > 0); flame(an, 'fire', !!cooking, now); flame(an, 'fireY', !!cooking, now, 2); show(an.ember, !cooking && !b.build);
         if (cooking) {
-          const f1 = 0.75 + 0.25 * Math.sin(now / 90), f2 = 0.7 + 0.3 * Math.sin(now / 70 + 2);
-          an.fire.scale.y = f1; an.fireY.scale.y = f2;
           an.stew.position.y = Math.sin(now / 200) * 0.01;
           if (now - (v.steamT || 0) > 350) { v.steamT = now; burst(cx + (Math.random() - 0.5) * 0.6, 1.2, cz + 0.1, STEAM, 1, {up: 0.9, spread: 0.15, life: 1.1, grav: -0.4}); }
-        }
+        } else an.stew.position.y = 0;
       }
       if (b.kind === 'kennel') show(an.food, s.food > 0);
       if (b.kind === 'well') an.water.position.y = Math.sin(now / 700) * 0.008;
@@ -1148,7 +1224,7 @@ export function createView(canvas) {
       if (b.kind === 'fishpond' && an.water) an.water.position.y = Math.sin(now / 800 + b.id) * 0.006;
       // made items waiting in the out box: the first one floats over the building until a pet carries them to storage
       const outId = b.out && b.out.length && !b.build && ITEMS[b.out[0]] ? b.out[0] : null;
-      if (outId && !v.outSp) { v.outSp = makeSprite(ITEMS[outId].art, undefined, true); v.outSp.visible = false; root.add(v.outSp); }
+      if (outId && !v.outSp) { v.outSp = makeSprite(ITEMS[outId].art, undefined, true, UI); v.outSp.visible = false; root.add(v.outSp); }
       if (v.outSp) {
         show(v.outSp, !!outId);
         if (outId) { swapArt(v.outSp, ITEMS[outId].art); v.outSp.position.set(cx, h + 0.1 + Math.sin(now / 500 + b.id) * 0.04, cz); }
@@ -1163,6 +1239,7 @@ export function createView(canvas) {
           sp.position.set(b.x + 0.5 + Math.cos(a) * r, 0.75 + 0.25 * Math.sin(now / 310 + i * 1.7), b.z + 0.5 + Math.sin(a * 1.3) * r);
         });
       }
+      pinBuilding(v, b, h, now);
       if (b.kind === 'lamp') { const lit = !b.build && nightK > 0.25; an.lit.visible = lit; an.off.visible = !lit; v.glow.material.opacity = lit ? nightK * (0.92 + 0.08 * Math.sin(now / 230 + b.id)) : 0; v.bulb.material.opacity = lit ? nightK * 0.6 : 0; }
       if (v.glow && b.kind !== 'lamp') v.glow.material.opacity = cooking ? nightK * (0.8 + 0.2 * Math.sin(now / 90)) : 0;
     }
@@ -1197,7 +1274,7 @@ export function createView(canvas) {
 uniform float cfT, cfNight, cfQ, cfSeed, cfMut; uniform vec3 cfCol;
 float cfH(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 bool cfM(float b) { return mod(floor(cfMut / b), 2.0) >= 1.0; }
-float cfA(vec2 p) { return texture2D(map, p).a > 0.5 ? 1.0 : 0.0; }
+float cfA(vec2 p) { return texture2D(map, (floor(p * 12.0) + 0.5) / 12.0).a > 0.5 ? 1.0 : 0.0; }   // snapped to the art pixel: the texture is 1 texel per art pixel and linear filtered
 // true when one of the four straight lines from this texel is clear for 3 texels (so the texel is outside the art, not in a gap)
 bool cfOpen(vec2 u) { vec2 px = vec2(1.0 / 12.0); for (int i = 0; i < 4; i++) { vec2 d = i == 0 ? vec2(px.x, 0.0) : i == 1 ? vec2(-px.x, 0.0) : i == 2 ? vec2(0.0, px.y) : vec2(0.0, -px.y);
     if (cfA(u + d) + cfA(u + 2.0 * d) + cfA(u + 3.0 * d) < 0.5) return true; } return false; }
@@ -1213,13 +1290,13 @@ vec4 cropFx() {
   bool gi = cfM(1.0), go = cfM(2.0), qu = cfM(4.0), ha = cfM(8.0), he = cfM(16.0), gl = cfM(32.0), sw = cfM(64.0), tw = cfM(128.0);
   if (c.a > 0.5) {
     vec3 col = c.rgb; float add = 0.0;
-    if (go) { col *= vec3(1.2, 1.0, 0.5); float s = cfH(g + sd); add += 0.3 * step(0.8, s) * pow(0.5 + 0.5 * sin(t * 5.0 + s * 60.0), 3.0); float bd = mod(sc.x + sc.y - t * 6.0 + sd, 9.0); add += 0.15 * smoothstep(0.0, 0.7, bd) * smoothstep(1.9, 0.9, bd); }
+    if (go) { col *= vec3(1.2, 1.0, 0.5); float s = cfH(g + sd); add += 0.3 * smoothstep(0.78, 0.82, s) * pow(0.5 + 0.5 * sin(t * 5.0 + s * 60.0), 3.0); float bd = mod(sc.x + sc.y - t * 6.0 + sd, 9.0); add += 0.15 * smoothstep(0.0, 0.7, bd) * smoothstep(1.9, 0.9, bd); }
     if (ha) { col *= vec3(0.9, 0.98, 1.1); float bd = mod(sc.y + t * 3.0 + sd, 8.0); col = mix(col, vec3(0.6, 0.85, 1.0), 0.4 * smoothstep(0.0, 0.8, bd) * smoothstep(2.8, 1.8, bd)); }
     if (he) { float b = fract(t / 1.3 + sd * 0.1); float p = smoothstep(0.0, 0.04, b) * smoothstep(0.17, 0.08, b) + 0.6 * smoothstep(0.2, 0.26, b) * smoothstep(0.38, 0.3, b); col = mix(col, vec3(1.0, 0.3, 0.28), 0.32 * p); }
     if (gl) { float p = sin(t * 2.4 + sd) * 0.5 + 0.5; add += (0.08 + 0.15 * p) * (1.0 + cfNight); col = mix(col, vec3(0.6, 1.0, 0.75), 0.1 + 0.15 * p); }
-    if (qu) { float cy = fract(t / 1.1 + sd * 0.07); float sy = cy / 0.85 * 12.0; add += 0.3 * smoothstep(1.3, 0.2, abs(sc.y - sy)) * step(cy, 0.85); }
+    if (qu) { float cy = fract(t / 1.1 + sd * 0.07); float sy = cy / 0.85 * 12.0; add += 0.3 * smoothstep(1.3, 0.2, abs(sc.y - sy)) * smoothstep(0.85, 0.78, cy); }
     if (cfQ >= 2.0) { float per = cfQ > 2.5 ? 2.2 : 3.4, wd = cfQ > 2.5 ? 2.0 : 1.2; float ph = fract((t + sd * 0.3) / per); float pos = ph * (24.0 + wd * 2.0) - wd; float d = sc.x + (12.0 - sc.y) - 1.0; add += (cfQ > 2.5 ? 0.3 : 0.2) * smoothstep(wd, wd * 0.2, abs(d - pos)); }
-    if (cfQ > 0.5) { float h = cfH(g * 1.7 + sd * 3.1); if (h > 0.97) col = mix(col, vec3(1.0), 0.5 * pow(0.5 + 0.5 * sin(t * 2.6 + h * 400.0), 12.0) * smoothstep(0.8, 0.1, length(sc - g - 0.5))); }   // a rare soft glint
+    if (cfQ > 0.5) { float h = cfH(g * 1.7 + sd * 3.1); if (h > 0.96) col = mix(col, vec3(1.0), 0.5 * smoothstep(0.96, 0.985, h) * pow(0.5 + 0.5 * sin(t * 2.6 + h * 400.0), 12.0) * smoothstep(0.8, 0.1, length(sc - g - 0.5))); }   // a rare soft glint, fading in with its hash (no hard switch)
     return vec4(min(col * (1.0 + min(add, 0.35)), 1.0), 1.0);   // brighten by at most 35%: dark pixels stay dark
   }
   // transparent texels. Nothing here may fill a gap inside the art's outline: only an OUTSIDE EDGE texel (exactly one opaque
@@ -1234,7 +1311,7 @@ vec4 cropFx() {
       vec2 p = floor(vec2(cfH(vec2(fk, st + sd)), cfH(vec2(st, fk * 3.1 + sd))) * 10.0) + 1.5, dd = abs(sc - p);
       float star = smoothstep(0.75, 0.0, length(dd)) + 0.7 * max(smoothstep(1.5, 0.0, dd.x) * smoothstep(0.3, 0.0, dd.y), smoothstep(1.5, 0.0, dd.y) * smoothstep(0.3, 0.0, dd.x));
       sa = max(sa, env * env * min(star, 1.0)); }
-    if (sa > 0.02) return vec4(mix(vec3(1.0, 0.45, 0.72), vec3(1.0, 0.85, 0.94), sa), sa); }
+    if (sa > 0.004) return vec4(mix(vec3(1.0, 0.45, 0.72), vec3(1.0, 0.85, 0.94), sa), sa); }
   if (edge && gi && !ck) return vec4(0.16, 0.1, 0.07, 1.0);   // Giant: a dark outline (every other edge texel)
   // Grade: a soft thin glow around the silhouette (alpha falls off with distance from the art; shaders may be finer than the art pixels)
   float cv = min(cfCov(vUv) * 2.4, 1.0);
@@ -1305,13 +1382,13 @@ vec4 cropFx() {
         swapArt(sp, art); cropFxApply(sp, c, i); show(sp, true, false);   // v1.3: a new stage pops (planting pops below)
         sp.position.set(cx, 0, cz);
         // a new crop pops up out of the soil; grown ones lean smoothly in the shared wind (sprite shader), and ripe ones rustle now and then
-        // (rooted: they turn about their feet, never leave the ground)
-        const pt = popT.get(i), k = pt === undefined ? 1 : Math.min(1, (now - pt) / 320);
+        // (rooted: they hop one art pixel, no turning or stretching)
+        const pt = popT.get(i), k = pt === undefined ? 1 : Math.min(1, (now - pt) / 280);   // under 0.3 s, ends at exactly scale 1
         if (k >= 1 && pt !== undefined) popT.delete(i);
         const f = k < 1 ? 0.3 + 0.7 * k + 0.3 * Math.sin(k * Math.PI) : 1;
         sp.scale.set(sp.userData.w * f, sp.userData.w * f, 1);
-        const rp = ripe ? ((now / 1000 + (i % 97) * 0.37) % 3.5) / 0.45 : 1;   // a 0.45 s rustle every 3.5 s
-        sp.material.rotation = (rp < 1 ? Math.sin(rp * Math.PI * 4) * 0.12 * (1 - rp) : 0);
+        const hr = ripe ? (now / 1000 + (i % 97) * 0.37) % 3.5 : 9;   // ripe: two hops of one art pixel in 0.25 s every 3.5 s (a whole-pixel hop, no turning)
+        sp.position.y = hr < 0.1 || (hr >= 0.15 && hr < 0.25) ? PX : 0;
       } else if (sp) show(sp, false);   // picked or cleared: shrinks away
       if (!c && t.sign) {
         const art = produceArt(cropById[t.sign]);
@@ -1320,13 +1397,13 @@ vec4 cropFx() {
       } else if (sg) show(sg, false);
       let dp = dropSp.get(i);
       const dry = c && c.g < 1 && c.wet <= 0;
-      if (dry && !dp) { dp = makeSprite(STATUS.drop, undefined, true, PX_S); dp.material.transparent = true; dp.visible = false; root.add(dp); dropSp.set(i, dp); }
+      if (dry && !dp) { dp = makeSprite(STATUS.drop, undefined, true, UI); dp.material.transparent = true; dp.visible = false; root.add(dp); dropSp.set(i, dp); }
       if (dp) {
         show(dp, !!dry);
         if (dry) { dp.position.set(cx - bz * 0.28, 0, cz + bx * 0.28).addScaledVector(camUp, 0.5 + Math.sin(now / 250 + i) * 0.04); dp.material.opacity = 0.7 + 0.3 * Math.sin(now / 400 + i); }
       }
       let gp = gemSp.get(i); const gem = c && c.g >= 1 && c.q > 0;
-      if (gem && !gp) { gp = makeSprite(STATUS.gem[c.q], undefined, true, PX_S); gp.material.transparent = true; gp.visible = false; root.add(gp); gemSp.set(i, gp); }
+      if (gem && !gp) { gp = makeSprite(STATUS.gem[c.q], undefined, true, UI); gp.material.transparent = true; gp.visible = false; root.add(gp); gemSp.set(i, gp); }
       if (gp) {
         if (gem) swapArt(gp, STATUS.gem[c.q]);
         show(gp, !!gem);
@@ -1337,17 +1414,17 @@ vec4 cropFx() {
     for (const m of [cropSp, signSp, dropSp, gemSp]) for (const [i, sp] of m) if (!seen.has(i)) show(sp, false);
     for (const i of tileWas.keys()) if (!seen.has(i)) tileWas.delete(i);
   }
-  const barSprite = (color, op) => { const sp = new THREE.Sprite(new THREE.SpriteMaterial({color, transparent: true, opacity: op, depthTest: false})); sp.renderOrder = 10; sp.userData.am = 'fade'; return sp; };   // fades: its width is the progress
+  const barSprite = (color, op) => { const sp = new THREE.Sprite(screenMat(new THREE.SpriteMaterial({color, transparent: true, opacity: op, depthTest: false}))); sp.renderOrder = 10; sp.layers.set(1); sp.userData.am = 'fade'; return sp; };   // screen space: scale = art pixels   // fades: its width is the progress
   // eggs
   // one sprite per egg (keyed by the egg itself, so a hatch takes that egg's sprite away, not the last one's)
-  const eggV = new Map(), NEST_Y = 2.25 * PX;
+  const eggV = new Map(), NEST_Y = 2 * PX;   // a whole art pixel above the ground
   function syncEggs(s, now) {
     const seen = new Set();
     for (const e of s.eggs) {
       seen.add(e); let sp = eggV.get(e);
       if (!sp) { sp = makeSprite(['items8', 8, 0, 0]); root.add(sp); eggV.set(e, sp); appear(sp); }
       swapArt(sp, ['items8', 8, EGG_COL[e.kind] ?? 0, e.t > HATCH_TIME * 0.6 ? 1 : 0]);   // cracks: pops
-      const wob = e.t > HATCH_TIME * 0.6 ? Math.sin(now / 60) * 0.05 * (e.t / HATCH_TIME) : 0;
+      const wob = e.t > HATCH_TIME * 0.6 ? Math.round(Math.sin(now / 60) * 1.2 * (e.t / HATCH_TIME)) * PX : 0;   // a whole art pixel left or right
       sp.position.set(e.x + wob, NEST_Y, e.z);
     }
     for (const [e, sp] of eggV) if (!seen.has(e)) { eggV.delete(e); vanish(sp, () => unroot(sp)); }
@@ -1377,11 +1454,11 @@ vec4 cropFx() {
       if (!v) {
         const art = artFor(a), sp = makeSprite(art); sp.userData.agent = a.id; root.add(sp);
         const sh = makeShadow(art);
-        const carry = makeSprite(produceArt(CROPS[0]), undefined, true), drop = makeSprite(STATUS.drop, undefined, true, PX_S);
-        const zz = makeText('Z z', '#fff', null, PX_S), hungry = makeText('HUNGRY', '#ffb36b', null, PX_S);
+        const carry = makeSprite(produceArt(CROPS[0]), undefined, true), drop = makeSprite(STATUS.drop, undefined, true, UI);
+        const zz = makeText('Z z', '#fff', null), hungry = makeText('HUNGRY', '#ffb36b', null);
         const ring = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.42, 32), new THREE.MeshBasicMaterial({color: 0xffd166, transparent: true, opacity: 0.95, depthWrite: false}));
         ring.rotation.x = -Math.PI / 2; ring.renderOrder = 2;
-        const heart = makeSprite(STATUS.heart, undefined, true, PX_S), cloud = makeSprite(STATUS.cloud, undefined, true, PX_S);   // mood: Joyful / Glum
+        const heart = makeSprite(STATUS.heart, undefined, true, UI), cloud = makeSprite(STATUS.cloud, undefined, true, UI);   // mood: Joyful / Glum
         root.add(sh, carry, drop, zz, hungry, ring, heart, cloud);
         const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]),
           new THREE.LineBasicMaterial({color: 0xf4f0e8, transparent: true, opacity: 0.8}));
@@ -1438,16 +1515,49 @@ vec4 cropFx() {
       if (citem) { swapArt(v.carry, citem.art); v.carry.position.set(a.x, y0, a.z).addScaledVector(camUp, overhead ? spriteTop(art) - PX : headY); }
       show(v.carry, !!citem);   // put down: it shrinks where it was let go
       // status markers float over the head on screen at any camera tilt and turn (world up is into the screen from above)
-      const at = (o, up, right = 0) => o.position.set(a.x, y0, a.z).addScaledVector(camUp, up).addScaledVector(camRight, right);
+      const at = (o, up, right = 0) => { o.position.set(a.x, y0, a.z).addScaledVector(camUp, up); o.material.userData.off.value.x = right; };   // right: art pixels on screen
       show(v.drop, a.water > 0 && !cid && a.kind !== 'farmer'); at(v.drop, headY + (a.mode === 'hungry' ? 0.45 : 0));
-      show(v.zz, a.mode === 'rest'); at(v.zz, headY + 0.1 + Math.sin(now / 400 + a.id * 2) * 0.06, 0.3);   // sleepers side by side bob out of step
+      show(v.zz, a.mode === 'rest'); at(v.zz, headY + 0.1 + Math.sin(now / 400 + a.id * 2) * 0.06, 10);   // sleepers side by side bob out of step
       show(v.hungry, a.mode === 'hungry'); at(v.hungry, headY + 0.1);
-      show(v.heart, a._mt === 'joyful'); at(v.heart, headY + 0.08 + Math.sin(now / 500 + a.id) * 0.03, -0.28);   // only the two extremes get a marker
-      show(v.cloud, a._mt === 'glum'); at(v.cloud, headY + 0.08, -0.28);
+      show(v.heart, a._mt === 'joyful'); at(v.heart, headY + 0.08 + Math.sin(now / 500 + a.id) * 0.03, -10);   // only the two extremes get a marker
+      show(v.cloud, a._mt === 'glum'); at(v.cloud, headY + 0.08, -10);
       show(v.ring, selected === a.id); v.ring.position.set(a.x, 0.015, a.z);
     }
     for (const [id, v] of agV) if (!seen.has(id)) { for (const o of Object.values(v)) if (o && o.isObject3D) vanish(o, () => root.remove(o)); agV.delete(id); }
   }
+  // ---------- declutter of the readable layer (screen space, every frame) ----------
+  // Markers of things that stand close together can overlap on screen. In order of importance (HUNGRY and needs water, the crop's
+  // water drop, a tool mark, a grade gem, then Zz and moods) each marker keeps its place if its art box (padding cut off) clears the
+  // ones already placed by at least 1 art pixel; otherwise it moves up by its own height plus 1; if it still overlaps it is hidden.
+  // Pop-ups are never moved. A handful of markers, so a sort and an O(n^2) pass cost nothing.
+  const dcList = [], dcPlaced = [], dcV = new THREE.Vector3();
+  function declutter() {
+    dcList.length = 0; dcPlaced.length = 0;
+    for (const b of pinBoxes) dcPlaced.push({kind: 'station', x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1});   // station stacks (icons, out item, jar, bar) are placed first: pet markers next to a station move clear of them
+    const add = (sp, pr, kind) => { if (sp && sp.visible && sp.parent) dcList.push({sp, pr, kind}); };
+    for (const v of agV.values()) { add(v.hungry, 0, 'hungry'); add(v.drop, 0, 'water'); add(v.zz, 4, 'zz'); add(v.heart, 4, 'heart'); add(v.cloud, 4, 'cloud'); }
+    for (const sp of dropSp.values()) add(sp, 1, 'cropdrop');
+    for (const sp of markSp.values()) add(sp, 2, 'mark');
+    for (const sp of gemSp.values()) add(sp, 3, 'gem');
+    for (const m of dcList) m.sp.material.userData.off.value.y = 0;
+    if (dcList.length < 2 && !dcPlaced.length) { for (const m of dcList) dcPlaced.push(dcBox(m, 0)); return; }
+    dcList.sort((a, b) => a.pr - b.pr);
+    const hit = b => dcPlaced.some(p => b.x0 < p.x1 + 1 && p.x0 < b.x1 + 1 && b.y0 < p.y1 + 1 && p.y0 < b.y1 + 1);
+    for (const m of dcList) {
+      let b = dcBox(m, 0); if (!b) continue;
+      if (hit(b)) { b = dcBox(m, b.y1 - b.y0 + 1); if (hit(b)) { m.sp.material.userData.off.value.y = -1e4; continue; } }   // still overlapping: hidden
+      dcPlaced.push(b);
+    }
+  }
+  function dcBox(m, dy) {   // the marker's art box on screen in art pixels (y up), padding cut off; dy moves it up
+    const sp = m.sp, u = SCR.px.value, o = sp.material.userData.off.value, pad = sp.userData.pad || 0;
+    dcV.copy(sp.position).project(camera); if (dcV.z > 1 || dcV.z < -1) return null;
+    const ax = (dcV.x * 0.5 + 0.5) * SCR.size.value.x / u, ay = (dcV.y * 0.5 + 0.5) * SCR.size.value.y / u, w = sp.scale.x, h = sp.scale.y;
+    const x0 = ax + o.x + Math.floor(-sp.center.x * w + 0.5) + pad, y0 = ay + dy + Math.floor(-sp.center.y * h + 0.5) + pad;
+    if (dy) o.y = dy;
+    return {kind: m.kind, x0, y0, x1: x0 + w - 2 * pad, y1: y0 + h - 2 * pad};
+  }
+
   // ---------- critters: they flutter from spot to spot; a ladybug walks. Fireflies glow at night ----------
   const critV = new Map(), critOut = [], FLY_MS = 900, FLY_TAIL = [-2.5 * PX, 4 * PX];   // the tail's centre in the 8 px firefly art: 2.5 px left of the middle, 4 px above the feet
   // layer 3: a light (lamp, fire) drawn into the light map; layer 2: a glow added on top (fireflies)
@@ -1478,6 +1588,7 @@ vec4 cropFx() {
       if (c.x !== v.tx || c.z !== v.tz) { v.fx = v.x; v.fz = v.z; v.tx = c.x; v.tz = c.z; v.t0 = now; if (Math.hypot(v.tx - v.fx, v.tz - v.fz) > 0.05) v.fd = [v.tx - v.fx, v.tz - v.fz]; }
       const k = Math.min(1, (now - v.t0) / FLY_MS), e = k * k * (3 - 2 * k), moving = k < 1, b = Math.min(1, (now - v.born) / 700);
       v.x = v.fx + (v.tx - v.fx) * e; v.z = v.fz + (v.tz - v.fz) * e;
+      if (C.walk && !moving) { v.x = Math.round(v.tx / PX) * PX; v.z = Math.round(v.tz / PX) * PX; }   // a walker at rest sits on a whole art pixel
       v.y = C.walk ? 0 : 0.3 + Math.sin(now / 350 + v.ph) * 0.06 + Math.sin(k * Math.PI) * 0.45 + (1 - b) * (1 - b) * 1.5;   // flies in from above
       const fr = C.walk ? (moving ? Math.floor(now / 140) % 2 : 0) : Math.floor(now / (moving ? 90 : 260)) % 2;
       if (v.fd) {   // faces the way it last flew or walked, as seen from the camera (any turn)
@@ -1506,7 +1617,7 @@ vec4 cropFx() {
 
   // ---------- the sky behind the see-through canvas: a CSS gradient by time of day, and sparse pixel stars at night ----------
   // Our own layer sits just under #desk (which is made see-through), so the page's night dimming of #desk cannot crush it. The
-  // gradient string is rebuilt only when the time of day moved by 1/48; the stars are redrawn 4 times a second, only at night.
+  // gradient string is rebuilt only when the time of day moved by 1/240 (under one colour step); the stars are redrawn every frame, only at night.
   const SKY = {day: [[96, 168, 232], [168, 212, 242], [252, 238, 214]], dusk: [[108, 104, 184], [236, 146, 168], [255, 196, 142]], night: [[22, 28, 80], [38, 44, 110], [76, 70, 138]]};
   const CLOUDC = {day: [255, 255, 255], dusk: [255, 212, 204], night: [118, 130, 184]};
   const deskEl = document.getElementById('desk');
@@ -1529,14 +1640,15 @@ vec4 cropFx() {
     starG.clearRect(0, 0, W, H);
     for (const [x, y, ph, sp] of stars) {
       const v = Math.sin(calmMQ.matches ? ph : now / 1000 * sp + ph);   // each star at its own slow pace
-      starG.fillStyle = v > 0.5 ? '#ffffff' : v > -0.3 ? 'rgba(220,226,255,0.6)' : 'rgba(200,208,255,0.25)'; starG.fillRect(x, y, 2, 2);
+      const k = Math.max(0, Math.min(1, (v + 0.5) / 1.2)), a = 0.25 + 0.75 * k * k * (3 - 2 * k);   // the twinkle is a smooth alpha, not three steps
+      starG.fillStyle = 'rgba(' + Math.round(200 + 55 * k) + ',' + Math.round(208 + 47 * k) + ',255,' + a.toFixed(3) + ')'; starG.fillRect(x, y, 2, 2);
     }
   }
   function stepSky(n, now) {
     if (!skyEl) return;
-    const q = Math.round(n * 48);
+    const q = Math.round(n * 240);
     if (q !== skyQ) {
-      skyQ = q; const nn = q / 48, w = Math.sin(Math.min(1, nn) * Math.PI);
+      skyQ = q; const nn = q / 240, w = Math.sin(Math.min(1, nn) * Math.PI);
       for (let r = 0; r < 3; r++) for (let k = 0; k < 3; k++) rgbs[r * 3 + k] = skyMix(SKY.day[r], SKY.night[r], SKY.dusk[r], nn, w, k);
       skyEl.style.background = `linear-gradient(rgb(${rgbs[0]},${rgbs[1]},${rgbs[2]}),rgb(${rgbs[3]},${rgbs[4]},${rgbs[5]}) 55%,rgb(${rgbs[6]},${rgbs[7]},${rgbs[8]}))`;
       starC.style.opacity = Math.max(0, Math.min(1, (nn - 0.3) / 0.5)).toFixed(2);
@@ -1545,7 +1657,7 @@ vec4 cropFx() {
         m.setRGB(skyMix(CLOUDC.day, CLOUDC.night, CLOUDC.dusk, nn, w, 0) / 255 * hz, skyMix(CLOUDC.day, CLOUDC.night, CLOUDC.dusk, nn, w, 1) / 255 * hz, skyMix(CLOUDC.day, CLOUDC.night, CLOUDC.dusk, nn, w, 2) / 255 * Math.min(1, hz + 0.04));
       }
     }
-    if (n > 0.3 && now - starT > 250) { starT = now; drawStars(now); }
+    if (n > 0.3 && now !== starT) { starT = now; drawStars(now); }   // every drawn frame (about 170 two-pixel rects): the twinkle is continuous
   }
 
   // ---------- day and night ----------
@@ -1581,7 +1693,15 @@ vec4 cropFx() {
 
   // floating numbers: white pixel font, drift up and fade
   const floats = [], FLOATSTYLE = {out: '#2e2018'};   // light letters, a 1 px dark brown outline
-  function addFloat(e, color, up = 1.3, life = 1.1) { const sp = makeText(e.text, color || e.color, null, PX_S, FLOATSTYLE); sp.position.set(e.x, 0, e.z).addScaledVector(camUp, up); root.add(sp); floats.push({sp, t: 0, life}); }
+  // A pop-up is pinned to a world point and rises by a screen offset (art pixels, snapped to whole device pixels by the shader), so it
+  // rises the same at every zoom. `minor` ones (+12, -1 food, +1 Carrot: a sign and a number) are hidden while the camera is far.
+  const MINOR = /^[+-]\d/;
+  function addFloat(e, color, up = 1.3, life = 1.1) {
+    const sp = makeText(e.text, color || e.color, null, FLOATSTYLE); sp.position.set(e.x, 0, e.z).addScaledVector(camUp, 0.3); root.add(sp);   // pinned just over the spot; the height is a screen offset
+    const base = Math.round(up * 11);   // art px above the pinned point at the start (1.3 -> 14): the same height at every zoom
+    sp.material.userData.off.value.y = base;
+    floats.push({sp, t: 0, life, base, rise: 0, minor: MINOR.test(e.text)});
+  }
   function onEvent(s, e) {
     if (e.type === 'float') addFloat(e, e.color || '#fff3c8');
     else if (e.type === 'hatch') { addFloat(e, '#fff3c8'); burst(e.x, NEST_Y + 0.25, e.z, ['#f4efe2', '#e0d6bf', '#ffffff'], 10, {up: 1.8, spread: 0.8, life: 0.5}); }   // eggshell
@@ -1625,14 +1745,22 @@ vec4 cropFx() {
   }
   function stepFloats(dt) {
     for (let i = floats.length - 1; i >= 0; i--) {
-      const f = floats[i]; f.t += dt; f.sp.position.y += dt * 0.9 * Math.max(0.15, 1 - f.t / f.life); f.sp.material.opacity = f.t < f.life - 0.4 ? 1 : Math.max(0, (f.life - f.t) / 0.4);
+      const f = floats[i];
+      { // start above the top of the markers / the station stack it stands on, plus 2 art px (pop-ups never move each other)
+        dcV.copy(f.sp.position).project(camera); const u = SCR.px.value, ax = (dcV.x * 0.5 + 0.5) * SCR.size.value.x / u, ay = (dcV.y * 0.5 + 0.5) * SCR.size.value.y / u, hw = f.sp.scale.x / 2;
+        let need = 0; for (const list of [pinBoxes, dcPlaced]) for (const b of list) if (b && b.x0 < ax + hw && ax - hw < b.x1 && b.y1 > ay && b.y0 < ay + 40) need = Math.max(need, b.y1 + 2 - ay);
+        f.base = Math.max(f.base0 || (f.base0 = f.base), Math.round(need));
+      }
+      f.t += dt; f.rise += dt * 24 * Math.max(0.15, 1 - f.t / f.life); f.sp.material.userData.off.value.y = f.base + f.rise; f.sp.visible = !(f.minor && farCam); f.sp.material.opacity = f.t < f.life - 0.4 ? 1 : Math.max(0, (f.life - f.t) / 0.4);
       if (f.t > f.life) { root.remove(f.sp); f.sp.material.map.dispose(); f.sp.material.dispose(); floats.splice(i, 1); }
     }
+    pinBoxes.length = 0;
   }
 
   // ---------- v1.3 animations: nothing in the world pops in or out ----------
   // show(o, on) is o.visible = on, animated: things grow in and shrink or fade out in a few 50 ms steps, the same
-  // stepped snap as the UI's steps() easing. appear(o) / vanish(o, done) do it for things added or removed (done runs
+  // stepped snap as the UI's steps() easing (pixel art only: sprites and models pop and rise in 50 ms steps; rings, soft shadows, lines, glows
+  // and ground fades are smooth things and ease continuously every frame instead). appear(o) / vanish(o, done) do it for things added or removed (done runs
   // after the out-animation: remove and dispose there). swapArt pops a sprite when its art changes (a growth stage).
   // A tween only touches scale, opacity and visible and always ends on the exact resting values, so a sprite rests at
   // its true pixel size (the pixel rule). Off until the first frame is drawn (a loaded farm is just there) and with
@@ -1659,9 +1787,14 @@ vec4 cropFx() {
   }
   function stepAnims(now) {
     for (const [o, a] of anims) {
-      const c = CURVE[a.mode][a.kind === 'out' ? 1 : 0], i = Math.floor((now - a.t0) / STEP);
+      const c = CURVE[a.mode][a.kind === 'out' ? 1 : 0], sm = a.mode === 'fade' || a.mode === 'xfade' || a.mode === 'flat', i = sm ? Math.floor((now - a.t0) / (STEP * (a.mode === 'xfade' ? 1.6 : 1))) : Math.floor((now - a.t0) / STEP);
       if (i >= c.length || calmMQ.matches) { settle(o, a); if (a.kind === 'out') o.visible = false; if (a.done) a.done(); continue; }
-      const f = c[i], w = o.userData.w, sx = w || a.sx, sy = w || a.sy, m = a.mode;
+      const m = a.mode, w = o.userData.w, sx = w || a.sx, sy = w || a.sy;
+      let f = c[i];
+      if (m === 'fade' || m === 'xfade' || m === 'flat') {   // smooth things (rings, soft shadows, lines, ground pixels, glows) ease continuously every frame
+        const p = (now - a.t0) / (STEP * c.length * (m === 'xfade' ? 1.6 : 1)), e = p * p * (3 - 2 * p);
+        f = a.kind === 'out' ? (m === 'flat' ? 0.75 * (1 - e) : 1 - e) : (m === 'flat' ? 0.5 + 0.5 * backOut(p) : e);
+      }
       if (m === 'pop' || m === 'swap' || m === 'flat') o.scale.set(sx * f, sy * f, a.sz);
       else if (m === 'rise') o.scale.set(a.sx, a.sy * f, a.sz);
       if (a.m && (m === 'fade' || m === 'xfade' || (a.kind === 'out' && m !== 'rise'))) { a.m.transparent = true; a.m.opacity = a.op * f; }
@@ -1714,8 +1847,8 @@ vec4 cropFx() {
       const a = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data, b = groundSnap(x0, z0).getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
       let same = true; for (let i = 0; i < a.length && same; i++) same = a[i] === b[i];
       if (same) continue;
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(SNAP, SNAP), new THREE.MeshBasicMaterial({map: nearest(new THREE.CanvasTexture(cv)), transparent: true, depthWrite: false,
-        polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4}));
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(SNAP, SNAP), aaMat(new THREE.MeshBasicMaterial({map: aa(new THREE.CanvasTexture(cv)), transparent: true, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4})));
       m.rotation.x = -Math.PI / 2; m.position.set(x0 + SNAP / 2, 0.004, z0 + SNAP / 2); m.userData.am = 'xfade'; m.renderOrder = -1; root.add(m);
       vanish(m, () => { root.remove(m); m.geometry.dispose(); m.material.map.dispose(); m.material.dispose(); });
     }
@@ -1767,7 +1900,7 @@ vec4 cropFx() {
       idx.push(i, i + 3, i + 2, i, i + 2, i + 1);
     }
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(idx);
-    const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({map: c.t})); mesh.frustumCulled = false; root.add(mesh);
+    const mesh = new THREE.Mesh(g, aaMat(new THREE.MeshBasicMaterial({map: c.t}))); mesh.frustumCulled = false; root.add(mesh);
     c.mesh.visible = false;
     const sp = new Float32Array(CS * CS * 48), su = new Float32Array(CS * CS * 32), si = [], e = 0.003;
     for (let tx = 0; tx < CS; tx++) for (let tz = 0; tz < CS; tz++) {
@@ -1781,7 +1914,7 @@ vec4 cropFx() {
     }
     const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(sp, 3)); sg.setAttribute('uv', new THREE.BufferAttribute(su, 2)); sg.setIndex(si);
     const stex = cliffTex(1); stex.wrapT = THREE.RepeatWrapping;
-    const skirt = new THREE.Mesh(sg, new THREE.MeshBasicMaterial({map: stex, side: THREE.DoubleSide})); skirt.frustumCulled = false; root.add(skirt);
+    const skirt = new THREE.Mesh(sg, aaMat(new THREE.MeshBasicMaterial({map: stex, side: THREE.DoubleSide}))); skirt.frustumCulled = false; root.add(skirt);
     const an = {cx, cz, x0, z0, c, mesh, skirt: sg, skirtMesh: skirt, del, t: 0, cues: []};
     for (let d = 0; d < CS; d += 2) {   // dust and a rising pluck where a row lands (one tile per row, every other row)
       const along = hash(d * 13 + cx, d * 7 + cz) % CS, tx = dir < 2 ? (dir === 0 ? d : CS - 1 - d) : along, tz = dir < 2 ? along : (dir === 2 ? d : CS - 1 - d);
@@ -1801,10 +1934,16 @@ vec4 cropFx() {
   }
 
   // ---------- camera ----------
-  let started = false;
+  let started = false, farCam = false;
+  // the readable layer's scale: one UI pixel = window.uiPxDev device pixels, as drawing-buffer pixels (the buffer may be a lower ratio than the screen); read every frame (the UI size can change)
+  function updScreen() {
+    const dpr = window.devicePixelRatio || 1, pr = renderer.getPixelRatio(), dev = window.uiPxDev || Math.max(1, Math.round(2 * dpr));
+    SCR.px.value = Math.max(1, Math.round(dev * pr / dpr)); renderer.getDrawingBufferSize(SCR.size.value);
+    farCam = canvas.clientHeight > 0 && PX / perPx() * dpr < FAR_PX;
+  }
   function resize() {
     const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return;
-    renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+    renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); updScreen();
     HOME.dist = Math.min(60, 26 / Math.min(1, camera.aspect * 1.2));   // narrow screens start further back
     if (!started) { cam.dist = view.dist = HOME.dist; started = true; }
   }
@@ -1822,8 +1961,8 @@ vec4 cropFx() {
   const keys = {};
   // Cinematic orbit (title menu, and the Settings option in play). The yaw target (cam.yaw) advances at a steady rate while
   // k (0..1, eased in) says how much of it applies; the slow pitch / zoom sine is a pure offset on the drawn view, weighted by ko.
-  // Time comes only from the frame dt. Any camera input sets idle = 0; in play the orbit resumes after IDLE_S seconds.
-  const CINE = {rate: 360 / 105, idleS: 20};   // degrees per second (one turn in 105 s)
+  // Time comes only from the frame dt. Any camera input sets idle = 0; in play the orbit resumes after CINE.idleS seconds with no input.
+  const CINE = {rate: 360 / 105, idleS: 90};   // idleS 90 (Binaya, 2026-11-28: "after a longer wait"; was 20)   // degrees per second (one turn in 105 s)
   const cine = {mode: null, idle: 0, k: 0, ko: 0, t: 0, enter: false, ret: 0};
   function stepCine(dt) {
     const calm = calmMQ.matches, active = !!cine.mode && (cine.mode === 'title' || cine.idle >= CINE.idleS);
@@ -1880,10 +2019,20 @@ vec4 cropFx() {
     return {agent, building: !agent && bh ? bh.object.userData.bld : null, tile, pt, critter: ch ? ch.object.userData.critter : null};
   }
 
+  let warmKeep = null;
   {   // compile the crop fx program now, so the first graded crop does not hitch (a shader that compiles in play is a bug)
     const w = makeSprite(['crops8', 8, 3, 0]), plain = w.material; w.material = cropFxMat(plain, 0); root.add(w);
     const w2 = makeSprite(['crops8', 8, 3, 0], undefined, false, PX, true); root.add(w2);   // the plain swaying crop program
-    renderer.compile(scene, camera); root.remove(w, w2); w.material.dispose(); plain.dispose(); w2.material.dispose();
+    const w3 = makeSprite(['crops8', 8, 3, 0], undefined, true, UI), w4 = barSprite(0xffffff, 1), w5 = makeText('A');   // the readable layer's programs (with and without a texture)
+    // every other program the game draws with: the plain textured sprite (pot fire, firefly, crops), the untextured particle (a burst, a bee),
+    // the additive glows (layers 2 and 3) and the night pass (its light-map texture stands in until the first night draws one)
+    const w6 = makeSprite(['crops8', 8, 3, 0]), w7 = new THREE.Sprite(new THREE.SpriteMaterial({transparent: true, depthWrite: false})), w8 = makeGlow(1, WARM, 0, 0, 0, 2), w9 = makeGlow(1, WARM, 0, 0, 0, 3);
+    root.add(w3, w4, w5, w6, w7); updScreen(); const rangeWas = rangeMesh.visible; rangeMesh.visible = true;   // (the range overlay's program too)
+    const rt0 = new THREE.WebGLRenderTarget(4, 4, {depthBuffer: false}); tintMat.map = rt0.texture;
+    renderer.compile(scene, camera); renderer.compile(tintScene, tintCam); tintMat.map = null; rt0.dispose(); rangeMesh.visible = rangeWas;
+    // The warm-up sprites leave the scene but their materials are NOT disposed: disposing a material releases its program (three frees a
+    // program when its last material goes), which would throw the warm-up away. They stay referenced here for the whole session.
+    warmKeep = [w, w2, w3, w4, w5, w6, w7, w8, w9]; root.remove(...warmKeep);
   }
   let vt = performance.now(), groundT = 0, clockLock = null;   // view time (ms): advances by the frame dt the loop gives, never by the wall clock
   return {
@@ -1928,17 +2077,25 @@ vec4 cropFx() {
     focus(x, z) { cine.idle = 0; cam.x = x; cam.z = z; clampCam(); },
     setNight(on) { nightOn = on; }, get night() { return nightK; }, get drawCalls() { return renderer.info.render.calls; },
     // where a critter is drawn right now (its sprite glides between the spots the model gives)
+    // the readable markers placed last frame, in css px of the canvas (dev: for crops and checks)
+    get markerBoxes() { const u = SCR.px.value, pr = renderer.getPixelRatio(); return dcPlaced.filter(Boolean).map(b => ({kind: b.kind, x0: b.x0 * u / pr, x1: b.x1 * u / pr, y0: (SCR.size.value.y - b.y1 * u) / pr, y1: (SCR.size.value.y - b.y0 * u) / pr})); },
+    get scene3() { return scene; }, get texKeys() { return [...texCache.keys()]; },   // dev: the three.js scene (leak checks)
+    get mem() { let n = 0; scene.traverse(() => n++); return {...renderer.info.memory, objs: n}; },   // dev: live geometries, textures and scene objects (leak checks)
+    get programs() { return renderer.info.programs.length; },   // dev: compiled shader programs (must stay flat in play)
+    get gl() { return renderer.getContext(); },
+    get programList() { return renderer.info.programs.map(p => p.name + ' ' + p.cacheKey.length); },
+    get artPx() { return PX / perPx() * (window.devicePixelRatio || 1); },   // device px per world art pixel at the camera target (the far-camera rule hides minor pop-ups under FAR_PX)
     critterAt(id) { const v = critV.get(id); return v ? {x: v.x, z: v.z} : null; },
     redrawGround, landRise, get landBusy() { return landAnims.length; },
     render(s, selected, draw = true, dt = 0) {
       if (clockLock === null) vt += dt * 1000; const now = vt; decoU.time.value = now / 1000; groundU.time.value = now / 1000;
       for (const e of s.events) onEvent(s, e);
       groundT -= dt; if (groundT <= 0 || s.events.some(e => e.type === 'tile' || e.type === 'ground' || e.type === 'feat')) { curS = s; const snaps = groundBefore(s.events); redrawGround(s); groundAfter(snaps); syncFeatures(s, now); groundT = 0.25; }
-      s.events.length = 0; renderer.info.reset();
+      s.events.length = 0; renderer.info.reset(); updScreen();
       lim = bounds(s); curS = s;
       syncSale(s); syncIsland(s); syncSky(s, now, dt); stepCam(dt); stepSale();
       spriteTilt.value = Math.tan(view.pitch * Math.PI / 180);      nightK = nightOn ? nightness(s.time) : 0; stepSky(nightK, now); stepWind(now); groundU.cloud.value = calmMQ.matches ? 0 : Math.max(0, 1 - nightK * 1.6);
-      syncTiles(s, now); syncBuildings(s, now, dt); syncEggs(s, now); syncAgents(s, now, selected); syncCritters(s, now, dt); stepMarks(now); stepFloats(dt); stepParts(dt); stepAnims(now); stepLand(dt); warm = true;
+      syncTiles(s, now); syncBuildings(s, now, dt); syncEggs(s, now); syncAgents(s, now, selected); syncCritters(s, now, dt); stepMarks(now); declutter(); stepFloats(dt); stepParts(dt); stepAnims(now); stepLand(dt); warm = true;
       if (!draw) return;   // test mode steps many frames and draws only the last
       renderer.autoClear = false; renderer.clear();
       camera.layers.set(0); renderer.render(scene, camera);
@@ -1953,8 +2110,8 @@ vec4 cropFx() {
 // outline. `cssPx` is ignored (kept so old calls still work): an 8x8 icon is always 20 CSS px, a 16x16 one 36.
 export const UI_PX = 2;
 export function iconCanvas(art, cssPx, outline = true) {
-  const dpr = window.devicePixelRatio || 1, cell = art[1], up = Math.max(1, Math.round(UI_PX * dpr));
-  const src = cellCanvas(art[0], cell, art[2], art[3], false, up, outline, up, false);
+  const dpr = window.devicePixelRatio || 1, cell = art[1], up = window.uiPxDev || Math.max(1, Math.round(UI_PX * dpr));   // device px per art px = one UI pixel
+  const src = cellCanvas(art[0], cell, art[2], art[3], false, up, outline, up, false);   // cellCanvas caches by `up`, so a new uiPxDev builds new canvases
   const c = document.createElement('canvas'); c.width = c.height = (cell + 2) * up;
   c.getContext('2d').drawImage(src, up, up, c.width, c.height, 0, 0, c.width, c.height);
   c.style.width = c.style.height = ((cell + 2) * UI_PX) + 'px'; c.style.imageRendering = 'pixelated'; return c;

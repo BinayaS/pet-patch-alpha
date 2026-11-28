@@ -8,11 +8,11 @@
 //   arena.update(dt)  arena.render()  arena.close()
 //   arena.lunge(id, toId, far)  hurt(id, fromId)  ko(id)  revive(id)  bounce(id)  setActive(id)     (what the battle events show)
 //   arena.anchor(id) -> {x, y} of the head, arena.box(id) -> {x, y, w, h} of the sprite: both 0..1 of the canvas (the UI places things in %)
-import {cellCanvas, loadSheets} from './view.js';
+import {cellCanvas, loadSheets, aa} from './view.js';
 import {buildFeatures} from './models.js';
 
 const PX = 1 / 8;   // the world pixel (the same value as view.js PX: 1 art pixel = 1/8 of a grid cell)
-const UP = 5;       // texture pixels per art pixel (as view.js)
+const UP = 1;       // texture pixels per art pixel (as view.js)
 const damp = (k, dt) => 1 - Math.exp(-k * dt);
 const hash = (x, z) => (Math.imul(x + 9001, 73856093) ^ Math.imul(z + 7001, 19349663)) >>> 0;
 
@@ -184,7 +184,7 @@ export function createArena(renderer) {
   const frameCache = new Map();
   function frameTex(sheet, cell, f, row, flip) {
     const k = [sheet, f, row, flip].join();
-    if (!frameCache.has(k)) frameCache.set(k, nearest(new THREE.CanvasTexture(cellCanvas(sheet, cell, f, row, flip, UP, false))));
+    if (!frameCache.has(k)) frameCache.set(k, aa(new THREE.CanvasTexture(cellCanvas(sheet, cell, f, row, flip, UP, false))));   // aa: the sprite shader's anti-aliased nearest lookup (view.js)
     return frameCache.get(k);
   }
 

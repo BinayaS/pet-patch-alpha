@@ -167,22 +167,68 @@ export function step(g, c, dt, rand) {
 }
 
 // ---------- the view (160 x 120) ----------
-const PAL = {g: '#6fae4a', G: '#4f9a2c', b: '#6b4129', B: '#8a5a35', y: '#ffd166', Y: '#e8a93a', o: '#e8872b', c: '#d8e6f5', C: '#9fb8d8', w: '#ffffff', k: '#2b2438', p: '#ff8fb8', P: '#d95c8a', d: '#c9a45c', D: '#a67c37', s: '#5aa9e6'};
-const ICON = {
-  sprout: ['........', '..gg.gg.', '.gGGgGG.', '..gGGg..', '...G....', '...G....', '.bBBBBb.', 'bBBBBBBb'],
-  seed: ['........', '........', '...dd...', '..dDDd..', '..dDDd..', '...dd...', '.bBBBBb.', 'bBBBBBBb'],
-  sun: ['...o....', '.o.yy.o.', '..yYYy..', 'oyYYYYyo', '.yYYYYy.', '..yYYy..', '.o.yy.o.', '...o....'],
-  rain: ['..cccc..', '.cCCCCc.', 'cCCCCCCc', '.cccccc.', '.s..s...', '..s..s..', '.s..s...', '..s..s..'],
-  flower: ['...pp...', '..pppp..', '.ppyypp.', '.ppyypp.', '..pppp..', '...gg...', '..gg....', '...g....'],
-  bee: ['.w....w.', '.ww..ww.', '..wwww..', '.kykyky.', '.kykyky.', '..kykk..', '...kk...', '........'],
-  crow: ['..kkk...', '.kkkkk..', '.kkwkk..', '.kkkkoo.', '..kkkk..', '..kkkk..', '...kk...', '..o.o...'],
-  clover: ['.gg.gg..', 'gGGgGGg.', '.gGGGg..', 'gGGgGGg.', '.gg.gg..', '...G....', '...G....', '..GG....'],
-  sunflower: ['.y.yy.y.', '..yyyy..', 'yyyBByyy', '.yyBByy.', '..yyyy..', '...gg...', '...g....', '..gg....'],
+// native 16 x 16 symbols (1 art pixel = 1 art pixel; no 8 x 8 icon at 2x). e = filled ellipse, blob = merged shapes with one dark outline.
+const e = (K, c, col, cx, cy, rx, ry) => { for (let j = -ry; j <= ry; j++) { const w = Math.round(rx * Math.sqrt(Math.max(0, 1 - (j * j) / (ry * ry + 0.5)))); K.R(c, col, cx - w, cy + j, w * 2 + 1, 1); } };
+const blob = (K, c, fill, dark, shapes) => { for (const [cx, cy, rx, ry] of shapes) e(K, c, dark, cx, cy, rx + 1, ry + 1); for (const [cx, cy, rx, ry] of shapes) e(K, c, fill, cx, cy, rx, ry); };
+const GR = '#6fae4a', GD = '#4f9a2c', GO = '#2f5a22', SOIL = '#8a5a35', SOILO = '#3d2417';
+const PAINT = {
+  sprout(K, c) {
+    blob(K, c, SOIL, SOILO, [[8, 13, 6, 2]]); K.R(c, '#6b4129', 4, 13, 2, 1); K.R(c, '#6b4129', 9, 14, 3, 1); K.R(c, '#a6784a', 6, 12, 2, 1);
+    K.R(c, GO, 6, 6, 4, 7); K.R(c, GD, 7, 6, 2, 7); K.R(c, GR, 7, 6, 1, 7);
+    blob(K, c, GR, GO, [[4, 5, 3, 2]]); blob(K, c, GR, GO, [[11, 3, 3, 2]]);
+    K.R(c, GD, 3, 6, 4, 1); K.R(c, GD, 9, 4, 4, 1); K.R(c, '#a5d67f', 2, 4, 2, 1); K.R(c, '#a5d67f', 10, 2, 2, 1);
+  },
+  seed(K, c) {
+    blob(K, c, SOIL, SOILO, [[8, 13, 6, 2]]); K.R(c, '#6b4129', 4, 13, 2, 1); K.R(c, '#6b4129', 10, 14, 2, 1); K.R(c, '#a6784a', 5, 12, 2, 1);
+    blob(K, c, '#e3c06a', '#6b4a1c', [[8, 7, 3, 5]]); K.R(c, '#b8903c', 9, 4, 2, 7); K.R(c, '#a67c37', 10, 6, 1, 4); K.R(c, '#fff3b0', 6, 4, 1, 3); K.R(c, '#a67c37', 8, 3, 1, 9);
+  },
+  sun(K, c) {
+    const ray = '#e8872b';
+    K.R(c, ray, 7, 0, 2, 3); K.R(c, ray, 7, 13, 2, 3); K.R(c, ray, 0, 7, 3, 2); K.R(c, ray, 13, 7, 3, 2);
+    K.R(c, ray, 2, 2, 2, 2); K.R(c, ray, 12, 2, 2, 2); K.R(c, ray, 2, 12, 2, 2); K.R(c, ray, 12, 12, 2, 2); K.R(c, '#ffd166', 7, 0, 1, 2); K.R(c, '#ffd166', 0, 7, 2, 1);
+    blob(K, c, '#ffd166', '#b8700f', [[8, 8, 4, 4]]); e(K, c, '#e8a93a', 9, 9, 3, 3); K.R(c, '#fff3b0', 5, 5, 3, 1); K.R(c, '#fff3b0', 5, 6, 1, 1);
+    K.R(c, '#7a4a10', 6, 8, 1, 2); K.R(c, '#7a4a10', 10, 8, 1, 2); K.R(c, '#e8872b', 7, 11, 3, 1);
+  },
+  rain(K, c) {
+    blob(K, c, '#d8e6f5', '#5f7899', [[5, 5, 3, 2], [10, 4, 4, 3], [8, 6, 5, 2]]);
+    K.R(c, '#9fb8d8', 3, 8, 10, 1); K.R(c, '#fff', 8, 2, 2, 1); K.R(c, '#fff', 4, 4, 1, 1);
+    for (const [x, y] of [[3, 11], [7, 12], [11, 11], [5, 14], [9, 15]]) { K.R(c, '#5aa9e6', x, y, 1, 2); K.R(c, '#bfe2ff', x, y, 1, 1); }
+  },
+  flower(K, c) {
+    K.R(c, GO, 6, 11, 4, 5); K.R(c, GD, 7, 11, 2, 5); K.R(c, GR, 7, 11, 1, 5); blob(K, c, GR, GO, [[11, 13, 2, 1]]); blob(K, c, GR, GO, [[4, 14, 2, 1]]);
+    blob(K, c, '#ff8fb8', '#9c2f5c', [[8, 2, 2, 2], [12, 5, 2, 2], [10, 9, 2, 2], [5, 9, 2, 2], [4, 5, 2, 2]]);
+    K.R(c, '#ffc4dc', 7, 1, 2, 1); K.R(c, '#ffc4dc', 11, 4, 2, 1); K.R(c, '#ffc4dc', 3, 4, 2, 1); K.R(c, '#d95c8a', 9, 10, 2, 1); K.R(c, '#d95c8a', 4, 10, 2, 1);
+    blob(K, c, '#ffd166', '#b8700f', [[8, 6, 2, 2]]); K.R(c, '#e8a93a', 9, 7, 2, 2); K.R(c, '#fff3b0', 7, 5, 1, 1);
+  },
+  bee(K, c) {
+    blob(K, c, '#e8f4ff', '#5f7899', [[6, 4, 2, 2]]); blob(K, c, '#e8f4ff', '#5f7899', [[10, 3, 2, 2]]);
+    blob(K, c, '#ffd166', '#2b2438', [[8, 9, 5, 4]]);
+    K.R(c, '#2b2438', 6, 6, 2, 7); K.R(c, '#2b2438', 10, 7, 2, 5); K.R(c, '#fff3b0', 4, 7, 1, 1); K.R(c, '#e8a93a', 8, 11, 2, 2);
+    K.R(c, '#2b2438', 3, 8, 2, 2); K.R(c, '#fff', 3, 8, 1, 1); K.R(c, '#2b2438', 8, 14, 1, 2); K.R(c, '#2b2438', 3, 5, 1, 2); K.R(c, '#2b2438', 2, 4, 1, 1);
+  },
+  crow(K, c) {
+    K.R(c, '#14101f', 0, 9, 4, 3); K.R(c, '#14101f', 1, 8, 2, 1); K.R(c, '#e8872b', 6, 14, 1, 2); K.R(c, '#e8872b', 9, 14, 1, 2);
+    blob(K, c, '#3a3150', '#14101f', [[7, 9, 5, 4], [10, 5, 3, 3]]);
+    K.R(c, '#4f4568', 4, 8, 6, 2); K.R(c, '#6b6090', 5, 7, 4, 1); K.R(c, '#14101f', 4, 10, 5, 1); K.R(c, '#6b6090', 9, 3, 2, 1);
+    K.R(c, '#f2a14a', 14, 4, 2, 1); K.R(c, '#c46a1c', 14, 5, 2, 1); K.R(c, '#fff', 11, 4, 2, 2); K.R(c, '#14101f', 12, 5, 1, 1);
+  },
+  clover(K, c) {
+    K.R(c, GO, 7, 11, 3, 4); K.R(c, GD, 8, 11, 1, 4); K.R(c, GD, 9, 14, 2, 1);
+    blob(K, c, GR, GO, [[5, 5, 3, 3], [10, 5, 3, 3], [5, 10, 3, 3], [10, 10, 3, 3]]);
+    for (const [x, y] of [[6, 6], [5, 5], [9, 6], [10, 5], [6, 9], [5, 10], [9, 9], [10, 10]]) K.R(c, GO, x, y, 1, 1);
+    K.R(c, GD, 7, 7, 2, 2); for (const [x, y] of [[3, 3], [9, 3], [3, 8], [11, 8]]) K.R(c, '#a5d67f', x, y, 2, 1);
+  },
+  sunflower(K, c) {
+    K.R(c, GO, 6, 11, 4, 5); K.R(c, GD, 7, 11, 2, 5); K.R(c, GR, 7, 11, 1, 5); blob(K, c, GR, GO, [[11, 13, 2, 1]]); blob(K, c, GR, GO, [[4, 14, 2, 1]]);
+    const pet = []; for (let a = 0; a < 8; a++) pet.push([Math.round(8 + 4.6 * Math.cos(a * Math.PI / 4)), Math.round(6 + 4.6 * Math.sin(a * Math.PI / 4)), 1, 1]);
+    blob(K, c, '#ffd166', '#b8700f', pet); blob(K, c, '#7a5030', '#2b1810', [[8, 6, 3, 3]]);
+    for (const [x, y, col] of [[7, 4, '#a6784a'], [9, 5, '#a6784a'], [6, 6, '#2b1810'], [8, 7, '#a6784a'], [10, 7, '#2b1810'], [7, 8, '#2b1810'], [8, 5, '#2b1810']]) K.R(c, col, x, y, 1, 1);
+    K.R(c, '#fff3b0', 7, 1, 1, 1); K.R(c, '#e8a93a', 11, 8, 1, 1);
+  },
 };
-function paintSym(K, c, id) {   // paints a 16 x 16 sprite (the 8 x 8 icon at 2x)
-  const rows = ICON[id];
-  if (!rows) { K.symbol(c, id === 'pumpkin' ? 4 : id === 'coin' ? 5 : 6, 8, 8); return; }
-  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { const ch = rows[y][x]; if (ch !== '.') K.R(c, PAL[ch], x * 2, y * 2, 2, 2); }
+function paintSym(K, c, id) {   // paints a native 16 x 16 sprite; pumpkin, coin and gem come from the shared symbols
+  const p = PAINT[id];
+  if (p) p(K, c); else K.symbol(c, id === 'pumpkin' ? 4 : id === 'coin' ? 5 : 6, 8, 8);
 }
 const symbol = (K, g2, id, cx, cy, sx = 1, sy = 1, o) => K.sprite(g2, 'rl' + id, 16, 16, c => paintSym(K, c, id), cx, cy, sx, sy, o);
 const cellXY = i => [GX + (i % 3) * CW, GY + (i / 3 | 0) * CW];
@@ -231,8 +277,8 @@ export function draw(g2, g, c, info, K) {
         symbol(K, g2, id, cx, cy + (idle && Math.sin(now * 1.8 + i * 0.7) > 0.4 ? -1 : 0), s, s, i === curCell && age < 0.07 ? {flash: 0.8} : undefined);
       } else {
         const id = bagIds[hash(col, k, g.spinNo) % bagIds.length];
-        if (fast) { symbol(K, g2, id, cx, cy - 7, 1, 1.15, {alpha: 0.3}); symbol(K, g2, id, cx, cy + 7, 1, 1.15, {alpha: 0.3}); }   // the streak
-        symbol(K, g2, id, cx, cy, 1, fast ? 1.2 : 1);
+        if (fast) { symbol(K, g2, id, cx, cy - 7, 1, 1, {alpha: 0.3}); symbol(K, g2, id, cx, cy + 7, 1, 1, {alpha: 0.3}); }   // the streak: two ghost copies at 1:1 (the pixels are never stretched while the reels move)
+        symbol(K, g2, id, cx, cy, 1, 1);
       }
     }
     g2.restore();

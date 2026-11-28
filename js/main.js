@@ -25,7 +25,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.18.7';
+const VERSION = 'v1.19.0';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -70,8 +70,11 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => wind
 // The old single save (bramble.save) becomes slot 1; its keys stay until slot 1 has saved once. ?dev and ?test pages use slot 1.
 const SLOT_MAX = 99, IDX = 'bramble.slots', LEGACY = ['bramble.save', 'bramble.save.bak', 'bramble.save.broken'];
 const metaOf = st => ({day: Math.floor(st.time / DAY) + 1, fl: S.farmLevel(st), coins: Math.floor(st.coins), pets: st.agents.filter(a => a.kind !== 'farmer').length, play: Math.floor(st.time)});
-let idx = null; try { const j = JSON.parse(ls.get(IDX)); if (j && Array.isArray(j.list)) idx = j; } catch (e) {}
+const readIdx = () => { try { const j = JSON.parse(ls.get(IDX)); if (j && Array.isArray(j.list)) return j; } catch (e) {} return null; };
+let idx = readIdx();
 const writeIdx = () => { const r = ls.set(IDX, JSON.stringify(idx)); if (r !== true && !writeIdx.w) { writeIdx.w = 1; toast('Could not write the farm list: the browser storage is full or blocked.', 7000, 3); } };
+// Several tabs write the list. Never write an old copy: read the list again, apply this tab's change, write it, all in one step.
+function updIdx(fn) { const f = readIdx(); if (f) idx = f; fn(idx); writeIdx(); }
 if (!idx) {
   idx = {cur: null, next: 1, list: []};
   const lg = ls.get(LEGACY[0]);
@@ -84,7 +87,10 @@ if (!idx) {
 if (agentPage && !idx.list.some(e => e.id === 1)) { idx.list.push({id: 1, name: 'FARM 1', made: Date.now(), at: 0}); idx.next = Math.max(idx.next, 2); }
 const entryOf = id => idx.list.find(e => e.id === id);
 const byPlayed = () => [...idx.list].sort((a, b) => (b.at || b.made || 0) - (a.at || a.made || 0));
-let curId = agentPage && !QS.has('title') ? 1 : entryOf(idx.cur) ? idx.cur : (byPlayed()[0] || {}).id ?? null;   // the farm in memory (null: a new farm nobody has picked yet)
+// the farm in memory (null: a new farm nobody has picked yet). Each tab keeps its own farm in sessionStorage (a reload stays on it);
+// a new tab starts on the farm played last.
+let curId = agentPage && !QS.has('title') ? 1 : entryOf(+ss.get('bramble.tab')) ? +ss.get('bramble.tab') : entryOf(idx.cur) ? idx.cur : (byPlayed()[0] || {}).id ?? null;
+if (curId != null && !agentPage) ss.set('bramble.tab', String(curId));
 let KEY, BAK, BROKEN, memClean = true, lostSlot = false;
 const setKeys = () => { KEY = 'bramble.save.' + (curId ?? 'none'); BAK = KEY + '.bak'; BROKEN = KEY + '.broken'; };
 setKeys();
@@ -143,7 +149,7 @@ function save(force) {
   const txt = S.serialize(s), r = ls.set(KEY, txt);
   if (r !== true) { if (!save.warned) { save.warned = true; toast('Could not save: the browser storage is full or blocked.', 7000); } return false; }
   lastSaved = Date.now();
-  const e = entryOf(curId); if (e) { Object.assign(e, metaOf(s), {at: lastSaved}); writeIdx(); }
+  updIdx(i => { const e = i.list.find(x => x.id === curId); if (e) Object.assign(e, metaOf(s), {at: lastSaved}); });
   if (curId === 1 && ls.get(LEGACY[0]) !== null) for (const k of LEGACY) ls.del(k);   // slot 1 has saved: the old single-save keys can go
   idbSave(curId, txt, lastSaved);
   return true;
@@ -156,29 +162,44 @@ function exportSave() {
   if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {});
   toast('Save downloaded (and copied).');
 }
-function importSave(txt) {
+async function importSave(txt) {
   let st; try { st = S.deserialize(txt); } catch (e) { toast(e.code === 'newer' ? 'That save is from a newer version of the game.' : 'That is not a farm save.'); return; }
-  if (!confirm(`Load this farm (${Math.floor(st.coins)} coins, ${st.agents.length - 1} pets)? It replaces your current farm: export that first to keep it.`)) return;
+  if (!await askBox(`Load this farm (${Math.floor(st.coins)} coins, ${st.agents.length - 1} pets)? It replaces your current farm: export that first to keep it.`)) return;
   backup(); ls.set(KEY, S.serialize(st)); location.reload();
 }
 
 // ---------- one tab at a time ----------
-// Two tabs running the same farm would overwrite each other's saves. The first tab plays; another shows a button to
-// move the game there (the first one saves and stops).
+// The lock is per farm: two tabs running the same farm would overwrite each other's saves, two tabs on two farms do not.
+// The first tab plays a farm; another tab on that farm shows a button to move it there (the first one saves and stops),
+// and a button to open a different farm here. Every channel message carries the farm id.
 const bc = 'BroadcastChannel' in window ? new BroadcastChannel('bramble') : null;
 let active = true;
-if (bc) bc.onmessage = e => {
-  if (e.data === 'hello' && active) bc.postMessage('here');
-  else if (e.data === 'here' && waitingHello) { waitingHello(); }
-  else if (e.data === 'takeover' && active) { save(); pause(); bc.postMessage('released'); }
-  else if (e.data === 'released' && takingOver) location.reload();
+const probes = new Set(), claims = new Set();
+if (bc) bc.onmessage = ({data: m}) => {
+  if (!m || typeof m !== 'object') return;
+  if (m.t === 'hello') { if (active && curId != null) bc.postMessage({t: 'here', id: curId}); }   // every playing tab says which farm it holds
+  else if (m.t === 'here') { for (const w of [...probes]) { w.found.add(m.id); if (w.want === m.id) w.done(); } }
+  else if (m.t === 'takeover') { if (active && curId === m.id) { save(); pause(); bc.postMessage({t: 'released', id: m.id}); } }
+  else if (m.t === 'released') { for (const c of [...claims]) if (c.id === m.id) c.done(); }
 };
-let waitingHello = null, takingOver = false;
-const otherTab = () => !bc ? Promise.resolve(false) : new Promise(res => { waitingHello = () => { waitingHello = null; res(true); }; bc.postMessage('hello'); setTimeout(() => { if (waitingHello) { waitingHello = null; res(false); } }, 300); });
+// which farms are open in other tabs: a Set of ids; a farm with no answer within 300 ms is free (`want`: stop early when it answers)
+const probe = want => !bc ? Promise.resolve(new Set()) : new Promise(res => {
+  const w = {want, found: new Set(), done() { if (probes.delete(w)) res(w.found); }}; probes.add(w); setTimeout(w.done, 300); bc.postMessage({t: 'hello'});
+});
+// ask the tab that plays farm `id` to save and stop; resolves when it has (or after 1.2 s)
+const claim = id => new Promise(res => { const c = {id, done() { if (claims.delete(c)) res(); }}; claims.add(c); setTimeout(c.done, 1200); bc.postMessage({t: 'takeover', id}); });
 function pause() {
   active = false;
-  banner('Your farm is open in another tab, so it is paused here.', 'PLAY HERE', () => { takingOver = true; bc.postMessage('takeover'); setTimeout(() => location.reload(), 1200); });
+  banner('Your farm is open in another tab, so it is paused here.', 'PLAY HERE', () => { claim(curId).then(() => location.reload()); }, 'OTHER FARM', () => { showTitle(); setPick(true); });
 }
+// best effort when the tab closes: the farm is in localStorage (written at once), and its IndexedDB copy is brought up to date
+addEventListener('pagehide', () => { if (!TEST) try { save(); } catch (e) {} });
+// the list is shared: another tab made, renamed or deleted a farm
+addEventListener('storage', e => {
+  if (e.key !== IDX) return;
+  const f = readIdx(); if (!f) return; idx = f;
+  if ($('tCard').classList.contains('pick') && !pk.mode) renderSlots();
+});
 // show or hide a piece of UI with a short eased slide and fade (.a-in / .a-out); shown means it has the class `on`.
 // replay: play the slide again even if it is already showing (a new toast).
 function showUI(el, on, replay) {
@@ -194,10 +215,37 @@ function replay(el, cls) {
   if (!el) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
   clearTimeout(el['_' + cls]); el['_' + cls] = setTimeout(() => el.classList.remove(cls), 400);
 }
-function banner(text, btn, fn) {
+function banner(text, btn, fn, btn2, fn2) {
   const b = $('banner'); b.innerHTML = ''; b.append(text);
-  if (btn) { const x = document.createElement('button'); x.className = 'sb'; x.textContent = btn; x.onclick = fn; b.append(x); }
+  for (const [t, f] of [[btn, fn], [btn2, fn2]]) if (t) { const x = document.createElement('button'); x.className = 'sb'; x.textContent = t; x.onclick = f; b.append(x); }
   showUI(b, true);
+}
+// whole UI pixels: a CSS position or size is a multiple of 2 (one UI pixel = 2 CSS px = a whole number of device px)
+function g2(v) { return Math.round(v / 2) * 2; }
+// the game's own ask box: replaces confirm() and prompt() (they draw in the system font). Returns a Promise:
+// a confirm gives true/false, a prompt (opts.input) gives the text or null. Enter accepts, Esc cancels; the page behind gets no keys.
+let askNode = null;
+function askBox(text, opts = {}) {
+  if (!askNode) {
+    askNode = document.createElement('div'); askNode.id = 'askm'; askNode.setAttribute('role', 'dialog'); askNode.setAttribute('aria-modal', 'true');
+    askNode.innerHTML = '<div class="am-p panel"><p class="am-t"></p><input class="sin am-in" type="text" autocomplete="off" spellcheck="false"><div class="am-b"><button class="tbtn go am-ok"><span>OK</span></button><button class="tbtn am-no"><span>CANCEL</span></button></div></div>';
+    document.body.appendChild(askNode);
+  }
+  const n = askNode, pan = n.firstChild, inp = n.querySelector('.am-in'), ok = n.querySelector('.am-ok'), no = n.querySelector('.am-no');
+  n.querySelector('.am-t').textContent = text; inp.style.display = opts.input ? '' : 'none'; inp.value = '';
+  n.classList.add('on');
+  pan.style.top = g2(Math.max(8, (innerHeight / uiZ() - pan.offsetHeight) / 2)) + 'px';
+  return new Promise(res => {
+    const done = v => { removeEventListener('keydown', key, true); ok.onclick = no.onclick = null; n.classList.remove('on'); res(v); };
+    const key = e => {
+      if (e.key === 'Escape') { e.preventDefault(); done(opts.input ? null : false); }
+      else if (e.key === 'Enter' && e.target !== no) { e.preventDefault(); done(opts.input ? inp.value : true); }
+      e.stopPropagation();   // no game shortcuts while the box is open
+    };
+    addEventListener('keydown', key, true);
+    ok.onclick = () => done(opts.input ? inp.value : true); no.onclick = () => done(opts.input ? null : false);
+    (opts.input ? inp : ok).focus();
+  });
 }
 
 // ---------- formatting, toasts ----------
@@ -206,6 +254,7 @@ const clock = sec => `${Math.floor(sec / 60)}m:${String(Math.round(sec % 60)).pa
 const secs = sec => sec >= 60 ? clock(sec) : Math.ceil(sec) + 's';
 let toastT = 0, toastUntil = 0, toastPri = 0;
 function toast(msg, ms = 2600, pri = 0) {
+  if (titled) { if (pri >= 2) setTimeout(() => toast(msg, ms, pri), 500); return; }   // the title menu is up (the sign hangs over the toast): a milestone or level-up waits for the game, small hints are dropped
   if (pri < toastPri && Date.now() < toastUntil) {   // a level-up isn't hidden by a small hint
     if (pri >= 2) setTimeout(() => toast(msg, ms, pri), toastUntil - Date.now() + 300);   // a milestone or level-up waits its turn instead
     return;
@@ -241,7 +290,7 @@ const UI = {lock: ['ui8', 8, 0, 0], gear: ['ui8', 8, 1, 0], wrench: ['ui8', 8, 2
   box: ['ui8', 8, 6, 0], star: ['ui8', 8, 7, 0], page: ['ui8', 8, 8, 0], grip: ['ui8', 8, 9, 0], grip2: ['ui8', 8, 10, 0]};
 const icoMemo = new Map();
 function ico(art, css = 32, outline = true) {
-  const k = art.join(',') + '|' + css + outline; let u = icoMemo.get(k);
+  const k = art.join(',') + '|' + css + outline + '|' + (window.uiPxDev || 0) + '|' + (window.devicePixelRatio || 1); let u = icoMemo.get(k);   // the key holds the UI pixel size and dpr, so a new UI size or screen rebuilds the icons sharp
   if (!u) { const c = iconCanvas(art, css, outline); u = {src: c.toDataURL(), w: c.style.width}; icoMemo.set(k, u); }
   return `<img class="px" alt="" src="${u.src}" style="width:${u.w};height:${u.w}">`;
 }
@@ -490,8 +539,8 @@ function renderMenu() {
     if (key === menuKey) return;
     html += hd('BUILDINGS');
     for (const k of blds) {
-      const d = BUILDINGS[k], n = S.buildingsOf(s, k).length, max = n >= d.max, c = S.buildCost(s, k);
-      html += card({id: 'build:' + k, icon: ico(d.art, 36), name: d.label.toUpperCase(), lvb: n ? `${n}/${d.max}` : '', sub: max ? 'MAX' : priceSub(c),
+      const d = BUILDINGS[k], n = S.buildingsOf(s, k).length, max = S.atBuildMax(s, k), c = S.buildCost(s, k);
+      html += card({id: 'build:' + k, icon: ico(d.art, 36), name: d.label.toUpperCase(), lvb: n ? (d.max ? `${n}/${d.max}` : `${n}`) : '', sub: max ? 'MAX' : priceSub(c),
         state: !max && !S.canPay(s, c) ? 'dim' : '', act: tool === 'build:' + k, title: d.label});
     }
     if (S.isUnlocked(s, 'build:land')) html += card({id: 'tool:land', icon: ico(LAND_ART, 32), name: 'LAND', lvb: s.chunks.length, sub: 'BUY', act: tool === 'land', title: 'More land for the farm'});
@@ -500,8 +549,8 @@ function renderMenu() {
       const ch = S.charmOf(s), cb = S.charmBonus(s);
       html += hd(`${ico(BUILDINGS.statue.art, 20)} DECOR · CHARM ${ch}`, `<span class="gbar"><i style="width:${Math.round(100 * (cb >= CHARM.max ? 1 : (ch % CHARM.per) / CHARM.per))}%"></i></span><span class="rw">+${cb} WORK</span>`);
       for (const k of decor) {
-        const d = BUILDINGS[k], n = S.buildingsOf(s, k).length, max = n >= d.max, c = S.buildCost(s, k);
-        html += card({id: 'build:' + k, icon: ico(d.art, 32), name: d.label.toUpperCase(), lvb: n ? `${n}/${d.max}` : '', sub: max ? 'MAX' : priceSub(c),
+        const d = BUILDINGS[k], n = S.buildingsOf(s, k).length, max = S.atBuildMax(s, k), c = S.buildCost(s, k);
+        html += card({id: 'build:' + k, icon: ico(d.art, 32), name: d.label.toUpperCase(), lvb: n ? (d.max ? `${n}/${d.max}` : `${n}`) : '', sub: max ? 'MAX' : priceSub(c),
           state: !max && !S.canPay(s, c) ? 'dim' : '', act: tool === 'build:' + k, title: `${d.label}: ${d.decor} charm`});
       }
     }
@@ -534,13 +583,13 @@ function renderMenu() {
       <div class="set"><span>SOUND</span>${[['master', 'MASTER'], ['music', 'MUSIC'], ['sfx', 'EFFECTS']].map(([k, n]) => `<div class="vol" data-vol="${k}"><span>${n}</span><div class="vtrack" role="slider" aria-label="${n} volume" aria-valuemin="0" aria-valuemax="100"><i></i><u></u></div><b></b></div>`).join('')}</div>
       <div class="set"><button class="sb" data-act="export">EXPORT SAVE</button><button class="sb" data-act="import">IMPORT FILE</button><button class="sb" data-act="paste">PASTE SAVE</button><button class="sb" data-act="reset">NEW FARM</button>
         <p>${readOnly ? 'Not saving (see the message at the top).' : lastSaved ? 'Saved ' + secs((Date.now() - lastSaved) / 1000) + ' ago. ' : ''}Saves stay in this browser; export one to keep a copy or move it.</p></div>
-      <div class="set"><button class="sb" data-act="ui">UI SIZE: ${Math.round(uiZ() * 100)}%</button><p>The size of buttons, panels and text. ${UI_SIZES.filter(uiFits).length < UI_SIZES.length ? 'Sizes that would not fit this screen are skipped.' : ''}</p></div>
+      <div class="set"><button class="sb" data-act="ui">UI SIZE: ${Math.round((window.uiSize || 1) * 100)}%</button><p>The size of buttons, panels and text. ${UI_SIZES.filter(uiFits).length < UI_SIZES.length ? 'Sizes that would not fit this screen are skipped.' : ''}</p></div>
       <div class="set"><button class="sb" data-act="theme">THEME: ${theme().toUpperCase()}</button><button class="sb${nightLook ? ' on' : ''}" data-act="night">NIGHT LOOK: ${nightLook ? 'ON' : 'OFF'}</button><p>${dayPart()}. A day is ${DAY / 60} minutes of play; some critters only come out at night. Turning the look off keeps the clock.</p></div>
       <div class="set"><button class="sb${cinePref ? ' on' : ''}" data-act="cine">CINEMATIC CAMERA: ${cinePref ? 'ON' : 'OFF'}</button><p>When you rest, the camera drifts slowly around your farm.</p></div>
       <div class="set"><p>Crops picked: ${fmt(s.stats.harvested)} · fish caught: ${fmt(s.stats.caught)} · trees chopped: ${fmt(s.stats.chopped || 0)} · rocks mined: ${fmt(s.stats.mined || 0)} · orders: ${fmt(s.stats.orders || 0)} · trips: ${fmt(s.stats.trips || 0)} · honey: ${fmt(s.stats.honey || 0)} · critters caught: ${fmt(s.stats.critters || 0)} · flowers planted: ${fmt(s.stats.flowers || 0)} · coins earned: ${fmt(s.stats.earned)} · food cooked: ${fmt(s.stats.cooked)} · ${VERSION}</p></div>`;
   }
   menuKey = key;
-  const g = $('grid'), st = renderMenu.tab === tab ? g.scrollTop : 0; g.innerHTML = html; g.scrollTop = st;
+  const g = $('grid'), st = renderMenu.tab === tab ? g.scrollTop : 0; g.innerHTML = html; g.scrollTop = st; snapGrid();
   if (tab === 'settings') syncVol();
   // a new tab's cards step in; a newly picked card snaps its frame in (not on every redraw of the same pick)
   if (renderMenu.tab && renderMenu.tab !== tab) replay(g, 'a-swap');
@@ -595,9 +644,10 @@ let nightLook = pref.get('night', '1') !== '0';
 let cinePref = pref.get('cine', '0') === '1', cineForce = false;   // cineForce: a test turned the orbit on (test pages never orbit by themselves)
 // UI size: index.html's applyUI() zooms the page by uiZ (the 3D view is zoomed back). Screen points (mouse, projected
 // world points, getBoundingClientRect) are real px: divide by uiZ before using them as CSS positions.
-const UI_SIZES = [0.5, 0.75, 1, 1.5, 2];   // below 100% (Binaya, 2026-11-27): 50% keeps whole pixels on a 1x screen, 75% does not
+// The choices are the wanted size; applyUI picks the real zoom so one UI pixel is a whole number of device pixels (window.uiPxDev).
+const UI_SIZES = [0.5, 1, 1.5, 2];   // no 75%: on a 1x screen it gives 1.5 device px per UI pixel
 const uiZ = () => window.uiZ || 1, scrW = () => innerWidth / uiZ();
-const uiFits = z => innerWidth / z >= 360 && innerHeight / z >= 360;
+const uiFits = v => v <= 1 || Math.round(2 * v * (devicePixelRatio || 1)) <= (window.uiMaxN || 1e9);   // a size is skipped when its device px per UI pixel is more than the screen takes
 let showDone = false;   // Log tab: finished milestones folded away
 const nextUnlock = (k, L) => unlocksOf(k).find(u => u[0] > L);
 // the status plate (top left): coins, pet food once pets are open, the Farm level bar and what opens next
@@ -620,7 +670,7 @@ function updateWallet() {
   }
   const q = QTY[qtyI]; $('sell').disabled = s.food < 1;
   const sk = `${s.food < 1}|${q}`; if (updateWallet.s !== sk) { updateWallet.s = sk;
-    $('sell').innerHTML = `SELL ${foodI()}<span class="to">${ico(UI.arrow, 14, false)}${coinI()}</span>`; $('sell').title = `Sell ${q} pet food for ${q * FOOD_PRICE} coins`; }
+    $('sell').innerHTML = `SELL ${foodI()}<span class="to">${ico(UI.arrow, 14, false)}${coinI()}</span>`; $('sell').title = `Sell ${q} pet food for ${q * FOOD_PRICE} coins`; snapSell(); }
 }
 
 function missing(c) {
@@ -800,7 +850,7 @@ function infoFor(id) {
   if (kind === 'build') {
     const d = BUILDINGS[v], n = S.buildingsOf(s, v).length;
     return [id, n, S.canPay(s, S.buildCost(s, v))].join() + `|<div class="itext"><b>${ico(d.art, 28)}${d.label.toUpperCase()}</b>${d.blurb}</div>
-      <div class="cells"><span class="w">${n >= d.max ? 'MAX BUILT' : costHtml(S.buildCost(s, v))}</span><span class="w">${ico(UI.clock, 18, false)} BUILDS IN ${secs(S.buildTime(s, v))}</span><span class="w">BUILT: ${n}/${d.max}</span>${d.decor ? `<span class="w">CHARM +${d.decor}</span>` : ''}</div>`;
+      <div class="cells"><span class="w">${S.atBuildMax(s, v) ? 'MAX BUILT' : costHtml(S.buildCost(s, v))}</span><span class="w">${ico(UI.clock, 18, false)} BUILDS IN ${secs(S.buildTime(s, v))}</span><span class="w">BUILT: ${d.max ? `${n}/${d.max}` : n}</span>${d.decor ? `<span class="w">CHARM +${d.decor}</span>` : ''}</div>`;
   }
   if (kind === 'bld') { const b = s.buildings.find(b => b.id === +v); return b ? buildingInfo(b) : null; }
   if (kind === 'plot') { const r = plotInfo(v); if (!r) selP = null; return r; }
@@ -1010,7 +1060,7 @@ function actionFor(id) {
   if (kind === 'crop') { const c = S.cropById[v]; if (s.crops.includes(v)) return go(tool === v ? 'PUT AWAY' : 'USE THIS SEED'); if (S.cropLocked(s, c)) return ''; return go('UNLOCK SEEDS', costHtml({coins: c.unlock}), S.canPay(s, {coins: c.unlock})); }
   if (kind === 'item') { const n = s.items[v] || 0; return ITEMS[v] ? `<div class="jobs">${bbtn(`data-sell="${v}" data-n="1"`, `<span>SELL 1</span><span class="c">${coinI()}${S.sellPrice(v)}</span>`, false, !n)}${bbtn(`data-sell="${v}" data-n="all"`, `<span>SELL ALL</span><span class="c">${coinI()}${fmt(S.sellPrice(v) * n)}</span>`, false, !n)}</div>` : ''; }
   if (kind === 'tool' || kind === 'use') return go((kind === 'tool' ? tool === v : tool === 'use:' + v) ? 'PUT AWAY' : 'USE');
-  if (kind === 'build') { const d = BUILDINGS[v], max = S.buildingsOf(s, v).length >= d.max, c = S.buildCost(s, v); return go(tool === 'build:' + v ? 'PUT AWAY' : 'PLACE IT', max ? 'MAX' : costHtml(c), S.canPay(s, c), max); }
+  if (kind === 'build') { const d = BUILDINGS[v], max = S.atBuildMax(s, v), c = S.buildCost(s, v); return go(tool === 'build:' + v ? 'PUT AWAY' : 'PLACE IT', max ? 'MAX' : costHtml(c), S.canPay(s, c), max); }
   if (kind === 'egg') { if (S.eggLocked(s, v)) return ''; const c = S.eggCost(s, v); return go('HATCH AN EGG', costHtml(c), S.canPay(s, c) && !S.eggProblem(s, v)); }
   if (kind === 'pet') {   // letting a pet go is for good: RELEASE turns into a small question (YES / NO)
     const a = s.agents.find(a => a.id === +v); if (!a) return '';
@@ -1135,6 +1185,30 @@ function gridMore() {
   if (m.classList.contains('more') !== on) m.classList.toggle('more', on);
 }
 $('grid').addEventListener('scroll', gridMore); addEventListener('resize', gridMore);
+// the card grid's columns in whole UI pixels: auto-fill with 1fr would give fractions (177.5 px), so the art in the cards would sit between device pixels.
+// The number of columns and an even width come from the rule's --gmin (the least card width); any space left over stays at the right.
+function snapGrid() {
+  const g = $('grid'), cs = getComputedStyle(g); if (cs.display !== 'grid' || !g.offsetWidth) return;
+  const min = parseFloat(cs.getPropertyValue('--gmin')) || 120, gap = parseFloat(cs.columnGap) || 0, bw = parseFloat(cs.width) * g.clientWidth / g.offsetWidth;   // bw: the width without the scrollbar, in CSS px of the page
+  const w = bw - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight), n = Math.max(1, Math.floor((w + gap + 1e-6) / (min + gap))), col = Math.max(2, Math.floor((w - (n - 1) * gap) / n / 2) * 2);
+  const v = `repeat(${n}, ${col}px)`; if (g.style.gridTemplateColumns !== v) g.style.gridTemplateColumns = v;
+}
+new ResizeObserver(snapGrid).observe($('grid'));
+// bars centred at the bottom or top: left:50% with translate(-50%) gives half pixels, so the bar's left edge is set here to an even number of CSS px (a whole UI pixel)
+// the SELL button centres its content: when the free space is not a multiple of 4 CSS px the icons land on half UI pixels, so --cx adds the 0 or 2 px that makes it whole
+function snapSell() {
+  const b = $('sell'); if (!b.offsetWidth) return; b.style.setProperty('--cx', '0px');
+  const rz = window.rectZ || 1, cs = getComputedStyle(b), rg = document.createRange(); rg.selectNodeContents(b);
+  const free = Math.round((b.getBoundingClientRect().width - rg.getBoundingClientRect().width) / rz - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
+  b.style.setProperty('--cx', (((4 - free % 4) % 4 + 4) % 4) + 'px');
+}
+new ResizeObserver(snapSell).observe($('sell'));
+const CENTRED = ['bottom', 'toolchip', 'goal', 'banner'].map($);
+function snapCentred() {
+  const W = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--W')); if (!W) return;
+  for (const el of CENTRED) { const w = parseFloat(getComputedStyle(el).width); if (!w) continue; const x = Math.max(0, Math.floor((W - w) / 4) * 2) + 'px'; if (el.style.left !== x) el.style.left = x; }
+}
+{ const ro = new ResizeObserver(snapCentred); for (const el of CENTRED) ro.observe(el); }
 function syncPetTable() {
   const root = s && menuOpen && tab === 'pets' ? $('grid').querySelector('.ptab') : null; if (!root) return;
   petMore();
@@ -1198,7 +1272,7 @@ function pickSlot(id, sure) {
   else if (kind === 'build') {
     const d = BUILDINGS[v];
     if (!S.isUnlocked(s, 'build:' + v)) { toast(`${d.label} opens at Farm level ${S.unlockLevel('build:' + v)}.`); A.ui('deny'); }
-    else if (S.buildingsOf(s, v).length >= d.max) { toast(`${d.label}: ${d.max} is the most you can build.`); A.ui('deny'); }
+    else if (S.atBuildMax(s, v)) { toast(`${d.label}: ${d.max} is the most you can build.`); A.ui('deny'); }
     else if (!S.canPay(s, S.buildCost(s, v))) { toast(missing(S.buildCost(s, v))); A.ui('deny'); }
     else { setTool(tool === 'build:' + v ? null : 'build:' + v); A.ui('select'); if (tool && scrW() < 700) openMenu(false); }
   }
@@ -1226,7 +1300,7 @@ $('menu').addEventListener('click', e => {
   else if (b.dataset.act === 'cam') { view.reset(); A.ui('click'); }
   else if (b.dataset.act === 'help') { showUI($('help'), true); pref.set('help', '1'); A.ui('click'); }
   else if (b.dataset.act === 'ui') {   // the next size that fits this screen, then back to 100%
-    const fit = UI_SIZES.filter(uiFits), next = fit[(fit.indexOf(uiZ()) + 1) % fit.length] || 1;
+    const fit = UI_SIZES.filter(uiFits), next = fit[(fit.indexOf(window.uiSize || 1) + 1) % fit.length] || 1;
     window.uiWant = next; pref.set('ui', String(next)); onResize(); A.ui('click');   // uiWant: still works if storage is blocked
   }
   else if (b.dataset.act === 'theme') { pref.set('theme', THEMES[(THEMES.indexOf(theme()) + 1) % THEMES.length]); window.applyTheme(); A.ui('click'); }
@@ -1234,8 +1308,8 @@ $('menu').addEventListener('click', e => {
   else if (b.dataset.act === 'night') { nightLook = !nightLook; pref.set('night', nightLook ? '1' : '0'); view.setNight(nightLook); A.ui('click'); }
   else if (b.dataset.act === 'export') exportSave();
   else if (b.dataset.act === 'import') $('importFile').click();
-  else if (b.dataset.act === 'paste') { const t = prompt('Paste a farm save:'); if (t) importSave(t.trim()); }
-  else if (b.dataset.act === 'reset') { if (confirm('Start a new farm? It replaces this one: export it first (EXPORT SAVE) to keep it.')) { backup(); s = S.newGame(); save(); location.reload(); } return; }
+  else if (b.dataset.act === 'paste') { askBox('Paste a farm save:', {input: true}).then(t => { if (t) importSave(t.trim()); }); }
+  else if (b.dataset.act === 'reset') { askBox('Start a new farm? It replaces this one: export it first (EXPORT SAVE) to keep it.').then(ok => { if (ok) { backup(); s = S.newGame(); save(); location.reload(); } }); return; }
   else if (b.id === 'sell') { const n = S.sellFood(s, QTY[qtyI]); if (n) { toast(`Sold ${n} food for ${n * FOOD_PRICE} coins.`); updateWallet.k = ''; A.ui('buy'); } else A.ui('deny'); }
   else if (b.id === 'qUp' || b.id === 'qDn') { qtyI = Math.max(0, Math.min(QTY.length - 1, qtyI + (b.id === 'qUp' ? 1 : -1))); $('qn').textContent = QTY[qtyI]; updateWallet.k = ''; A.ui('click'); }
   else return;
@@ -1376,7 +1450,8 @@ else if (newFarmFlag) $('help').classList.add('on');
 const esc = x => String(x).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const ago = at => { if (!at) return 'NEW'; const m = Math.max(0, (Date.now() - at) / 60000); return m < 1 ? 'JUST NOW' : m < 60 ? Math.floor(m) + ' MIN AGO' : m < 1440 ? Math.floor(m / 60) + ' H AGO' : Math.floor(m / 1440) + ' D AGO'; };
 const playT = sec => { const m = Math.floor(sec / 60); return m >= 60 ? Math.floor(m / 60) + ' H ' + (m % 60) + ' MIN' : m + ' MIN'; };
-let pk = {};   // the picker's one open card: {mode: 'ren' | 'del', id}
+let pk = {};   // the picker's one open card: {mode: 'ren' | 'del' | 'busy', id}
+let openEl = new Set();   // farms open in other tabs (asked when the picker opens)
 function showTitle() {
   titled = true; const html = document.documentElement; html.classList.add('titled'); $('title').classList.remove('out');
   if (menuOpen) openMenu(false);
@@ -1385,16 +1460,20 @@ function showTitle() {
 }
 function setPick(on) {
   $('tCard').classList.toggle('pick', on); $('title').classList.toggle('pickmode', on); pk = {};
-  if (on) { renderSlots(); $('tList').scrollTop = 0; }
+  if (on) {
+    openEl = new Set(); renderSlots(); $('tList').scrollTop = 0;
+    probe().then(f => { openEl = f; if ($('tCard').classList.contains('pick') && !pk.mode) renderSlots(); });
+  }
 }
 function renderSlots() {
   const L = $('tList'), top = L.scrollTop, list = byPlayed();
   L.innerHTML = list.length ? list.map(e => {
     const id = e.id, nm = esc(e.name);
     if (pk.id === id && pk.mode === 'del') return `<div class="slot"><div class="slotc pf"><span>DELETE ${nm}? THIS CANNOT BE UNDONE.</span><div class="slotr"><button class="tbtn" data-a="keep">KEEP</button><button class="tbtn del" data-a="yes" data-id="${id}">DELETE</button></div></div></div>`;
+    if (pk.id === id && pk.mode === 'busy') return `<div class="slot"><div class="slotc pf"><span>${nm} IS OPEN IN ANOTHER TAB. CLOSE IT THERE FIRST.</span><div class="slotr"><button class="tbtn" data-a="keep">OK</button></div></div></div>`;
     if (pk.id === id && pk.mode === 'ren') return `<div class="slot"><div class="slotc pf"><input class="sin" maxlength="20" value="${nm}" aria-label="Farm name"><div class="slotr"><button class="tbtn" data-a="keep">CANCEL</button><button class="tbtn go" data-a="ok" data-id="${id}">SAVE NAME</button></div></div></div>`;
     const info = e.day ? `<span>DAY ${e.day} · LEVEL ${e.fl} · ${e.pets} PET${e.pets === 1 ? '' : 'S'}</span><span>${fmt(e.coins)} COINS · ${playT(e.play || 0)}</span>` : '<span>NO DETAILS YET</span>';
-    return `<div class="slot"><button class="tbtn slotb${id === curId ? ' cur' : ''}" data-a="pick" data-id="${id}"><b>${nm}</b>${info}<span class="ago">${e.at ? 'PLAYED ' : ''}${ago(e.at)}</span></button><div class="sact"><button class="tbtn" data-a="ren" data-id="${id}" aria-label="Rename ${nm}">NAME</button><button class="tbtn del" data-a="del" data-id="${id}" aria-label="Delete ${nm}">DEL</button></div></div>`;
+    return `<div class="slot"><button class="tbtn slotb${id === curId ? ' cur' : ''}" data-a="pick" data-id="${id}"><b>${nm}</b>${info}<span class="ago">${openEl.has(id) ? 'OPEN IN ANOTHER TAB' : (e.at ? 'PLAYED ' : '') + ago(e.at)}</span></button><div class="sact"><button class="tbtn" data-a="ren" data-id="${id}" aria-label="Rename ${nm}">NAME</button><button class="tbtn del" data-a="del" data-id="${id}" aria-label="Delete ${nm}">DEL</button></div></div>`;
   }).join('') : '<p class="slotnone">NO FARMS YET</p>';
   L.scrollTop = top; $('tNew').disabled = idx.list.length >= SLOT_MAX;
   const inp = L.querySelector('.sin'); if (inp) { inp.focus(); inp.select(); }
@@ -1405,9 +1484,8 @@ function deleteSlot(id) {
   for (let v = 2; v <= S.SAVE_VERSION; v++) ls.del('bramble.backup.' + (id === 1 ? '' : 's' + id + '.') + 'v' + v);
   if (id === 1) for (const x of [...LEGACY, OLD, OLD_BAK]) ls.del(x);
   delete idbLast[id]; idbDel(id).catch(idbFail); idbDel('b' + id).catch(idbFail);
-  idx.list = idx.list.filter(e => e.id !== id);
-  if (id === curId) { curId = null; memClean = false; idx.cur = null; setKeys(); }   // what is in memory is now nobody's farm: it is never saved
-  writeIdx();
+  updIdx(i => { i.list = i.list.filter(e => e.id !== id); if (i.cur === id) i.cur = null; });
+  if (id === curId) { curId = null; memClean = false; setKeys(); ss.del('bramble.tab'); }   // what is in memory is now nobody's farm: it is never saved
 }
 function beginPlay(fresh) {
   titled = false; A.ui('click'); if (menuOpen) openMenu(false);
@@ -1415,26 +1493,39 @@ function beginPlay(fresh) {
   setTimeout(() => { $('title').classList.remove('out'); }, 200);
   if (fresh || helpWanted()) showUI($('help'), true);
   save(true);
+  if (curId != null && idx.cur !== curId) updIdx(i => { i.cur = curId; });   // the farm played last
 }
 // leave this farm (saved, and copied to IndexedDB before it leaves localStorage) and reload into another one
 let switching = false;
 async function switchTo(id) {
   if (switching) return; switching = true;
   try {
-    if (curId != null) {
+    if (curId != null && active) {   // a paused tab does not own its farm any more: it must not copy or remove it
       save(); const txt = ls.get(KEY);
       if (txt) try {
         await idbPut(curId, {txt, at: lastSaved || Date.now()}); const bk = ls.get(BAK); if (bk) await idbPut('b' + curId, {txt: bk, at: Date.now()});
         for (const x of [KEY, BAK, BROKEN]) ls.del(x);   // only after IndexedDB has it: a failed copy keeps the localStorage one
       } catch (e) { idbFail(e); }
     }
-    idx.cur = id; writeIdx(); saveBlocked = true; ss.set('bramble.skiptitle', '1'); location.reload();
+    updIdx(i => { i.cur = id; }); saveBlocked = true; ss.set('bramble.tab', String(id)); ss.set('bramble.skiptitle', '1'); location.reload();
   } catch (e) { switching = false; toast('Could not switch farms. Your farm is still saved.', 6000, 3); }
 }
+// a farm picked in the list: play it here. If another tab plays it, that tab saves and stops first.
+let picking = false;
+async function pickFarm(id) {
+  if (id === curId && active) { beginPlay(false); return; }
+  if (picking) return; picking = true;
+  try {
+    if ((await probe(id)).has(id)) await claim(id);
+    if (id === curId) { ss.set('bramble.skiptitle', '1'); location.reload(); }   // this tab's own (paused) farm: reload and play it
+    else await switchTo(id);
+  } finally { picking = false; }
+}
 function newFarm() {
-  if (idx.list.length >= SLOT_MAX) { toast(`${SLOT_MAX} farms is the most. Delete one first.`); return; }
-  const id = idx.next++; idx.list.push({id, name: 'FARM ' + id, made: Date.now(), at: 0});
-  if (curId == null && memClean) { curId = id; idx.cur = id; setKeys(); writeIdx(); beginPlay(true); }   // the new farm already in memory is this farm
+  let id = null;
+  updIdx(i => { if (i.list.length < SLOT_MAX) { id = i.next++; i.list.push({id, name: 'FARM ' + id, made: Date.now(), at: 0}); } });
+  if (id == null) { toast(`${SLOT_MAX} farms is the most. Delete one first.`); return; }
+  if (curId == null && memClean) { curId = id; updIdx(i => { i.cur = id; }); ss.set('bramble.tab', String(id)); setKeys(); beginPlay(true); }   // the new farm already in memory is this farm
   else { ss.set('bramble.newfarm', '1'); switchTo(id); }
 }
 $('tPlay').onclick = () => { A.ui('click'); setPick(true); };
@@ -1444,11 +1535,14 @@ $('tNew').onclick = () => { A.ui('click'); newFarm(); };
 $('tList').addEventListener('click', ev => {
   const b = ev.target.closest('button'); if (!b || b.disabled) return;
   const a = b.dataset.a, id = +b.dataset.id; A.ui('click');
-  if (a === 'pick') { if (id === curId) beginPlay(false); else switchTo(id); return; }
+  if (a === 'pick') { pickFarm(id); return; }
   if (a === 'ren' || a === 'del') pk = {mode: a, id};
   else if (a === 'keep') pk = {};
-  else if (a === 'yes') { deleteSlot(id); pk = {}; }
-  else if (a === 'ok') { const e = entryOf(id), v = b.closest('.slotc').querySelector('.sin').value.trim().slice(0, 20); if (e && v) { e.name = v; writeIdx(); } pk = {}; }
+  else if (a === 'yes') {   // a farm open in another tab cannot be deleted
+    probe(id).then(f => { if (f.has(id)) pk = {mode: 'busy', id}; else { deleteSlot(id); pk = {}; } renderSlots(); });
+    return;
+  }
+  else if (a === 'ok') { const v = b.closest('.slotc').querySelector('.sin').value.trim().slice(0, 20); if (v) updIdx(i => { const e = i.list.find(x => x.id === id); if (e) e.name = v; }); pk = {}; }
   renderSlots();
 });
 $('tList').addEventListener('keydown', ev => {
@@ -1498,9 +1592,17 @@ function updateLevelUp() {
 $('lvl').addEventListener('click', e => { if (!e.target.closest('#lvlOk')) return; A.ui('click'); s.seenFL = S.farmLevel(s); lvlShown = 0; save(); showUI($('lvl'), false); });
 
 function onResize() {
-  if (window.applyUI && window.applyUI() !== onResize.z) { onResize.z = uiZ(); menuKey = ''; }
-  view.resize();
+  if (window.applyUI && window.applyUI() !== onResize.z) {
+    const first = onResize.z === undefined; onResize.z = uiZ(); menuKey = '';
+    if (!first && s) { infoKey = ''; updateGoal.k = ''; updateWallet.k = ''; updateWallet.s = ''; buildTabs(); tabsKey = ''; updateTabs(); }   // the UI pixel size changed: every icon is rebuilt at the new size (icoMemo is keyed by uiPxDev)
+  }
+  snapCentred(); snapGrid(); view.resize();
 }
+// browser zoom or another monitor changes devicePixelRatio: redo the UI size (a resolution query fires once per change, then re-arm it)
+(function watchDpr() {
+  const mq = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
+  mq.addEventListener('change', () => { onResize(); watchDpr(); }, {once: true});
+})();
 
 // ---------- pointer on the farm ----------
 const cv = $('view'), tip = $('tip');
@@ -1696,7 +1798,7 @@ cv.addEventListener('pointermove', e => {
   hoverCell(tile, building);
   const text = say(tipText(e));
   if (text) tip.textContent = text; showUI(tip, !!text);
-  tip.style.left = Math.min(scrW() - tip.offsetWidth - 8, e.clientX / uiZ() + 14) + 'px'; tip.style.top = (e.clientY / uiZ() - 34) + 'px';
+  tip.style.left = g2(Math.min(scrW() - tip.offsetWidth - 8, e.clientX / uiZ() + 14)) + 'px'; tip.style.top = g2(e.clientY / uiZ() - 34) + 'px';   // whole UI pixels
 });
 // what's under the pointer, in words
 function tipText(e) {
@@ -1712,8 +1814,8 @@ function tapTip(e) {
   const text = say(tipText(e)); if (!text) return;
   const {tile, building} = view.pick(e.clientX, e.clientY); hoverCell(tile, building);
   tip.textContent = text; showUI(tip, true); tip.style.whiteSpace = 'normal'; tip.style.maxWidth = (scrW() - 16) + 'px';
-  tip.style.left = Math.max(8, Math.min(scrW() - tip.offsetWidth - 8, e.clientX / uiZ() - tip.offsetWidth / 2)) + 'px';
-  tip.style.top = Math.max(8, e.clientY / uiZ() - tip.offsetHeight - 44) + 'px';
+  tip.style.left = g2(Math.max(8, Math.min(scrW() - tip.offsetWidth - 8, e.clientX / uiZ() - tip.offsetWidth / 2))) + 'px';
+  tip.style.top = g2(Math.max(8, e.clientY / uiZ() - tip.offsetHeight - 44)) + 'px';
   clearTimeout(tipT); tipT = setTimeout(hideTip, 2600);
 }
 function hideTip() { clearTimeout(tipT); showUI(tip, false); tip.style.whiteSpace = ''; tip.style.maxWidth = ''; if (view && !tool) view.setCursor(null); }
@@ -1895,11 +1997,13 @@ function updateTutorial() {
   const el = $('tut'), t = tutTarget();
   if (!t) { showUI(el, false); return; }
   t.x /= uiZ(); t.y /= uiZ();   // real screen px -> CSS px of the zoomed page
-  showUI(el, true); el.style.left = t.x + 'px'; el.style.top = t.y + 'px';
+  showUI(el, true); el.style.left = g2(t.x) + 'px'; el.style.top = g2(t.y) + 'px';   // whole UI pixels
   const lab = $('tutText'), text = say(t.text); if (lab.textContent !== text) lab.textContent = text;
+  // the arrow + label column is centred on the point by a measured, snapped left (no translateX(-50%))
+  const inn = el.firstElementChild; inn.style.left = -g2(inn.offsetWidth / 2) + 'px';
   // keep the label on screen; the arrow still points at the target
   const w = lab.offsetWidth, cx = Math.max(w / 2 + 8, Math.min(scrW() - w / 2 - 8, t.x));
-  lab.style.transform = `translateX(${Math.round(cx - t.x)}px)`;
+  lab.style.transform = `translateX(${g2(cx - t.x)}px)`;
 }
 
 // the clock under the version: day number and time of day; the desk behind the island darkens at night too
@@ -1932,9 +2036,9 @@ function testTimers(dt, last) {
 }
 
 $('ver').textContent = VER_LABEL;
-Promise.all([loadSheets([...SHEETS, 'battleui8', 'battle16', 'battle32']), document.fonts.load('16px Bramble').catch(() => {}), document.fonts.load('16px "Bramble Small"').catch(() => {}), otherTab(), prepareSlot()]).then(([, , , busy]) => {
+Promise.all([loadSheets([...SHEETS, 'battleui8', 'battle16', 'battle32']), document.fonts.load('16px Bramble').catch(() => {}), document.fonts.load('16px "Bramble Small"').catch(() => {}), curId != null ? probe(curId) : new Set(), prepareSlot()]).then(([, , , open]) => {
   addSheet('ui8', uiSheet());
-  if (busy) pause();
+  if (curId != null && open.has(curId)) pause();
   s = load(); lastSim = Date.now(); owed = 0;
   RUI = initRouteUI({S, A, toast, secs, itemIco, itemName: id => ITEMS[id] ? ITEMS[id].name : id, save: () => save(), refresh() { menuKey = ''; infoKey = ''; },
     get s() { return s; }, get view() { return view; }});
@@ -1942,7 +2046,7 @@ Promise.all([loadSheets([...SHEETS, 'battleui8', 'battle16', 'battle32']), docum
   if (!agentPage && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});   // ask the browser not to clear the saved farms
   if (s.notice && s.notice.dockRefund) { const n = s.notice.dockRefund; delete s.notice.dockRefund; toast(`Docks are now Fishing ponds: your ${n} coins for the docks were refunded.`, 7000, 3); save(true); }   // pri 3: shown first, milestones wait their turn
   view = createView(cv);
-  cv.addEventListener('pointerdown', () => view.cineTouch(), true);   // a drag, tap, pinch or tool use on the farm pauses the cinematic orbit
+  for (const ev of ['pointerdown', 'keydown', 'wheel']) addEventListener(ev, () => view.cineTouch(), {capture: true, passive: true});   // any input (the farm, a panel, a key, the wheel) pauses the cinematic orbit and restarts its wait
   addEventListener('resize', onResize); new ResizeObserver(onResize).observe(cv);
   onResize(); view.redrawGround(s, true);
   buildTabs(); setTool(null); openMenu(false);

@@ -22,7 +22,7 @@ html.bt-on #help,html.bt-on #lvl,html.bt-on #tut,html.bt-on #tip,html.bt-on #ban
 .bt-say{position:absolute;left:16px;top:16px;padding:4px 12px;white-space:nowrap;color:var(--head)}
 
 /* a plate: name, level, HP bar, (Pep for pets), type / status / stage icons, shield pips and weakness "?" for foes */
-.bt-plate{display:flex;flex-direction:column;gap:3px;min-width:0;padding:5px 8px 6px;text-align:left;color:var(--ink);background:var(--cream);cursor:default;
+.bt-plate{display:flex;flex-direction:column;gap:4px;min-width:0;padding:6px 8px 6px;text-align:left;color:var(--ink);background:var(--cream);cursor:default;
   box-shadow:inset 0 0 0 2px var(--cream2),0 0 0 2px var(--wood),0 0 0 4px var(--line),0 6px 0 4px #0003}
 .bt-pt{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0}
 .bt-nm{font:16px/20px var(--f-body);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -31,10 +31,10 @@ html.bt-on #help,html.bt-on #lvl,html.bt-on #tut,html.bt-on #tip,html.bt-on #ban
 .bt-hp .gbar{flex:1}
 .bt-hv,.bt-pv2{white-space:nowrap;color:var(--soft)}
 .bt-pv2{min-width:16px}
-.bt-r1,.bt-r2,.bt-pv,.bt-r2 .wk{display:flex;align-items:center;flex-wrap:wrap;gap:2px 2px;min-height:16px}
+.bt-r1,.bt-r2,.bt-pv,.bt-r2 .wk{display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-height:20px}
 .bt-r2 .wk{margin-left:6px}
 .bt-r1:empty,.bt-r2:empty,.bt-pv:empty{display:none}
-.bt-r1 .sc{color:var(--soft);margin-right:3px}.bt-r1 .sc.up{color:var(--good)}.bt-r1 .sc.dn{color:var(--warn)}
+.bt-r1 .sc{color:var(--soft);margin-right:4px}.bt-r1 .sc.up{color:var(--good)}.bt-r1 .sc.dn{color:var(--warn)}
 .bt-pv{gap:0 6px;min-height:20px}
 .bt-pv .d{color:var(--warn)}.bt-pv .h{color:var(--good)}.bt-pv .w{color:#a8731a}.bt-pv .r{color:var(--soft)}.bt-pv .k{color:#fff;background:var(--berry);padding:0 4px;box-shadow:0 0 0 2px var(--line)}
 .bt-plate.act{box-shadow:inset 0 0 0 2px var(--cream2),0 0 0 2px var(--wood),0 0 0 4px var(--gold),0 6px 0 4px #0003}
@@ -51,11 +51,11 @@ html.bt-on #help,html.bt-on #lvl,html.bt-on #tut,html.bt-on #tip,html.bt-on #ban
 .bt-field{position:absolute;inset:0;pointer-events:none}
 .bt-hit{position:absolute;pointer-events:none;background:none}
 .bt-hit.can{pointer-events:auto;cursor:pointer;outline:2px dashed var(--gold);outline-offset:2px}
-.bt-in{position:absolute;display:flex;align-items:center;gap:2px;padding:1px 6px 1px 2px;transform:translate(-50%,-100%);color:#fff;background:#3e2a1fdd;box-shadow:0 0 0 2px var(--line);text-shadow:2px 0 #000,-2px 0 #000,0 2px #000,0 -2px #000}
-.bt-float,.bt-spark{position:absolute;display:flex;align-items:center;gap:2px;white-space:nowrap;pointer-events:none;transform:translate(-50%,0)}
+.bt-in{position:absolute;display:flex;align-items:center;gap:4px;padding:2px 6px 2px 2px;color:#fff;background:#3e2a1fdd;box-shadow:0 0 0 2px var(--line);text-shadow:2px 0 #000,-2px 0 #000,0 2px #000,0 -2px #000}
+.bt-float,.bt-spark{position:absolute;display:flex;align-items:center;gap:4px;white-space:nowrap;pointer-events:none}
 .bt-float{font:16px/20px var(--f-body);color:#fff;text-shadow:2px 0 #000,-2px 0 #000,0 2px #000,0 -2px #000}
 .bt-float.weak{color:#ffd166}.bt-float.resist{color:#b8c0d0}.bt-float.heal{color:#9be36d}.bt-float.st{color:#ffe9a8}.bt-float.pepf{color:#ffd166}.bt-float.pip{color:#8fe8ff}.bt-float.brk{color:#ffd166}
-.bt-float.react{font:16px/20px var(--f-small);letter-spacing:1px}.bt-float.react.fire{color:#ff9a4d}.bt-float.react.leaf{color:#9be36d}
+.bt-float.react{font:16px/20px var(--f-small);letter-spacing:2px}.bt-float.react.fire{color:#ff9a4d}.bt-float.react.leaf{color:#9be36d}
 /* Keeper heat meter: 5 pips on the plate, filled by each turn, emptied by the burst or a Break */
 .bt-ht{display:flex;align-items:center;gap:6px;min-height:16px}.bt-ht em{color:var(--soft)}
 .bt-ht .hp{display:flex;gap:2px}.bt-ht .hp i{width:12px;height:12px;background:var(--cream3);box-shadow:inset 0 0 0 2px var(--wood2)}
@@ -65,16 +65,16 @@ html.bt-on #help,html.bt-on #lvl,html.bt-on #tut,html.bt-on #tip,html.bt-on #ban
 .bt-in.forced{background:#7a1f12dd}
 
 /* the command panel: the party at the left, the moves, items and rest at the right */
-.bt-cmd{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);width:min(960px,calc(100% - 28px));display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:16px;padding:12px}
+.bt-cmd{--cw:min(960px,calc(var(--W) - 28px));position:absolute;left:calc((var(--W) - var(--cw)) / 2);bottom:16px;width:var(--cw);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:16px;padding:12px}
 .bt-allies{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-content:start}
 .bt-act{position:relative;display:flex;flex-direction:column;gap:6px;min-width:0}
-.bt-who{font:16px/20px var(--f-small);color:var(--head);letter-spacing:1px;text-transform:uppercase;min-height:20px}
+.bt-who{font:16px/20px var(--f-small);color:var(--head);letter-spacing:2px;text-transform:uppercase;min-height:20px}
 .bt-moves{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .bt-mv{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:auto auto;column-gap:6px;align-items:center;min-height:52px;padding:4px 8px 8px;text-align:left;
   background:var(--tc,var(--wood));color:#fff;text-shadow:0 2px 0 #0005;box-shadow:inset 0 -4px 0 #0004,inset 0 2px 0 #fff5,0 0 0 2px var(--line)}
 .bt-mv .mt{grid-row:1/3}
 .bt-mv .mn{font:16px/20px var(--f-body);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bt-mv .mc{display:flex;align-items:center;gap:1px}
+.bt-mv .mc{display:flex;align-items:center;gap:4px}
 .bt-mv .mm{grid-column:2/4;font:16px/16px var(--f-small);opacity:.92;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bt-mv:hover{filter:brightness(1.1)}
 .bt-mv:active{transform:translateY(2px)}
@@ -91,10 +91,10 @@ html.bt-on #help,html.bt-on #lvl,html.bt-on #tut,html.bt-on #tip,html.bt-on #ban
 
 /* the result */
 .bt.done::before{content:'';position:absolute;inset:0;background:#0006}
-.bt-res{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(380px,calc(100% - 28px));padding:14px 16px 16px;text-align:center}
+.bt-res{--rw:min(380px,calc(var(--W) - 28px));position:absolute;left:calc((var(--W) - var(--rw)) / 2);top:50%;transform:translateY(-50%);width:var(--rw);padding:14px 16px 16px;text-align:center}
 .bt-res h2{margin:0 0 10px;font:32px/36px var(--f-body);letter-spacing:0}
 .bt-res h2.win{color:var(--good)}.bt-res h2.lose{color:var(--warn)}
-.bt-rr{display:flex;align-items:center;gap:8px;margin:5px 0;padding:4px 8px;background:var(--cream2);box-shadow:inset 0 0 0 2px var(--cream3);text-align:left}
+.bt-rr{display:flex;align-items:center;gap:8px;margin:6px 0;padding:4px 8px;background:var(--cream2);box-shadow:inset 0 0 0 2px var(--cream3);text-align:left}
 .bt-rr .n{font:16px/20px var(--f-body);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bt-rr .x{margin-left:auto;white-space:nowrap;color:var(--good)}
 .bt-rr.ko{opacity:.7}.bt-rr.loot .n{font:16px/20px var(--f-small)}
 .bt-res .tbtn{justify-content:center;min-height:48px;margin-top:12px}
@@ -104,14 +104,14 @@ html.bt-on #help,html.bt-on #lvl,html.bt-on #tut,html.bt-on #tip,html.bt-on #ban
 /* phones (375 wide): the strip is smaller, foe plates share one row under it, the panel stacks: plates, then 2 x 2 moves, then items / rest */
 html.mq-narrow .bt-top{top:6px}
 html.mq-narrow .bt-tl{padding:4px 6px}
-html.mq-narrow .bt-slots{gap:3px}
+html.mq-narrow .bt-slots{gap:4px}
 html.mq-narrow .bt-ts{width:36px;height:36px}
-html.mq-narrow .bt-ts.cur{margin-right:5px}
+html.mq-narrow .bt-ts.cur{margin-right:6px}
 html.mq-narrow .bt-say{left:50%;top:56px;transform:translateX(-50%);max-width:calc(100% - 16px);overflow:hidden;text-overflow:ellipsis}
 html.mq-narrow .bt-foes{left:8px;right:8px;top:92px;gap:8px}
 html.mq-narrow .bt-plate.foe{flex:1;width:auto}
-html.mq-narrow .bt-plate{padding:4px 6px 5px}
-html.mq-narrow .bt-cmd{grid-template-columns:minmax(0,1fr);gap:8px;bottom:8px;width:calc(100% - 16px);padding:8px}
+html.mq-narrow .bt-plate{padding:4px 6px 6px}
+html.mq-narrow .bt-cmd{grid-template-columns:minmax(0,1fr);gap:8px;bottom:8px;--cw:calc(var(--W) - 16px);padding:8px}
 html.mq-narrow .bt-allies{gap:6px}
 html.mq-narrow .bt-mv{min-height:52px}
 html.mq-narrow .bt-row .tbtn{min-height:48px}
@@ -139,11 +139,11 @@ html.rt-on #help,html.rt-on #lvl,html.rt-on #tut,html.rt-on #tip,html.rt-on #ban
 .rt-lines{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .rt-lines line{stroke:var(--wood);stroke-width:3;stroke-dasharray:6 6;vector-effect:non-scaling-stroke;opacity:.55}
 .rt-lines line.on{stroke:var(--gold);opacity:1}
-.rt-n{position:absolute;transform:translate(-50%,-50%);display:grid;place-items:center;width:44px;height:44px;padding:0;background:var(--cream2);
+.rt-n{position:absolute;margin:-22px 0 0 -22px;display:grid;place-items:center;width:44px;height:44px;padding:0;background:var(--cream2);
   box-shadow:inset 0 -4px 0 var(--cream3),inset 0 2px 0 #fff9,0 0 0 2px var(--wood)}
-.rt-n.big{width:56px;height:56px}
+.rt-n.big{width:56px;height:56px;margin:-28px 0 0 -28px}
 .rt-n.can{cursor:pointer;background:var(--hov);box-shadow:inset 0 -4px 0 var(--cream3),0 0 0 2px var(--line),0 0 0 4px var(--gold)}
-.rt-n.can:active{transform:translate(-50%,-48%)}
+.rt-n.can:active{transform:translateY(2px)}
 .rt-n:disabled{cursor:default;color:inherit}
 .rt-n.past{opacity:.4}
 .rt-n.here{background:var(--cream);box-shadow:inset 0 -4px 0 var(--leaf),0 0 0 2px var(--line),0 0 0 4px var(--leaf2)}
@@ -152,14 +152,14 @@ html.rt-on #help,html.rt-on #lvl,html.rt-on #tut,html.rt-on #tip,html.rt-on #ban
 .rt-key{display:flex;flex-wrap:wrap;justify-content:center;gap:2px 12px;color:var(--soft)}
 .rt-k{display:inline-flex;align-items:center;gap:4px}
 .rt-side{display:flex;flex-direction:column;gap:6px;min-height:0;overflow-y:auto;padding:10px;box-sizing:border-box}
-.rt-h{margin-top:4px;color:var(--soft);letter-spacing:1px}.rt-h:first-child{margin-top:0}
+.rt-h{margin-top:4px;color:var(--soft);letter-spacing:2px}.rt-h:first-child{margin-top:0}
 .rt-party{display:flex;flex-direction:column;gap:6px}
 .rt-pl{display:flex;align-items:center;gap:8px;padding:4px 6px;background:var(--cream2);box-shadow:inset 0 0 0 2px var(--cream3)}
 .rt-pl.ko{opacity:.55;filter:grayscale(.7)}
 .rt-pn{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .rt .gbar{display:block;height:10px}.rt .gbar.mid i{background:var(--gold)}
 .rt-bag,.rt-boons{display:flex;flex-direction:column;gap:4px}
-.rt-it{display:flex;flex-direction:column;padding:3px 8px;background:var(--cream2);box-shadow:inset 0 0 0 2px var(--cream3)}
+.rt-it{display:flex;flex-direction:column;padding:4px 8px;background:var(--cream2);box-shadow:inset 0 0 0 2px var(--cream3)}
 .rt-it em{color:var(--soft)}.rt-none{color:var(--soft)}
 .rt-modal{position:absolute;inset:0;display:grid;place-items:center;padding:14px;background:#0006}
 .rt-pan{display:flex;flex-direction:column;gap:8px;width:min(420px,100%);max-height:100%;overflow-y:auto;padding:14px 16px 16px;box-sizing:border-box}
@@ -185,7 +185,7 @@ html.rt-on #help,html.rt-on #lvl,html.rt-on #tut,html.rt-on #tip,html.rt-on #ban
 .vn{display:flex;align-items:center;gap:6px;flex:1;min-width:0}.vq{flex:none;color:var(--soft);font:16px/20px var(--f-small)}
 .vm{display:flex;align-items:center;gap:8px;padding:2px 6px;background:var(--cream);box-shadow:inset 0 0 0 2px var(--cream3);color:var(--ink);font:16px/20px var(--f-small)}
 .vrb{display:flex;align-items:center;gap:4px;margin-left:auto}
-.vj{grid-column:1/-1;margin:3px 0;background:var(--cream);box-shadow:inset 0 0 0 2px var(--cream3);color:var(--ink);font:16px/20px var(--f-small)}.vj.no{opacity:.6}
+.vj{grid-column:1/-1;margin:4px 0;background:var(--cream);box-shadow:inset 0 0 0 2px var(--cream3);color:var(--ink);font:16px/20px var(--f-small)}.vj.no{opacity:.6}
 .vj b{font-weight:400}.vj em{font-style:normal}
 
 html.mq-narrow .rt{gap:6px;padding:6px}
@@ -194,7 +194,7 @@ html.mq-narrow .rt-title{font-size:16px}
 html.mq-narrow .rt-main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:6px}
 html.mq-narrow .rt-side{order:-1;max-height:176px;padding:6px}
 html.mq-narrow .rt-party{flex-direction:row;gap:4px}
-html.mq-narrow .rt-pl{flex:1;min-width:0;flex-direction:column;align-items:stretch;gap:2px;padding:3px 4px}
+html.mq-narrow .rt-pl{flex:1;min-width:0;flex-direction:column;align-items:stretch;gap:2px;padding:4px}
 html.mq-narrow .rt-pl .px{align-self:center}
 html.mq-narrow .rt-bag,html.mq-narrow .rt-boons{flex-direction:row;flex-wrap:wrap}
 html.mq-narrow .rt-it em{display:none}

@@ -316,6 +316,8 @@ export const potsOf = s => readyOf(s, 'pot');
 export const isStation = b => !!BUILDINGS[b.kind].station;
 export const stationsOf = s => s.buildings.filter(b => ready(b) && isStation(b));
 export function buildCost(s, kind) { const d = BUILDINGS[kind]; return d.cost ? d.cost(buildingsOf(s, kind).length) : {}; }
+export const buildMax = kind => BUILDINGS[kind].max ?? Infinity;   // only one-of-a-kind buildings have a limit
+export const atBuildMax = (s, kind) => buildingsOf(s, kind).length >= buildMax(kind);   // a save with more than the limit keeps them: it only blocks new ones
 export const buildTime = (s, kind) => BUILDINGS[kind].time(buildingsOf(s, kind).length);
 export const buildingAt = (s, x, z) => { const t = tileAt(s, x, z); return t && t.b ? s.buildings.find(b => b.id === t.b) : null; };
 const DIRS = [[0, 1], [1, 0], [-1, 0], [0, -1]];
@@ -339,7 +341,7 @@ export function placeBuilding(s, kind, x, z, free = false) {
   const d = BUILDINGS[kind];
   if (!d || !canPlace(s, kind, x, z)) return false;
   const cost = free ? {} : buildCost(s, kind);
-  if (!free && (buildingsOf(s, kind).length >= d.max || !pay(s, cost))) return false;
+  if (!free && (atBuildMax(s, kind) || !pay(s, cost))) return false;
   const need = free ? 0 : buildTime(s, kind);
   const b = {id: s.nextId++, kind, x, z, fw: d.fw, fd: d.fd};
   if (need > 0) b.build = {t: 0, need, paid: {coins: cost.coins || 0, food: cost.food || 0, items: {...(cost.items || {})}}};
@@ -866,7 +868,7 @@ export function setPondFarmer(s, id, on) { const d = s.buildings.find(b => b.id 
 // ---------- recipes ----------
 export const recipeCount = r => r.needs.reduce((n, q) => n + q.n, 0);
 // Which stored items a recipe would use right now, or null if storage can't cover it. "Any crop / fish" takes the
-// cheapest first and never a rare one.
+// cheapest first and never a rare one (pet food, `mixed`, takes the most plentiful kinds).
 export function recipePick(s, r) {
   const left = {...s.items}, out = [];
   for (const q of r.needs) {
@@ -877,10 +879,20 @@ export function recipePick(s, r) {
     }
     const ids = Object.keys(left).filter(id => ITEMS[id] && ITEMS[id].kind === q.kind && !ITEMS[id].rare && left[id] > 0)
       .sort((a, b) => ITEMS[a].value - ITEMS[b].value || left[b] - left[a]);
-    const used = new Set();
+    if (r.mixed) {   // pet food: the most plentiful kinds first; 3 different kinds when each has 2+ stored (the mixed bonus)
+      ids.sort((a, b) => left[b] - left[a] || ITEMS[a].value - ITEMS[b].value);
+      const rich = ids.filter(i => left[i] >= 2);
+      if (q.n === 3 && rich.length >= 3) { for (const id of rich.slice(0, 3)) { left[id]--; out.push(id); } continue; }
+      for (let k = 0; k < q.n; k++) {
+        ids.sort((a, b) => left[b] - left[a] || ITEMS[a].value - ITEMS[b].value);
+        const id = ids[0]; if (!id || left[id] <= 0) return null;
+        left[id]--; out.push(id);
+      }
+      continue;
+    }
     for (let k = 0; k < q.n; k++) {
-      const id = ids.find(i => left[i] > 0 && (!q.distinct || !used.has(i))); if (!id) return null;
-      left[id]--; used.add(id); out.push(id);
+      const id = ids.find(i => left[i] > 0); if (!id) return null;
+      left[id]--; out.push(id);
     }
   }
   return out;
@@ -895,7 +907,8 @@ function stepStation(s, b, dt) {
   if (r.out.items && b.out.length >= OUT_CAP) { b.t = r.time; return; }   // the out box is full: wait for a pet to carry it away
   const at = {x: b.x + b.fw / 2, z: b.z + b.fd / 2};
   if (r.out.food != null) {
-    const made = b.items.reduce((n, id) => n + (ITEMS[id] ? ITEMS[id].food : 1), 0) + r.out.food + (hasPerk(s, 'cooking', 0) ? 1 : 0);
+    const mixed = r.mixed && new Set(b.items).size >= 3 ? r.mixed : 0;   // 3 different crops
+    const made = 2 * b.items.reduce((n, id) => n + (ITEMS[id] ? ITEMS[id].food : 1), 0) + r.out.food + mixed + (hasPerk(s, 'cooking', 0) ? 1 : 0);
     s.food += made; s.stats.cooked += made;
     ev(s, {type: 'float', ...at, text: '+' + made + ' food', color: '#f4a261'});
   } else if (r.out.items) {

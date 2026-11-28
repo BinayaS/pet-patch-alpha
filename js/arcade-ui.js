@@ -4,9 +4,9 @@
 // and panes are rebuilt only when their state key changes and patched in place while values tick, so a click is never lost.
 // No hint lines on screen (owner, 2026-11-27): the buttons say what to do.
 import {drawText, measure} from './font.js';
-import {CAB, ARCADE, PRIZES, ARCADE_BONUS, ctxOfRun, itemOf} from './arcade.js';
+import {CAB, ARCADE, PRIZES, ARCADE_BONUS, ctxOfRun, itemOf, targetOf} from './arcade.js';
 
-export const W = 160, H = 120;
+let W = 160, H = 120;   // the size of the canvas now drawn: 160 x 120, or a cabinet's own `size` (Pebble Drop 320 x 240)
 const C = {bg: '#1b1730', bg2: '#120e22', ink: '#f4ecd8', dim: '#8f86b0', gold: '#ffd166', red: '#e0605a', green: '#7ed957', blue: '#5aa9e6', peg: '#8f86b0', line: '#3a3257', purple: '#6d4388'};
 const R = (g, c, x, y, w, h) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), w, h); };
 const T = (g, s, x, y, c, st = 'small') => drawText(g, st, String(s), Math.round(x), Math.round(y), c);
@@ -39,12 +39,69 @@ export function drawSymbol(g, id, cx, cy) {
   }
 }
 const RANK = r => r === 1 ? 'A' : r === 11 ? 'J' : r === 12 ? 'Q' : r === 13 ? 'K' : String(r);
-export const CARD = {w: 48, h: 64};   // a playing card in art pixels; its symbol is drawn at 2x (a whole number: still crisp)
+export const CARD = {w: 48, h: 64};   // a playing card in art pixels; the face symbol is native 32 x 32 art, the back a 1 px pattern (nothing is scaled)
+const ell = (g, c, cx, cy, rx, ry) => { g.fillStyle = c; for (let j = -ry; j <= ry; j++) { const w = Math.round(rx * Math.sqrt(Math.max(0, 1 - (j * j) / (ry * ry + 0.5)))); g.fillRect(cx - w, cy + j, w * 2 + 1, 1); } };
+function paintBig(g, id) {   // native 32 x 32 card symbols: 0 carrot, 1 berry, 2 turnip, 3 corn, 6 gem (wild)
+  const r = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
+  if (id === 0) {
+    for (let j = 0; j < 23; j++) { const h = Math.max(0, Math.round(6 - j * 0.26)), x0 = 16 - h, w = h * 2 + 1, y = 8 + j; r(x0, y, w, 1, '#e8872b'); if (w > 3) { r(x0 + 1, y, 2, 1, '#f6b36a'); r(x0 + w - 3, y, 2, 1, '#c46a1c'); } r(x0 - 1, y, 1, 1, '#8a4210'); r(x0 + w, y, 1, 1, '#8a4210'); }
+    r(10, 7, 13, 1, '#8a4210'); r(16, 31, 1, 1, '#8a4210');
+    for (const [a, b, w] of [[11, 13, 5], [15, 18, 4], [12, 23, 3]]) r(a, b, w, 1, '#c46a1c');
+    r(12, 0, 3, 8, '#3f7a2c'); r(13, 0, 1, 6, '#4f9a2c'); r(16, 1, 3, 7, '#4f9a2c'); r(17, 1, 1, 5, '#6fae4a'); r(20, 3, 3, 5, '#3f7a2c'); r(9, 4, 3, 4, '#6fae4a');
+  } else if (id === 1) {
+    ell(g, '#6e1426', 16, 20, 12, 11); ell(g, '#c8344f', 16, 20, 11, 10); ell(g, '#a82742', 18, 22, 8, 8);
+    for (const [a, b] of [[10, 17], [15, 15], [20, 18], [12, 23], [18, 24], [23, 23], [15, 28]]) r(a, b, 1, 2, '#ffd9a0');
+    r(9, 14, 3, 3, '#ff9aa8'); r(10, 13, 2, 1, '#ff9aa8'); r(10, 14, 1, 1, '#ffffff');
+    r(14, 4, 3, 6, '#4f9a2c'); r(15, 4, 1, 5, '#6fae4a'); r(8, 7, 7, 3, '#3f7a2c'); r(17, 7, 8, 3, '#4f9a2c'); r(11, 6, 4, 1, '#6fae4a'); r(19, 6, 4, 1, '#6fae4a'); r(14, 9, 5, 2, '#3f7a2c');
+  } else if (id === 2) {
+    ell(g, '#5e2f86', 16, 15, 12, 10); ell(g, '#a66bd8', 16, 15, 11, 9); ell(g, '#8c52bf', 18, 17, 8, 7); r(8, 10, 4, 3, '#d3b4f0');
+    for (let j = 0; j < 12; j++) { const h = Math.max(1, 10 - j), y = 20 + j; r(16 - h, y, h * 2 + 1, 1, '#e8dff5'); r(16 - h, y, 1, 1, '#9c8fb0'); r(16 + h, y, 1, 1, '#9c8fb0'); if (h > 2) r(16 + h - 2, y, 2, 1, '#cfc2e0'); }
+    r(15, 31, 3, 1, '#9c8fb0');
+    for (const [bx, tilt, h, col] of [[12, -0.3, 7, '#3f7a2c'], [15, 0, 8, '#4f9a2c'], [19, 0.3, 7, '#3f7a2c']]) for (let j = 0; j < h; j++) { const w = j < h * 0.55 ? 3 : j < h * 0.85 ? 2 : 1, x = bx + Math.round(tilt * j); r(x, 7 - j, w, 1, col); r(x, 7 - j, 1, 1, '#6fae4a'); }
+  } else if (id === 3) {
+    ell(g, '#8a5f10', 16, 13, 8, 13); ell(g, '#f2c14e', 16, 13, 7, 12);
+    for (let j = 3; j < 24; j += 3) for (let i = 10; i <= 22; i += 3) { const k = (j / 3) % 2 ? 0 : 1; if (Math.abs(i + k - 16) < 7) { r(i + k, j, 2, 2, '#ffe08a'); r(i + k + 1, j + 1, 1, 1, '#d19a2a'); } }
+    r(21, 4, 1, 18, '#d19a2a');
+    for (let j = 0; j < 17; j++) { const w = Math.max(2, 9 - (j >> 1)); r(16 - w - 4, 15 + j, w, 1, j % 2 ? '#3f7a2c' : '#4f9a2c'); r(21, 15 + j, w, 1, j % 2 ? '#4f9a2c' : '#6fae4a'); }
+    r(15, 25, 3, 7, '#3f7a2c'); r(16, 26, 1, 5, '#4f9a2c');
+  } else {   // gem
+    const oc = '#1a7a88';
+    for (let j = 0; j < 27; j++) { const h = j < 8 ? 6 + j : Math.round(14 - (j - 8) * 0.74), y = 3 + j; r(16 - h, y, h * 2, 1, j < 8 ? '#5ee6f0' : '#3cc5d4'); r(16 - h - 1, y, 1, 1, oc); r(16 + h, y, 1, 1, oc); }
+    r(7, 2, 18, 1, oc); r(15, 30, 2, 1, oc);
+    r(2, 10, 28, 1, '#e4fdff'); r(9, 3, 3, 7, '#bff7fb'); r(20, 3, 3, 7, '#8af3fa'); r(14, 11, 4, 12, '#7beef7'); r(19, 12, 6, 9, '#2aa3b0'); r(8, 11, 4, 6, '#9ef5fb'); r(5, 5, 2, 2, '#ffffff'); r(12, 24, 1, 1, '#7beef7');
+  }
+}
+function paintBack(g) {   // 48 x 64: a diamond lattice in 1 px lines, a double frame and a medallion for the ?
+  const W = CARD.w, H = CARD.h;
+  g.fillStyle = '#5a3b8a'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#7a5aa8';
+  for (let j = 5; j < H - 5; j++) for (let i = 5; i < W - 5; i++) if ((i + j) % 8 === 0 || (i - j + 64) % 8 === 0) g.fillRect(i, j, 1, 1);
+  g.fillStyle = '#b79ae0'; g.fillRect(2, 2, W - 4, 1); g.fillRect(2, H - 3, W - 4, 1); g.fillRect(2, 2, 1, H - 4); g.fillRect(W - 3, 2, 1, H - 4);
+  g.fillStyle = '#3e2766'; g.fillRect(4, 4, W - 8, 1); g.fillRect(4, H - 5, W - 8, 1); g.fillRect(4, 4, 1, H - 8); g.fillRect(W - 5, 4, 1, H - 8);
+  g.fillStyle = '#ffd166'; for (const [a, b] of [[2, 2], [W - 3, 2], [2, H - 3], [W - 3, H - 3]]) g.fillRect(a, b, 1, 1);
+  ell(g, '#ffd166', 24, 32, 11, 14); ell(g, '#3e2766', 24, 32, 10, 13); ell(g, '#5a3b8a', 24, 32, 8, 11);
+  TC(g, '?', 24, 36, C.gold, 'body');
+}
 function card(g, x, y, c, border) {   // c = {r, k} (face) or null (back)
-  R(g, border || C.ink, x - 1, y - 1, CARD.w + 2, CARD.h + 2); R(g, c ? '#f3e9d2' : '#5a3b8a', x, y, CARD.w, CARD.h);
-  if (!c) { for (let j = 0; j < 15; j++) for (let i = 0; i < 11; i++) if ((i + j) % 2) R(g, '#7a5aa8', x + 2 + i * 4, y + 2 + j * 4, 4, 4); R(g, '#5a3b8a', x + 9, y + 14, 30, 36); TC(g, '?', x + 24, y + 36, C.gold, 'body'); return; }
+  R(g, border || C.ink, x - 1, y - 1, CARD.w + 2, CARD.h + 2);
+  if (!c) { sprite(g, 'cardback', CARD.w, CARD.h, paintBack, x + CARD.w / 2, y + CARD.h / 2); return; }
+  R(g, '#f3e9d2', x, y, CARD.w, CARD.h);
   const col = c.k === 1 || c.k === 2 ? '#a8323f' : '#3e2a1f';
-  T(g, RANK(c.r), x + 4, y + 11, col, 'body'); TR(g, RANK(c.r), x + CARD.w - 4, y + CARD.h - 4, col, 'body'); symSprite(g, c.k, x + 24, y + 34, 2, 2);
+  T(g, RANK(c.r), x + 4, y + 11, col, 'body'); TR(g, RANK(c.r), x + CARD.w - 4, y + CARD.h - 4, col, 'body');
+  sprite(g, 'cardsym' + c.k, 32, 32, p => paintBig(p, c.k), x + 24, y + 34);
+}
+// lobby ladder: Pebble Drop's 8 floors as tiny boards (pegs 1 px, target pegs 2 px orange; the targets sit in the lower board from floor 3, as in play)
+const PV = {};
+function floorPreview(i, wide) {   // wide: the pane is 320 art px across (Pebble Drop on a big screen): 68 x 56 art px, else 16 x 13 (the board at 1/2.9 or 1/12.2)
+  const key = i + (wide ? 'w' : 'n'); if (PV[key]) return PV[key];
+  const D = CAB.cab_drop, P = D.layoutPegs()[i], d = wide ? 2.9 : 12.2, pw = wide ? 68 : 16, ph = wide ? 56 : 13, cv = document.createElement('canvas'); cv.width = pw; cv.height = ph;
+  const g = cv.getContext('2d'); g.fillStyle = '#120e22'; g.fillRect(0, 0, pw, ph);
+  const px = q => [Math.min(pw - 3, Math.round((q[0] - 62) / d)), Math.min(ph - 3, Math.round((q[1] - 46) / d))], ps = wide ? 2 : 1, ts = wide ? 4 : 1;
+  const pool = P.map((q, n) => n).filter(n => i < 2 || P[n][1] >= 84), nT = Math.min(D.TCOUNT[i], pool.length), tset = new Set();
+  for (let k = 0; k < nT; k++) tset.add(pool[Math.floor((k + 0.5) * pool.length / nT)]);
+  P.forEach((q, n) => { if (!tset.has(n)) { const [x, y] = px(q); g.fillStyle = '#8f86b0'; g.fillRect(x, y, ps, ps); } });
+  tset.forEach(n => { const [x, y] = px(P[n]); g.fillStyle = '#e8872b'; g.fillRect(x - (ts - ps >> 1), y - (ts - ps >> 1), ts, ts); });
+  return (PV[key] = cv.toDataURL());
 }
 // ---------- the juice kit (presentation only: the rules never read it) ----------
 // Every motion here runs on dt from the frame clock (never performance.now/Date for motion); smoothing uses 1 - exp(-k dt).
@@ -118,7 +175,7 @@ export function makeFx(snd) {
   f.countFrom = (id, from, tgt) => { f.ctr.set(id, {v: from, t: tgt, from, tk: 0, last: Math.floor(from)}); };
   f.val = (id, d = 0) => { const c = f.ctr.get(id); return c ? c.v : d; };
   f.stamp = (text, col, sub) => { f.st = {text, col, sub, t: 0}; };
-  f.off = () => { const a = f.trauma * f.trauma * 3; return a < 0.35 ? [0, 0] : [Math.round(a * Math.sin(f.t * 83.1)), Math.round(a * Math.sin(f.t * 71.3 + 1.7))]; };
+  f.off = () => { const a = f.trauma * f.trauma * 3; return a <= 0 ? [0, 0] : [a * Math.sin(f.t * 83.1), a * Math.sin(f.t * 71.3 + 1.7)]; };   // smooth sub-pixel offset in art px; exactly 0 when the trauma is 0
   f.update = dt => {
     dt = Math.min(dt, 2); f.t += dt; f.trauma = Math.max(0, f.trauma - 1.5 * dt); f.white = Math.max(0, f.white - dt / 0.12);
     if (f.st) f.st.t += dt;
@@ -153,11 +210,12 @@ export function makeFx(snd) {
       g2.globalAlpha = a; TC(g2, p.txt, x + 1, y + 1, '#120e22', st); TC(g2, p.txt, x, y, POPCOL[p.kind] || p.kind, st); g2.globalAlpha = 1;
     }
     if (f.st) {   // the stamp slams in: scale 1.9x -> 1x (outBack) of its 3x size
-      const s = f.st, u = clamp(s.t / 0.28, 0, 1), sc = 3 * (1.9 - 0.9 * E.outBack(u));
-      g2.globalAlpha = 0.97 * Math.min(1, s.t / 0.12); R(g2, '#120e22', 0, 34, 160, 52); g2.globalAlpha = 1;   // the band holds the letters (rows 38-70) and, 4 px below them, the sub line
+      const s = f.st, u = clamp(s.t / 0.28, 0, 1), sc = 4 * (1.5 - 0.5 * E.outBack(u));   // the slam: 6x -> 4x; at rest the stamp is exactly 4 art px per font px
+      const kk = W / 160;   // a 320 wide screen draws the stamp at twice the size (a whole number)
+      g2.globalAlpha = 0.97 * Math.min(1, s.t / 0.12); R(g2, '#120e22', 0, 34 * kk, W, 52 * kk); g2.globalAlpha = 1;   // the band holds the letters (rows 38-70) and, 4 px below them, the sub line
       const w = measure('body', s.text).w + 3;
-      sprite(g2, 'stamp:' + s.text + s.col, w, 11, c => { drawText(c, 'body', s.text, 1, 9, '#120e22'); drawText(c, 'body', s.text, 0, 8, s.col); }, 80, 54, sc, sc);
-      if (s.sub && s.t > 0.3) TC(g2, s.sub, 80, 80, '#cdb8e8');
+      sprite(g2, 'stamp:' + s.text + s.col, w, 11, c => { drawText(c, 'body', s.text, 1, 9, '#120e22'); drawText(c, 'body', s.text, 0, 8, s.col); }, W / 2, 54 * kk, sc, sc);
+      if (s.sub && s.t > 0.3) TC(g2, s.sub, W / 2, 80 * kk, '#cdb8e8', kk > 1 ? 'body' : 'small');
     }
     if (f.white > 0.01) { g2.globalAlpha = Math.min(0.7, f.white); R(g2, '#fff', 0, 0, W, H); g2.globalAlpha = 1; }
   };
@@ -188,11 +246,11 @@ function hudDraw(g2, info, K, sc, target) {
 
 const symSprite = (g2, id, cx, cy, sx = 1, sy = 1, o) => sprite(g2, 'sym' + id, 16, 16, c => drawSymbol(c, id, 8, 8), cx, cy, sx, sy, o);
 // the drawing kit handed to every cabinet's draw(g2, g, c, info, K) and juice(g, c, info, K); info = {now, cost, v (view scratch of this floor), fx, dt}
-export const K = {W, H, C, R, T, TC, TR, ball, disc, symbol: drawSymbol, card, rank: RANK, E, sprite, line, popScale, squash, ease, sym: symSprite, hudTick, hud: hudDraw, CARD, snd: () => {}};
+export const K = {get W() { return W; }, get H() { return H; }, C, R, T, TC, TR, ball, disc, symbol: drawSymbol, card, rank: RANK, E, sprite, line, popScale, squash, ease, sym: symSprite, hudTick, hud: hudDraw, CARD, snd: () => {}};
 
 
 // ---------- small pixel icons for the run strip (1 art px = 2 CSS px) ----------
-const ico = (w, h, fill, d) => `<svg class="ai" style="width:calc(var(--u)*${w});height:calc(var(--u)*${h})" viewBox="0 0 ${w} ${h}" shape-rendering="crispEdges"><path fill="${fill}" d="${d}"/></svg>`;
+const ico = (w, h, fill, d) => `<svg class="ai" style="width:calc(var(--u)*${w});height:calc(var(--u)*${h});--ih:calc(var(--u)*${h})" viewBox="0 0 ${w} ${h}" shape-rendering="crispEdges"><path fill="${fill}" d="${d}"/></svg>`;
 const ICON = {
   heart: ico(7, 6, '#e0605a', 'M1 0h2v1H1zM4 0h2v1H4zM0 1h7v2H0zM1 3h5v1H1zM2 4h3v1H2zM3 5h1v1H3z'),
   chip: ico(6, 6, '#5aa9e6', 'M2 0h2v1H2zM1 1h4v4H1zM0 2h6v2H0zM2 5h2v1H2z'),
@@ -208,6 +266,7 @@ export function initArcadeUI(env) {
   const own = document.createElement('div'); own.id = 'arcOwn'; own.className = 'arc-own'; padEl.before(own);   // the run's charms and pieces, under the screen
   const scr = cv.parentElement, vp = document.createElement('div'), sh = document.createElement('div');   // screen > clip > shaken layer > canvas + pane
   vp.className = 'arc-vp'; sh.className = 'arc-sh'; scr.appendChild(vp); vp.appendChild(sh); sh.append(cv, pane);
+  const hudEl = document.createElement('div'); hudEl.className = 'arc-hud'; scr.insertBefore(hudEl, vp);   // the numbers of a small 320 wide screen (a phone): canvas text would be 1 CSS px per font pixel
   const TEST = new URLSearchParams(location.search).has('test');
   const cuItem = el => { const f = el.dataset.from === undefined ? 0 : Number(el.dataset.from); return {el, to: Number(el.dataset.count), v: f, shown: f, from: f}; };
   const tix = () => { const t = st().arcade.tickets || 0, f = ui.tixSeen === undefined ? t : ui.tixSeen; return `<i data-count="${t}" data-from="${f}">${fmt(f)}</i>`; };
@@ -215,16 +274,17 @@ export function initArcadeUI(env) {
   const snd = (name, vol = 1, rate = 1) => { const n = performance.now() / 1000; if (MINGAP[name] && n - (lastSnd[name] || -9) < MINGAP[name]) return; lastSnd[name] = n; if (env.A.fx) env.A.fx(name, vol, rate); };
   K.snd = snd;
   const fx = makeFx(snd), HOLD = 0.9;   // HOLD: seconds the floor stays on screen under the stamp before the next screen
-  const ui = {on: false, cab: null, tab: 'play', heat: 0, held: [], fc: null, keyPane: '', keyPad: '', keyStrip: '', keyOwn: '', tip: '', sure: false, f: 2, lw: 0, lh: 0, lay: true, ph: '', endT: -1, auto: false, vG: null, v: {}, cu: [], shake: ''};
+  const ui = {on: false, cab: null, tab: 'play', heat: 0, held: [], pf: 2, hudHtml: '', keyPane: '', keyPad: '', keyStrip: '', keyOwn: '', tip: '', sure: false, f: 2, lw: 0, lh: 0, lay: true, ph: '', endT: -1, auto: false, vG: null, v: {}, cu: [], shake: ''};
   const st = () => env.s, runOf = () => { const r = st().arcade.run; return r && r.cab === ui.cab ? r : null; };
   const mod = () => CAB[ui.cab];
+  const setSize = () => { const z = (mod() && mod().size) || [160, 120]; W = z[0]; H = z[1]; if (cv.width !== W) cv.width = W; if (cv.height !== H) cv.height = H; };
 
   function open(kind) {
     const s = st(), why = env.readOnly() ? 'This save is read-only' : S.arcadeProblem(s, kind);
     if (why) { A.ui('deny'); toast(why + '.'); return false; }
     ui.on = true; fx.reset(); fx.fast = false; ui.vG = null; ui.ph = ''; ui.endT = -1; ui.auto = false; ui.lay = true; ui.cab = kind; ui.tab = 'play'; ui.heat = Math.min(ui.heat, s.arcade.heat[kind]); ui.held = []; ui.keyPane = ui.keyPad = ui.keyStrip = ui.keyOwn = ''; ui.tip = ''; ui.sure = false;
     S.arcadeOpen(s, true); root.classList.add('on'); $('arcTitle').textContent = BUILDINGS[kind].label.toUpperCase(); A.ui('open');
-    layout(); if (env.onOpen) env.onOpen(); frame(); return true;
+    setSize(); layout(); if (env.onOpen) env.onOpen(); frame(); return true;
   }
   function close() {
     if (!ui.on) return;
@@ -233,12 +293,37 @@ export function initArcadeUI(env) {
   }
   const act = (what, arg) => S.arcadeAct(st(), what, arg);
 
-  // the largest whole-number scale F whose cabinet still fits the page (recomputed on resize and when the charm row changes)
+  // Device pixels (the page is zoomed so one UI pixel = n device px, 2 CSS px): the board is drawn at k whole device px per art pixel, the largest k
+  // that fits the screen (k >= 2 when possible, else 1). The chrome (title, tabs, strip, buttons, frame) is UI: --u is one UI pixel. The panes
+  // inside the screen use --su: one art pixel (k device px), or one UI pixel when k < 2 (the pane then scrolls). Cabinet and canvas sit on whole device px.
   function layout() {
     const cab = root.firstElementChild, r0 = root.getBoundingClientRect(); if (!r0.width) return;
-    let f = 1; cab.style.maxWidth = 'none';   // measure the natural size
-    for (let k = 8; k >= 1; k--) { root.style.setProperty('--af', k); const r = cab.getBoundingClientRect(); if (r.width <= r0.width - 8 - 4 * k && r.height <= r0.height - 8 - 8 * k) { f = k; break; } }
-    cab.style.maxWidth = ''; root.style.setProperty('--af', f); ui.f = f; ui.lw = r0.width; ui.lh = r0.height; ui.lay = false;
+    setSize(); const big = W > 160, n = window.uiPxDev || Math.max(1, Math.round(2 * (window.devicePixelRatio || 1))), rz = window.rectZ || 1;
+    const toDev = px => px / rz * n / 2, css = dev => (Math.ceil(dev * 2 / n * 1e7) / 1e7) + 'px';   // rect px -> device px; device px -> CSS px (a hair over, so the layout never rounds down a unit)
+    const pw = toDev(r0.width), ph = toDev(r0.height); cab.style.maxWidth = 'none'; scr.style.marginLeft = '';
+    const narrow = document.documentElement.classList.contains('mq-narrow');
+    const fit = k => {
+      const su = k >= 2 ? k : n;
+      root.style.setProperty('--vw', css(W * k)); root.style.setProperty('--vh', css(H * k)); root.style.setProperty('--su', css(su)); hudEl.style.display = big && k < 2 ? 'grid' : 'none';
+      const r = cab.getBoundingClientRect(); return toDev(r.width) <= pw - (narrow ? 4 : 8) * n && toDev(r.height) <= ph - 12 * n;   // the frame's shadow takes 2 UI pixels at the sides and 6 below
+    };
+    let k = 1; for (let t = Math.min(16, Math.max(1, Math.floor(pw / W))); t >= 1; t--) if (fit(t)) { k = t; break; }
+    fit(k);
+    if (big && k < 2 && !ui.inG) {   // the lobby, prizes and codex of a small screen: the screen is as wide as the phone allows (the pane scrolls), not as small as the board
+      const cs0 = getComputedStyle(cab), ss0 = getComputedStyle(scr), ovW = (parseFloat(cs0.paddingLeft) + parseFloat(cs0.paddingRight) + parseFloat(ss0.paddingLeft) + parseFloat(ss0.paddingRight)) * n / 2, ovH = toDev(cab.getBoundingClientRect().height) - H * k;
+      const vw = Math.floor(pw - (narrow ? 4 : 8) * n - ovW), vh = Math.min(400, Math.floor(ph - 12 * n - ovH));
+      if (vw > W * k) root.style.setProperty('--vw', css(vw)); if (vh > H * k) root.style.setProperty('--vh', css(vh));
+    }
+    cab.style.maxWidth = '';
+    const r = cab.getBoundingClientRect(), cw = Math.ceil(toDev(r.width) - 1e-4), ch = Math.ceil(toDev(r.height) - 1e-4);   // the cabinet on whole device px, centred
+    const L = Math.max(0, Math.floor((pw - cw) / 2)), T = Math.max(0, Math.floor((ph - ch) / 2)); cab.style.position = 'absolute'; cab.style.left = css(L); cab.style.top = css(T);
+    // the chrome (UI pixels) can be wider than a small screen: the screen is centred in the cabinet on whole device px
+    const cs = getComputedStyle(cab); if (cs.display !== 'grid') { const inner = cw - (parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight)) * n / 2, sw = Math.ceil(toDev(scr.getBoundingClientRect().width) - 1e-4); scr.style.marginLeft = css(Math.max(0, Math.floor((inner - sw) / 2))); }
+    vp.style.marginLeft = ''; { const sc = getComputedStyle(scr), inS = toDev(scr.getBoundingClientRect().width) - (parseFloat(sc.paddingLeft) + parseFloat(sc.paddingRight)) * n / 2; vp.style.marginLeft = css(Math.max(0, Math.floor((inS - toDev(vp.getBoundingClientRect().width)) / 2))); }   // a board narrower than the screen's strip (a phone) is centred on whole device px
+    { const dp = window.devicePixelRatio || 1, vr = vp.getBoundingClientRect(), nx = Math.round(vr.left * dp) - vr.left * dp, ny = Math.round(vr.top * dp) - vr.top * dp;   // the layout's 1/64 px steps leave the screen a few hundredths off the grid: nudge the whole cabinet so the screen is exact
+      if (Math.abs(nx) > 0.02 || Math.abs(ny) > 0.02) { cab.style.left = css(L + nx); cab.style.top = css(T + ny); } }
+    const r2 = cab.getBoundingClientRect();
+    ui.k = k; ui.pf = 2 * k / n; ui.lw = r0.width; ui.lh = r0.height; ui.cw = r2.width; ui.ch = r2.height; ui.lay = false;   // pf: CSS px per art pixel; cw, ch: the cabinet's size now (a changed pad or strip text re-runs this)
   }
   const sq = n => { n.classList.remove('sq'); void n.offsetWidth; n.classList.add('sq'); };
   const busy = () => { const run = runOf(); return !!run && ((run.phase === 'floor' && mod().busy && mod().busy(run.g)) || (run.phase === 'floorend' && ui.endT >= 0 && ui.endT < HOLD)); };
@@ -270,23 +355,28 @@ export function initArcadeUI(env) {
         return `<div class="arc-h">CODEX<span>${seenIt.length}/${m.items.length}</span></div>${rows}${locks}`;
       }
       const bn = ARCADE_BONUS[ui.cab], got = A_.beat[ui.cab], h = ui.heat, hmax = A_.heat[ui.cab];
+      const best = A_.best[ui.cab], nxt = Math.min(ARCADE.floors, best + 1), tg = Array.from({length: ARCADE.floors}, (_, i) => targetOf(ui.cab, i + 1, h)), D_ = CAB.cab_drop, wide = vp.clientWidth / (parseFloat(getComputedStyle(root).getPropertyValue('--su')) || 2) >= 280;
+      const fl = (f, inner) => `<div class="arc-fl${f <= best ? ' done' : ''}${f === nxt ? ' cur' : ''}">${inner}</div>`;
+      const ladder = `<div class="arc-ladder${ui.cab === 'cab_drop' && !wide ? ' nr' : ''}">${Array.from({length: ARCADE.floors}, (_, i) => ui.cab === 'cab_drop'
+        ? fl(i + 1, `<img class="arc-pv" alt="" style="width:calc(var(--u)*${wide ? 68 : 16});height:calc(var(--u)*${wide ? 56 : 13})" src="${floorPreview(i, wide)}"><span>${wide ? i + 1 + ' ' + D_.layoutName({lay: i}).toUpperCase() : i + 1 === ARCADE.floors ? 'B' : i + 1}</span>`)
+        : fl(i + 1, `<span>${i + 1 === ARCADE.floors ? 'B' : 'F' + (i + 1)}</span><b>${tg[i]}</b>`)).join('')}${ui.cab === 'cab_drop' && !wide ? `<div class="arc-next">NEXT: ${D_.layoutName({lay: nxt - 1}).toUpperCase()}</div>` : ''}</div>`;
       const rules = ['', 'Shops cost 1 chip more.', 'One fewer draft offer.', 'Bosses get a second twist.', 'No free reroll.'];
       const heatRules = [1, 2, 3, 4, 5].filter(n => n <= h).map(n => rules[n - 1] ? '' : '').join('');
-      return `<div class="arc-lobby"><div class="arc-stat"><span>BEST</span><b>${A_.best[ui.cab]}/${ARCADE.floors}</b></div>
+      return `<div class="arc-lobby${wide ? '' : ' nw'}"><div class="arc-stat"><span>BEST</span><b>${A_.best[ui.cab]}/${ARCADE.floors}</b></div>
         <div class="arc-stat"><span>CLEARS</span><b>${A_.clears[ui.cab].reduce((a, b) => a + b, 0)}</b></div>
         <div class="arc-stat"><span>RUNS</span><b>${A_.plays[ui.cab]}</b></div>
         <div class="arc-stat bonus${got ? ' got' : ''}"><span>${got ? 'BONUS' : 'CLEAR ALL 8 FOR'}</span><b>${esc(bn.text.toUpperCase())}</b></div>
-        <div class="arc-heat"><button class="arc-mini" data-a="heat" data-i="-1"${h <= 0 ? ' disabled' : ''}>-</button><b>HEAT ${h}</b><button class="arc-mini" data-a="heat" data-i="1"${h >= hmax ? ' disabled' : ''}>+</button></div>
-        <div class="arc-note">${h ? `Targets +${Math.round((Math.pow(1 + ARCADE.heat.target * h, 2) - 1) * 100)}%, coin prizes +${Math.round(ARCADE.heat.coin * h * 100)}%.${h >= 2 ? ' Shops cost 1 chip more.' : ''}${h >= 3 ? ' One fewer draft offer.' : ''}${h >= 4 ? ' Bosses get a second twist.' : ''}${h >= 5 ? ' No free reroll.' : ''}` : 'Clear all 8 floors to unlock Heat 1.'}${heatRules}</div></div>`;
+        ${ladder}<div class="arc-heat"><button class="arc-mini" data-a="heat" data-i="-1"${h <= 0 ? ' disabled' : ''}>-</button><b>HEAT ${h}</b><button class="arc-mini" data-a="heat" data-i="1"${h >= hmax ? ' disabled' : ''}>+</button></div>
+        <div class="arc-note">${h ? `${ui.cab === 'cab_drop' ? `+${h} target peg${h > 1 ? 's' : ''} a floor` : `Targets +${Math.round(ARCADE.heat.target * h * 100)}%`}, coin prizes +${Math.round(ARCADE.heat.coin * h * 100)}%.${h >= 2 ? ' Shops cost 1 chip more.' : ''}${h >= 3 ? ' One fewer draft offer.' : ''}${h >= 4 ? ' Bosses get a second twist.' : ''}${h >= 5 ? ' No free reroll.' : ''}` : 'Clear all 8 floors to unlock Heat 1.'}${heatRules}</div></div>`;
     }
     if (run.phase === 'kit') return `<div class="arc-h">STARTING KIT</div><div class="arc-cards">${run.offers.map((id, i) => card(i, id)).join('')}</div>`;
     if (run.phase === 'floorend') {
       const r = run.res, boss = run.floor === ARCADE.floors;
       return `<div class="arc-end ${r.ok ? 'ok' : 'bad'}"><div class="arc-big">${r.ok ? (boss ? 'BOSS BEATEN!' : 'FLOOR ' + run.floor + ' CLEARED') : 'FLOOR ' + run.floor + ' MISSED'}</div>
-        <div class="arc-line">SCORE <i data-count="${r.score}">0</i> / ${fmt(r.target)}</div>
-        ${r.ok ? `<div class="arc-line">${ICON.chip} +${r.chips} CHIPS &nbsp; ${ICON.ticket} +${r.tickets} TICKETS</div>` : `<div class="arc-line">${ICON.heart} ${run.hearts} ${run.hearts === 1 ? 'HEART' : 'HEARTS'} LEFT${run.hearts <= 0 ? ' - RUN OVER' : ' - TRY THE FLOOR AGAIN'}</div>`}</div>`;
+        <div class="arc-line">SCORE <i data-count="${r.score}">0</i>${m.scoreWin === false ? '' : ' / ' + fmt(r.target)}</div>
+        ${r.ok ? `<div class="arc-line">${ICON.chip} +${r.chips} CHIPS &nbsp; ${ICON.ticket} +${r.tickets} TICKETS</div>` : `<div class="arc-line">${m.missText ? m.missText(run.g) + '<br>' : ''}${ICON.heart} ${run.hearts} ${run.hearts === 1 ? 'HEART' : 'HEARTS'} LEFT${run.hearts <= 0 ? ' - RUN OVER' : ' - TRY THE FLOOR AGAIN'}</div>`}</div>`;
     }
-    if (run.phase === 'draft') return `${run.res && run.res.ok ? `<div class="arc-h"><span>FLOOR ${run.floor} CLEARED</span><span>${ICON.chip}+<i data-count="${run.res.chips}">0</i> ${ICON.ticket}+<i data-count="${run.res.tickets}">0</i></span></div><div class="arc-sub">SCORE <i data-count="${run.res.score}">0</i> / ${fmt(run.res.target)} - PICK ONE</div>` : '<div class="arc-h">DRAFT<span>PICK ONE</span></div>'}<div class="arc-cards">${run.offers.map((id, i) => card(i, id)).join('')}</div>`;
+    if (run.phase === 'draft') return `${run.res && run.res.ok ? `<div class="arc-h"><span>FLOOR ${run.floor} CLEARED</span><span>${ICON.chip}+<i data-count="${run.res.chips}">0</i> ${ICON.ticket}+<i data-count="${run.res.tickets}">0</i></span></div><div class="arc-sub">SCORE <i data-count="${run.res.score}">0</i>${m.scoreWin === false ? '' : ' / ' + fmt(run.res.target)}</div>` : '<div class="arc-h">DRAFT</div>'}<div class="arc-cards">${run.offers.map((id, i) => card(i, id)).join('')}</div>`;
     if (run.phase === 'shop') {
       const items = run.shop.items.map((it, i) => { const d = itemOf(ui.cab, it.id); return `<div class="arc-row${it.sold ? ' own' : ''}"><span><b class="r-${d.rar}">${esc(d.name)}</b>${esc(d.text)}</span>${it.sold ? '<em>SOLD</em>' : `<button class="arc-mini" data-a="buy" data-i="${i}"${run.chips < it.price ? ' disabled' : ''}>${ICON.chip}${it.price}</button>`}</div>`; }).join('');
       const rem = run.shop.removed ? [] : m.removable(ctxOfRun(run));
@@ -343,12 +433,13 @@ export function initArcadeUI(env) {
       ui.ph = phase; ui.endT = phase === 'floorend' ? 0 : -1; ui.auto = false;
       if (phase === 'floorend') {
         const r = run.res, boss = run.floor === ARCADE.floors;
-        fx.stamp(r.ok ? (boss ? 'BOSS' : 'CLEAR') : 'MISS', r.ok ? C.gold : C.red, `SCORE ${r.score} / ${r.target}`);
+        fx.stamp(r.ok ? (boss ? 'BOSS' : 'CLEAR') : 'MISS', r.ok ? C.gold : C.red, mod().scoreWin === false ? (r.ok || !mod().missText ? `SCORE ${r.score}` : mod().missText(run.g)) : `SCORE ${r.score} / ${r.target}`);
         fx.shake(0.7); fx.flash(0.45); fx.hitstop(0.05); snd(r.ok ? (boss ? 'pp_arc_boss' : 'pp_arc_stamp') : 'pp_arc_crack', 1, 1); A.ui(r.ok ? 'goal' : 'deny'); if (r.ok) fx.confetti(80, 60, boss ? 44 : 26);
       }
     }
     if (ui.endT >= 0) ui.endT += dt;
     const floor = phase === 'floor', inGame = floor || (phase === 'floorend' && ui.endT < HOLD);
+    hudEl.style.visibility = inGame ? 'visible' : 'hidden';
     if (fx.fast && !busy()) fx.fast = false;
     fx.update(dt);
     if (phase === 'floorend' && ui.endT >= HOLD && run.res.ok && !ui.auto) { ui.auto = true; press('next'); return; }   // a cleared floor goes straight on to the draft
@@ -377,17 +468,26 @@ export function initArcadeUI(env) {
     if (pk !== ui.keyPad) { ui.keyPad = pk; buildPad(run); } else patchPad(padSpec(run));
     const owned = run && run.phase !== 'won' && run.phase !== 'lost' ? run.items : [], ok = owned.join() + '|' + (owned.includes(ui.tip) ? ui.tip : '');
     if (ok !== ui.keyOwn) { ui.keyOwn = ok; own.innerHTML = ownHtml(owned); ui.lay = true; }
-    const rr = root.getBoundingClientRect(); if (ui.lay || rr.width !== ui.lw || rr.height !== ui.lh) layout();
+    if (ui.inG !== inGame) { ui.inG = inGame; ui.lay = true; }
+    const rr = root.getBoundingClientRect(), cr = root.firstElementChild.getBoundingClientRect(); if (ui.lay || rr.width !== ui.lw || rr.height !== ui.lh || cr.width !== ui.cw || cr.height !== ui.ch) layout();
     if (inGame) {
       const g = run.g, m = mod(), cx = ctxOfRun(run);
       if (ui.vG !== g) { ui.vG = g; ui.v = {}; fx.reset(); fx.fast = false; }
       g.ts = fx.timeScale();
-      const info = {now: fx.t, cost: run.cost, v: ui.v, fx, dt};
+      setSize();
+      const info = {now: fx.t, cost: run.cost, v: ui.v, fx, dt, dom: W > 160 && ui.k < 2};   // dom: the numbers are in the DOM strip, the canvas draws no text for them
       if (m.juice) m.juice(g, cx, info, K);
       g2.imageSmoothingEnabled = false; R(g2, C.bg, 0, 0, W, H);
       m.draw(g2, g, cx, info, K); fx.draw(g2);
-      const o = fx.off(), t = o[0] * ui.f + 'px,' + o[1] * ui.f + 'px'; if (t !== ui.shake) { ui.shake = t; sh.style.transform = `translate(${t})`; }
-    } else if (ui.shake !== '0px,0px') { ui.shake = '0px,0px'; sh.style.transform = ''; }
+      if (info.dom && m.hud) {
+        const h = m.hud(g, cx, info), extra = (h.slots ? `<span class="wide">SLOTS${h.slots.map(v => ` <b>${v}</b>`).join('')}</span>` : '') + (h.bosses && h.bosses.length ? `<span class="wide">BOSS${h.bosses.map(v => ` <b>${v}</b>`).join('')}</span>` : '');
+        const html = `<span>SCORE <b>${h.score}</b></span><span>SHOT <b>${h.shot}</b></span><span>PEBBLES <b>${h.left}</b></span><span>TARGETS <b>${h.tl}</b></span><span>CHAIN <b>${h.chain ? 'x' + h.mul.toFixed(1) : 'x1.0'}</b></span>` + extra;
+        if (html !== ui.hudHtml) { const rows = (extra.match(/wide/g) || []).length; ui.hudHtml = html; hudEl.innerHTML = html; if (rows !== ui.hudRows) { ui.hudRows = rows; ui.lay = true; } }   // a new row changes the cabinet's height
+        const cr2 = root.firstElementChild.getBoundingClientRect(); if (ui.lay || cr2.width !== ui.cw || cr2.height !== ui.ch) layout();   // the numbers just changed the cabinet's size: centre it now, not a frame later
+      }
+      const o = fx.off(), t = o[0] || o[1] ? (o[0] * ui.pf).toFixed(2) + 'px,' + (o[1] * ui.pf).toFixed(2) + 'px' : '';   // the canvas moves smoothly; its pixels stay still
+      if (t !== ui.shake) { ui.shake = t; cv.style.transform = t ? `translate(${t})` : ''; }
+    } else if (ui.shake) { ui.shake = ''; cv.style.transform = ''; }
     if (!run && ui.tab === 'play') { const b = padEl.querySelector('[data-a="start"]'); if (b && b.textContent !== ui.spec[0].label) b.textContent = ui.spec[0].label; }
   }
   function flash() { const el = root.firstElementChild; el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); }
@@ -408,10 +508,11 @@ export function initArcadeUI(env) {
     if (!run) return;
     const i = arg === undefined ? undefined : /^\d+$/.test(String(arg)) ? Number(arg) : arg;
     if (id === 'pick' || id === 'buy') ui.landed = true;
-    if (act(id, id === 'pick' || id === 'buy' ? i : id === 'remove' ? arg : 0)) { A.ui(id === 'drop' ? 'place' : id === 'buy' || id === 'pick' ? 'buy' : 'click'); if (id !== 'drop') env.save(); } else if (id !== 'drop') A.ui('deny');
+    const shot = id === 'drop' || id === 'fire';   // a shot is not saved and never denied by sound: it plays out first
+    if (act(id, id === 'pick' || id === 'buy' ? i : id === 'remove' ? arg : id === 'fire' ? undefined : 0)) { A.ui(shot ? 'place' : id === 'buy' || id === 'pick' ? 'buy' : 'click'); if (!shot) env.save(); } else if (!shot) A.ui('deny');
   }
   root.addEventListener('click', e => {
-    const b = e.target.closest('[data-a]'); if (!b || b.disabled || b.dataset.hold || (b.dataset.a === 'drop')) return;
+    const b = e.target.closest('[data-a]'); if (!b || b.disabled || b.dataset.hold || b.dataset.a === 'drop' || b.dataset.a === 'fire') return;
     if (b.id !== 'arcGive') ui.sure = false;
     press(b.dataset.a, b.dataset.i, b);
   });
@@ -421,11 +522,15 @@ export function initArcadeUI(env) {
     if (e.target === cv && busy()) { e.preventDefault(); fx.fast = true; return; }   // a tap while it animates plays it at 3x
     if (b && b.id === 'arcGive') return;
     if (b && !b.disabled && b.dataset.hold) { e.preventDefault(); ui.held.push(Number(b.dataset.hold)); return; }
-    if (b && !b.disabled && b.dataset.a === 'drop') { e.preventDefault(); press('drop', undefined, b); return; }   // acts on pointerdown: a drop is never late
-    if (e.target === cv) { e.preventDefault(); ui.drag = true; point(e); }
+    if (b && !b.disabled && (b.dataset.a === 'drop' || b.dataset.a === 'fire')) { e.preventDefault(); press(b.dataset.a, undefined, b); return; }   // acts on pointerdown: a drop is never late
+    if (e.target === cv) { e.preventDefault(); ui.drag = true; point(e); if (mod().tapFire && e.pointerType !== 'touch') press('fire'); }   // a mouse click fires; a finger aims by dragging and fires with the FIRE button
   });
-  const point = e => { const r = cv.getBoundingClientRect(), run = runOf(); if (run && run.phase === 'floor') S.arcadeAct(st(), 'point', (e.clientX - r.left) / r.width * W - W / 2); };
-  addEventListener('pointermove', e => { if (ui.drag && ui.on) point(e); });
+  const point = e => {
+    const r = cv.getBoundingClientRect(), run = runOf(); if (!run || run.phase !== 'floor' || !r.width) return;
+    const x = (e.clientX - r.left) / r.width * cv.width, y = (e.clientY - r.top) / r.height * cv.height;
+    if (mod().aimAt) S.arcadeAct(st(), 'aimat', [x, y]); else S.arcadeAct(st(), 'point', x - W / 2);
+  };
+  addEventListener('pointermove', e => { if (ui.on && (ui.drag || (e.pointerType === 'mouse' && e.target === cv))) point(e); });   // the launcher follows a mouse that only hovers
   const up = () => { ui.drag = false; ui.held = []; };
   addEventListener('pointerup', up); addEventListener('pointercancel', up); addEventListener('blur', up);
   root.addEventListener('mousedown', e => { if (e.target.closest('.arc-b, .arc-mini, .arc-card, .arc-tab, .arc-chip')) e.preventDefault(); });   // a pressed button never takes keyboard focus

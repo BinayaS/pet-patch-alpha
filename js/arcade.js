@@ -7,11 +7,12 @@
 // cabinet harder and pays more.
 //
 // Each cabinet is its own module with this interface (arcade-peg.js, arcade-reels.js, arcade-cards.js):
-//   id, name, ready (false = under repair, cannot be played), targets[8] (base score to clear each floor), bosses [{id,name,text}],
+//   id, name, ready (false = under repair, cannot be played), targets[8] (base score to clear each floor; the par for chips when the cabinet has won(g)), bosses [{id,name,text}],
 //   items [{id,name,text,rar:'common'|'rare'|'legendary',pack:0-3,kind:'charm'|'piece',stack?}] (the draft/shop pool; pack n needs the
 //   Prize Counter pack n), packs [3 names], kits [item ids] (the starting-kit choice), removable(c) -> item ids a shop can remove,
 //   newFloor(c, rand) -> g (plain JSON), act(g, c, what, arg, rand) -> bool, step(g, c, dt, rand), score(g), done(g),
 //   draw(ctx, g, c, info, K) (the canvas view; K is the drawing kit from arcade-ui.js).
+//   Optional: won(g) -> bool (its own win rule instead of score >= target), stale(g) -> bool (a floor saved by an older version restarts, no charge), size [w, h] (its canvas, default 160 x 120), scoreWin: false (the screens do not show a score target).
 //   Presentation (optional, never read by the rules): juice(g, c, info, K) spawns sounds/pops/particles from state changes each frame,
 //   busy(g) -> bool (an animation plays: a tap on the screen then plays it at 3x), g.ts (time scale the UI sets: 0 hit-stop, 0.4 slow-mo,
 //   3 fast) that step() multiplies its animation clocks by. info = {now, cost, v (per-floor view scratch), fx (effects), dt}.
@@ -75,6 +76,11 @@ export function normalizeArcade(raw) {   // a loaded save: keep what is valid, d
   }
   const r = o.run;
   if (r && typeof r === 'object' && CAB[r.cab] && CAB[r.cab].ready && PHASES.includes(r.phase) && Number.isFinite(r.floor) && r.floor >= 1 && r.floor <= ARCADE.floors && Array.isArray(r.items) && r.g && typeof r.g === 'object') A.run = r;
+  const cm = A.run && CAB[A.run.cab];
+  if (cm && cm.stale && cm.stale(A.run.g) && (A.run.phase === 'floor' || A.run.phase === 'floorend')) {   // a floor saved by an older version of its game: a new floor, no charge, no heart lost
+    let sd = A.run.floor * 131 + A.run.heat * 7 + 1; const rnd = () => { sd = (Math.imul(sd, 1664525) + 1013904223) >>> 0; return sd / 4294967296; };
+    A.run.g = cm.newFloor(ctxOf(A.run), rnd);
+  }
   return A;
 }
 
@@ -129,10 +135,10 @@ function afterDraft(A, run, rand) {   // the draft is over: a shop after floors 
 }
 
 function floorEnd(A, run, ev) {
-  const m = CAB[run.cab], score = Math.floor(m.score(run.g)), t = run.target, ok = score >= t;
+  const m = CAB[run.cab], score = Math.floor(m.score(run.g)), t = run.target, ok = m.won ? m.won(run.g) : score >= t;   // a cabinet may have its own win rule (Pebble Drop: every target peg cleared); then `target` is only the par that chips are paid against
   const res = run.res = {ok, score, target: t, chips: 0, tickets: 0};
   if (ok) {
-    res.chips = Math.min(ARCADE.chipCap, Math.floor((score / t - 1) / ARCADE.chipStep + 1e-9)); run.chips += res.chips;
+    res.chips = Math.min(ARCADE.chipCap, Math.max(0, Math.floor((score / t - 1) / ARCADE.chipStep + 1e-9))); run.chips += res.chips;
     res.tickets = Math.round((1 + (run.floor === ARCADE.floors ? ARCADE.bossTickets : 0)) * (run.jar ? 1.25 : 1)); A.tickets += res.tickets; run.tickets += res.tickets;
     run.cleared = Math.max(run.cleared, run.floor);
   } else run.hearts--;
@@ -140,7 +146,7 @@ function floorEnd(A, run, ev) {
 }
 function endRun(A, run, won, ev) {
   run.phase = won ? 'won' : 'lost';
-  run.payout = Math.round(run.cost * ARCADE.pay[run.cleared] * (1 + ARCADE.heat.coin * run.heat));
+  run.payout = Math.round(run.cost * (CAB[run.cab].pay || ARCADE.pay)[run.cleared] * (1 + ARCADE.heat.coin * run.heat));
   A.best[run.cab] = Math.max(A.best[run.cab], run.cleared);
   let first = false;   // the first full clear of this cabinet: its lasting bonus
   if (won) { A.clears[run.cab][run.heat]++; if (run.heat >= A.heat[run.cab] && run.heat < ARCADE.heatMax) A.heat[run.cab] = run.heat + 1; first = !A.beat[run.cab]; A.beat[run.cab] = true; }

@@ -77,54 +77,56 @@ export const ORES = [
 export const ROCK_STONE = 2;   // every rock gives this much stone, plus its ore
 export const FLOWERS = ['red', 'yellow', 'white', 'blue'];   // flower variants, wild8 row 1
 
-// Buildings stand on grid cells (fw x fd cells). cost(n) = price of the next one when you have n. time(n) = seconds the
+// Buildings stand on grid cells (fw x fd cells). `max` only on one-of-a-kind buildings (none = no limit; each extra one costs more instead). cost(n) = price of the next one when you have n. time(n) = seconds the
 // next one takes to build itself after you place it (nobody has to work on it). `art` is the menu icon; in the world
 // buildings are 3D models (view/models.js). Ids are saved: never rename one without a save migration.
 const grow = (base, k) => n => Math.round(base * Math.pow(k, n));
+// A building's price when n of its kind exist (sites count): coins and every material cost base x g^n. Only one-of-a-kind buildings keep a `max`.
+const scaled = (coins, g, n, items) => ({coins: grow(coins, g)(n), ...(items ? {items: Object.fromEntries(Object.entries(items).map(([id, q]) => [id, Math.ceil(q * Math.pow(g, n) - 1e-9)]))} : {})});
 // Greenhouse: plots within `range` cells (counted from the building's edge, any direction) get +luck and may grow Special crops.
 export const GREENHOUSE = {range: 4, luck: 0.5};
 export const BUILDINGS = {
   house:  {label: 'House',    art: ['farmprops16', 16, 0, 0], fw: 2, fd: 2, max: 1, cost: null, time: () => 0, store: true,
            blurb: 'Your home. Workers drop what they pick here, and the pump out front fills the watering can.'},
-  crate:  {label: 'Crate',    art: ['farmprops16', 16, 2, 0], fw: 2, fd: 2, max: 6, cost: n => ({coins: grow(50, 1.7)(n)}), time: grow(15, 1.25), store: true,
+  crate:  {label: 'Crate',    art: ['farmprops16', 16, 2, 0], fw: 2, fd: 2, cost: n => ({coins: grow(50, 1.7)(n)}), time: grow(15, 1.25), store: true,
            blurb: 'A drop-off spot close to your fields, so workers carry less far.'},
-  well:   {label: 'Well',     art: ['farmprops16', 16, 1, 0], fw: 2, fd: 2, max: 4, cost: n => ({coins: grow(150, 1.8)(n)}), time: grow(20, 1.25),
+  well:   {label: 'Well',     art: ['farmprops16', 16, 1, 0], fw: 2, fd: 2, cost: n => ({coins: grow(150, 1.8)(n)}), time: grow(20, 1.25),
            blurb: 'Water closer to your fields, so watering trips are shorter.'},
-  fishpond: {label: 'Fishing pond', art: ['farmprops16', 16, 0, 3], fw: 2, fd: 2, max: 3, cost: n => ({coins: grow(150, 1.8)(n)}), time: grow(28, 1.25),
+  fishpond: {label: 'Fishing pond', art: ['farmprops16', 16, 0, 3], fw: 2, fd: 2, cost: n => ({coins: grow(150, 1.8)(n)}), time: grow(28, 1.25),
            blurb: 'A pond with a little jetty on grass. Workers fish here, one at a time.'},
-  pot:    {label: 'Feed pot', art: ['farmprops16', 16, 3, 0], fw: 2, fd: 2, max: 3, cost: n => ({coins: grow(150, 2)(n)}), time: grow(30, 1.25), station: 'cooking',
+  pot:    {label: 'Feed pot', art: ['farmprops16', 16, 3, 0], fw: 2, fd: 2, cost: n => ({coins: grow(150, 2)(n)}), time: grow(30, 1.25), station: 'cooking',
            blurb: 'Cooks pet food in a big iron pot. Haulers bring the ingredients from storage.'},
-  kennel: {label: 'Pet beds', art: ['farmprops16', 16, 2, 1], fw: 2, fd: 2, max: 3, cost: n => ({coins: grow(120, 1.8)(n)}), time: grow(25, 1.25),
+  kennel: {label: 'Pet beds', art: ['farmprops16', 16, 2, 1], fw: 2, fd: 2, cost: n => ({coins: grow(120, 1.8)(n)}), time: grow(25, 1.25),
            blurb: 'Tired pets sleep and eat here. Without beds they nap at the house.'},
-  playmat: {label: 'Play mat', art: ['farmprops16', 16, 2, 3], fw: 2, fd: 2, max: 3, cost: n => ({coins: grow(60, 1.6)(n)}), time: grow(20, 1.2),
+  playmat: {label: 'Play mat', art: ['farmprops16', 16, 2, 3], fw: 2, fd: 2, cost: n => ({coins: grow(60, 1.6)(n)}), time: grow(20, 1.2),
            blurb: 'Bored pets walk here to play for a few seconds. Playing fills their Fun.'},
   shed:   {label: 'Seed Shed', art: ['farmprops16', 16, 0, 2], fw: 2, fd: 2, max: 1, cost: () => ({coins: 350}), time: () => 30,
            blurb: 'Seed packets for every crop. Picked plots remember their crop, and your helpers replant them.'},
-  nest:   {label: 'Nest',     art: ['farmprops16', 16, 3, 1], fw: 2, fd: 2, max: 12, cost: n => ({coins: grow(50, 1.6)(n)}), time: grow(25, 1.1),
+  nest:   {label: 'Nest',     art: ['farmprops16', 16, 3, 1], fw: 2, fd: 2, cost: n => ({coins: grow(50, 1.6)(n)}), time: grow(25, 1.1),
            blurb: 'A home for 1 pet. Eggs are laid here to hatch, and the pet then lives here. Every pet needs a home.'},
-  bench:  {label: 'Workbench', art: G(1, 0), fw: 2, fd: 2, max: 2, cost: n => ({coins: grow(250, 1.9)(n)}), time: grow(30, 1.25), station: 'crafting',
+  bench:  {label: 'Workbench', art: G(1, 0), fw: 2, fd: 2, cost: n => ({coins: grow(250, 1.9)(n)}), time: grow(30, 1.25), station: 'crafting',
            blurb: 'Saws planks and shapes better tools. Haulers bring the materials from storage.'},
   board:  {label: 'Notice board', art: G(1, 7), fw: 2, fd: 2, max: 1, cost: () => ({coins: 250}), time: () => 25,
            blurb: 'Traders pin orders here. Deliver what they ask for and a hauler carries it over for a reward.'},
-  cauldron: {label: 'Cauldron', art: G(1, 2), fw: 2, fd: 2, max: 2, cost: n => ({coins: grow(400, 1.9)(n), items: {stone: 6 + 4 * n}}), time: grow(35, 1.25), station: 'brewing',
+  cauldron: {label: 'Cauldron', art: G(1, 2), fw: 2, fd: 2, cost: n => ({coins: grow(400, 1.9)(n), items: {stone: 6 + 4 * n}}), time: grow(35, 1.25), station: 'brewing',
            blurb: 'A bubbling pot that brews fertilizer and grow tonic from what you forage.'},
-  sprinkler: {label: 'Sprinkler', art: G(1, 4), fw: 1, fd: 1, max: 12, cost: n => ({coins: grow(150, 1.2)(n), items: {plank: 2, copper: 2}}), time: () => 10, nearSoil: true,
+  sprinkler: {label: 'Sprinkler', art: G(1, 4), fw: 1, fd: 1, cost: n => scaled(150, 1.2, n, {plank: 2, copper: 2}), time: () => 10, nearSoil: true,
            blurb: 'Goes on grass next to a plot. Waters every plot touching the 8 cells around it when it dries.'},
   balloon: {label: 'Sky balloon', art: G(5, 7), fw: 2, fd: 2, max: 1, cost: () => ({coins: 1500, items: {plank: 8}}), time: () => 60,
            blurb: 'Send pets on expeditions to far islands. They bring back rare seeds, ores, gems and eggs.'},
   yard:   {label: 'Training yard', art: G(3, 7), fw: 2, fd: 2, max: 1, cost: () => ({coins: 800, items: {plank: 4, stone: 4}}), time: () => 40,
            blurb: 'Pets with the Training job practise here and level up faster than by working.'},
-  greenhouse: {label: 'Greenhouse', art: ['farmprops16', 16, 1, 3], fw: 2, fd: 2, max: 2, cost: n => ({coins: grow(900, 1.8)(n), items: {plank: 6 + 4 * n, stone: 4 + 2 * n}}), time: grow(45, 1.25), range: GREENHOUSE.range,
+  greenhouse: {label: 'Greenhouse', art: ['farmprops16', 16, 1, 3], fw: 2, fd: 2, cost: n => ({coins: grow(900, 1.8)(n), items: {plank: 6 + 4 * n, stone: 4 + 2 * n}}), time: grow(45, 1.25), range: GREENHOUSE.range,
            blurb: 'Plots within 4 cells grow better crops: +0.5 luck, and only here can a Special crop grow.'},
-  hive:   {label: 'Beehive', art: D(0), fw: 1, fd: 1, max: 6, cost: n => ({coins: grow(600, 1.6)(n), items: {plank: 3}}), time: () => 30, hive: true,
+  hive:   {label: 'Beehive', art: D(0), fw: 1, fd: 1, cost: n => scaled(600, 1.6, n, {plank: 3}), time: () => 30, hive: true,
            blurb: 'Bees make honey, and sometimes wax, from the flowers nearby: wild flowers, flower pots and crops in bloom.'},
   // decor: no work, just charm (see CHARM). Flat prices.
-  fence:  {label: 'Fence', art: D(1), fw: 1, fd: 1, max: 40, cost: () => ({coins: 12, items: {plank: 1}}), time: () => 4, decor: 1, blurb: 'A bit of fence.'},
-  fpot:   {label: 'Flower pot', art: D(3), fw: 1, fd: 1, max: 12, cost: () => ({coins: 40}), time: () => 6, decor: 2, blurb: 'Pretty flowers in a pot. Bees like them too.'},
-  lamp:   {label: 'Lamp post', art: D(2), fw: 1, fd: 1, max: 12, cost: () => ({coins: 60, items: {copper: 1, plank: 1}}), time: () => 8, decor: 3, blurb: 'Lights up the night.'},
-  seat:   {label: 'Garden seat', art: D(4), fw: 1, fd: 1, max: 6, cost: () => ({coins: 90, items: {plank: 3}}), time: () => 10, decor: 4, blurb: 'A place to sit and watch the farm.'},
-  statue: {label: 'Statue', art: D(5), fw: 1, fd: 1, max: 4, cost: () => ({coins: 900, items: {stone: 10}}), time: () => 20, decor: 8, blurb: 'A stone cat keeps watch.'},
-  pond:   {label: 'Pond', art: D(6), fw: 2, fd: 2, max: 2, cost: () => ({coins: 1200, items: {stone: 6}}), time: () => 25, decor: 10, blurb: 'A little pond with a lily pad.'},
+  fence:  {label: 'Fence', art: D(1), fw: 1, fd: 1, cost: n => scaled(12, 1.08, n, {plank: 1}), time: () => 4, decor: 1, blurb: 'A bit of fence.'},
+  fpot:   {label: 'Flower pot', art: D(3), fw: 1, fd: 1, cost: n => scaled(40, 1.5, n), time: () => 6, decor: 2, blurb: 'Pretty flowers in a pot. Bees like them too.'},
+  lamp:   {label: 'Lamp post', art: D(2), fw: 1, fd: 1, cost: n => scaled(60, 1.5, n, {copper: 1, plank: 1}), time: () => 8, decor: 3, blurb: 'Lights up the night.'},
+  seat:   {label: 'Garden seat', art: D(4), fw: 1, fd: 1, cost: n => scaled(90, 1.5, n, {plank: 3}), time: () => 10, decor: 4, blurb: 'A place to sit and watch the farm.'},
+  statue: {label: 'Statue', art: D(5), fw: 1, fd: 1, cost: n => scaled(900, 1.5, n, {stone: 10}), time: () => 20, decor: 8, blurb: 'A stone cat keeps watch.'},
+  pond:   {label: 'Pond', art: D(6), fw: 2, fd: 2, cost: n => scaled(1200, 1.5, n, {stone: 6}), time: () => 25, decor: 10, blurb: 'A little pond with a lily pad.'},
   // arcade cabinets (see ARCADE below): 1x1, coins only, one of each
   cab_drop:  {label: 'Pebble Drop', art: A(0), fw: 1, fd: 1, max: 1, cost: () => ({coins: 400}), time: () => 20, arcade: true,
            blurb: 'A peg-board run: 5 pebbles a floor, 8 floors, draft charms. Clear all 8 for lasting luck on every plot.'},
@@ -133,13 +135,13 @@ export const BUILDINGS = {
   cab_hilo:  {label: 'High or Low', art: A(2), fw: 1, fd: 1, max: 1, cost: () => ({coins: 4000}), time: () => 30, arcade: true,
            blurb: 'Push your luck on higher or lower cards: 8 floors. Clear all 8 for more pet XP.'},
   // coin-only decor (money sinks); icons are placeholders until the art builder's cells land
-  gnome:    {label: 'Garden gnome', art: D(7), fw: 1, fd: 1, max: 10, cost: () => ({coins: 250}), time: () => 5, decor: 3, blurb: 'A grumpy little fellow. The pets are scared of him and love him.'},
-  birdbath: {label: 'Bird bath', art: D(8), fw: 1, fd: 1, max: 6, cost: () => ({coins: 600}), time: () => 8, decor: 5, blurb: 'Birds splash here all day.'},
-  sundial:  {label: 'Sundial', art: D(9), fw: 1, fd: 1, max: 4, cost: () => ({coins: 1500}), time: () => 12, decor: 6, blurb: 'Tells the time, when the sun is out.'},
-  topiary:  {label: 'Topiary', art: D(10), fw: 1, fd: 1, max: 6, cost: () => ({coins: 3000}), time: () => 15, decor: 8, blurb: 'A bush trimmed into a very fine shape.'},
-  arch:     {label: 'Rose arch', art: A(6), fw: 2, fd: 1, max: 4, cost: () => ({coins: 6000}), time: () => 30, decor: 10, blurb: 'Roses climb over this arch. Walk under it and feel fancy.'},
-  fountain: {label: 'Fountain', art: A(3), fw: 2, fd: 2, max: 2, cost: () => ({coins: 15000}), time: () => 45, decor: 16, blurb: 'Splashes all day. The whole farm hums happier.'},
-  windmill: {label: 'Windmill', art: A(4), fw: 2, fd: 2, max: 2, cost: () => ({coins: 40000}), time: () => 60, decor: 24, blurb: 'Its sails turn for show. It grinds nothing, but it looks grand.'},
+  gnome:    {label: 'Garden gnome', art: D(7), fw: 1, fd: 1, cost: n => scaled(250, 1.5, n), time: () => 5, decor: 3, blurb: 'A grumpy little fellow. The pets are scared of him and love him.'},
+  birdbath: {label: 'Bird bath', art: D(8), fw: 1, fd: 1, cost: n => scaled(600, 1.5, n), time: () => 8, decor: 5, blurb: 'Birds splash here all day.'},
+  sundial:  {label: 'Sundial', art: D(9), fw: 1, fd: 1, cost: n => scaled(1500, 1.5, n), time: () => 12, decor: 6, blurb: 'Tells the time, when the sun is out.'},
+  topiary:  {label: 'Topiary', art: D(10), fw: 1, fd: 1, cost: n => scaled(3000, 1.5, n), time: () => 15, decor: 8, blurb: 'A bush trimmed into a very fine shape.'},
+  arch:     {label: 'Rose arch', art: A(6), fw: 2, fd: 1, cost: n => scaled(6000, 1.5, n), time: () => 30, decor: 10, blurb: 'Roses climb over this arch. Walk under it and feel fancy.'},
+  fountain: {label: 'Fountain', art: A(3), fw: 2, fd: 2, cost: n => scaled(15000, 1.5, n), time: () => 45, decor: 16, blurb: 'Splashes all day. The whole farm hums happier.'},
+  windmill: {label: 'Windmill', art: A(4), fw: 2, fd: 2, cost: n => scaled(40000, 1.5, n), time: () => 60, decor: 24, blurb: 'Its sails turn for show. It grinds nothing, but it looks grand.'},
   gazebo:   {label: 'Gazebo', art: A(5), fw: 2, fd: 2, max: 1, cost: () => ({coins: 100000}), time: () => 90, decor: 30, blurb: 'The finest spot on the farm for a cup of tea.'},
 };
 export const BUILD_ORDER = ['crate', 'well', 'pot', 'kennel', 'playmat', 'shed', 'nest', 'bench', 'fishpond', 'board', 'cauldron', 'sprinkler', 'balloon', 'yard', 'greenhouse', 'hive', 'cab_drop', 'cab_reels', 'cab_hilo'];
@@ -282,20 +284,20 @@ export const FISH = [
 export const FISHING = {cast: 7, castVar: 2, treasure: 0.06, treasureCoins: lv => 20 + lv * 6};
 // Station recipes. Every station (feed pot, workbench, cauldron) works the same way: haulers reserve the whole recipe
 // from storage, carry it in, the station works for `time` s and gives `out`:
-//   {food: n}  pet food = the ingredients' food values + n (feed pots)
+//   {food: n}  pet food = 2 x the ingredients' food values + n (feed pots); `mixed: m` = m more for 3 different crops
 //   {items: {id: n}}  into storage      {tool: [tool, tier]}  a tool tier, made once (the bench then stops)
-// needs: [{id, n}] a certain item, or [{kind, n, distinct}] any item of a kind. Ids are saved: never rename one.
+// needs: [{id, n}] a certain item, or [{kind, n}] any item of a kind. Ids are saved: never rename one.
 export const RECIPES = {
-  petfood: {name: 'Pet food', station: 'cooking', lvl: 1, needs: [{kind: 'crop', n: 3, distinct: true}], time: 20, out: {food: 1}, xp: 8,
-            blurb: '3 different crops. Food = their food values + 1.'},
+  petfood: {name: 'Pet food', station: 'cooking', lvl: 1, needs: [{kind: 'crop', n: 3}], time: 20, out: {food: 1}, mixed: 2, xp: 8,
+            blurb: 'Any 3 crops. Food = 2 x their food values + 1, and 2 more for 3 different crops.'},
   stew:    {name: 'Fish stew', station: 'cooking', lvl: 3, needs: [{kind: 'fish', n: 1}, {kind: 'crop', n: 2}], time: 25, out: {food: 3}, xp: 18,
-            blurb: '1 fish and 2 crops. Food = their food values + 3.'},
+            blurb: '1 fish and 2 crops. Food = 2 x their food values + 3.'},
   mash:    {name: 'Berry mash', station: 'cooking', lvl: 2, needs: [{id: 'berry', n: 2}, {kind: 'crop', n: 1}], time: 18, out: {food: 2}, xp: 10,
-            blurb: '2 berries and a crop. Food = their food values + 2.'},
+            blurb: '2 berries and a crop. Food = 2 x their food values + 2.'},
   glaze:   {name: 'Honey glaze', station: 'cooking', lvl: 4, needs: [{id: 'honey', n: 1}, {kind: 'fish', n: 1}, {kind: 'crop', n: 1}], time: 25, out: {food: 5}, xp: 20,
-            blurb: 'Honey, a fish and a crop. Food = their food values + 5.'},
+            blurb: 'Honey, a fish and a crop. Food = 2 x their food values + 5.'},
   forest:  {name: 'Forest stew', station: 'cooking', lvl: 6, needs: [{kind: 'fungus', n: 1}, {kind: 'fish', n: 1}, {id: 'herb', n: 1}], time: 30, out: {food: 6}, xp: 26,
-            blurb: 'A mushroom, a fish and a herb. Food = their food values + 6.'},
+            blurb: 'A mushroom, a fish and a herb. Food = 2 x their food values + 6.'},
   planks:  {name: 'Planks', station: 'crafting', lvl: 1, needs: [{id: 'wood', n: 2}], time: 12, out: {items: {plank: 2}}, xp: 5,
             blurb: '2 wood into 2 planks, for buildings and tools.'},
   candle:  {name: 'Candle', station: 'crafting', lvl: 3, needs: [{id: 'wax', n: 2}], time: 15, out: {items: {candle: 1}}, xp: 10,
@@ -447,7 +449,7 @@ export const FARMER = {speed: 1.7, water: 4, carry: 2, art: ['farmer8', 8, 0, 0]
 export const HIT_TIME = 0.55;      // seconds per axe or pick hit
 
 
-export const FOOD_PRICE = 4;               // coins per pet food when you sell it
+export const FOOD_PRICE = 2;              // coins per pet food when you sell it
 
 export const START = {coins: 30, food: 6};
 // Time rule: progress only while the game runs (front or background tab). A tick catches up at most this many

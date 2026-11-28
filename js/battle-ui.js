@@ -32,43 +32,43 @@ function ensureCss() {
   const v = new URL(import.meta.url).search;   // the ?v= tag index.html gave this file
   return cssP = new Promise(res => { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'css/battle.css' + v; l.onload = l.onerror = res; document.head.appendChild(l); });
 }
-const upPx = () => Math.max(1, Math.round(UI_PX * (window.devicePixelRatio || 1)));
+const upPx = () => window.uiPxDev || Math.max(1, Math.round(UI_PX * (window.devicePixelRatio || 1)));   // device px per art px of a UI icon
 const URLS = new Map();
-function icon(i, big) {   // big: outlined 20 px (intents); else 16 px (plates)
-  const k = i + (big ? 'o' : ''); let u = URLS.get(k);
-  if (!u) {
-    if (big) u = iconCanvas(['battleui8', 8, i, 0]).toDataURL();
-    else {
-      const up = upPx(), src = cellCanvas('battleui8', 8, i, 0, false, up, false), c = document.createElement('canvas'); c.width = c.height = 8 * up;
-      c.getContext('2d').drawImage(src, 2 * up, 2 * up, 8 * up, 8 * up, 0, 0, 8 * up, 8 * up); u = c.toDataURL();
-    }
-    URLS.set(k, u);
-  }
-  const n = big ? 20 : 16;
-  return `<img class="px bi" src="${u}" width="${n}" height="${n}" alt="">`;
+// The farm UI's icon pipeline (view.js iconCanvas): the cell with a 1 art px outline at UI_PX CSS px per art px, so an 8x8 icon is 20 CSS px.
+// `big` is kept for old calls; every icon is the same size now.
+function icon(i) {
+  const k = i + '|' + upPx(); let u = URLS.get(k);
+  if (!u) { u = iconCanvas(['battleui8', 8, i, 0]).toDataURL(); URLS.set(k, u); }
+  return `<img class="px bi" src="${u}" width="20" height="20" alt="">`;
 }
-// the Steam (blind) marker: no battleui8 cell fits, so a tiny 8 x 8 cloud is drawn in code, at whole art pixels like the other icons
-let steamU = null;
+// the Steam (blind) marker: no battleui8 cell fits, so a tiny 8 x 8 cloud is drawn in code, at whole art pixels, in a 10 x 10 (1 px margin) box like the other icons
+let steamU = null, steamUp = 0;
 function steamIcon() {
-  if (!steamU) {
-    const up = upPx(), c = document.createElement('canvas'); c.width = c.height = 8 * up; const g = c.getContext('2d');
+  if (!steamU || steamUp !== upPx()) {
+    const up = steamUp = upPx(), c = document.createElement('canvas'); c.width = c.height = 10 * up; const g = c.getContext('2d');
     ['..####..', '.#wwww#.', '#wwwwww#', '#wwwwww#', '.######.', '..#..#..', '.#..#...', '........'].forEach((row, y) => [...row].forEach((ch, x) => {
-      if (ch === '.') return; g.fillStyle = ch === 'w' ? '#f4f6fa' : '#5a6070'; g.fillRect(x * up, y * up, up, up);
+      if (ch === '.') return; g.fillStyle = ch === 'w' ? '#f4f6fa' : '#5a6070'; g.fillRect((x + 1) * up, (y + 1) * up, up, up);
     }));
     steamU = c.toDataURL();
   }
-  return `<img class="px bi" src="${steamU}" width="16" height="16" alt="">`;
+  return `<img class="px bi" src="${steamU}" width="20" height="20" alt="">`;
 }
 const heatPips = (n, max) => Array.from({length: max}, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('');
 const PORT = new Map();
-function portrait(a) {   // the idle frame, 16 x 16 art px (the Keeper: its head and front), as a data URL; never scaled
-  if (PORT.has(a.kind)) return PORT.get(a.kind);
-  const [sheet, cell] = sheetOf(a.kind, a.boss), up = upPx(), src = cellCanvas(sheet, cell, 0, ROW[a.kind] || 0, false, up, false);
-  const c = document.createElement('canvas'); c.width = c.height = 16 * up;
-  c.getContext('2d').drawImage(src, (2 + (cell === 32 ? 16 : 0)) * up, (2 + (cell === 32 ? 12 : 0)) * up, 16 * up, 16 * up, 0, 0, 16 * up, 16 * up);
-  const u = c.toDataURL(); PORT.set(a.kind, u); return u;
+// the idle frame, 16 x 16 art px (the Keeper: its head and front) with a 1 px outline: 36 CSS px, 2 UI px per art px; never scaled
+function portrait(a) {
+  const up = upPx(), key = a.kind + '|' + up; if (PORT.has(key)) return PORT.get(key);
+  const [sheet, cell] = sheetOf(a.kind, a.boss), src = cellCanvas(sheet, cell, 0, ROW[a.kind] || 0, false, up, false);
+  const c = document.createElement('canvas'); c.width = c.height = 16 * up; const g = c.getContext('2d');
+  g.drawImage(src, (2 + (cell === 32 ? 16 : 0)) * up, (2 + (cell === 32 ? 12 : 0)) * up, 16 * up, 16 * up, 0, 0, 16 * up, 16 * up);
+  const o = document.createElement('canvas'); o.width = o.height = 18 * up; const h = o.getContext('2d');   // 1 art px margin, then the outline (8 neighbours, 1 art px)
+  const tmp = document.createElement('canvas'); tmp.width = tmp.height = 18 * up; const t = tmp.getContext('2d');
+  for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]]) t.drawImage(c, (1 + dx) * up, (1 + dy) * up);
+  t.globalCompositeOperation = 'source-in'; t.fillStyle = '#2a1a12'; t.fillRect(0, 0, 18 * up, 18 * up);
+  h.drawImage(tmp, 0, 0); h.drawImage(c, up, up);
+  const u = o.toDataURL(); PORT.set(key, u); return u;
 }
-const pic = a => `<img class="px bt-pic" src="${portrait(a)}" width="${16 * UI_PX}" height="${16 * UI_PX}" alt="">`;
+const pic = a => `<img class="px bt-pic" src="${portrait(a)}" width="${18 * UI_PX}" height="${18 * UI_PX}" alt="">`;
 
 // ---- the one battle ----
 let B = null, arena = null, root = null, ctl = null;
@@ -112,7 +112,7 @@ export function closeBattle() {
 function build() {
   root = document.createElement('div'); root.id = 'bt'; root.className = 'bt';
   root.innerHTML = `
-    <div class="bt-top"><div class="bt-tl panel"><div class="bt-slots">${'<span class="bt-ts"><img class="px" alt=""></span>'.repeat(8)}</div></div></div>
+    <div class="bt-top"><div class="bt-tl panel"><div class="bt-slots">${'<span class="bt-ts"><img class="px" width="36" height="36" alt=""></span>'.repeat(8)}</div></div></div>
     <div class="bt-say panel" hidden></div>
     <div class="bt-foes"></div>
     <div class="bt-field"></div>
@@ -261,18 +261,19 @@ function apply(ev) {
 function spawnFloat(id, html, cls) {
   const p = arena.anchor(id); if (!p) return;
   const el = document.createElement('span'); el.className = 'bt-float ' + cls; el.innerHTML = html;
-  el.style.left = (p.x * 100).toFixed(2) + '%'; el.style.top = (p.y * 100).toFixed(2) + '%';
-  const n = floats.filter(f => f.id === id && f.t < 0.6).length;
-  $('.bt-field').appendChild(el); floats.push({el, id, t: 0, life: 1.0, base: n * 20, k: ''});
+  const n = floats.filter(f => f.id === id && f.t < 0.6).length, field = $('.bt-field');
+  field.appendChild(el); const f = {el, id, t: 0, life: 1.0, base: n * 20, k: '', x: p.x * field.clientWidth, y: p.y * field.clientHeight, w: el.offsetWidth};
+  putFloat(f, f.base); floats.push(f);
 }
 function burst(id) {
   const p = arena.anchor(id); if (!p) return;
   const field = $('.bt-field');
-  const t = document.createElement('span'); t.className = 'bt-float brk'; t.innerHTML = icon(IC.brk, true) + 'BREAK'; t.style.left = (p.x * 100).toFixed(2) + '%'; t.style.top = (p.y * 100).toFixed(2) + '%';
-  field.appendChild(t); floats.push({el: t, id, t: 0, life: 1.3, base: 14, k: ''});
+  const t = document.createElement('span'); t.className = 'bt-float brk'; t.innerHTML = icon(IC.brk) + 'BREAK';
+  const fx = p.x * field.clientWidth, fy = p.y * field.clientHeight;
+  field.appendChild(t); const bf = {el: t, id, t: 0, life: 1.3, base: 14, k: '', x: fx, y: fy, w: t.offsetWidth}; putFloat(bf, bf.base); floats.push(bf);
   for (let i = 0; i < 8; i++) {
-    const el = document.createElement('span'); el.className = 'bt-spark'; el.innerHTML = icon(IC.brk, true); el.style.left = (p.x * 100).toFixed(2) + '%'; el.style.top = (p.y * 100).toFixed(2) + '%';
-    field.appendChild(el); const a = i / 8 * Math.PI * 2; sparks.push({el, vx: Math.cos(a) * 150, vy: Math.sin(a) * 110 - 30, x: 0, y: 0, t: 0, life: 0.6});
+    const el = document.createElement('span'); el.className = 'bt-spark'; el.innerHTML = icon(IC.brk);
+    field.appendChild(el); el.style.left = g2(fx - el.offsetWidth / 2) + 'px'; el.style.top = g2(fy - el.offsetHeight / 2) + 'px'; const a = i / 8 * Math.PI * 2; sparks.push({el, vx: Math.cos(a) * 150, vy: Math.sin(a) * 110 - 30, x: 0, y: 0, t: 0, life: 0.6});
   }
 }
 function say(text) { const s = $('.bt-say'); s.textContent = text; s.hidden = false; sayT = 1.3; }
@@ -308,7 +309,7 @@ function refreshIntents() {
     const d = D.get(f.id), tag = Tag.get(f.id), it = d.hp > 0 && !d.broken ? intentOfD(d) : null;
     if (it) for (const t of d.intent.targets) hitBy.add(t);
     const k = it ? it.i + '|' + it.num + (it.forced ? '|f' : '') : d.broken && d.hp > 0 ? 'brk' : '';
-    if (tag.k !== k) { tag.k = k; tag.el.hidden = !k; setCls(tag.el, 'forced', it && it.forced); tag.el.innerHTML = it ? icon(it.i, true) + (it.num ? `<b>${it.num}</b>` : '') : k === 'brk' ? icon(IC.brk, true) : ''; }
+    if (tag.k !== k) { tag.k = k; tag.pk = ''; tag.el.hidden = !k; setCls(tag.el, 'forced', it && it.forced); tag.el.innerHTML = it ? icon(it.i) + (it.num ? `<b>${it.num}</b>` : '') : k === 'brk' ? icon(IC.brk) : ''; }
   }
   for (const a of B.actors) if (a.side === 'ally') setCls(P.get(a.id).el, 'tg', hitBy.has(a.id) && D.get(a.id).hp > 0);
 }
@@ -339,7 +340,7 @@ function refreshCmd() {
     if (b.k !== k) {
       b.k = k; b.dataset.m = id; b.dataset.dmg = mv.power > 0 ? 1 : 0;
       b.style.setProperty('--tc', TYPE_COL[mv.type]);
-      b.querySelector('.mt').innerHTML = icon(typeIc(mv.type), true);
+      b.querySelector('.mt').innerHTML = icon(typeIc(mv.type));
       b.querySelector('.mn').textContent = mv.name;
       b.querySelector('.mc').innerHTML = cost ? icon(IC.pep) + cost : '';
       b.querySelector('.mm').textContent = [{foe: 'ONE FOE', foes: 'ALL FOES', ally: 'ONE ALLY', allies: 'ALL ALLIES', self: 'SELF'}[mv.target], mv.hits > 1 ? 'x' + mv.hits : '', mv.acc < 100 ? mv.acc + '%' : '', mv.weight === 'quick' ? 'QUICK' : mv.weight === 'heavy' ? 'HEAVY' : ''].filter(Boolean).join(' ');
@@ -461,32 +462,47 @@ function frame(dt, draw) {
   if (draw) { arena.render(); }
 }
 function pct(v) { return (Math.round(v * 10) / 10) + '%'; }
+// whole UI pixels: every position and bar length of the battle UI is a multiple of 2 CSS px (one UI pixel), so text and icons never sit on half pixels
+const g2 = v => Math.round(v / 2) * 2;
+// the fill of a bar as whole CSS px (a measured track, re-measured after a resize); % only while the track has no size yet
+function barW(p, key, track, frac) {
+  const tw = track.clientWidth;   // measured each frame: plates change width
+  return tw ? g2(Math.max(0, Math.min(1, frac)) * tw) + 'px' : pct(frac * 100);
+}
+// a float/spark: left/top in whole px from the anchor (x, y in px of the field), centred on its measured width
+function putFloat(f, off) {
+  const o = g2(off);
+  f.el.style.left = g2(f.x - f.w / 2) + 'px'; f.el.style.top = (g2(f.y) - o) + 'px';
+}
 function layout(dt) {
-  const k = damp(12, dt);
+  const k = damp(12, dt), fld = $('.bt-field');
   for (const a of B.actors) {
     const d = D.get(a.id), p = P.get(a.id), hz = Hit.get(a.id);
     p.hp += (d.hp - p.hp) * k; if (Math.abs(d.hp - p.hp) < 0.05) p.hp = d.hp;
-    const f = d.maxhp ? p.hp / d.maxhp : 0, w = pct(f * 100);
+    const f = d.maxhp ? p.hp / d.maxhp : 0, w = barW(p, 'h', p.hpb, f);
     if (p.k.w !== w) { p.k.w = w; p.hpi.style.width = w; setCls(p.hpb, 'red', f <= 0.25); setCls(p.hpb, 'mid', f > 0.25 && f <= 0.5); }
     setTxt(p, 'hv', p.hv, d.hp <= 0 ? 'KO' : Math.round(p.hp) + '/' + d.maxhp);
-    if (p.ppi) { p.pp += (d.pep - p.pp) * k; if (Math.abs(d.pep - p.pp) < 0.02) p.pp = d.pep; const pw = pct(p.pp / E.PEP_MAX * 100); if (p.k.pw !== pw) { p.k.pw = pw; p.ppi.style.width = pw; } setTxt(p, 'pv2', p.ppv, d.pep + ''); }
+    if (p.ppi) { p.pp += (d.pep - p.pp) * k; if (Math.abs(d.pep - p.pp) < 0.02) p.pp = d.pep; const pw = barW(p, 'p', p.ppi.parentElement, p.pp / E.PEP_MAX); if (p.k.pw !== pw) { p.k.pw = pw; p.ppi.style.width = pw; } setTxt(p, 'pv2', p.ppv, d.pep + ''); }
     // the hit zone follows the sprite
     const bx = arena.box(a.id);
     if (bx) { const kk = [bx.x, bx.y, bx.w, bx.h].map(v => (v * 100).toFixed(1)).join(); if (hz.k !== kk) { hz.k = kk; const s = hz.el.style; s.left = (bx.x * 100).toFixed(1) + '%'; s.top = (bx.y * 100).toFixed(1) + '%'; s.width = (bx.w * 100).toFixed(1) + '%'; s.height = (bx.h * 100).toFixed(1) + '%'; } }
     const tag = Tag.get(a.id);
-    if (tag && !tag.el.hidden) { const an = arena.anchor(a.id), kk = (an.x * 100).toFixed(1) + ',' + (an.y * 100).toFixed(1); if (tag.pk !== kk) { tag.pk = kk; tag.el.style.left = (an.x * 100).toFixed(1) + '%'; tag.el.style.top = (an.y * 100).toFixed(1) + '%'; } }
+    if (tag && !tag.el.hidden) {   // the chip sits above the anchor: left/top in whole px from its measured size (no translate(-50%))
+      const an = arena.anchor(a.id), fw = fld.clientWidth, fh = fld.clientHeight, kk = g2(an.x * fw) + ',' + g2(an.y * fh) + ',' + fw + ',' + fh;
+      if (tag.pk !== kk) { if (tag.pk === '') { tag.w = tag.el.offsetWidth; tag.h = tag.el.offsetHeight; } tag.pk = kk; tag.el.style.left = g2(an.x * fw - tag.w / 2) + 'px'; tag.el.style.top = (g2(an.y * fh) - tag.h) + 'px'; }
+    }
   }
   if (sayT > 0 && (sayT -= dt) <= 0) $('.bt-say').hidden = true;
   for (let i = floats.length - 1; i >= 0; i--) {
     const f = floats[i]; f.t += dt;
     if (f.t >= f.life) { f.el.remove(); floats.splice(i, 1); continue; }
     const off = f.base + 34 * (1 - Math.exp(-5 * f.t)), o = f.t > f.life * 0.6 ? 1 - (f.t - f.life * 0.6) / (f.life * 0.4) : 1, kk = Math.round(off) + ',' + o.toFixed(2);
-    if (f.k !== kk) { f.k = kk; f.el.style.transform = `translate(-50%,${-Math.round(off)}px)`; f.el.style.opacity = o.toFixed(2); }
+    if (f.k !== kk) { f.k = kk; putFloat(f, off); f.el.style.opacity = o.toFixed(2); }
   }
   for (let i = sparks.length - 1; i >= 0; i--) {
     const s = sparks[i]; s.t += dt;
     if (s.t >= s.life) { s.el.remove(); sparks.splice(i, 1); continue; }
     const m = Math.exp(-4 * dt); s.vx *= m; s.vy = s.vy * m + 160 * dt; s.x += s.vx * dt; s.y += s.vy * dt;
-    s.el.style.transform = `translate(calc(-50% + ${Math.round(s.x)}px),calc(-50% + ${Math.round(s.y)}px))`; s.el.style.opacity = (1 - s.t / s.life).toFixed(2);
+    s.el.style.transform = `translate(${g2(s.x)}px,${g2(s.y)}px)`; s.el.style.opacity = (1 - s.t / s.life).toFixed(2);
   }
 }

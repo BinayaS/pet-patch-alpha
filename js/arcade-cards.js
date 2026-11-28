@@ -231,11 +231,11 @@ export function draw(g2, g, c, info, K) {
   // the odds: the deck, and how many of the cards left are higher / lower than the card shown
   const o = pv ? g.pv.o : odds(g), blind = g.hid && !pv;
   TC(g2, 'DECK ' + o.n, 28, 108, C.dim); TC(g2, 'HIGHER ' + (blind ? '?' : o.hi + o.wild), 80, 108, C.green); TC(g2, 'LOWER ' + (blind ? '?' : o.lo + o.wild), 132, 108, C.blue);
-  R(g2, C.line, 20, 110, 120, 3);
+  R(g2, C.line, 20, 110, 120, 2);   // 2 px tall: 2 px clear of the odds text above and of NEED / GUESSES below
   if (!blind && o.n) {
     const a = Math.round(120 * (o.hi + o.wild) / o.n), b = Math.round(120 * (o.lo + o.wild) / o.n);
     v.ba = v.ba === undefined ? a : K.ease(v.ba, a, 16, info.dt); v.bb = v.bb === undefined ? b : K.ease(v.bb, b, 16, info.dt);
-    R(g2, C.green, 20, 110, Math.round(v.ba), 3); R(g2, C.blue, 140 - Math.round(v.bb), 110, Math.round(v.bb), 3);
+    R(g2, C.green, 20, 110, Math.round(v.ba), 2); R(g2, C.blue, 140 - Math.round(v.bb), 110, Math.round(v.bb), 2);
   }
   // the bottom row: what the floor still needs and how many guesses are left (the boss name stays in the middle)
   const need = Math.max(0, c.target - Math.floor(fx.val('score', g.score)));
