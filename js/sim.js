@@ -11,7 +11,7 @@ import {CHUNK, HOE_COST, BUILDINGS, CROPS, FISH, ITEMS, RECIPES, SKILLS, SKILL_O
   STAT_ORDER, STATS, MOOD, PLAY, TRAITS, TRAIT_POOL, SOIL} from './data.js';
 import {CABS, CAB, ARCADE_BONUS, newArcade, normalizeArcade, playCost, startRun, act as arcAct, step as arcStep} from './arcade.js';
 
-export const SAVE_VERSION = 18;
+export const SAVE_VERSION = 19;
 export const cropById = Object.fromEntries(CROPS.map(c => [c.id, c]));
 export const fishById = Object.fromEntries(FISH.map(f => [f.id, f]));
 const CS = CHUNK.size;
@@ -424,7 +424,11 @@ export function sellBuilding(s, id) {
   if (b.honey >= 1) putItem(s, 'honey', Math.floor(b.honey));
   for (const it of b.out || []) putItem(s, it);
   const others = b.kind === 'nest' ? builtOf(s, 'nest').filter(o => o !== b) : [];
-  for (const e of s.eggs) if (e.nest === b.id && others.length) { const nest = others.reduce((a, c) => s.eggs.filter(x => x.nest === c.id).length < s.eggs.filter(x => x.nest === a.id).length ? c : a); e.nest = nest.id; e.x = nest.x + nest.fw / 2; e.z = nest.z + nest.fd / 2 + 0.1; }
+  for (const a of s.agents) if (a.nest === b.id) { const f = freeNests(s, a).filter(o => o !== b); a.nest = f.length ? nearestB(a, f).id : null; }   // its pet moves to a free nest
+  for (const e of s.eggs) if (e.nest === b.id && others.length) {
+    const f = freeNests(s).filter(o => o !== b), nest = f[0] || others.reduce((a, c) => s.eggs.filter(x => x.nest === c.id).length < s.eggs.filter(x => x.nest === a.id).length ? c : a);
+    e.nest = nest.id; e.x = nest.x + nest.fw / 2; e.z = nest.z + nest.fd / 2 + 0.1;
+  }
   if (b.kind === 'board') for (const o of s.orders) {   // an order on its way to the board goes back to open, its items to storage
     for (const it of [...o.items, ...o.reserved]) putItem(s, it);
     o.items = []; o.reserved = []; o.state = 'open';
@@ -457,7 +461,20 @@ export function useCell(s, b, a) {
   return best || [b.x + b.fw / 2, b.z + b.fd + USE_OUT];
 }
 const waterSources = s => s.buildings.filter(b => ready(b) && (b.kind === 'well' || b.kind === 'house'));
-const homeOf = (s, a) => a.kind === 'farmer' ? s.buildings.find(b => b.kind === 'house') : (nearestB(a, builtOf(s, 'kennel')) || s.buildings.find(b => b.kind === 'house'));
+// Where a tired pet sleeps (v1.14): its own nest, unless a built Pet beds is no more than BED_EXTRA cells further from the
+// pet than that nest (then the nearest Pet beds). No nest (should not happen): Pet beds, else the house. The farmer: the house.
+const BED_EXTRA = 4;
+const distTo = (a, b) => Math.abs(b.x + b.fw / 2 - a.x) + Math.abs(b.z + b.fd / 2 - a.z);
+const nestOf = (s, a) => a.nest ? builtOf(s, 'nest').find(b => b.id === a.nest) || null : null;
+// built nests with no pet and no egg (skip: a pet that does not count as an occupant)
+const freeNests = (s, skip) => builtOf(s, 'nest').filter(n => !s.agents.some(a => a !== skip && a.nest === n.id) && !s.eggs.some(e => e.nest === n.id));
+export const homeOf = (s, a) => {
+  const house = s.buildings.find(b => b.kind === 'house');
+  if (a.kind === 'farmer') return house;
+  const beds = nearestB(a, builtOf(s, 'kennel')), nest = nestOf(s, a);
+  if (nest) return beds && distTo(a, beds) <= distTo(a, nest) + BED_EXTRA ? beds : nest;
+  return beds || house;
+};
 const nearestB = (a, list) => {
   let best = null, bd = 1e9;
   for (const b of list) { const d = Math.abs(b.x + b.fw / 2 - a.x) + Math.abs(b.z + b.fd / 2 - a.z); if (d < bd) { bd = d; best = b; } }
@@ -542,7 +559,7 @@ function stepStats(s, dt) {
   for (const a of pets) {
     const st = a.st;
     st.belly = clamp100(st.belly - MOOD.bellyDrain * d);
-    const home = homeOf(s, a), base = home && home.kind === 'kennel' ? MOOD.comfortBed : MOOD.comfortHouse;
+    const home = homeOf(s, a), base = home && home.kind === 'kennel' ? MOOD.comfortBed : MOOD.comfortHouse;   // a nest gives what the house gave
     let charm = 0;
     if (home) for (const b of s.buildings) if (built(b) && BUILDINGS[b.kind].decor && Math.hypot(b.x - home.x, b.z - home.z) <= MOOD.charmReach) charm += BUILDINGS[b.kind].decor;
     const target = base + Math.min(MOOD.comfortMax, MOOD.comfortCharm * charm), r = MOOD.comfortRate * d;
@@ -702,7 +719,7 @@ export function buyEgg(s, kind) {
   if (eggProblem(s, kind) || !pay(s, eggCost(s, kind))) return false;
   if (s.freeEggs[kind] > 0) s.freeEggs[kind]--; else s.eggsBought[kind] = (s.eggsBought[kind] || 0) + 1;
   const nests = builtOf(s, 'nest'), cnt = n => s.eggs.filter(e => e.nest === n.id).length;
-  const nest = nests.reduce((a, b) => cnt(b) < cnt(a) ? b : a), k = cnt(nest);
+  const nest = freeNests(s)[0] || nests.reduce((a, b) => cnt(b) < cnt(a) ? b : a), k = cnt(nest);   // a free nest: one home, one occupant
   s.eggs.push({kind, t: 0, x: nest.x + nest.fw / 2 + (k % 3 - 1) * 0.45, z: nest.z + nest.fd / 2 + 0.1 + Math.floor(k / 3) * 0.2, nest: nest.id});
   return true;
 }
@@ -1038,7 +1055,19 @@ function reelIn(s, a, lv) {
 // A job is {kind, next(a) -> bool}. next() queues steps and returns false when the trip is over.
 // Each job belongs to an activity; pets do the jobs of their assigned activity, the farmer does the rest.
 const near = (a, list, o = 0.5) => { let best = null, bd = 1e9; for (const t of list) { const d = Math.abs(t.x + o - a.x) + Math.abs(t.z + o - a.z); if (d < bd) { bd = d; best = t; } } return best; };
-const nearPlot = (a, list) => near(a, list, 1);   // plots are measured from their middle, where workers stand
+// Which plot a worker takes next (v1.14): the lowest distance - NEED_PULL * seconds the plot has waited (pull capped), so far
+// plots that nobody reached get their turn. Plots are measured from their middle, where workers stand. t._need = {k: what it
+// waits for, t: game time it began waiting}; not saved, cleared when the plot is served, a missing one starts counting now.
+const NEED_PULL = 0.25, NEED_PULL_MAX = 30;   // cells of pull per second waited, and the most it can add up to
+function nearPlot(s, a, list, kind) {
+  let best = null, bs = 1e9;
+  for (const t of list) {
+    if (!t._need || t._need.k !== kind) t._need = {k: kind, t: s.time};
+    const sc = Math.abs(t.x + 1 - a.x) + Math.abs(t.z + 1 - a.z) - Math.min(NEED_PULL_MAX, NEED_PULL * (s.time - t._need.t));
+    if (sc < bs) { bs = sc; best = t; }
+  }
+  return best;
+}
 const dry = t => t.crop && t.crop.g < 1 && t.crop.wet <= 0 && !t.res;
 const ripe = t => t.crop && t.crop.g >= 1 && !t.res;
 // If you are broke and nothing grows, seeds are free so the farm can never stall.
@@ -1080,11 +1109,11 @@ const JOBS = {
     make: () => ({kind: 'harvest', picked: 0, stored: false, next(a, s) {
       if (this.stored) return false;
       if (this.picked < carryCap(a) - a.carry.length) {
-        const t = nearPlot(a, plots(s).filter(ripe));
+        const t = nearPlot(s, a, plots(s).filter(ripe), 'harvest');
         if (t) {
           t.res = a.id; go(a, t.x + 1, t.z + 1); this.picked += PLOT_YIELD;
           act(a, 0.45, () => {
-            t.res = null; if (!t.crop || t.crop.g < 1) return;
+            t.res = null; t._need = null; if (!t.crop || t.crop.g < 1) return;
             const c = cropById[t.crop.id], v = harvestValue(s, t), n = v.items;
             const cr = t.crop; t.crop = null;
             for (let i = 0; i < n; i++) a.carry.push(c.id);
@@ -1116,10 +1145,10 @@ const JOBS = {
         if (this.used || !targets.length || !w) return false;
         goUse(s, a, w); act(a, 0.8, () => { a.water = waterCap(s, a); }, 'pump'); this.used = true; return true;
       }
-      const t = nearPlot(a, targets); if (!t) return false;
+      const t = nearPlot(s, a, targets, 'water'); if (!t) return false;
       t.res = a.id; go(a, t.x + 1, t.z + 1);
       act(a, 0.45, () => {
-        t.res = null;
+        t.res = null; t._need = null;
         if (t.crop && t.crop.g < 1 && t.crop.wet <= 0) { t.crop.wet = wetFor(t.crop); a.water--; addXP(s, 'farming', 1, a); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'water'}); }
       }, 'water');
       return true;
@@ -1130,10 +1159,10 @@ const JOBS = {
     make: () => ({kind: 'plant', left: null, next(a, s) {
       if (this.left === null) this.left = a.kind === 'farmer' ? 3 : Math.max(2, carryCap(a));
       if (this.left <= 0) return false;
-      const t = nearPlot(a, plots(s).filter(t => plantable(s, t))); if (!t) return false;
+      const t = nearPlot(s, a, plots(s).filter(t => plantable(s, t)), 'plant'); if (!t) return false;
       t.res = a.id; go(a, t.x + 1, t.z + 1);
       act(a, 0.6 * (1 - 0.15 * s.tools.hoe), () => {
-        t.res = null; const c = cropById[t.sign];
+        t.res = null; t._need = null; const c = cropById[t.sign];
         if (c && t.soil && !t.crop && canSeed(s, c)) {
           s.coins = Math.max(0, s.coins - seedCost(s, c)); t.crop = newCrop(s, t, c, a); s.stats.planted = (s.stats.planted || 0) + 1; addXP(s, 'farming', 1, a); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'plant'});
         }
@@ -1692,8 +1721,9 @@ export function step(s, dt) {
     const e = s.eggs[i]; e.t += dt;
     if (e.t >= HATCH_TIME) {
       s.eggs.splice(i, 1);
-      const nest = s.buildings.find(b => b.id === e.nest) || builtOf(s, 'nest')[0] || s.buildings.find(b => b.kind === 'house');
+      const nest = s.buildings.find(b => b.id === e.nest && b.kind === 'nest') || freeNests(s)[0] || builtOf(s, 'nest')[0] || s.buildings.find(b => b.kind === 'house');
       const [fx, fz] = useCell(s, nest), a = makeAgent(s, e.kind, {baby: true, x: fx, z: fz, work: firstWork(s, e.kind)});
+      a.nest = nest.kind === 'nest' && !s.agents.some(o => o.nest === nest.id) ? nest.id : null;   // the pet keeps the nest it hatched in
       s.agents.push(a); logItem(s, 'p:' + e.kind); ev(s, {type: 'hatch', id: a.id, x: e.x, z: e.z, text: a.name + ' hatched!'});
     }
   }
@@ -1753,7 +1783,7 @@ export function serialize(s) {
   for (const k in s) if (k[0] !== '_' && k !== 'tidx') out[k] = s[k];
   out.v = SAVE_VERSION; out.events = [];
   out.agents = s.agents.map(a => { const o = {...a, steps: [], job: null, idleT: 0, lookT: 0, held: null, st: a.st && {...a.st}, traits: a.traits && [...a.traits]}; for (const k in o) if (k[0] === '_') delete o[k]; return o; });
-  out.tiles = s.tiles.map(t => ({...t, res: null}));
+  out.tiles = s.tiles.map(t => { const o = {...t, res: null}; for (const k in o) if (k[0] === '_') delete o[k]; return o; });   // t._need (how long a plot has waited) is not saved
   out.buildings = s.buildings.map(b => ({...b, res: undefined, hauler: undefined}));
   out.orders = s.orders.map(o => ({...o, hauler: undefined}));
   return JSON.stringify(out);
@@ -1767,6 +1797,17 @@ export const MIGRATIONS = {
     // the favourite follows, then the rest, all off. Day off: all off.
     for (const a of s.agents || []) if (a.kind !== 'farmer') { a.works = makeWorks(a.kind, WORKS[a.work] ? a.work : null); delete a.work; }
     s.v = 17;
+  },
+  18(s) {
+    // v1.14: each pet owns one nest (a.nest, a building id) and sleeps there. One nest holds one pet or one egg: free nests
+    // go to pets first (nearest to the pet), an egg sharing a nest with another moves to a free one.
+    const c = b => [b.x + (b.fw ?? BUILDINGS.nest.fw) / 2, b.z + (b.fd ?? BUILDINGS.nest.fd) / 2];
+    const nests = (s.buildings || []).filter(b => b.kind === 'nest' && !b.build), ids = new Set(nests.map(b => b.id)), used = new Set(), moved = [];
+    for (const e of s.eggs || []) if (ids.has(e.nest) && !used.has(e.nest)) used.add(e.nest); else moved.push(e);
+    const pick = (o) => { let best = null, bd = 1e9; for (const n of nests) if (!used.has(n.id)) { const [x, z] = c(n), d = Math.abs(x - o.x) + Math.abs(z - o.z); if (d < bd) { bd = d; best = n; } } if (best) used.add(best.id); return best; };
+    for (const a of s.agents || []) if (a.kind !== 'farmer') { const n = pick(a); a.nest = n ? n.id : null; }
+    for (const e of moved) { const n = pick(e); if (n) { const [x, z] = c(n); e.nest = n.id; e.x = x; e.z = z + 0.1; } }
+    s.v = 19;
   },
   17(s) {
     // v1.13: the farmer has a work list too: catching, farming, hauling, foraging, mining, fishing, all on
@@ -2101,6 +2142,18 @@ export function normalize(s) {
   }
   s.eggs = arr(s.eggs).filter(e => { if (e && PETS[e.kind]) return true; orphan('eggs', e); return false; });
   for (const e of s.eggs) { e.t = num(e.t, 0, 0); e.x = num(e.x, 2); e.z = num(e.z, 2); }
+  {   // each pet owns a built nest nobody else holds; a pet without one gets the nearest free nest (or none)
+    const nests = s.buildings.filter(b => b.kind === 'nest' && !b.build), taken = new Set(s.eggs.map(e => e.nest));
+    for (const a of s.agents) {
+      if (a.kind === 'farmer') { delete a.nest; continue; }
+      if (nests.some(b => b.id === a.nest) && !taken.has(a.nest)) taken.add(a.nest); else a.nest = null;
+    }
+    for (const a of s.agents) if (a.kind !== 'farmer' && !a.nest) {
+      let best = null, bd = 1e9;
+      for (const b of nests) if (!taken.has(b.id)) { const d = Math.abs(b.x + b.fw / 2 - a.x) + Math.abs(b.z + b.fd / 2 - a.z); if (d < bd) { bd = d; best = b; } }
+      a.nest = best ? best.id : null; if (best) taken.add(best.id);
+    }
+  }
   dirty(s);
   return s;
 }
