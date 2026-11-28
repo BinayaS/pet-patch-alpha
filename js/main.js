@@ -28,7 +28,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.29.0';
+const VERSION = 'v1.29.1';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -663,7 +663,7 @@ function renderMenu() {
       [pets.map(a => [a.name, a.baby, a.energy, a.speedLv, a.carryLv, a.mode, worksKey(a), S.petLevel(a), S.combatLevel(a)]), farmer ? [farmer.mode, worksKey(farmer)] : 0], nk, petView, petView === 'sheet' ? [petSort, petRows(s, petSort).map(a => a.id)] : 0]);
     if (key === menuKey) return;
     let eggs = hd(`${ico(['items8', 8, 0, 0], 20)} EGGS`, nests ? `<span class="rw">HOMES ${S.homesUsed(s)}/${nests}</span>` : '<span class="rw">BUILD A NEST FIRST</span>');
-    if (homeFull) eggs += `<div class="note">Every pet needs a home, and every Nest is taken.</div>`;
+    if (homeFull) eggs += `<div class="note sm">EVERY PET NEEDS A HOME, AND EVERY NEST IS TAKEN.</div>`;
     for (const k of kinds) {
       const c = S.eggCost(s, k), n = pets.filter(a => a.kind === k).length, locked = S.eggLocked(s, k);
       eggs += card({id: 'egg:' + k, icon: ico(['items8', 8, EGG_COL[k], 0], 32), name: PETS[k].name.toUpperCase(), lvb: n || '', state: locked ? 'locked' : (!nests || homeFull || !S.canPay(s, c)) ? 'dim' : '',
@@ -675,7 +675,7 @@ function renderMenu() {
     else if (farmer && (petView === 'cards' || !pets.length)) mine += card({id: 'farmer:' + farmer.id, icon: ico(FARMER.art, 32), name: 'YOU', sub: workLabel(farmer).toUpperCase(), title: 'You, the farmer'});
     if (!pets.length) mine += `<div class="note">No pets yet. Pets live in Nests and take on the work the farm needs.</div>`;
     else if (petView === 'sheet') mine += petTableHtml(s, petSort);
-    else for (const a of pets) {
+    else if (petView === 'cards') for (const a of pets) {   // the TASKS view has its own card per pet (no second pet card under it)
       const d = PETS[a.kind];
       mine += card({id: 'pet:' + a.id, icon: ico(petArt(a), 32), lvb: S.petLevel(a), name: a.name.toUpperCase(), bar: Math.max(0, a.energy) / S.cyclesOf(a, s),
         sub: workLabel(a).toUpperCase(), title: `${a.name} the ${d.name.toLowerCase()}, farm level ${S.petLevel(a)}, fight level ${S.combatLevel(a)}`});
@@ -1178,15 +1178,16 @@ function infoFor(id, split = false) {
     const bonus = moodOn ? S.petBonuses(s, a) : [];
     const pk = RUI.pet(s, a);
     return [pk.key, id, relAsk === a.id, away, statusOf(a), moodOn ? 'm' : a.energy, a.speedLv, a.carryLv, a.baby, worksKey(a), S.canPay(s, sc), S.canPay(s, cc), pl, Math.floor(pxp), tier, funOn, trOn, shown.join('+'), S.arcadeXpBonus(s), split && tasksPop].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}${a.name.toUpperCase()}</b>
-      ${d.name}${a.baby ? ' (baby)' : ''} · FARM LV ${pl} · ${statusOf(a)}</div>
+      <div class="psub"><span>${d.name.toUpperCase()}${a.baby ? ' BABY' : ''}</span><span>${statusOf(a).toUpperCase()}</span></div></div>
       ${jobs}
       ${moodOn ? petStatsHtml(a, funOn) : `<div class="irow"><span>${ico(ICON.heart, 18)}</span>${bar(Math.max(0, a.energy) / S.cyclesOf(a, s))}</div>`}
       ${bonus.map(b => `<div class="pb"><span>${b.text}</span><i>${b.src}</i></div>`).join('')}
       ${trOn ? shown.map(t => `<div class="pb tr"><b>${TRAITS[t].label.toUpperCase()}</b><span>${TRAITS[t].text}</span></div>`).join('') : ''}
       ${moodOn && !funOn ? '<div class="pb dim">Fun and Social open at Farm level ' + S.unlockLevel('sys:fun') + '.</div>' : ''}
       ${moodOn && !trOn ? '<div class="pb dim">Traits open at Farm level ' + S.unlockLevel('sys:traits') + '.</div>' : ''}
+      <div class="hd"><span>FARM LV ${pl}</span><i class="hn">${pneed ? `${fmt(Math.floor(pxp))}/${fmt(pneed)} XP` : 'MAX'}</i></div>
       <div class="irow"><span>${ico(UI.star, 18, false)}</span>${bar(pneed ? pxp / pneed : 1)}</div>
-      <div class="cells"><span class="w">${ico(ICON.heart, 16)} FAVOURITE: +30%</span><span class="w">${foodI()}: ${S.upkeepOf(a)} PER REST</span></div>
+      <div class="cells"><span class="w">${ico(ICON.heart, 16)}${d.fav && WORKS[d.fav] ? `LOVES ${WORKS[d.fav].toUpperCase()}: +30% SPEED` : 'FAVOURITE WORK +30% SPEED'}</span><span class="w">${foodI()}EATS ${S.upkeepOf(a)} PER REST</span></div>
       ${pk.html}
       ${away ? '' : tb('speed', a.speedLv, sc, 'SPEED') + tb('carry', a.carryLv, cc, 'CARRY ' + S.capOf(a))}
       ${PET_LV.perks.map(([L, text]) => `<div class="unl${pl >= L ? ' got' : ''}"><b>LV ${L}</b>${text}</div>`).join('')}`;
@@ -1526,23 +1527,27 @@ function pickWork(a, w) {   // the work becomes the top enabled one (on, first i
   if (!e.on) S.toggleWork(s, a.id, w, true);
   S.orderWorks(s, a.id, w, 0); toast(`${a.name}: ${WORK_LABELS[w].toLowerCase()} first.`);
 }
+// the one-line "what the pets do now" pills above the cards: only with two or more pets (with one the card says it all)
 function taskSummary() {
-  const n = new Map(), add = k => n.set(k, (n.get(k) || 0) + 1);
-  for (const a of s.agents) if (a.kind !== 'farmer') add(a.mode === 'away' ? 'AWAY' : a.mode === 'rest' || a.mode === 'tohome' ? 'RESTING' : S.workNow(a) ? WORK_LABELS[S.workNow(a)].toUpperCase() : 'DAY OFF');
-  return [...n].map(([k, v]) => `<span class="tc"><b>${v}</b>${k}</span>`).join('');
+  const n = new Map(), add = k => n.set(k, (n.get(k) || 0) + 1), pets = s.agents.filter(a => a.kind !== 'farmer');
+  if (pets.length < 2) return '';
+  for (const a of pets) add(a.mode === 'away' ? 'AWAY' : a.mode === 'rest' || a.mode === 'tohome' ? 'RESTING' : S.workNow(a) ? WORK_LABELS[S.workNow(a)].toUpperCase() : 'DAY OFF');
+  return '<span class="tsl">PETS NOW</span>' + [...n].map(([k, v]) => `<span class="tc"><b>${v}</b>${k}</span>`).join('');
 }
+// one card per worker. Header: icon, name, level, energy, what it does now. Body: one line per work in priority order (number, label button that puts the work first, its sub-task chips), then DAY OFF.
+// The label buttons use the same calls as the old work picker (pickWork), so the order and DAY OFF behave as before.
 function taskRowHtml(a) {
   const away = a.mode === 'away', me = a.kind === 'farmer', id = (me ? 'farmer:' : 'pet:') + a.id, main = a.works.find(e => e.on);
-  const opts = taskPick === a.id ? `<div class="topt">${a.works.map(e => `<button class="tbtn${e === main ? ' on' : ''}" data-act="tpick" data-id="${a.id}" data-w="${e.w}">${WORK_LABELS[e.w].toUpperCase()}</button>`).join('')}<button class="tbtn${main ? '' : ' on'}" data-act="tpick" data-id="${a.id}" data-w="off">DAY OFF</button></div>` : '';
-  const groups = a.works.filter(e => e.on && e.subs.length > 1).map(e => `<div class="tgrp"><span class="tgl">${WORK_LABELS[e.w].toUpperCase()}</span>${e.subs.map(x =>
-    `<button class="tchip${x.on ? ' on' : ''}" data-act="tsub" data-id="${a.id}" data-w="${e.w}" data-j="${x.j}" aria-pressed="${x.on}" ${away ? 'disabled' : ''}>${SUB_LABELS[x.j].toUpperCase()}</button>`).join('')}</div>`).join('');
-  const then = a.works.filter(e => e.on && e !== main && e.subs.length < 2).map(e => WORK_LABELS[e.w].toUpperCase());
-  const l2 = groups + (then.length ? `<div class="tgrp"><span class="tgl">THEN</span><span class="tth">${then.join(', ')}</span></div>` : '');
+  const lbl = (w, n, text, on) => `<button class="tbtn tgl${on ? ' on' : ''}" data-act="tpick" data-id="${a.id}" data-w="${w}" aria-pressed="${on}" ${away ? 'disabled' : ''}><b class="tno${n ? '' : ' nil'}">${n}</b><span>${text}</span></button>`;
+  let rank = 0;
+  const groups = [...a.works.filter(e => e.on), ...a.works.filter(e => !e.on)].map(e => `<div class="tgrp${e.on ? '' : ' off'}">${lbl(e.w, e.on ? ++rank : '-', WORK_LABELS[e.w].toUpperCase(), e === main)}${e.subs.length > 1 ? `<div class="tch">${e.subs.map(x =>
+    `<button class="tchip${x.on ? ' on' : ''}" data-act="tsub" data-id="${a.id}" data-w="${e.w}" data-j="${x.j}" aria-pressed="${x.on}" ${away ? 'disabled' : ''}>${SUB_LABELS[x.j].toUpperCase()}</button>`).join('')}</div>` : ''}</div>`).join('');
+  const dayOff = `<div class="tgrp${main ? ' off' : ''}">${lbl('off', '', 'DAY OFF', !main)}</div>`;
   return `<div class="trow${selCard === id ? ' sel' : ''}${taskOpen === a.id ? ' open' : ''}" data-pid="${a.id}"><div class="tl1">
-    <button class="tname" data-slot="${id}" data-tip="${me ? 'You, the farmer' : a.name}">${ico(petArt(a), 32)}<span>${me ? 'YOU' : a.name.toUpperCase()}</span>${me ? '' : `<b data-tlv>LV ${S.petLevel(a)}</b>`}</button>
+    <button class="tname" data-slot="${id}" data-tip="${me ? 'You, the farmer' : a.name}">${ico(petArt(a), 32)}<span>${me ? 'YOU' : a.name.toUpperCase()}</span><b data-tlv>${me ? 'FARM ' : ''}LV ${me ? S.farmLevel(s) : S.petLevel(a)}</b></button>
     ${me ? '<span class="ten"></span>' : `<div class="ten">${bar(Math.max(0, a.energy) / S.cyclesOf(a, s))}</div>`}
-    <button class="tbtn twk${taskPick === a.id ? ' on' : ''}" data-act="topen" data-id="${a.id}" ${away ? 'disabled' : ''} aria-label="Change work"><span data-twk>${workLabel(a).toUpperCase()}</span></button>
-    <span class="tst" data-tst>${statusOf(a)}</span>${l2 ? `<button class="tbtn tmore${taskOpen === a.id ? ' on' : ''}" data-act="tmore" data-id="${a.id}" aria-expanded="${taskOpen === a.id}">TASKS</button>` : ''}</div>${opts}${l2 ? `<div class="tl2">${l2}</div>` : ''}</div>`;
+    <span class="tst" data-tst>${statusOf(a)}</span><button class="tbtn tmore${taskOpen === a.id ? ' on' : ''}" data-act="tmore" data-id="${a.id}" aria-expanded="${taskOpen === a.id}">TASKS</button></div>
+    <div class="tl2">${groups}${dayOff}</div></div>`;
 }
 function taskListHtml(s, farmer, pets) {
   return `<div class="tasks"><div class="tsum">${taskSummary()}</div>${[...(farmer ? [farmer] : []), ...pets].map(taskRowHtml).join('')}</div>`;
@@ -1556,8 +1561,8 @@ function syncPetTasks() {
     if (a.kind !== 'farmer') {
       put(row.querySelector('[data-tlv]'), 'LV ' + S.petLevel(a));
       const f = row.querySelector('.ten .gbar i'), w = Math.round(100 * Math.max(0, Math.min(1, a.energy / S.cyclesOf(a, s)))) + '%'; if (f && f.style.width !== w) f.style.width = w;
-    }
-    put(row.querySelector('[data-twk]'), workLabel(a).toUpperCase()); put(row.querySelector('[data-tst]'), statusOf(a));
+    } else put(row.querySelector('[data-tlv]'), 'FARM LV ' + S.farmLevel(s));
+    put(row.querySelector('[data-tst]'), statusOf(a));
     for (const c of row.querySelectorAll('.tchip')) {
       const e = a.works.find(e => e.w === c.dataset.w), x = e && e.subs.find(x => x.j === c.dataset.j), on = !!(x && x.on);
       if (c.classList.contains('on') !== on) { c.classList.toggle('on', on); c.setAttribute('aria-pressed', on); }

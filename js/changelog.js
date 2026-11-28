@@ -1,6 +1,14 @@
 // What's new: one entry per released version, newest first. Written for players: plain short sentences.
 // To add a release, put a new entry on top (v, date, title, 2-6 items).
 export const CHANGELOG = [
+  {v: '1.29.1', date: '2026-11-28', title: 'Faster paths, tidier tasks', items: [
+    'Everyone now walks twice as fast on paths, so pets and the farmer use them much more.',
+    'Walkers speed up the moment they step onto a path.',
+    'The TASKS view in the Pets panel is tidier: one card for each worker, with their jobs in order.',
+    'Click a job to put it first for that worker.',
+    'The pet panel is easier to read: clear trait boxes in dark mode, and XP numbers for both levels.',
+    'Pets now pick from over 160 names, and a new pet never gets a name another pet already has.',
+  ]},
   {v: '1.29.0', date: '2026-11-28', title: 'Land map', items: [
     'A new LAND MAP shows all your land. Click a piece of land to jump there.',
     'Open it with the MAP button or the K key (you can change the key in Settings).',

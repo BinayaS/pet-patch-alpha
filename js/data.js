@@ -27,7 +27,7 @@ export const HOE_COST = 4;   // coins to till one plot (2x2 grass cells) into so
 export const PLOT_YIELD = 2;
 // Paths (Path tool): packed dirt on empty grass or stone land. Everyone walks `speed` times as fast on them, and
 // routes prefer them when that is quicker overall. Clearing one gives nothing back.
-export const ROAD = {cost: 3, speed: 1.5};
+export const ROAD = {cost: 3, speed: 2};   // 2 (was 1.5 until v1.29.1): a path detour pays off often enough that walkers really use paths
 
 // ---------- land (v1.24: one land type) ----------
 // Every chunk is grass. The old land types (woods, stone, flowers) are gone: a save made before v1.24 turns every chunk
@@ -756,8 +756,21 @@ export const START = {coins: 30, food: 6};
 // seconds of real time; longer gaps (computer asleep, frozen tab) don't count. Loading a save adds no time.
 export const MAX_GAP = 300;
 
+// pet names (v1.29.1: 24 -> 161, at most 7 letters to fit the name column, and a new pet skips names another pet already has; the first 24 keep their order)
 export const PET_NAMES = ['Pip', 'Moss', 'Bean', 'Tuft', 'Nib', 'Clover', 'Dot', 'Puddle', 'Fig', 'Sprout', 'Bramble',
-  'Pebble', 'Mochi', 'Wren', 'Juniper', 'Toffee', 'Biscuit', 'Thistle', 'Olive', 'Pickle', 'Button', 'Maple', 'Sage', 'Kip'];
+  'Pebble', 'Mochi', 'Wren', 'Juniper', 'Toffee', 'Biscuit', 'Thistle', 'Olive', 'Pickle', 'Button', 'Maple', 'Sage',
+  'Kip', 'Acorn', 'Alder', 'Almond', 'Amber', 'Apricot', 'Aster', 'Basil', 'Beetle', 'Berry', 'Birch', 'Blossom',
+  'Bonbon', 'Bracken', 'Brioche', 'Bubbles', 'Bumble', 'Burdock', 'Cabbage', 'Caper', 'Caramel', 'Cashew', 'Catkin',
+  'Cedar', 'Chai', 'Chive', 'Cinder', 'Cobble', 'Cocoa', 'Comfrey', 'Conker', 'Cookie', 'Copper', 'Cricket', 'Crumpet',
+  'Cumin', 'Curly', 'Custard', 'Daisy', 'Damson', 'Dewdrop', 'Dill', 'Doodle', 'Ember', 'Fennel', 'Fern', 'Fidget',
+  'Flint', 'Flopsy', 'Fluff', 'Freckle', 'Fudge', 'Gravy', 'Gumdrop', 'Hazel', 'Heather', 'Hickory', 'Honey', 'Hops',
+  'Ivy', 'Jingle', 'Kale', 'Kelp', 'Kettle', 'Kiwi', 'Lark', 'Leek', 'Lentil', 'Lichen', 'Lily', 'Linden', 'Lupin',
+  'Mallow', 'Meadow', 'Mint', 'Muffin', 'Mustard', 'Myrtle', 'Nettle', 'Noodle', 'Nugget', 'Nutmeg', 'Oat', 'Oakley',
+  'Paprika', 'Parsley', 'Parsnip', 'Peanut', 'Pecan', 'Pepper', 'Petal', 'Plum', 'Pollen', 'Poppy', 'Potato',
+  'Praline', 'Pretzel', 'Pudding', 'Pumpkin', 'Quill', 'Quince', 'Radish', 'Raisin', 'Rhubarb', 'Ripple', 'Rosehip',
+  'Rowan', 'Rusty', 'Saffron', 'Scone', 'Sesame', 'Skipper', 'Sorrel', 'Sparrow', 'Speckle', 'Sprig', 'Squash',
+  'Strudel', 'Sunny', 'Taffy', 'Tansy', 'Tater', 'Teacup', 'Thimble', 'Thyme', 'Tinker', 'Truffle', 'Tulip', 'Turnip',
+  'Twig', 'Waffle', 'Walnut', 'Whisker', 'Willow', 'Wisp', 'Yarrow', 'Ziggy', 'Zinnia'];
 
 // Every storable thing, by stable id. kind lets recipes ask for "any crop" or "any fungus". food = its pet food value.
 const GOODS = [

@@ -718,10 +718,17 @@ export const enabledWorks = a => (a.works || []).filter(e => e.on).map(e => e.w)
 // the work the pet does now, else its top enabled work, else null (day off)
 export const workNow = a => a._doing || enabledWorks(a)[0] || null;
 const makeFarmerWorks = () => FARMER_WORKS.map(w => ({w, on: true, subs: makeSubs(w)}));
-function makeAgent(s, kind, opts = {}) {
+// a name no other pet has (the list is long; if every name is taken, any will do). Steps of 37 through the list, from a
+// place set by the pet's id, so names spread over the whole list and a test with a fixed seed always gets the same names.
+function petName(s) {
+  const N = PET_NAMES.length, used = new Set(s.agents.map(a => a.name));
+  for (let k = 0; k < N; k++) { const n = PET_NAMES[((s.nextId + k) * 37) % N]; if (!used.has(n)) return n; }
+  return PET_NAMES[(s.nextId * 37) % N];
+}
+export function makeAgent(s, kind, opts = {}) {   // exported for the name test
   const pet = PETS[kind];
   const a = {
-    id: s.nextId++, kind, name: opts.name || (kind === 'farmer' ? 'You' : PET_NAMES[(s.nextId * 7) % PET_NAMES.length]),
+    id: s.nextId++, kind, name: opts.name || (kind === 'farmer' ? 'You' : petName(s)),
     x: Math.floor(opts.x ?? 2) + 0.5, z: Math.floor(opts.z ?? 3) + 0.5, facing: 1,
     energy: pet ? pet.cycles : 0, mode: 'idle', restT: 0, carry: [], water: 0,
     baby: !!opts.baby, trips: 0, speedLv: 0, carryLv: 0, xp: 0,
@@ -2283,8 +2290,9 @@ function stepAgent(s, a, dt) {
     if (st.go) {
       if (!st.path || st.rev !== (s._brev | 0)) { st.path = findPath(s, a, ...st.go); st.rev = s._brev | 0; }
       // a quarter cell at a time, at the speed of the cell underfoot (quicker on a path)
-      const [tx, tz] = st.path[0], dx = tx - a.x, dz = tz - a.z, d = Math.hypot(dx, dz), v = speedOf(a) * roadSpeedAt(s, a.x, a.z) * (a.kind === 'farmer' ? 1 : badgeMods(s).walkMul);   // the Gust Badge: pets walk 10% faster
-      const piece = Math.min(d, 0.25), sp = v * budget;
+      const [tx, tz] = st.path[0], dx = tx - a.x, dz = tz - a.z, d = Math.hypot(dx, dz), piece = Math.min(d, 0.25), m = d ? piece / 2 / d : 0;
+      // the speed of the cell in the middle of this quarter cell, so a step onto a path is quick from the edge on
+      const v = speedOf(a) * roadSpeedAt(s, a.x + dx * m, a.z + dz * m) * (a.kind === 'farmer' ? 1 : badgeMods(s).walkMul), sp = v * budget;   // the Gust Badge: pets walk 10% faster
       if (Math.abs(dx) > 0.02) a.facing = dx > 0 ? 1 : -1;
       a.anim = 'walk';
       if (piece <= sp) {
