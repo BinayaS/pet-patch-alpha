@@ -631,7 +631,7 @@ export const charmOf = s => s.buildings.reduce((n, b) => n + (built(b) && BUILDI
 export const charmBonus = s => Math.min(CHARM.max, Math.floor(charmOf(s) / CHARM.per));
 const waterCap = (s, a) => (a.kind === 'farmer' ? FARMER.water : capOf(a)) + 2 * s.tools.can;
 const carryCap = a => a.kind === 'farmer' ? FARMER.carry : capOf(a);
-export const upkeepOf = a => Math.max(1, 1 + a.speedLv + a.carryLv - (petPerk(a, 1) ? 1 : 0));
+export const upkeepOf = a => Math.max(1, 1 + Math.floor((a.speedLv + a.carryLv) / 3) - (petPerk(a, 1) ? 1 : 0));   // training 5/5 costs 4 food a rest (3 with Light eater), not 11
 export function eggLocked(s, kind) {
   if (!isUnlocked(s, 'egg:' + kind)) return true;
   const bd = PETS[kind].badge;   // the Sky and Fire eggs are sold once the badge is owned
@@ -908,7 +908,7 @@ function stepStation(s, b, dt) {
   const at = {x: b.x + b.fw / 2, z: b.z + b.fd / 2};
   if (r.out.food != null) {
     const mixed = r.mixed && new Set(b.items).size >= 3 ? r.mixed : 0;   // 3 different crops
-    const made = 2 * b.items.reduce((n, id) => n + (ITEMS[id] ? ITEMS[id].food : 1), 0) + r.out.food + mixed + (hasPerk(s, 'cooking', 0) ? 1 : 0);
+    const made = Math.floor(1.5 * b.items.reduce((n, id) => n + (ITEMS[id] ? ITEMS[id].food : 1), 0)) + r.out.food + mixed + (hasPerk(s, 'cooking', 0) ? 1 : 0);
     s.food += made; s.stats.cooked += made;
     ev(s, {type: 'float', ...at, text: '+' + made + ' food', color: '#f4a261'});
   } else if (r.out.items) {

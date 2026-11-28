@@ -284,20 +284,20 @@ export const FISH = [
 export const FISHING = {cast: 7, castVar: 2, treasure: 0.06, treasureCoins: lv => 20 + lv * 6};
 // Station recipes. Every station (feed pot, workbench, cauldron) works the same way: haulers reserve the whole recipe
 // from storage, carry it in, the station works for `time` s and gives `out`:
-//   {food: n}  pet food = 2 x the ingredients' food values + n (feed pots); `mixed: m` = m more for 3 different crops
+//   {food: n}  pet food = 1.5 x the ingredients' food values (rounded down) + n (feed pots); `mixed: m` = m more for 3 different crops
 //   {items: {id: n}}  into storage      {tool: [tool, tier]}  a tool tier, made once (the bench then stops)
 // needs: [{id, n}] a certain item, or [{kind, n}] any item of a kind. Ids are saved: never rename one.
 export const RECIPES = {
   petfood: {name: 'Pet food', station: 'cooking', lvl: 1, needs: [{kind: 'crop', n: 3}], time: 20, out: {food: 1}, mixed: 2, xp: 8,
-            blurb: 'Any 3 crops. Food = 2 x their food values + 1, and 2 more for 3 different crops.'},
+            blurb: 'Any 3 crops. Food = 1.5 x their food values + 1, and 2 more for 3 different crops.'},
   stew:    {name: 'Fish stew', station: 'cooking', lvl: 3, needs: [{kind: 'fish', n: 1}, {kind: 'crop', n: 2}], time: 25, out: {food: 3}, xp: 18,
-            blurb: '1 fish and 2 crops. Food = 2 x their food values + 3.'},
+            blurb: '1 fish and 2 crops. Food = 1.5 x their food values + 3.'},
   mash:    {name: 'Berry mash', station: 'cooking', lvl: 2, needs: [{id: 'berry', n: 2}, {kind: 'crop', n: 1}], time: 18, out: {food: 2}, xp: 10,
-            blurb: '2 berries and a crop. Food = 2 x their food values + 2.'},
+            blurb: '2 berries and a crop. Food = 1.5 x their food values + 2.'},
   glaze:   {name: 'Honey glaze', station: 'cooking', lvl: 4, needs: [{id: 'honey', n: 1}, {kind: 'fish', n: 1}, {kind: 'crop', n: 1}], time: 25, out: {food: 5}, xp: 20,
-            blurb: 'Honey, a fish and a crop. Food = 2 x their food values + 5.'},
+            blurb: 'Honey, a fish and a crop. Food = 1.5 x their food values + 5.'},
   forest:  {name: 'Forest stew', station: 'cooking', lvl: 6, needs: [{kind: 'fungus', n: 1}, {kind: 'fish', n: 1}, {id: 'herb', n: 1}], time: 30, out: {food: 6}, xp: 26,
-            blurb: 'A mushroom, a fish and a herb. Food = 2 x their food values + 6.'},
+            blurb: 'A mushroom, a fish and a herb. Food = 1.5 x their food values + 6.'},
   planks:  {name: 'Planks', station: 'crafting', lvl: 1, needs: [{id: 'wood', n: 2}], time: 12, out: {items: {plank: 2}}, xp: 5,
             blurb: '2 wood into 2 planks, for buildings and tools.'},
   candle:  {name: 'Candle', station: 'crafting', lvl: 3, needs: [{id: 'wax', n: 2}], time: 15, out: {items: {candle: 1}}, xp: 10,
@@ -411,26 +411,26 @@ export const WORK_SUBS = {farming: ['harvest', 'plant', 'water'], foraging: ['ch
 export const SUB_LABELS = {harvest: 'Harvest', plant: 'Plant', water: 'Water', chop: 'Chop', honey: 'Honey', forage: 'Forage', haul: 'Haul to storage', collect: 'Collect', net: 'Net', mine: 'Mine', fish: 'Fish', train: 'Train'};
 export const PETS = {
   frog:     {name: 'Frog',     role: 'water', fav: 'fishing',   cycles: 5, speed: 1.1, cap: 4, capStep: 2, art: ['pets8', 8, 0, 0],
-             egg: {coins: 40, food: 4},  blurb: 'Loves fishing. Can also water, harvest and replant (with a Seed Shed), or haul.'},
+             egg: {coins: 40, food: 10},  blurb: 'Loves fishing. Can also water, harvest and replant (with a Seed Shed), or haul.'},
   raccoon:  {name: 'Raccoon',  role: 'harvest', fav: 'hauling', cycles: 6, speed: 1.2, cap: 1, capStep: 1, art: ['pets8', 8, 0, 2],
-             egg: {coins: 70, food: 6},  blurb: 'Quick and nimble. Loves hauling to pots, benches and the board.'},
+             egg: {coins: 70, food: 15},  blurb: 'Quick and nimble. Loves hauling to pots, benches and the board.'},
   hedgehog: {name: 'Hedgehog', role: 'haul', fav: 'farming',    cycles: 4, speed: 1.0, cap: 1, capStep: 1, art: ['pets8', 8, 0, 4],
-             egg: {coins: 110, food: 8}, blurb: 'Loves farming: waters and harvests (replants once you have a Seed Shed).'},
+             egg: {coins: 110, food: 20}, blurb: 'Loves farming: waters and harvests (replants once you have a Seed Shed).'},
   snail:    {name: 'Snail',    role: 'plant', fav: 'farming',   cycles: 4, speed: 0.7, cap: 2, capStep: 1, art: ['pets8', 8, 0, 6],
-             egg: {coins: 300, food: 20}, blurb: 'Slow but steady. Loves farming.'},
+             egg: {coins: 300, food: 50}, blurb: 'Slow but steady. Loves farming.'},
   // found: their eggs are only sold once one has been found on an expedition, or at the skill level in `found`
   mole:     {name: 'Mole',     role: null, fav: 'mining',     cycles: 5, speed: 1.0, cap: 2, capStep: 1, art: ['pets8', 8, 0, 8],
-             egg: {coins: 400, food: 24}, found: ['mining', 10], blurb: 'Loves mining: breaks marked rocks for stone and ore.'},
+             egg: {coins: 400, food: 60}, found: ['mining', 10], blurb: 'Loves mining: breaks marked rocks for stone and ore.'},
   beetle:   {name: 'Beetle',   role: null, fav: 'foraging',   cycles: 7, speed: 0.9, cap: 3, capStep: 1, art: ['pets8', 8, 0, 10],
-             egg: {coins: 450, food: 28}, found: ['brewing', 6], blurb: 'Strong and tireless. Loves foraging: picks bushes and chops marked trees.'},
+             egg: {coins: 450, food: 70}, found: ['brewing', 6], blurb: 'Strong and tireless. Loves foraging: picks bushes and chops marked trees.'},
 };
 // The Sky and Fire egg pets (Sky Routes phase 4). They are in PETS only while PHASE4 is on (route-data.js). Their eggs are sold once the badge
 // is owned (`badge`, read by sim.js eggLocked). Art: pets8 adult rows 12 and 14, the baby row below; egg colours: items8 cols 6 and 7.
 const BADGE_PETS = {
   sparrow:    {name: 'Sparrow',    role: null, fav: 'hauling', cycles: 5, speed: 1.25, cap: 2, capStep: 1, art: ['pets8', 8, 0, 12],
-               egg: {coins: 600, food: 36}, badge: 'sprout', blurb: 'Loves hauling. A quick little flier that hums on long trips.'},
+               egg: {coins: 600, food: 90}, badge: 'sprout', blurb: 'Loves hauling. A quick little flier that hums on long trips.'},
   salamander: {name: 'Salamander', role: null, fav: 'mining',  cycles: 6, speed: 1.05, cap: 3, capStep: 1, art: ['pets8', 8, 0, 14],
-               egg: {coins: 700, food: 40}, badge: 'kiln', blurb: 'Loves mining. Its warm paws crack rocks and it naps on sunny stones.'},
+               egg: {coins: 700, food: 100}, badge: 'kiln', blurb: 'Loves mining. Its warm paws crack rocks and it naps on sunny stones.'},
 };
 onPhase4(on => { for (const k in BADGE_PETS) { if (on) PETS[k] = BADGE_PETS[k]; else delete PETS[k]; } });
 // Pet levels: pets learn by working (1 XP a finished trip), on expeditions (`trip`) and faster at the Training yard
@@ -443,7 +443,7 @@ export const BABY_TRIPS = 8;        // trips before a baby grows up
 export const BABY_SPEED = 0.6;
 export const REST_TIME = 16;
 
-export const TRAIN = {max: 5, coins: lv => Math.round(60 * Math.pow(1.7, lv)), food: lv => 4 + 3 * lv, speedStep: 0.25};
+export const TRAIN = {max: 5, coins: lv => Math.round(60 * Math.pow(1.7, lv)), food: lv => 10 + 6 * lv, speedStep: 0.25};
 
 export const FARMER = {speed: 1.7, water: 4, carry: 2, art: ['farmer8', 8, 0, 0]};
 export const HIT_TIME = 0.55;      // seconds per axe or pick hit
