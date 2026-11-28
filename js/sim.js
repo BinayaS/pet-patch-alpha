@@ -773,6 +773,19 @@ export function moveWork(s, agentId, work, dir) {
   if (i < 0 || j < 0 || j >= a.works.length) return false;
   [a.works[i], a.works[j]] = [a.works[j], a.works[i]]; return true;
 }
+// Let a pet go for good: its job and reservations are dropped, what it carries goes to storage, its home slot frees up.
+// Not the farmer, and not a pet that is away on a trip. No refund; the journal and codex keep what it was.
+export function releasePet(s, id) {
+  const a = s.agents.find(a => a.id === id);
+  if (!a || a.kind === 'farmer' || a.mode === 'away') return false;
+  dropJob(s, a);
+  for (const t of s.tiles) if (t.res === a.id) t.res = null;
+  for (const b of s.buildings) { if (b.res === a.id) b.res = null; if (b.hauler === a.id) b.hauler = null; }
+  for (const o of s.orders) if (o.hauler === a.id) o.hauler = null;
+  s.agents.splice(s.agents.indexOf(a), 1);
+  ev(s, {type: 'release', id: a.id, name: a.name, kind: a.kind, x: a.x, z: a.z});
+  return true;
+}
 export function setPondFarmer(s, id, on) { const d = s.buildings.find(b => b.id === id); if (!d || d.kind !== 'fishpond') return false; d.farmer = !!on; return true; }
 
 // ---------- recipes ----------

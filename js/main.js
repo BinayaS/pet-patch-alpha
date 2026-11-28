@@ -21,7 +21,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.13.0';
+const VERSION = 'v1.13.1';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -35,6 +35,7 @@ const coarse = matchMedia('(pointer: coarse)').matches;
 const say = t => coarse ? t.replace(/\bClick/g, 'Tap').replace(/\bclick/g, 'tap').replace(/\bCLICK/g, 'TAP') : t;
 let s = null, view = null, tool = null, selected = null, tab = 'crops', menuOpen = false, hover = null, qtyI = 0;
 let selP = null;   // the planted plot clicked in the world ('x,z'): its plant panel
+let relAsk = null;   // the pet id whose RELEASE question is open
 let selB = null, selCard = null;   // the building clicked in the world (info panel), and the card picked in the drawer (detail pane)
 let tripTo = 'grove', tripCrew = new Set();          // the balloon panel's picks (not saved)
 let petView = 'cards', petSort = {col: 'name', dir: 1};   // Pets tab: cards or the SHEET table (the view is remembered, set once pref is ready)
@@ -850,7 +851,7 @@ function infoFor(id) {
     const moodOn = S.isUnlocked(s, 'sys:mood'), funOn = S.isUnlocked(s, 'sys:fun'), trOn = S.isUnlocked(s, 'sys:traits');
     const mv = moodOn ? (a._mv ?? S.moodValue(s, a)) : null, tier = mv == null ? '' : S.moodTier(mv), shown = (a.traits || []).filter(t => TRAITS[t] && !TRAITS[t].later);
     const bonus = moodOn ? S.petBonuses(s, a) : [];
-    return [id, statusOf(a), moodOn ? 'm' : a.energy, a.speedLv, a.carryLv, a.baby, worksKey(a), S.canPay(s, sc), S.canPay(s, cc), pl, Math.floor(pxp), tier, funOn, trOn, shown.join('+'), S.arcadeXpBonus(s)].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}${a.name.toUpperCase()}</b>
+    return [id, relAsk === a.id, away, statusOf(a), moodOn ? 'm' : a.energy, a.speedLv, a.carryLv, a.baby, worksKey(a), S.canPay(s, sc), S.canPay(s, cc), pl, Math.floor(pxp), tier, funOn, trOn, shown.join('+'), S.arcadeXpBonus(s)].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}${a.name.toUpperCase()}</b>
       ${d.name}${a.baby ? ' (baby)' : ''} · level ${pl} · ${statusOf(a)}</div>
       <div class="works">${jobs}</div>
       ${moodOn ? petStatsHtml(a, funOn) : `<div class="irow"><span>${ico(ICON.heart, 18)}</span>${bar(Math.max(0, a.energy) / S.cyclesOf(a, s))}</div>`}
@@ -999,6 +1000,11 @@ function actionFor(id) {
   if (kind === 'tool' || kind === 'use') return go((kind === 'tool' ? tool === v : tool === 'use:' + v) ? 'PUT AWAY' : 'USE');
   if (kind === 'build') { const d = BUILDINGS[v], max = S.buildingsOf(s, v).length >= d.max, c = S.buildCost(s, v); return go(tool === 'build:' + v ? 'PUT AWAY' : 'PLACE IT', max ? 'MAX' : costHtml(c), S.canPay(s, c), max); }
   if (kind === 'egg') { if (S.eggLocked(s, v)) return ''; const c = S.eggCost(s, v); return go('HATCH AN EGG', costHtml(c), S.canPay(s, c) && !S.eggProblem(s, v)); }
+  if (kind === 'pet') {   // letting a pet go is for good: RELEASE turns into a small question (YES / NO)
+    const a = s.agents.find(a => a.id === +v); if (!a) return '';
+    if (relAsk === a.id && a.mode !== 'away') return `<div class="relq"><div class="itext"><b>RELEASE ${a.name.toUpperCase()}?</b></div><div class="rel2"><button class="tbtn sl" data-rel="yes" data-id="${a.id}"><span>YES</span></button><button class="tbtn" data-rel="no" data-id="${a.id}"><span>NO</span></button></div></div>`;
+    return `<button class="tbtn sl" data-rel="ask" data-id="${a.id}" ${a.mode === 'away' ? 'disabled' : ''}><span>RELEASE</span></button>`;
+  }
   if (kind === 'up') return s.upgrades[v] ? '' : go('BUY', costHtml(UPGRADES[v].cost), S.canPay(s, UPGRADES[v].cost));
   return '';
 }
@@ -1012,6 +1018,7 @@ function renderInfo() {
   syncRange();
   if (!menuOpen) return;
   // the drawer's detail pane: the hovered card, else the picked one, else the tool in hand
+  if (relAsk !== null && selCard !== 'pet:' + relAsk) relAsk = null;   // picking another card puts the RELEASE button back
   const id = hover || selCard, shown = infoFor(id);
   let r = shown, act = '';
   if (shown && id === selCard) act = actionFor(id);   // the action sits in a bar that stays at the foot of the pane
@@ -1237,6 +1244,12 @@ function panelClick(e) {
   else if (d.do) { pickSlot(d.do, true); }
   else if (d.train) { if (a && S.train(s, a, d.train)) { toast(`${a.name} trained!`); A.ui('buy'); } else A.ui('deny'); }
   else if (d.tog) { if (a && S.toggleWork(s, a.id, d.tog)) toast(`${a.name}: ${WORK_LABELS[d.tog].toLowerCase()} ${a.works.find(e => e.w === d.tog).on ? 'on' : 'off'}.`); A.ui('click'); }
+  else if (d.rel) {
+    if (d.rel === 'ask') { if (a && a.kind !== 'farmer' && a.mode !== 'away') { relAsk = a.id; A.ui('click'); } else A.ui('deny'); }
+    else if (d.rel === 'no') { relAsk = null; A.ui('click'); }
+    else if (a && S.releasePet(s, a.id)) { relAsk = null; selCard = null; if (selected === a.id) selected = null; menuKey = ''; infoKey = ''; toast(`${a.name} waves goodbye and hops off.`); A.ui('click'); }
+    else { relAsk = null; A.ui('deny'); }
+  }
   else if (d.mv) { if (a) S.moveWork(s, a.id, d.work, +d.mv); A.ui('click'); }
   else if (d.recipe) {
     const bd = s.buildings.find(x => x.id === +d.id), r = d.recipe === '-' ? null : d.recipe;
@@ -1756,7 +1769,7 @@ function handleEvents() {
       const news = unlocksOf(e.skill).filter(u => u[0] === e.lv).map(u => u[3]);
       const fl = e.fl ? farmUnlocks().filter(u => u[0] === e.fl).map(u => u[2]) : [];
       toast(`${SKILLS[e.skill].name} level ${e.lv}!${news.length ? ' ' + news.join('. ') + '.' : ''}${e.fl ? ` Farm level ${e.fl}!${fl.length ? ' ' + fl.join('. ') + '.' : ''}` : ''}`, 6000, 2); menuKey = ''; infoKey = '';
-    } else if (e.type === 'hatch') { menuKey = ''; }
+    } else if (e.type === 'hatch' || e.type === 'release') { menuKey = ''; infoKey = ''; }
     else if (e.type === 'tool') { toast(`New tool: ${RECIPES[e.tool + e.tier] ? RECIPES[e.tool + e.tier].name : TIERS[e.tier] + ' ' + e.tool}! ${TOOLS[e.tool].about}`, 6000, 2); menuKey = ''; infoKey = ''; }
     else if (e.type === 'order') { menuKey = ''; infoKey = ''; if (e.done) toast(`Order done: ${ITEMS[e.done] ? ITEMS[e.done].name.toLowerCase() : 'delivered'}!`, 3000, 1); }
     else if (e.type === 'trip') {
