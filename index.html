@@ -7,8 +7,8 @@
 <style>
 /* THE PIXEL RULE (UI): one UI pixel = 2 CSS px. Icons draw at 2 CSS px per art pixel, our Bramble fonts (art/font) at 16px
    (one font pixel = 2 CSS px), borders and outlines in 2px steps. Bramble = mixed-case text, Bramble Small = caps labels. */
-@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.17.0) format('woff2');font-display:block}
-@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.17.0) format('woff2');font-display:block}
+@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.17.1) format('woff2');font-display:block}
+@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.17.1) format('woff2');font-display:block}
 /* UI look (v1.4): the farm's own palette and shape language (Hades: UI drawn in the world's art) as a Stardew-style
    hotbar. Cream paper, wood edges, a dark brown outline, leaf green = can afford / done, soft red = can't. */
 :root{--u:2px;--hb:72px;
@@ -181,7 +181,7 @@ html.mq-land #toolchip{bottom:calc(var(--hb) + 10px)}
 .new[hidden]{display:none}
 
 /* the drawer above the hotbar: cards on the left, the selected card's details on the right */
-#menu{position:absolute;left:0;right:0;margin:0 auto;bottom:calc(var(--hb) + 16px);width:min(900px,calc(100% - 20px));height:max(250px,min(calc(100vh / var(--vk,1) * .42),400px));
+#menu{position:absolute;left:0;right:0;margin:0 auto;bottom:calc(var(--hb) + 16px);width:min(900px,calc(100% - 20px));height:auto;min-height:200px;max-height:max(250px,min(calc(100vh / var(--vk,1) * .42),400px));
   display:none;grid-template-columns:minmax(0,1fr) 290px;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden;z-index:2}
 #menu.open{display:grid}
 /* the Pets sheet: a wider drawer (and a slimmer info column) so every column shows; phones keep their own layout below */
@@ -418,6 +418,7 @@ button.hd:hover{background:var(--hov)}
 .cells{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin:3px 0 5px}
 .cells>span{display:flex;align-items:center;gap:5px;background:var(--cream);padding:4px 7px;font:16px var(--f-small);white-space:nowrap;box-shadow:inset 0 0 0 2px var(--cream3)}
 .cells>span.w{grid-column:1/-1;justify-content:center;white-space:normal;text-align:center}
+#menu[data-tab="farm"] .cells{display:flex;flex-wrap:wrap}#menu[data-tab="farm"] .cells>span.w{flex:1 1 auto;white-space:nowrap}#menu[data-tab="farm"] .cells>span.w:has(>.cp:only-child){display:none}   /* the drawer fits its content: short facts share a row, the cost shows on the button only (Binaya, 2026-11-27: "takes up too much space vertically") */
 .tbtn{display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;margin-top:6px;padding:6px 8px;font:16px var(--f-small);text-align:left}
 .tbtn:disabled{opacity:.55;cursor:default;transform:none}
 .tbtn .c{display:flex;align-items:center;gap:3px}
@@ -550,7 +551,7 @@ html.mq-narrow #bottom{bottom:6px;gap:5px;padding:5px;max-width:calc(100% - 8px)
 html.mq-narrow .tab,html.mq-narrow .tab.gear{flex:0 1 44px;min-width:34px;width:auto;height:48px;padding:0}
 html.mq-narrow .tab::before,html.mq-land .tab::before{content:'';position:absolute;inset:-4px -5px}
 html.mq-narrow .tab .tl{display:none}
-html.mq-narrow #menu{width:calc(100% - 12px);bottom:calc(var(--hb) + 12px);height:max(300px,calc(100vh / var(--vk,1) * .6));grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto auto}
+html.mq-narrow #menu{max-height:none;width:calc(100% - 12px);bottom:calc(var(--hb) + 12px);height:max(300px,calc(100vh / var(--vk,1) * .6));grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto auto}
 html.mq-narrow #detail{grid-column:1;grid-row:3;max-height:130px;box-shadow:inset 0 2px 0 var(--wood)}
 html.mq-narrow #menu.picked #detail{max-height:max(130px,calc(100vh / var(--vk,1) * .26))}   /* a picked card (a pet, an item) gets room for its buttons */
 html.mq-narrow #foot{grid-row:4}
@@ -586,7 +587,7 @@ html.mq-land .tab .ti{height:30px}
 html.mq-land .tab .tl{display:none}
 html.mq-land .tab.gear{height:40px}
 html.mq-land #bottom{bottom:6px;padding:4px;gap:5px}
-html.mq-land #menu{bottom:calc(var(--hb) + 10px);height:calc(100vh / var(--vk,1) - var(--hb) - 86px);min-height:200px;grid-template-columns:minmax(0,1fr) 220px}
+html.mq-land #menu{max-height:none;bottom:calc(var(--hb) + 10px);height:calc(100vh / var(--vk,1) - var(--hb) - 86px);min-height:200px;grid-template-columns:minmax(0,1fr) 220px}
 html.mq-land #menu[data-tab="settings"],html.mq-land #menu[data-tab="ledger"]{grid-template-columns:minmax(0,1fr)}
 html.mq-land #grid{grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:8px 6px;padding:8px}
 /* Settings on a short screen: two columns, so the save buttons sit next to the sliders and not below the fold */
@@ -710,11 +711,11 @@ applyUI();
 <div id="err">The 3D library did not load. Reload the page to try again.</div>
 <script src="vendor/three.min.js"></script>
 <!-- the version tag on every game file: bump it on each release so browsers fetch fresh copies (sprites follow it too) -->
-<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.17.0", "./js/view.js": "./js/view.js?v=1.17.0", "./js/sim.js": "./js/sim.js?v=1.17.0",
-  "./js/data.js": "./js/data.js?v=1.17.0", "./js/models.js": "./js/models.js?v=1.17.0", "./js/goals.js": "./js/goals.js?v=1.17.0", "./js/dev.js": "./js/dev.js?v=1.17.0", "./js/audio.js": "./js/audio.js?v=1.17.0", "./js/font.js": "./js/font.js?v=1.17.0",
-  "./js/arcade.js": "./js/arcade.js?v=1.17.0", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.17.0", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.17.0", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.17.0", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.17.0", "./js/frame_clock.js": "./js/frame_clock.js?v=1.17.0",
-  "./js/battle.js": "./js/battle.js?v=1.17.0", "./js/battle-data.js": "./js/battle-data.js?v=1.17.0", "./js/battle-ui.js": "./js/battle-ui.js?v=1.17.0", "./js/arena.js": "./js/arena.js?v=1.17.0",
-  "./js/voyage.js": "./js/voyage.js?v=1.17.0", "./js/route-ui.js": "./js/route-ui.js?v=1.17.0", "./js/route.js": "./js/route.js?v=1.17.0", "./js/route-data.js": "./js/route-data.js?v=1.17.0"}}</script>
+<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.17.1", "./js/view.js": "./js/view.js?v=1.17.1", "./js/sim.js": "./js/sim.js?v=1.17.1",
+  "./js/data.js": "./js/data.js?v=1.17.1", "./js/models.js": "./js/models.js?v=1.17.1", "./js/goals.js": "./js/goals.js?v=1.17.1", "./js/dev.js": "./js/dev.js?v=1.17.1", "./js/audio.js": "./js/audio.js?v=1.17.1", "./js/font.js": "./js/font.js?v=1.17.1",
+  "./js/arcade.js": "./js/arcade.js?v=1.17.1", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.17.1", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.17.1", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.17.1", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.17.1", "./js/frame_clock.js": "./js/frame_clock.js?v=1.17.1",
+  "./js/battle.js": "./js/battle.js?v=1.17.1", "./js/battle-data.js": "./js/battle-data.js?v=1.17.1", "./js/battle-ui.js": "./js/battle-ui.js?v=1.17.1", "./js/arena.js": "./js/arena.js?v=1.17.1",
+  "./js/voyage.js": "./js/voyage.js?v=1.17.1", "./js/route-ui.js": "./js/route-ui.js?v=1.17.1", "./js/route.js": "./js/route.js?v=1.17.1", "./js/route-data.js": "./js/route-data.js?v=1.17.1"}}</script>
 <script type="module">import './js/main.js';</script>
 </body>
 </html>
