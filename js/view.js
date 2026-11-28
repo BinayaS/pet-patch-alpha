@@ -1581,7 +1581,7 @@ vec4 cropFx() {
     if (e.type === 'float') addFloat(e, e.color || '#fff3c8');
     else if (e.type === 'hatch') { addFloat(e, '#fff3c8'); burst(e.x, NEST_Y + 0.25, e.z, ['#f4efe2', '#e0d6bf', '#ffffff'], 10, {up: 1.8, spread: 0.8, life: 0.5}); }   // eggshell
     else if (e.type === 'release') burst(e.x, 0.4, e.z, ['#f4efe2', '#e0d6bf', '#ffffff'], 8, {up: 1.2, spread: 0.7, life: 0.45});   // a small puff; the sprite then pops out (agent sweep below)
-    else if (e.type === 'level') {
+    else if (e.type === 'level' && e.skill) {   // (a pet's level from a Sky Route run has no skill and no place)
       addFloat({x: e.x, z: e.z, text: SKILLS[e.skill].name + ' ' + e.lv + '!'}, '#ffd166', 1.6, 2.6);
       burst(e.x, 0.8, e.z, ['#ffd166', '#fff3b0', '#7ed957', '#78c4ff'], 28, {up: 3, spread: 1.6, life: 1.1, grav: 4});
     } else if (e.type === 'spray') { const v = bldV.get(e.id); if (v) v.sprayT = vt; }

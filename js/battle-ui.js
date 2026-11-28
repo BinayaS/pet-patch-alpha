@@ -2,6 +2,9 @@
 // Look: the game's wood-and-cream pixel panels (css/battle.css, loaded when the first battle opens), Bramble fonts, icons at UI_PX.
 //
 //   const bt = await openBattle(renderer, {allies, foes, seed, opts, onClose})   // opts as battle.js newBattle (+ items: {id: {name, n, ...itemDef}})
+//   A Sky Route fight (js/route-ui.js) passes {battle: the live engine state in the saved run, run: {act, foeTurn, items, finish}} instead: every
+//   engine call goes through voyage.js (act / foeTurn), so the run and the save stay right; finish() runs when the result shows and its
+//   answer (acorns, Ribbons, scroll, boons) fills the result panel. A reload re-opens the same state and the fight goes on from it.
 //   main.js calls bt.frame(dt, draw) INSTEAD of view.render while bt.on; the rest is driven by that frame dt (no setTimeout), so
 //   __pp.dev.step(frames) advances a battle exactly.
 //
@@ -58,15 +61,18 @@ let B = null, arena = null, root = null, ctl = null;
 let D = new Map();            // actor id -> what the screen shows now (moves along with the events)
 let P = new Map();            // actor id -> plate nodes
 let Hit = new Map(), Tag = new Map();
+let run = null;   // the Sky Route hooks of this fight, or null
 let lastAlly = null, q = [], beat = null, phase = 'play', endDone = false, over = false, speed = 1, sel = null, onClose = null, sayT = 0, floats = [], sparks = [], keyH = null;
 const $ = s => root.querySelector(s);
 const alive = a => a.hp > 0;
+const itemsOf = () => run ? run.items() : (B.opts.items || {});
 const actorOf = id => B.actors.find(a => a.id === id);
 
 export async function openBattle(renderer, cfg) {
   if (B) closeBattle();
   await Promise.all([ensureCss(), sheetsReady()]);
-  B = E.newBattle({allies: cfg.allies, foes: cfg.foes, seed: cfg.seed || 1, opts: cfg.opts || {}});
+  run = cfg.run || null;
+  B = cfg.battle || E.newBattle({allies: cfg.allies, foes: cfg.foes, seed: cfg.seed || 1, opts: cfg.opts || {}});
   onClose = cfg.onClose || null;
   q = []; beat = null; lastAlly = null; phase = 'play'; endDone = false; over = false; sel = null; floats = []; sparks = []; sayT = 0;
   arena = createArena(renderer);
@@ -84,7 +90,7 @@ export function closeBattle() {
   if (!B) return;
   removeEventListener('keydown', keyH); arena.close(); if (root) root.remove();
   document.documentElement.classList.remove('bt-on');
-  B = null; arena = null; root = null; D = new Map(); P = new Map(); Hit = new Map(); Tag = new Map(); q = []; beat = null;
+  B = null; run = null; arena = null; root = null; D = new Map(); P = new Map(); Hit = new Map(); Tag = new Map(); q = []; beat = null;
   const f = onClose; onClose = null; if (f) f();
 }
 
@@ -173,7 +179,7 @@ function advance() {
   const cur = E.current(B); if (!cur) return false;
   if (cur.side === 'foe') {
     phase = 'play';
-    q.push({d: 0.55, t: 0, start: () => { settle(); arena.setActive(cur.id); say(cur.name); }, end: () => enqueue(E.foeTurn(B))}); return true;
+    q.push({d: 0.55, t: 0, start: () => { settle(); arena.setActive(cur.id); say(cur.name); }, end: () => enqueue(run ? run.foeTurn() : E.foeTurn(B))}); return true;
   }
   if (phase !== 'player') { phase = 'player'; settle(); }
   return false;
@@ -318,7 +324,7 @@ function refreshCmd() {
       setCls(b, 'arm', sel && sel.kind === 'move' && sel.id === id);
     }
   });
-  const items = B.opts.items || {}, n = Object.values(items).filter(i => i.n == null || i.n > 0).length;
+  const items = itemsOf(), n = Object.values(items).filter(i => i.n == null || i.n > 0).length;
   $('.bt-item').disabled = !n || !ally; $('.bt-rest').disabled = !ally;
 }
 
@@ -331,7 +337,7 @@ function arm(kind, id) {
   const a = actorOf(B.cur); if (!a || a.side !== 'ally') return;
   let t, dead = false;
   if (kind === 'move') t = MOVES[id].target;
-  else { const def = B.opts.items[id]; t = def.target || (def.dmg ? 'foes' : 'ally'); dead = !!def.revive; }
+  else { const def = itemsOf()[id]; t = def.target || (def.dmg ? 'foes' : 'ally'); dead = !!def.revive; }
   clearSel(true);
   const ids = validFor(a, t, dead);
   if (!ids.length) return;
@@ -351,7 +357,7 @@ function clearSel(keep) {
 function previewHtml(a, tid) {
   const t = actorOf(tid);
   if (sel.kind === 'item') {
-    const def = B.opts.items[sel.id], mul = (a.traits.includes('foodie') ? 1.5 : 1) * ((B.opts.mods && B.opts.mods.brew) || 1);
+    const def = itemsOf()[sel.id], mul = (a.traits.includes('foodie') ? 1.5 : 1) * ((B.opts.mods && B.opts.mods.brew) || 1);
     if (def.revive) return `<b class="h">REVIVE</b>`;
     if (def.dmg) return `<b class="d">~-${Math.ceil(def.dmg * (a.level + 5) / 15 * typeEff(def.type, t.types))}</b>`;
     return (def.heal ? `<b class="h">+${Math.min(t.maxhp - t.hp, Math.ceil(def.heal * t.maxhp * mul))}</b>` : '') + (def.pep ? icon(IC.pep) + `<b class="h">+${def.pep}</b>` : '') + (def.cure ? '<b class="h">CURE</b>' : '');
@@ -375,15 +381,15 @@ function commit(target) {
   if (!sel) return;
   const action = sel.kind === 'move' ? {move: sel.id, target} : {item: sel.id, target}, kind = sel.kind, id = sel.id;
   clearSel();
-  const ev = E.act(B, action);
+  const ev = run ? run.act(action) : E.act(B, action);
   if (ev.length === 1 && ev[0].type === 'error') { console.warn('battle: action refused', ev[0].why); refreshAll(); return; }
-  if (kind === 'item') { const d = B.opts.items[id]; if (d && d.n != null) d.n--; }
+  if (kind === 'item' && !run) { const d = B.opts.items[id]; if (d && d.n != null) d.n--; }
   phase = 'play'; $('.bt-items').hidden = true; enqueue(ev); refreshCmd();
 }
 function openItems() {
   const box = $('.bt-items');
   if (!box.hidden) { box.hidden = true; return; }
-  const items = B.opts.items || {}, a = actorOf(B.cur);
+  const items = itemsOf(), a = actorOf(B.cur);
   box.innerHTML = Object.entries(items).map(([id, def]) => {
     const n = def.n == null ? '' : 'x' + def.n, no = def.n != null && def.n <= 0;
     const what = def.revive ? 'REVIVE' : def.dmg ? 'THROW' : [def.heal ? 'HEAL ' + Math.round(def.heal * 100) + '%' : '', def.pep ? '+' + def.pep + ' PEP' : '', def.cure ? 'CURE' : ''].filter(Boolean).join(' ');
@@ -405,7 +411,7 @@ function onClick(e) {
   const it = t.closest('.bt-itm'); if (it && !it.disabled) { arm('item', it.dataset.item); return; }
   const act = t.closest('[data-a]');
   if (act && act.dataset.a === 'items') { openItems(); return; }
-  if (act && act.dataset.a === 'rest') { clearSel(); const ev = E.act(B, {skip: true}); phase = 'play'; $('.bt-items').hidden = true; enqueue(ev); refreshCmd(); return; }
+  if (act && act.dataset.a === 'rest') { clearSel(); const ev = run ? run.act({skip: true}) : E.act(B, {skip: true}); phase = 'play'; $('.bt-items').hidden = true; enqueue(ev); refreshCmd(); return; }
   const tg = t.closest('.bt-plate, .bt-hit');
   if (tg && sel && sel.ids.includes(tg.dataset.id)) commit(tg.dataset.id);
 }
@@ -413,11 +419,13 @@ function onClick(e) {
 // ---- the result ----
 function showResult() {
   over = true; phase = 'end';
-  const win = E.result(B) === 'win', xp = E.xpFor(B), loot = E.loot(B), res = $('.bt-res');
+  const win = E.result(B) === 'win', xp = E.xpFor(B), loot = E.loot(B), res = $('.bt-res'), fin = run ? run.finish() : null;
+  const acorns = fin && fin.won ? fin.acorns : fin ? 0 : loot.acorns;
+  const extra = fin && fin.won ? (fin.ribbons ? `<div class="bt-rr loot"><span class="n">RIBBONS</span><span class="x">+${fin.ribbons}</span></div>` : '') + (fin.scroll ? '<div class="bt-rr loot"><span class="n">MOVE SCROLL</span><span class="x">+1</span></div>' : '') : '';
   res.innerHTML = `<h2 class="${win ? 'win' : 'lose'}">${win ? 'VICTORY' : 'DEFEAT'}</h2>`
     + `<div class="bt-rows">${B.actors.filter(a => a.side === 'ally').map(a => `<div class="bt-rr${a.hp <= 0 ? ' ko' : ''}">${pic(a)}<span class="n">${a.name}</span><span class="x">+${xp[a.id] || 0} XP</span></div>`).join('')}</div>`
-    + `<div class="bt-rr loot"><span class="n">ACORNS</span><span class="x">+${loot.acorns}</span></div>`
-    + `<button class="tbtn go" data-a="close"><span>CLOSE</span></button>`;
+    + `<div class="bt-rr loot"><span class="n">ACORNS</span><span class="x">+${acorns}</span></div>` + extra
+    + `<button class="tbtn go" data-a="close"><span>${run ? 'CONTINUE' : 'CLOSE'}</span></button>`;
   res.hidden = false; root.classList.add('done'); clearSel(true);
   for (const [id, p] of P) p.el.classList.remove('act');
   refreshCmd();

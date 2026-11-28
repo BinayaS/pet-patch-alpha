@@ -144,6 +144,67 @@ mv('sporedrift', 'Spore Drift',  'leaf',  'knack', 19, 3, {target: 'foes', effec
 mv('mossmend',   'Moss Mend',    'leaf',  'knack', 0,  3, {target: 'self', effect: {heal: 0.15}});
 mv('vinelash',   'Vine Lash',    'leaf',  'strike', 26, 2);
 
+// Route 2 (Tidepool Rise) creatures' moves
+mv('shellpinch', 'Shell Pinch',  'stone', 'strike', 14, 0);
+mv('bubblejet',  'Bubble Jet',   'water', 'knack', 28, 2, {effect: {status: 'soak', chance: 30}});
+mv('riptide',    'Riptide',      'water', 'knack', 26, 4, {weight: 'heavy'});
+mv('barnaclebump', 'Barnacle Nip', 'stone', 'strike', 15, 0);
+mv('clampdown',  'Clamp Down',   'stone', 'strike', 40, 4, {weight: 'heavy'});
+mv('crystaljab', 'Crystal Jab',  'stone', 'strike', 12, 0);
+mv('geodesmash', 'Geode Smash',  'stone', 'strike', 33, 4, {weight: 'heavy'});
+mv('kelpflick',  'Kelp Flick',   'leaf',  'knack', 11, 0);
+mv('kelpwrap',   'Kelp Wrap',    'water', 'knack', 17, 3, {effect: {status: 'slow', chance: 50}});
+mv('puffjab',    'Puff Jab',     'water', 'strike', 12, 0);
+mv('spinevolley', 'Spine Volley', 'water', 'strike', 7, 3, {hits: 3});
+mv('inflate',    'Inflate',      'water', 'knack', 0,  2, {target: 'self', effect: {stage: ['guard', 1], chance: 100}});
+mv('skipjab',    'Skip Jab',     'sky',   'strike', 12, 0, {weight: 'quick'});
+mv('stoneskip',  'Stone Skip',   'stone', 'strike', 9,  2, {hits: 2});
+mv('sparklepop', 'Sparkle Pop',  'fairy', 'knack', 11, 0);
+mv('reefburst',  'Reef Burst',   'stone', 'knack', 15, 4, {target: 'foes'});
+// Tideclam (Keeper): its forced move every 4th turn soaks the whole party
+mv('clamsnap',   'Clam Snap',    'stone', 'strike', 22, 0);
+mv('tidalwash',  'Tidal Wash',   'water', 'knack', 15, 3, {target: 'foes', effect: {status: 'soak', chance: 100}});
+mv('pearlbeam',  'Pearl Beam',   'water', 'knack', 36, 4, {weight: 'heavy'});
+mv('brinemend',  'Brine Mend',   'water', 'knack', 0,  3, {target: 'self', effect: {heal: 0.15}});
+// Route 3 (Ember Ridge) creatures' moves
+mv('sparkflick', 'Spark Flick',  'fire',  'knack', 10, 0, {weight: 'quick'});
+mv('flareup',    'Flare Up',     'fire',  'knack', 0,  1, {target: 'self', effect: {stage: ['spirit', 1], chance: 100}});
+mv('snoutbump',  'Snout Bump',   'ground', 'strike', 11, 0);
+mv('cindercharge', 'Cinder Rush', 'fire', 'strike', 28, 4, {weight: 'heavy'});
+mv('stoke',      'Stoke',        'fire',  'knack', 0,  1, {target: 'self', effect: {stage: ['power', 1], chance: 100}});
+mv('ashnip',     'Ash Nip',      'ground', 'strike', 13, 0);
+mv('wormslam',   'Worm Slam',    'ground', 'strike', 28, 3, {weight: 'heavy'});
+mv('flitbite',   'Flit Bite',    'sky',   'strike', 10, 0, {weight: 'quick'});
+mv('emberwing',  'Ember Wing',   'fire',  'strike', 17, 2);
+mv('sootcloud',  'Soot Cloud',   'sky',   'knack', 0,  3, {target: 'foes', effect: {stage: ['speed', -1], chance: 100}});
+mv('magmapunch', 'Magma Punch',  'stone', 'strike', 11, 0);
+mv('slagbump',   'Slag Bump',    'fire',  'strike', 17, 2, {effect: {status: 'burn', chance: 30}});
+mv('moltenslam', 'Molten Slam',  'fire',  'strike', 30, 4, {weight: 'heavy'});
+mv('sandjab',    'Sand Jab',     'ground', 'strike', 11, 0, {weight: 'quick'});
+mv('singevine',  'Singe Vine',   'leaf',  'knack', 11, 0);
+mv('cinderbloom', 'Cinder Bloom', 'fire', 'knack', 15, 4, {target: 'foes', effect: {status: 'burn', chance: 20}});
+mv('flintnip',   'Flint Nip',    'ground', 'strike', 11, 0, {weight: 'quick'});
+mv('sparkdash',  'Spark Dash',   'fire',  'strike', 17, 2);
+mv('rubblepounce', 'Rubble Leap', 'ground', 'strike', 28, 4, {weight: 'heavy'});
+// Kiln Golem (Keeper): builds heat; its forced move at full heat hits the whole party
+mv('slagfist',   'Slag Fist',    'ground', 'strike', 20, 0);
+mv('embersmash', 'Ember Smash',  'fire',  'strike', 26, 3);
+mv('ashcloud',   'Ash Cloud',    'ground', 'knack', 10, 3, {target: 'foes', effect: {status: 'daze', chance: 50}});
+mv('cinderburst', 'Cinder Burst', 'fire', 'strike', 24, 3, {target: 'foes', weight: 'heavy'});
+// the Sky and Fire egg pets
+mv('wingtap',    'Wing Tap',     'sky',   'strike', 14, 0, {weight: 'quick'});
+mv('songbalm',   'Song Balm',    'fairy', 'knack', 0,  2, {target: 'ally', effect: {heal: 0.25}});
+mv('gustcut',    'Gust Cut',     'sky',   'knack', 14, 3, {target: 'foes'});
+mv('sunbeam',    'Sun Beam',     'fairy', 'knack', 20, 3, {effect: {status: 'daze', chance: 40}});
+mv('tailwind',   'Tailwind',     'sky',   'knack', 0,  4, {target: 'allies', effect: {stage: ['speed', 1], chance: 100}});
+mv('skydive',    'Sky Dive',     'sky',   'strike', 30, 5, {weight: 'heavy'});
+mv('tailflick',  'Tail Flick',   'ground', 'strike', 15, 0, {weight: 'quick'});
+mv('emberclaw',  'Ember Claw',   'fire',  'strike', 17, 2, {effect: {status: 'burn', chance: 25}});
+mv('mudslap',    'Mud Slap',     'ground', 'strike', 20, 3);
+mv('warmup',     'Warm Up',      'fire',  'knack', 0,  1, {target: 'self', effect: {stage: ['power', 1], chance: 100}});
+mv('sunbathe',   'Sun Bathe',    'fire',  'knack', 0,  3, {target: 'self', effect: {heal: 0.25}});
+mv('blazerush',  'Blaze Rush',   'fire',  'strike', 36, 5, {weight: 'heavy'});
+
 // ---- our pets ----------------------------------------------------------------------------------------------------
 // learn: [level, move]. The first two are known at level 1 (the first is the 0-Pep basic move).
 const learn = (...ids) => ids.map((id, i) => [[1, 1, 4, 8, 11, 15][i], id]);
@@ -154,6 +215,8 @@ export const PET_BATTLE = {
   snail:    {types: ['water', 'stone'],  base: {hp: 70, power: 35, guard: 80, spirit: 50, speed: 15}, learn: learn('shellbump', 'shellward', 'slimetrail', 'mudwall', 'mosspress', 'rockroll')},
   mole:     {types: ['ground'],          base: {hp: 60, power: 75, guard: 50, spirit: 35, speed: 30}, learn: learn('scratch', 'clawdig', 'boulder', 'tremor', 'burrowbonk', 'rootyank')},
   beetle:   {types: ['bug', 'steel'],    base: {hp: 60, power: 70, guard: 65, spirit: 30, speed: 25}, learn: learn('hornpoke', 'shellplate', 'steelhorn', 'pindown', 'leafcutter', 'crashcharge')},
+  sparrow:  {types: ['sky', 'fairy'],    base: {hp: 45, power: 45, guard: 35, spirit: 55, speed: 70}, learn: learn('wingtap', 'songbalm', 'gustcut', 'sunbeam', 'tailwind', 'skydive')},
+  salamander: {types: ['fire', 'ground'], base: {hp: 60, power: 65, guard: 45, spirit: 30, speed: 50}, learn: learn('tailflick', 'emberclaw', 'mudslap', 'warmup', 'sunbathe', 'blazerush')},
 };
 // the moves a pet of this kind and level knows by default: the last 4 learned, with a 0-Pep move always kept
 export function movesAt(kind, level) {
@@ -205,6 +268,67 @@ export const CREATURES = {
               moves: ['mossstomp', 'shellslam', 'sporedrift', 'mossmend', 'vinelash'], xp: 60, acorns: 40,
               gimmick: {regrow: {pips: 2, every: 3, unless: 'burn'}},
               ai: {target: 'random', rules: [{move: 'shellslam', w: 1, first: true, if: {everyNth: 3}}, {move: 'mossmend', w: 4, if: {hpBelow: 0.4}}, {move: 'sporedrift', w: 2}, {move: 'vinelash', w: 3}, {move: 'mossstomp', w: 2}]}},
+  // Route 2: Tidepool Rise
+  shellbit: {name: 'Shellbit', route: 'tidepool', types: ['water', 'stone'], base: {hp: 70, power: 45, guard: 70, spirit: 30, speed: 35}, pips: 3,
+              moves: ['shellpinch', 'hunker', 'bubblejet'], xp: 8, acorns: 4,
+              ai: {target: 'random', rules: [{move: 'hunker', w: 2, if: {noBuff: 'guard'}}, {move: 'bubblejet', w: 3}, {move: 'shellpinch', w: 3}]}},
+  puddlefin: {name: 'Puddlefin', route: 'tidepool', types: ['water'], base: {hp: 60, power: 40, guard: 35, spirit: 55, speed: 60}, pips: 2,
+              moves: ['skate', 'splash', 'riptide'], xp: 7, acorns: 3,
+              ai: {target: 'random', rules: [{move: 'riptide', w: 1, first: true, if: {everyNth: 3}}, {move: 'splash', w: 3}, {move: 'skate', w: 2}]}},
+  barnaclump: {name: 'Barnaclump', route: 'tidepool', types: ['stone', 'water'], base: {hp: 85, power: 45, guard: 85, spirit: 20, speed: 15}, pips: 4,
+              moves: ['barnaclebump', 'hunker', 'clampdown'], xp: 10, acorns: 5,
+              ai: {target: 'random', rules: [{move: 'clampdown', w: 1, first: true, if: {everyNth: 3}}, {move: 'hunker', w: 2, if: {noBuff: 'guard'}}, {move: 'barnaclebump', w: 3}]}},
+  geodette: {name: 'Geodette', route: 'tidepool', types: ['stone'], base: {hp: 70, power: 60, guard: 75, spirit: 25, speed: 20}, pips: 3,
+              moves: ['crystaljab', 'hunker', 'geodesmash'], xp: 9, acorns: 4,
+              ai: {target: 'best', rules: [{move: 'geodesmash', w: 1, first: true, if: {everyNth: 3}}, {move: 'hunker', w: 2, if: {noBuff: 'guard', fromTurn: 1}}, {move: 'crystaljab', w: 3}]}},
+  kelpkin: {name: 'Kelpkin', route: 'tidepool', types: ['water', 'leaf'], base: {hp: 75, power: 30, guard: 45, spirit: 60, speed: 40}, pips: 3,
+              moves: ['kelpflick', 'sproutmend', 'kelpwrap'], xp: 8, acorns: 3,
+              ai: {target: 'random', rules: [{move: 'sproutmend', w: 3, if: {hpBelow: 0.5}}, {move: 'kelpwrap', w: 3}, {move: 'kelpflick', w: 3}]}},
+  pufferpod: {name: 'Pufferpod', route: 'tidepool', types: ['water'], base: {hp: 70, power: 55, guard: 40, spirit: 35, speed: 50}, pips: 2,
+              moves: ['puffjab', 'spinevolley', 'inflate'], xp: 8, acorns: 3,
+              ai: {target: 'lowest', rules: [{move: 'inflate', w: 2, if: {noBuff: 'guard', fromTurn: 1}}, {move: 'spinevolley', w: 4}, {move: 'puffjab', w: 2}]}},
+  skipstone: {name: 'Skipstone', route: 'tidepool', types: ['stone', 'sky'], base: {hp: 55, power: 55, guard: 40, spirit: 30, speed: 70}, pips: 2,
+              moves: ['skipjab', 'stoneskip', 'divepeck'], xp: 9, acorns: 4,
+              ai: {target: 'lowest', rules: [{move: 'divepeck', w: 1, first: true, if: {everyNth: 3}}, {move: 'stoneskip', w: 3}, {move: 'skipjab', w: 2}]}},
+  coralcap: {name: 'Coralcap', route: 'tidepool', types: ['stone', 'fairy'], base: {hp: 65, power: 30, guard: 60, spirit: 60, speed: 35}, pips: 3,
+              moves: ['sparklepop', 'glowdust', 'reefburst'], xp: 10, acorns: 5,
+              ai: {target: 'random', rules: [{move: 'glowdust', w: 5, if: {allyHpBelow: 0.6}}, {move: 'reefburst', w: 3}, {move: 'sparklepop', w: 3}]}},
+  // Route 3: Ember Ridge
+  emberling: {name: 'Emberling', route: 'ember', types: ['fire'], base: {hp: 55, power: 45, guard: 30, spirit: 60, speed: 60}, pips: 2,
+              moves: ['sparkflick', 'embertoss', 'flareup'], xp: 9, acorns: 4,
+              ai: {target: 'random', rules: [{move: 'flareup', w: 3, if: {noBuff: 'spirit', fromTurn: 1, hpAbove: 0.5}}, {move: 'embertoss', w: 4}, {move: 'sparkflick', w: 2}]}},
+  cinderhog: {name: 'Cinderhog', route: 'ember', types: ['fire', 'ground'], base: {hp: 80, power: 65, guard: 55, spirit: 20, speed: 30}, pips: 3,
+              moves: ['snoutbump', 'cindercharge', 'stoke'], xp: 10, acorns: 4,
+              ai: {target: 'random', rules: [{move: 'cindercharge', w: 1, first: true, if: {everyNth: 3}}, {move: 'stoke', w: 3, if: {noBuff: 'power', fromTurn: 1}}, {move: 'snoutbump', w: 3}]}},
+  ashworm: {name: 'Ashworm', route: 'ember', types: ['ground'], base: {hp: 75, power: 50, guard: 50, spirit: 30, speed: 45}, pips: 3,
+              moves: ['ashnip', 'sandtoss', 'wormslam'], xp: 9, acorns: 4,
+              ai: {target: 'random', rules: [{move: 'wormslam', w: 1, first: true, if: {everyNth: 3}}, {move: 'sandtoss', w: 3}, {move: 'ashnip', w: 2}]}},
+  kilnbat: {name: 'Kilnbat', route: 'ember', types: ['fire', 'sky'], base: {hp: 55, power: 55, guard: 30, spirit: 40, speed: 70}, pips: 2,
+              moves: ['flitbite', 'emberwing', 'sootcloud'], xp: 9, acorns: 4,
+              ai: {target: 'lowest', rules: [{move: 'sootcloud', w: 3, if: {fromTurn: 2, everyNth: 2}}, {move: 'emberwing', w: 4}, {move: 'flitbite', w: 2}]}},
+  magmite: {name: 'Magmite', route: 'ember', types: ['fire', 'stone'], base: {hp: 80, power: 70, guard: 70, spirit: 20, speed: 10}, pips: 4,
+              moves: ['magmapunch', 'slagbump', 'moltenslam'], xp: 11, acorns: 5,
+              ai: {target: 'random', rules: [{move: 'moltenslam', w: 1, first: true, if: {everyNth: 3}}, {move: 'slagbump', w: 3}, {move: 'magmapunch', w: 2}]}},
+  dunebug: {name: 'Dunebug', route: 'ember', types: ['ground', 'bug'], base: {hp: 60, power: 55, guard: 45, spirit: 35, speed: 55}, pips: 2,
+              moves: ['sandjab', 'stinger', 'buzzup'], xp: 9, acorns: 4,
+              ai: {target: 'lowest', rules: [{move: 'buzzup', w: 3, if: {noBuff: 'speed', fromTurn: 1, hpAbove: 0.5}}, {move: 'stinger', w: 4}, {move: 'sandjab', w: 2}]}},
+  scorchroot: {name: 'Scorchroot', route: 'ember', types: ['fire', 'leaf'], base: {hp: 75, power: 30, guard: 45, spirit: 65, speed: 35}, pips: 3,
+              moves: ['singevine', 'sproutmend', 'cinderbloom'], xp: 10, acorns: 4,
+              ai: {target: 'random', rules: [{move: 'sproutmend', w: 3, if: {hpBelow: 0.45}}, {move: 'cinderbloom', w: 3}, {move: 'singevine', w: 3}]}},
+  flintkit: {name: 'Flintkit', route: 'ember', types: ['ground', 'fire'], base: {hp: 55, power: 60, guard: 35, spirit: 50, speed: 50}, pips: 2,
+              moves: ['flintnip', 'sparkdash', 'rubblepounce'], xp: 9, acorns: 4,
+              ai: {target: 'best', rules: [{move: 'rubblepounce', w: 1, first: true, if: {everyNth: 3}}, {move: 'sparkdash', w: 3}, {move: 'flintnip', w: 2}]}},
+  // Keeper of Tidepool Rise: a giant clam. Gimmick wave: its forced move every 4th turn soaks the whole party (shown as its intent a turn early).
+  tideclam:  {name: 'Tideclam', route: 'tidepool', boss: true, types: ['water', 'stone'], base: {hp: 150, power: 70, guard: 100, spirit: 70, speed: 25}, pips: 6,
+              moves: ['clamsnap', 'tidalwash', 'pearlbeam', 'brinemend'], xp: 75, acorns: 45,
+              gimmick: {wave: {every: 4, move: 'tidalwash'}},
+              ai: {target: 'random', rules: [{move: 'brinemend', w: 4, if: {hpBelow: 0.4}}, {move: 'pearlbeam', w: 2}, {move: 'clamsnap', w: 3}]}},
+  // Keeper of Ember Ridge: a kiln made of slag. Gimmick heat: +1 heat every turn; at max heat its forced move hits the whole party and the heat
+  // goes back to 0. A Break also resets the heat.
+  kilngolem: {name: 'Kiln Golem', route: 'ember', boss: true, types: ['fire', 'ground'], base: {hp: 150, power: 90, guard: 90, spirit: 55, speed: 25}, pips: 6,
+              moves: ['slagfist', 'embersmash', 'ashcloud', 'cinderburst'], xp: 90, acorns: 50,
+              gimmick: {heat: {max: 5, move: 'cinderburst'}},
+              ai: {target: 'random', rules: [{move: 'embersmash', w: 3}, {move: 'ashcloud', w: 2}, {move: 'slagfist', w: 3}]}},
 };
 
 // ---- routes (more come later) ------------------------------------------------------------------------------------

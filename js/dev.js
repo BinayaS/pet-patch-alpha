@@ -126,6 +126,12 @@ export function startDev(pp) {
       pp.btReady.catch(e => console.error('battle:', e));
       return {allies: allies.map(a => a.kind), foes: foes.map(f => f.kind)};
     }],
+    // a Sky Route run at once (js/route-ui.js): the real start code, then the map opens. party = pet ids (default: the first 3 that can fight)
+    route: ['{id = first route, party?: [pet ids], seed?}: starts a Sky Route run now (id "mossy" = Mossy Hollow) and opens the map; throws with the reason when it cannot start', (o, st) => {
+      const V = pp.V, id = o.id || V.routes(st).find(r => r.playable && r.unlocked).id, ids = o.party || V.candidates(st).filter(c => c.can).slice(0, 3).map(c => c.id);
+      need(pp.rt.start({route: id, petIds: ids, seed: o.seed === undefined ? 5 : o.seed}), 'cannot start: ' + (V.startProblem(st, {route: id === 'mossy' ? 'hollow' : id, petIds: ids}) || '?'));
+      return {route: id, party: ids};
+    }],
     time: ['{part: ' + Object.keys(TIMES).join('|') + '}: jump forward to that part of the day (no event; night makes day critters leave)', o => dev.time(o.part)],
   };
 
@@ -249,6 +255,7 @@ export function startDev(pp) {
     'roll(name, value, times?) rolls()': 'queue the next outcome of a named random roll (null clears); rolls() lists the names: ' + Object.keys(S.ROLLS).join(', '),
     'isolate(on, keep?)': 'freeze every system except those in keep (' + S.SYSTEMS.join(', ') + ') so only your forced event shows; never saved; isolate(false) ends it',
     'events(clear?) expect(type, n?)': 'the sim events since the last call as JSON; expect throws if that event type did not happen (n times)',
+    'route': 'force("route", {id, party}) starts a Sky Route run and opens the map; __pp.rt (the screens), __pp.V (voyage.js)',
     'battle()': 'the live battle state (force("battle", {foes, level, keeper}) opens one; await __pp.btReady first; __pp.bt.info() / setSpeed(n) / close())',
     'fx(type,x,z,extra?) clock(sec|null)': 'draw one visual effect at a cell (float, hatch, hit...) / freeze the wind and cloud clocks at sec for repeatable shots',
   };

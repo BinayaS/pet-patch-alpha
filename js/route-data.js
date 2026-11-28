@@ -1,6 +1,13 @@
 // Sky Routes: the data of a run (design: claude_BATTLE_DESIGN.md sections 6.10, 7, 8, 10). Plain data only; route.js reads it.
 // Creature ids ("kind") are defined by battle-data.js. Levels are fixed per route (no scaling with the player).
 
+// PHASE4 (release flag): routes 2-3 (Tidepool Rise, Ember Ridge), the Sky and Fire eggs and Heat. Off = players reach none of it.
+// Tests and tools switch it with setPhase4(true); modules that must add or drop content register with onPhase4(fn).
+export let PHASE4 = false;
+const phase4Hooks = [];
+export const onPhase4 = fn => { phase4Hooks.push(fn); fn(PHASE4); };
+export function setPhase4(on) { PHASE4 = !!on; for (const fn of phase4Hooks) fn(PHASE4); }
+
 // ---------- routes ----------
 // pool: [{kind, w: [early, mid, late]}]  (weights for rows 1-3, 4-6, 7-9 of the map)
 // sizes: group size weights [early, mid, late], each {n: weight}
@@ -25,8 +32,8 @@ export const ROUTES = {
   cloudtop: {n: 4, name: 'Cloudtop', types: ['sky', 'fairy'], badge: 'gust', wild: [22, 27], elite: [28, 29], keeper: {kind: null, level: 32}, pool: [], sizes: [], rivals: []},
   foundry: {n: 5, name: 'Old Foundry', types: ['steel', 'stone'], badge: 'anvil', wild: [28, 33], elite: [34, 35], keeper: {kind: null, level: 38}, pool: [], sizes: [], rivals: []},
   fairyring: {n: 6, name: 'Fairy Ring', types: ['fairy', 'leaf'], badge: 'charm', wild: [34, 39], elite: [40, 41], keeper: {kind: null, level: 44}, pool: [], sizes: [], rivals: []},
-  nightwood: {n: 7, name: 'Nightwood', types: ['night', 'bug'], badge: 'moon', wild: [40, 45], elite: [46, 47], keeper: {kind: null, level: 50}, pool: [], sizes: [], rivals: []},
-  burrow: {n: 8, name: 'Deep Burrow', types: ['ground', 'night'], badge: 'root', wild: [46, 52], elite: [53, 54], keeper: {kind: null, level: 58}, pool: [], sizes: [], rivals: []},
+  nightwood: {n: 7, name: 'Nightwood', night: true, types: ['night', 'bug'], badge: 'moon', wild: [40, 45], elite: [46, 47], keeper: {kind: null, level: 50}, pool: [], sizes: [], rivals: []},
+  burrow: {n: 8, name: 'Deep Burrow', night: true, types: ['ground', 'night'], badge: 'root', wild: [46, 52], elite: [53, 54], keeper: {kind: null, level: 58}, pool: [], sizes: [], rivals: []},
 };
 export const ROUTE_ORDER = Object.keys(ROUTES);
 
@@ -104,7 +111,41 @@ export const RUN_ITEMS = {
   flask: {id: 'flask', name: 'Ember Flask', heal: 0, pep: 0, revive: 0, cure: false, dmg: 12, type: 'fire', status: 'burn', price: 12},
   buzz: {id: 'buzz', name: 'Buzz Bomb', heal: 0, pep: 0, revive: 0, cure: false, dmg: 10, type: 'bug', status: 'sting', price: 11},
 };
-export const SHOP_POOL = [['dew', 5], ['draught', 5], ['tonic', 2], ['revive', 3], ['salve', 4], ['snack', 4], ['flask', 2], ['buzz', 2]];
+
+// ---------- farm brews (design 9.2): made at the Cauldron, packed into the bag when a run starts ----------
+// Same shape as RUN_ITEMS. The bag id is the farm item id (data.js ITEMS). Brewing skill level L makes heal, Pep, damage and revive
+// strength x (1 + BREW_SKILL * L) when the run starts. A bag item that is not used goes back to storage when the run ends.
+export const BREW_SKILL = 0.02;
+export const BREW_ITEMS = {
+  brew_heal: {id: 'brew_heal', name: 'Heal Draught', heal: 0.4, pep: 0, revive: 0, cure: false, dmg: 0, type: null, status: null},
+  brew_pep: {id: 'brew_pep', name: 'Pep Tonic', heal: 0, pep: 5, revive: 0, cure: false, dmg: 0, type: null, status: null},
+  brew_revive: {id: 'brew_revive', name: 'Revive Brew', heal: 0, pep: 0, revive: 0.5, cure: false, dmg: 0, type: null, status: null},
+  brew_cure: {id: 'brew_cure', name: 'Cure Salve', heal: 0, pep: 0, revive: 0, cure: true, dmg: 0, type: null, status: null},
+  brew_flask: {id: 'brew_flask', name: 'Ember Flask', heal: 0, pep: 0, revive: 0, cure: false, dmg: 12, type: 'fire', status: 'burn', chance: 30},
+};
+// ---------- trail meals (design 9.3): one meal item is eaten when the run starts and works for the whole run ----------
+// mod keys: hpMul (max HP x), pepGain (extra Pep at the start of every ally turn), statusLess (a status on an ally lasts this many turns less)
+export const MEALS = {
+  fish_pie: {name: 'Fish pie', text: 'Max HP +10%', mod: {hpMul: 1.1}},
+  plum_tart: {name: 'Plum tart', text: '+1 Pep each turn', mod: {pepGain: 1}},
+  mushroom_soup: {name: 'Mushroom soup', text: 'Statuses last 1 turn less', mod: {statusLess: 1}},
+};
+
+// ---------- Ribbon Stall (design section 10): Ribbons buy these. Open from the first Badge. ----------
+// kind 'seed' unlocks a rare crop for good, 'recipe' opens a Workbench recipe for good (s.battle.recipes), 'item' gives items to storage (repeatable).
+export const RIBBON_STALL = {
+  seed_moonmelon: {name: 'Moonmelon seeds', cost: 4, kind: 'seed', crop: 'moonmelon'},
+  seed_skyplum: {name: 'Skyplum seeds', cost: 5, kind: 'seed', crop: 'skyplum'},
+  recipe_clover_pin: {name: 'Clover Pin recipe', cost: 2, kind: 'recipe', recipe: 'clover_pin'},
+  recipe_fossil_charm: {name: 'Fossil Charm recipe', cost: 3, kind: 'recipe', recipe: 'fossil_charm'},
+  gem: {name: 'Gem', cost: 2, kind: 'item', item: 'gem', n: 1},
+  fossil: {name: 'Fossil', cost: 2, kind: 'item', item: 'fossil', n: 1},
+  honey: {name: 'Honey (3)', cost: 1, kind: 'item', item: 'honey', n: 3},
+  wax: {name: 'Wax (3)', cost: 1, kind: 'item', item: 'wax', n: 3},
+};
+export const RIBBON_STALL_ORDER = Object.keys(RIBBON_STALL);
+
+export const SHOP_POOL =[['dew', 5], ['draught', 5], ['tonic', 2], ['revive', 3], ['salve', 4], ['snack', 4], ['flask', 2], ['buzz', 2]];
 
 // ---------- forage: farm item ids (data.js ITEMS) [id, weight, [min, max]] ----------
 export const FORAGE = {

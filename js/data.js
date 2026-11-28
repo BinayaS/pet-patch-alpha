@@ -1,8 +1,14 @@
 // Tuning and art lookups. All numbers for the economy live here.
+import {HELD, TYPES} from './battle-data.js';   // pure data: the held items a pet can carry into a Sky Route battle
 
 // Sprite cells: [sheet, cell size, col, row]. One sprite pixel = one ground texel (a tile is 8 px).
 export const SHEETS = ['farmer8', 'pets8', 'crops8', 'items8', 'farmenv8', 'farmprops16', 'farmdeco8', 'fish8', 'goods8', 'wild8', 'deco8', 'arcade16'];
 const G = (c, r) => ['goods8', 8, c, r], W = (c, r) => ['wild8', 8, c, r], D = c => ['deco8', 8, c, 0], A = c => ['arcade16', 16, c, 0];
+// goods8 rows 8-10: battle gear icons (art/goods8/gen_battle.py): [col, row] per item id
+const BATTLE_CELL = {iron_shell: [0, 8], wind_chime: [1, 8], clover_pin: [2, 8], fossil_charm: [3, 8], brew_heal: [4, 8], brew_pep: [5, 8], brew_cure: [6, 8],
+  brew_flask: [7, 8], brew_revive: [0, 9], fish_pie: [1, 9], plum_tart: [2, 9], mushroom_soup: [3, 9], charm_leaf: [4, 9], charm_water: [5, 9], charm_fire: [6, 9],
+  charm_ground: [7, 9], charm_stone: [0, 10], charm_sky: [1, 10], charm_steel: [2, 10], charm_bug: [3, 10], charm_fairy: [4, 10], charm_night: [5, 10]};
+const GB = id => G(...BATTLE_CELL[id]);
 
 // Land comes in 10x10 chunks (8x8 before v1.6). You own chunk (0,0) at the start and buy chunks next to land you own
 // (4 directions). Price grows with the chunk's distance from the start (|cx| + |cz|); 234 = 150 x 100/64, so a cell
@@ -297,7 +303,38 @@ export const RECIPES = {
             blurb: 'A crop and a herb make 3 fertilizer. A fertilized plot grows crops 30% faster for 3 harvests.'},
   tonic:   {name: 'Grow tonic', station: 'brewing', lvl: 4, needs: [{id: 'berry', n: 1}, {kind: 'fungus', n: 1}, {id: 'herb', n: 1}], time: 30, out: {items: {tonic: 1}}, xp: 14,
             blurb: 'One dose fully grows a crop or a young tree at once.'},
+  // ---- Sky Route gear (design section 9). Held items are made at the workbench, brews at the cauldron, trail meals at the feed pot.
+  // `ribbons` = a recipe the Ribbon Stall sells first (s.battle.recipes). Ids are saved: never rename one.
+  iron_shell:   {name: 'Iron Shell', station: 'crafting', lvl: 3, needs: [{id: 'iron', n: 2}, {id: 'plank', n: 2}], time: 30, out: {items: {iron_shell: 1}}, xp: 16,
+                 blurb: 'A pet holds it in battle: Guard +15%.'},
+  wind_chime:   {name: 'Wind Chime', station: 'crafting', lvl: 3, needs: [{id: 'copper', n: 2}, {id: 'wood', n: 2}], time: 30, out: {items: {wind_chime: 1}}, xp: 16,
+                 blurb: 'A pet holds it in battle: Speed +10%.'},
+  clover_pin:   {name: 'Clover Pin', station: 'crafting', lvl: 6, needs: [{id: 'herb', n: 2}, {id: 'gem', n: 1}], time: 40, out: {items: {clover_pin: 1}}, xp: 30, ribbons: 2,
+                 blurb: 'A pet holds it in battle: the first weakness hit removes 2 shield pips.'},
+  fossil_charm: {name: 'Fossil Charm', station: 'crafting', lvl: 7, needs: [{id: 'fossil', n: 1}, {id: 'wax', n: 1}], time: 45, out: {items: {fossil_charm: 1}}, xp: 34, ribbons: 3,
+                 blurb: 'A pet holds it in battle: once per fight it stays up at 1 HP instead of a KO.'},
+  brew_heal:    {name: 'Heal Draught', station: 'brewing', lvl: 3, needs: [{id: 'honey', n: 1}, {id: 'herb', n: 1}], time: 25, out: {items: {brew_heal: 1}}, xp: 12,
+                 blurb: 'Packed in a Sky Route bag: heals one pet 40%.'},
+  brew_pep:     {name: 'Pep Tonic', station: 'brewing', lvl: 4, needs: [{id: 'berry', n: 1}, {id: 'sunbell', n: 1}], time: 25, out: {items: {brew_pep: 1}}, xp: 12,
+                 blurb: 'Packed in a Sky Route bag: gives one pet 5 Pep.'},
+  brew_cure:    {name: 'Cure Salve', station: 'brewing', lvl: 5, needs: [{id: 'wax', n: 1}, {id: 'herb', n: 1}], time: 25, out: {items: {brew_cure: 1}}, xp: 14,
+                 blurb: 'Packed in a Sky Route bag: clears a status from one pet.'},
+  brew_flask:   {name: 'Ember Flask', station: 'brewing', lvl: 6, needs: [{id: 'copper', n: 1}, {id: 'glowbud', n: 1}], time: 30, out: {items: {brew_flask: 1}}, xp: 18,
+                 blurb: 'Thrown in a Sky Route fight: Fire damage to every foe, and it may Burn.'},
+  brew_revive:  {name: 'Revive Brew', station: 'brewing', lvl: 7, needs: [{id: 'glowcap', n: 1}, {id: 'skyplum', n: 1}], time: 35, out: {items: {brew_revive: 1}}, xp: 24,
+                 blurb: 'Packed in a Sky Route bag: a knocked-out pet gets up with half its HP.'},
+  fish_pie:     {name: 'Fish pie', station: 'cooking', lvl: 4, needs: [{kind: 'fish', n: 1}, {kind: 'crop', n: 2}], time: 30, out: {items: {fish_pie: 1}}, xp: 18,
+                 blurb: 'A trail meal for a Sky Route run: every pet has 10% more HP.'},
+  plum_tart:    {name: 'Plum tart', station: 'cooking', lvl: 5, needs: [{id: 'plum', n: 2}, {id: 'honey', n: 1}], time: 30, out: {items: {plum_tart: 1}}, xp: 20,
+                 blurb: 'A trail meal for a Sky Route run: every pet gains 1 more Pep each turn.'},
+  mushroom_soup: {name: 'Mushroom soup', station: 'cooking', lvl: 5, needs: [{kind: 'fungus', n: 2}, {id: 'herb', n: 1}], time: 30, out: {items: {mushroom_soup: 1}}, xp: 20,
+                 blurb: 'A trail meal for a Sky Route run: a status lasts 1 turn less.'},
 };
+// one charm per battle type: wax and an item that fits the type (design section 9.1)
+const CHARM_ITEM = {leaf: {id: 'sapling', n: 1}, water: {kind: 'fish', n: 1}, fire: {id: 'copper', n: 2}, ground: {id: 'stone', n: 3}, stone: {id: 'iron', n: 1},
+  sky: {id: 'skyplum', n: 1}, steel: {id: 'iron', n: 2}, bug: {id: 'honey', n: 1}, fairy: {id: 'gem', n: 1}, night: {id: 'glowcap', n: 1}};
+for (const t of TYPES) RECIPES['charm_' + t] = {name: t[0].toUpperCase() + t.slice(1) + ' Charm', station: 'crafting', lvl: 4, needs: [{id: 'wax', n: 1}, CHARM_ITEM[t]], time: 35,
+  out: {items: {['charm_' + t]: 1}}, xp: 22, blurb: 'A pet holds it in battle: ' + t[0].toUpperCase() + t.slice(1) + ' moves +20%.'};
 // Tools: everyone uses them, so a better tier helps the farmer and every pet. Tier 0 (wood) is what you start with.
 // Made once at a workbench (recipe id `<tool><tier>`, e.g. axe1).
 export const TOOLS = {
@@ -386,7 +423,7 @@ export const PETS = {
 };
 // Pet levels: pets learn by working (1 XP a finished trip), on expeditions (`trip`) and faster at the Training yard
 // (a 6 s session gives `yard` XP and counts as a trip, so they tire and eat as when working).
-export const PET_LV = {max: 20, xp: L => 5 + 3 * L, speed: 0.02, yard: 2, yardTime: 6, trip: 5,
+export const PET_LV = {max: 20, badgeCap: 5, xp: L => 5 + 3 * L, speed: 0.02, yard: 2, yardTime: 6, trip: 5,
   perks: [[5, 'Big pockets: carries 1 more'], [10, 'Light eater: 1 less food per rest'], [15, 'Tireless: 2 more trips before resting'], [20, 'Star: 10% faster']]};
 export const EGG_GROWTH = 1.6;      // each extra egg of the same kind costs this much more
 export const HATCH_TIME = 12;
@@ -419,6 +456,13 @@ const GOODS = [
   ['gem', 'Gem', 'gem', 60, 0, G(3, 1)], ['fossil', 'Fossil', 'gem', 45, 0, G(4, 1)],
   ['fertilizer', 'Fertilizer', 'brew', 6, 0, G(0, 2)], ['tonic', 'Grow tonic', 'brew', 25, 0, G(1, 2)],
   ['treat', 'Treat', 'treat', 14, 2, G(7, 0)], ['honey', 'Honey', 'bee', 12, 2, G(4, 2)], ['wax', 'Wax', 'bee', 10, 0, G(5, 2)], ['candle', 'Candle', 'made', 40, 0, G(6, 2)],
+  // Sky Route gear (v1.17). Icons: goods8 rows 8-10 (BATTLE_CELL).
+  // brews and trail meals (the run effects live in route-data.js BREW_ITEMS / MEALS)
+  ['brew_heal', 'Heal Draught', 'brew', 30, 0, GB('brew_heal')], ['brew_pep', 'Pep Tonic', 'brew', 30, 0, GB('brew_pep')], ['brew_cure', 'Cure Salve', 'brew', 28, 0, GB('brew_cure')],
+  ['brew_flask', 'Ember Flask', 'brew', 45, 0, GB('brew_flask')], ['brew_revive', 'Revive Brew', 'brew', 70, 0, GB('brew_revive')],
+  ['fish_pie', 'Fish pie', 'meal', 50, 0, GB('fish_pie')], ['plum_tart', 'Plum tart', 'meal', 50, 0, GB('plum_tart')], ['mushroom_soup', 'Mushroom soup', 'meal', 50, 0, GB('mushroom_soup')],
+  // held items: the ids are the HELD table of battle-data.js (a held crop is the crop item itself)
+  ...Object.entries(HELD).filter(([id]) => !['plum', 'berry'].includes(id)).map(([id, h]) => [id, h.name, 'gear', h.charm ? 70 : 90, 0, BATTLE_CELL[id] ? GB(id) : G(h.charm ? 3 : 4, 1)]),
 ];
 export const ITEMS = Object.fromEntries([
   ...CROPS.map(c => [c.id, {id: c.id, name: c.name, kind: 'crop', value: c.sell, food: c.food, rare: !!c.rare, art: ['crops8', 8, 4, c.art[3]]}]),
@@ -453,6 +497,19 @@ export const ITEM_DESC = {
   honey: 'Golden honey, thick and slow, from the hives.',
   wax: 'Pale wax from the combs. Candles are made from it.',
   candle: 'A slim candle with a warm light. It sells well and traders ask for it.',
+  brew_heal: 'A warm honey draught. It mends a tired pet in a fight.',
+  brew_pep: 'A fizzy tonic that puts the spring back in a pet.',
+  brew_cure: 'A waxy herb salve that soothes burns, stings and sleepy spells.',
+  brew_flask: 'A copper flask of glowing syrup. It bursts in a fiery splash when thrown.',
+  brew_revive: 'A rare brew of glowcap and skyplum. It gets a fallen pet back on its paws.',
+  fish_pie: 'A crusty pie full of fish and vegetables. A hearty start for a long trail.',
+  plum_tart: 'A sticky tart of plumcaps and honey. Pets feel bouncy after a bite.',
+  mushroom_soup: 'A thick, earthy soup. It keeps a pet steady against nasty spells.',
+  iron_shell: 'A small iron plate on a cord. A pet that wears it shrugs off hits.',
+  wind_chime: 'A little copper chime. It rings and the wearer feels light on its feet.',
+  clover_pin: 'A tiny pin with a green stone. It helps a pet crack a tough shell.',
+  fossil_charm: 'An old shell in a wax setting. It lends a pet one last stubborn stand.',
+  ...Object.fromEntries(TYPES.map(t => ['charm_' + t, 'A wax-sealed charm that makes a pet\'s ' + t + ' moves hit harder.'])),
 };
 
 // ---------- task board ----------

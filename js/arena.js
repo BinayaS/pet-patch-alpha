@@ -28,6 +28,11 @@ export const ready = () => sheetsP || (sheetsP = loadSheets(['battle16', 'battle
 // where the battlers stand (world cells, x right, z toward the camera): allies near and low left, foes far and up right
 const SLOTS = {ally: [[-2.2, 3.0], [-4.7, 1.6], [-7.2, 0.2]], foe: [[2.4, -1.2], [4.9, -2.6], [7.2, -4.0]]};
 const BOSS = [4.4, -1.8];
+// portrait phones: the battlers stand close together in two staggered rows (foes behind, pets in front) and the camera comes in, so they
+// fill the free space between the foe plates and the command panel (no sprite is scaled: only the camera moves)
+const SLOTS_P = {ally: [[-3.2, 3.6], [0, 2.4], [3.2, 3.6]], foe: [[-3.2, -2.0], [0, -3.2], [3.2, -2.0]]};
+const BOSS_P = [0, -2.4];
+const isPhone = aspect => aspect < 0.8;
 const W = 16, D = 12;   // the islet's top, in cells
 
 export function createArena(renderer) {
@@ -124,7 +129,9 @@ export function createArena(renderer) {
   // ---- open / close ----
   function open(B) {
     close();
-    const grassC = grassTexture(), spots = [...SLOTS.ally, ...SLOTS.foe, BOSS]; paths(grassC, spots);
+    renderer.getSize(size); T.phone = isPhone(size.x / (size.y || 1));
+    const SL = T.phone ? SLOTS_P : SLOTS, BS = T.phone ? BOSS_P : BOSS;
+    const grassC = grassTexture(), spots = [...SL.ally, ...SL.foe, BS]; paths(grassC, spots);
     const grass = nearest(new THREE.CanvasTexture(grassC)), dirt = nearest(new THREE.CanvasTexture(dirtTexture())); dirt.wrapS = dirt.wrapT = THREE.RepeatWrapping;
     T.sky = scene.background = sky();
     addIslet(0, 0, 0, W, D, grass, dirt, 1, [[1.1, 0], [0.9, 0.9], [0.8, 2.0], [0.7, 3.4], [0.6, 4.8]]);
@@ -139,7 +146,7 @@ export function createArena(renderer) {
     const shGeo = geo(new THREE.PlaneGeometry(1, 1));
     for (const a of B.actors) {
       const pet = a.side === 'ally', [sheet, cell] = sheetOf(a.kind, a.boss), row = ROW[a.kind] || 0;
-      const slot = a.boss ? BOSS : (SLOTS[a.side][a.idx] || SLOTS[a.side][0]), flip = !pet;
+      const slot = a.boss ? BS : (SL[a.side][a.idx] || SL[a.side][0]), flip = !pet;
       const frames = [0, 1, 2, 3, 4].map(f => frameTex(sheet, cell, f, row, flip));
       const sp = new THREE.Sprite(track(new THREE.SpriteMaterial({map: frames[0], transparent: true, alphaTest: 0.02, depthTest: false}), mats));
       const w = (cell + 4) * PX; sp.center.set(0.5, 2 / (cell + 4)); sp.scale.set(w, w, 1);
@@ -165,9 +172,9 @@ export function createArena(renderer) {
   function fit(force) {
     renderer.getSize(size); const w = size.x, h = size.y; if (!w || !h) return;
     if (!force && w === T.w && h === T.h) return; T.w = w; T.h = h;
-    const aspect = w / h, tan = Math.tan(camera.fov * Math.PI / 360), dist = Math.max((aspect < 0.8 ? 18 : 21) / aspect, 11.5) / (2 * tan), p = 30 * Math.PI / 180;
+    const aspect = w / h, ph = isPhone(aspect), tan = Math.tan(camera.fov * Math.PI / 360), dist = Math.max((ph ? 11.2 : 21) / aspect, 11.5) / (2 * tan), p = (ph ? 38 : 30) * Math.PI / 180;
     camera.aspect = aspect; camera.position.set(0, 0.6 + Math.sin(p) * dist, 0.8 + Math.cos(p) * dist); camera.lookAt(0, 0.6, 0.8);
-    const shift = aspect < 0.8 ? 0.1 : 0.03;   // phones: the arena sits in the part the panels leave free
+    const shift = ph ? 0.055 : 0.03;   // phones: the arena sits in the part the panels leave free
     camera.setViewOffset(w, h, 0, shift * h, w, h); camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
   }
 

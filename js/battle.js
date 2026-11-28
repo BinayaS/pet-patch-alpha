@@ -6,7 +6,8 @@
 //   act(B, {move, target} | {item, target} | {skip: true})  -> events      (current actor is an ally)
 //   foeTurn(B)                                                -> events      (current actor is a foe)
 //   result(B) -> null | 'win' | 'lose'      xpFor(B) -> {allyId: xp}      loot(B) -> {acorns}
-// opts: {night, items: {id: itemDef}, mods: {ally: {hp, power, guard, spirit, speed, dmg, take}, foe: {...}, brew}}
+// opts: {night, pepGain (allies gain this much more Pep each turn), statusLess (a status on an ally lasts this many turns less),
+//   items: {id: itemDef}, mods: {ally: {hp, power, guard, spirit, speed, dmg, take}, foe: {...}, brew}}
 // itemDef: {heal (share of max HP), pep, revive (share), cure, dmg + type (a throw), status + chance, target: ally|allies|foe|foes}
 // Events ({type, ...}): turn, move, item, hit, miss, status, statusTick, heal, pep, stage, ward, ko, revive, break, shieldRegrow, error, win, lose, xp.
 import {CHART, TYPES, STATUS, MOOD, WAIT, HELD, MOVES, PET_BATTLE, CREATURES, STAB, BREAK_BONUS, STAGE, eff as typeEff, isWeak, movesAt} from './battle-data.js';
@@ -182,7 +183,8 @@ function setStage(B, t, k, n, ev) {
 function setStatus(B, t, id, ev) {
   if (!alive(t)) return;
   if ((id === 'burn' && t.status && t.status.id === 'soak') || (id === 'daze' && t.traits.includes('sunny'))) { ev.push({type: 'status', id: t.id, status: id, blocked: true}); return; }
-  rescale(B, t, () => { t.status = {id, turns: id === 'sleep' && t.boss ? 1 : STATUS[id].turns, n: 0}; });
+  const less = t.side === 'ally' && B.opts.statusLess || 0;   // a trail meal: a status on a pet lasts this many turns less (never under 1)
+  rescale(B, t, () => { t.status = {id, turns: id === 'sleep' && t.boss ? 1 : Math.max(1, STATUS[id].turns - less), n: 0}; });
   ev.push({type: 'status', id: t.id, status: id, turns: t.status.turns});
 }
 function clearStatus(B, t, ev, why) {
@@ -286,7 +288,7 @@ function advance(B, ev) {
     if (checkEnd(B, ev)) return;
     let a = null;
     for (const x of B.actors) if (alive(x) && (!a || x.next < a.next)) a = x;
-    B.time = a.next; a.turnNo++; a.pep = Math.min(PEP_MAX, a.pep + PEP_TURN);
+    B.time = a.next; a.turnNo++; a.pep = Math.min(PEP_MAX, a.pep + PEP_TURN + (a.side === 'ally' && B.opts.pepGain || 0));
     const s = a.status;
     if (s && (s.id === 'burn' || s.id === 'sting')) {
       const share = s.id === 'burn' ? STATUS.burn.tick : STATUS.sting.ticks[Math.min(s.n, 2)];

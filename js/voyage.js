@@ -5,11 +5,11 @@
 //   R     the route.js run                B      the live battle (battle.js state) or null
 //   guide {creature: {seen, beaten}} gained on this run, merged into s.battle.guide by endRun
 // voyage.js and sim.js import each other: both only call the other's functions after loading, never while loading.
-import {ROUTES, BADGES, BOONS, RUN, RUN_ITEMS, EVENTS} from './route-data.js';
+import {ROUTES, BADGES, BOONS, RUN, RUN_ITEMS, EVENTS, BREW_ITEMS, BREW_SKILL, MEALS} from './route-data.js';
 import * as RT from './route.js';
 import * as BT from './battle.js';
 import {PET_BATTLE, MOVES, MOOD as BMOOD, movesAt} from './battle-data.js';
-import {ITEMS} from './data.js';
+import {ITEMS, RECIPES} from './data.js';
 import * as S from './sim.js';
 
 export const SORE_TIME = 720;   // a lost run leaves the pets Sore for one farm day (seconds of sim time)
@@ -18,21 +18,27 @@ const int = (v, lo, hi = Infinity) => Math.min(hi, Math.max(lo, Math.floor(Numbe
 
 // ---------- badge buffs ----------
 // One row per farm number a badge can change: how the badge values combine. A new badge needs only its BADGES row (route-data.js) and,
-// when it has a new mod name, a row here and a read in sim.js. Only growMul is read by the sim so far.
+// when it has a new mod name, a row here and a read in sim.js. All 8 badges are wired (sim.js reads each mod in the one place the number
+// is computed): growMul growRate, wetMul wetFor, cookMul stepStation, walkMul agent movement, soilMul buySoil, mineBonus the mine job,
+// nightLuck luckOf and reelIn, moodFloor updateMood. The pet level cap (+5 per badge) is sim.js levelCap.
 const MOD_BASE = {growMul: [1, 'mul'], wetMul: [1, 'mul'], cookMul: [1, 'mul'], walkMul: [1, 'mul'], soilMul: [1, 'mul'],
   mineBonus: [0, 'add'], nightLuck: [0, 'add'], moodFloor: [null, 'set']};
 export function mods(s) {
+  const owned = (s.battle && s.battle.badges) || [], key = owned.join();
+  if (s._mods && s._modsKey === key) return s._mods;   // the sim reads this every step: rebuilt only when the badges change (do not change the result)
   const m = {}; for (const k in MOD_BASE) m[k] = MOD_BASE[k][0];
-  for (const id of (s.battle && s.battle.badges) || []) {
+  for (const id of owned) {
     const b = BADGES[id]; if (!b || !MOD_BASE[b.buff.mod]) continue;
     const k = b.buff.mod, how = MOD_BASE[k][1];
     m[k] = how === 'mul' ? m[k] * b.buff.value : how === 'add' ? m[k] + b.buff.value : b.buff.value;
   }
+  s._mods = m; s._modsKey = key;
   return m;
 }
 
 // ---------- the save ----------
-export const newBattleSave = () => ({badges: [], ribbons: 0, guide: {}, heat: 0, run: null});
+// recipes = the Workbench recipes bought at the Ribbon Stall (v22)
+export const newBattleSave = () => ({badges: [], ribbons: 0, guide: {}, heat: 0, run: null, recipes: []});
 export const validMoves = (kind, list) => Array.isArray(list) && list.length >= 1 && list.length <= 4 && new Set(list).size === list.length &&
   list.every(id => MOVES[id]) && list.some(id => MOVES[id].pep === 0) && !!PET_BATTLE[kind];
 const validRun = r => {
@@ -46,6 +52,7 @@ export function normalizeBattleSave(b, orphan = () => {}) {
   b = obj(b);
   const out = newBattleSave();
   out.badges = (Array.isArray(b.badges) ? b.badges : []).filter((id, i, l) => BADGES[id] && l.indexOf(id) === i);
+  out.recipes = (Array.isArray(b.recipes) ? b.recipes : []).filter((id, i, l) => RECIPES[id] && RECIPES[id].ribbons && l.indexOf(id) === i);
   out.ribbons = int(b.ribbons, 0); out.heat = int(b.heat, 0, RUN.heatMax);
   for (const id in obj(b.guide)) { const g = obj(b.guide[id]); out.guide[id] = {seen: int(g.seen, 0), beaten: int(g.beaten, 0)}; }
   if (b.run) { if (validRun(b.run)) { out.run = b.run; if (out.run.B === undefined) out.run.B = null; out.run.guide = obj(out.run.guide); } else orphan('runs', b.run); }
@@ -84,29 +91,41 @@ export function routes(s) {
 
 // ---------- start a run ----------
 const maxHp = (kind, level, mul = 1) => Math.round(PET_BATTLE[kind].base.hp * (level + 10) / 10 * mul);   // same formula as battle.js
-const bagItem = b => { const id = typeof b === 'string' ? b : b && b.id; return RUN_ITEMS[id] ? {...RUN_ITEMS[id]} : null; };
-export function startProblem(s, {route, petIds = [], bag = []} = {}) {
+// A farm brew in the bag (id = the farm item id) with its strength raised by the Brewing level: +2% a level (design 9.2).
+function bagItem(s, b) {
+  const id = typeof b === 'string' ? b : b && b.id, d = BREW_ITEMS[id]; if (!d) return null;
+  const k = 1 + BREW_SKILL * S.levelOf(s, 'brewing');
+  return {...d, heal: Math.round(d.heal * k * 1000) / 1000, pep: Math.round(d.pep * k), revive: Math.round(d.revive * k * 1000) / 1000, dmg: Math.round(d.dmg * k)};
+}
+// why a run cannot start with this party, bag and meal: 'bag' (not a brew, too many, or more than storage holds), 'meal'
+export function startProblem(s, {route, petIds = [], bag = [], meal = null} = {}) {
   const p = voyageProblem(s); if (p) return p;
   const r = routes(s).find(x => x.id === route);
   if (!r || !r.playable || !r.unlocked) return 'route';
   if (!petIds.length || petIds.length > 3 || new Set(petIds).size !== petIds.length) return 'party';
   const can = candidates(s);
   if (petIds.some(id => !can.some(c => c.id === id && c.can))) return 'party';
-  if (bag.length > RUN.bag || bag.some(b => !bagItem(b))) return 'bag';
+  if (bag.length > RUN.bag || bag.some(b => !bagItem(s, b))) return 'bag';
+  const need = {}; for (const b of bag) { const id = typeof b === 'string' ? b : b.id; need[id] = (need[id] || 0) + 1; }
+  if (Object.keys(need).some(id => (s.items[id] || 0) < need[id])) return 'bag';
+  if (meal !== null && (!MEALS[meal] || !s.items[meal])) return 'meal';
   return null;
 }
-// opts: {route, petIds (1-3), bag: [run item ids], meal (stored, no effect yet), heat (up to the Heat the player has opened), seed}
+// opts: {route, petIds (1-3), bag: [farm brew item ids, spent from storage now, unused ones return at endRun], meal: a trail meal item id (eaten now),
+//   heat (up to the Heat the player has opened), seed}
 export function startRun(s, opts) {
   if (startProblem(s, opts)) return false;
   const {route, petIds, bag = [], meal = null} = opts, pets = {};
+  for (const b of bag) S.takeItem(s, typeof b === 'string' ? b : b.id);
+  if (meal) S.takeItem(s, meal);
   const seed = opts.seed !== undefined ? opts.seed : Math.floor(S.rand(s) * 2 ** 31);
   const hpMax = {};
   for (const id of petIds) {
     const a = s.agents.find(a => a.id === id), level = S.petLevel(a);
     pets[id] = {kind: a.kind, name: a.name, level, moves: movesOf(a, level), hold: a.hold || null, traits: (a.traits || []).slice(), mood: moodOf(a)};
-    hpMax[id] = maxHp(a.kind, level);
+    hpMax[id] = maxHp(a.kind, level, (MEALS[meal] && MEALS[meal].mod.hpMul) || 1);
   }
-  const R = RT.newRun({route, party: petIds.slice(), bag: bag.map(bagItem), meal, seed, heat: Math.min(opts.heat || 0, s.battle.heat), hpMax});
+  const R = RT.newRun({route, party: petIds.slice(), bag: bag.map(b => bagItem(s, b)), meal, seed, heat: Math.min(opts.heat || 0, s.battle.heat), hpMax});
   s.battle.run = {ids: petIds.slice(), pets, R, B: null, meal, guide: {}};
   S.sendAway(s, petIds);
   return true;
@@ -119,24 +138,37 @@ const hash = (...xs) => { let h = 2166136261; for (const x of xs) for (const c o
 const guideOf = (run, kind) => run.guide[kind] || (run.guide[kind] = {seen: 0, beaten: 0});
 
 // boons the battle engine understands (battle.js has no crits, type boosts or Pep boons yet: those boons only do what route.js does)
-function engineOpts(m) {
+// the run's boons plus the trail meal (MEALS in route-data.js): hpMul multiplies, the other keys add
+function runMods(run) {
+  const m = RT.mods(run.R), meal = MEALS[run.meal];
+  m.statusLess = 0;
+  if (meal) for (const k in meal.mod) { if (k === 'hpMul') m.hpMul *= meal.mod[k]; else m[k] = (m[k] || 0) + meal.mod[k]; }
+  return m;
+}
+function engineOpts(run, m) {
   const ally = {};
   if (m.hpMul !== 1) ally.hp = m.hpMul;
   if (m.spdMul !== 1) ally.speed = m.spdMul;
   if (m.dmgMul !== 1) ally.dmg = m.dmgMul;
   if (m.defMul !== 1) ally.take = 1 / m.defMul;
   const o = {ally}; if (m.itemMul !== 1) o.brew = m.itemMul;
-  return {items: RUN_ITEMS, mods: o};
+  // the bag entries carry their own strength (a farm brew is scaled by the Brewing level), so they define the items too
+  const items = {...RUN_ITEMS}; for (const b of run.R.bag) items[b.id] = b;
+  const opts = {items, mods: o};
+  if (ROUTES[run.R.route].night) opts.night = true;
+  if (m.pepGain) opts.pepGain = m.pepGain;
+  if (m.statusLess) opts.statusLess = m.statusLess;
+  return opts;
 }
 function startBattle(run, spec) {
-  const R = run.R, m = RT.mods(R);
+  const R = run.R, m = runMods(run);
   const allies = R.party.map(e => {
     const p = run.pets[e.id], sp = {id: e.id, kind: p.kind, level: p.level, name: p.name, moves: p.moves, hold: p.hold, traits: p.traits, mood: p.mood};
     if (e.ko) sp.hp = 0; else if (e.hpf < 1) sp.hp = Math.max(1, Math.round(e.hpf * maxHp(p.kind, p.level, m.hpMul)));
     if (m.pepStart) sp.pep = Math.min(BT.PEP_MAX, BT.PEP_START + m.pepStart + (p.traits.includes('tireless') ? 4 : 0));
     return sp;
   });
-  run.B = BT.newBattle({allies, foes: spec.foes.map(f => ({kind: f.kind, level: f.level})), seed: hash(R.seed, R.at, R.stats.battles), opts: engineOpts(m)});
+  run.B = BT.newBattle({allies, foes: spec.foes.map(f => ({kind: f.kind, level: f.level})), seed: hash(R.seed, R.at, R.stats.battles), opts: engineOpts(run, m)});
   for (const k of new Set(spec.foes.map(f => f.kind))) guideOf(run, k).seen++;
 }
 // walk to a node. Returns what route.js says (a battle starts at once: battle(s) is then the live fight), or null when not allowed
@@ -209,6 +241,7 @@ export function endRun(s) {
   const res = RT.endRun(run.R, Object.fromEntries(s.battle.badges.map(id => [id, true])));
   const out = {...res, levels: [], badge: res.firstBadge};
   S.landPets(s, run.ids);
+  for (const b of run.R.bag) if (BREW_ITEMS[b.id]) S.putItem(s, b.id);   // farm brews that were not used go back to storage (a meal is eaten)
   for (const key in res.xp) {   // the shared pet XP: the same field the farm uses (mood and arcade XP bonuses apply as on the farm)
     const a = s.agents.find(a => a.id === Number(key)); if (!a || !res.xp[key]) continue;
     const before = S.petLevel(a); S.petXP(s, a, res.xp[key]);
@@ -217,7 +250,7 @@ export function endRun(s) {
   }
   s.battle.ribbons += res.ribbons;
   if (res.ribbons) S.pushEvent(s, {type: 'ribbons', n: res.ribbons});
-  if (res.firstBadge) { s.battle.badges.push(res.firstBadge); S.pushEvent(s, {type: 'badge', id: res.firstBadge, name: BADGES[res.firstBadge].name}); }
+  if (res.firstBadge) { s.battle.badges.push(res.firstBadge); S.syncCaps(s); S.pushEvent(s, {type: 'badge', id: res.firstBadge, name: BADGES[res.firstBadge].name}); }
   for (const id of res.loot) if (ITEMS[id]) S.putItem(s, id);
   for (const id of res.sore) { const a = s.agents.find(a => a.id === Number(id)); if (a) a.sore = s.time + SORE_TIME; }
   for (const k in run.guide) {

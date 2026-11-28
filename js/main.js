@@ -10,6 +10,10 @@ import * as S from './sim.js';
 import * as A from './audio.js';
 import {loadSheets, createView, iconCanvas, addSheet} from './view.js';
 import {CABS, CAB, ARCADE_BONUS, ARCADE} from './arcade.js';
+import {initRouteUI} from './route-ui.js';
+import {BADGES, RIBBON_STALL} from './route-data.js';
+import * as V from './voyage.js';
+let RUI = null;   // Sky Routes (js/route-ui.js): the Balloon's VOYAGE section, the route map, the Journal's Badges and Field Guide pages
 import {initArcadeUI} from './arcade-ui.js';
 import {createFrameClock} from './frame_clock.js';
 
@@ -21,7 +25,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.16.0';
+const VERSION = 'v1.17.0';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -504,7 +508,8 @@ function renderMenu() {
     const tz = teaserId(id => id.startsWith('build:')); if (tz) html += teaserCard(tz);
   } else if (tab === 'log') {
     const done = GOALS.map(g => goalDone(s, g)), nDone = done.filter(Boolean).length, next = nextGoals(s, 3);
-    key = JSON.stringify([tab, done, s.log, selCard, s.claimed, showDone, openPage, fl, nk]);
+    const jr = RUI.journal(s, openPage);
+    key = JSON.stringify([tab, done, s.log, selCard, s.claimed, showDone, openPage, fl, nk, jr.key]);
     if (key === menuKey) return;
     const goalRow = (g, i, tag) => `<button class="card goalrow${done[GOALS.indexOf(g)] ? ' got' : ''}" data-gotab="${tabOpen(g.tab) ? g.tab : ''}"><b>${tag}</b><span>${g.text}</span><span class="rw">${rewardHtml(g.reward)}</span></button>`;
     html = hd(`${ico(UI.page, 20, false)} NEXT UP`, `<span class="rw">${nDone}/${GOALS.length} DONE</span>`);
@@ -521,6 +526,7 @@ function renderMenu() {
       if (openPage === p.id) for (const id of p.ids) { const e = logEntry(id);
         html += card({id: 'log:' + id, icon: s.log[id] ? ico(e.art, 32) : ico(UI.lock, 20, false), name: s.log[id] ? e.name.toUpperCase() : '???', lvb: s.log[id] ? fmt(s.log[id]) : '', state: s.log[id] ? '' : 'dim', title: s.log[id] ? e.name : 'Not found yet'}); }
     }
+    html += jr.html;   // Sky Routes: Badges and Field Guide
   } else {
     key = JSON.stringify([tab, s.stats, Math.floor((Date.now() - lastSaved) / 10000), readOnly, nightLook, dayPart(), uiZ(), pref.get('ui', '1'), theme()]);
     if (key === menuKey) return;
@@ -685,12 +691,13 @@ function buildingBody(b) {
     const fishOpen = S.isUnlocked(s, 'skill:fishing');
     const list = S.isStation(b) ? recipesFor(b.kind).filter(id => { const q = RECIPES[id]; return b.recipe === id || ((!q.out.tool || s.tools[q.out.tool[0]] === q.out.tool[1] - 1) && (fishOpen || !q.needs.some(n => n.kind === 'fish'))); }) : [];
     const needs = r ? r.needs.map(q => `${q.id ? itemIco(q.id, 18) : ''}${q.n} ${q.id ? '' : (q.distinct ? 'different ' : '') + q.kind + (q.n > 1 ? 's' : '')}`).join(' + ') : '';
-    return [b.id, b.recipe, b.items.join(), b.reserved.length, r ? Math.round(20 * b.t / r.time) : 0, L, !!pick, list.join(), JSON.stringify(s.tools), out.length].join() + `|${head}${status}.</div>
+    return [b.id, b.recipe, b.items.join(), b.reserved.length, r ? Math.round(20 * b.t / r.time) : 0, L, !!pick, list.join(), JSON.stringify(s.tools), out.length, s.battle.recipes.join()].join() + `|${head}${status}.</div>
       <div class="irow"><span>${ico(SKILLS[sk].icon, 18)}</span>${bar(working ? b.t / r.time : need ? b.items.length / need : 0)}</div>
       <div class="cells"><span class="w">${b.items.map(id => itemIco(id, 20)).join('') || 'EMPTY'}</span>${needs ? `<span class="w">NEEDS ${needs}</span>` : ''}${out.length ? `<span class="w">OUT BOX ${itemIco(out[0], 18)}${out.length}/${S.OUT_CAP}</span>` : ''}</div>
       ${list.map(id => { const q = RECIPES[id], why = S.recipeProblem(s, b, id);
-        const tag = why === 'level' ? ico(UI.lock, 16, false) + 'LV ' + q.lvl : why === 'tool' ? 'OTHER BENCH' : q.time + 'S';
+        const tag = why === 'level' ? ico(UI.lock, 16, false) + 'LV ' + q.lvl : why === 'tool' ? 'OTHER BENCH' : why === 'ribbons' ? ico(UI.lock, 16, false) + 'RIBBONS' : q.time + 'S';
         return bbtn(`data-recipe="${id}" data-id="${b.id}"`, `<span>${q.out.tool ? ico(toolArt(...q.out.tool), 16) : ''}${q.name.toUpperCase()}</span><span class="c">${tag}</span>`, b.recipe === id, !!why); }).join('')}
+      ${list.some(id => S.recipeProblem(s, b, id) === 'ribbons') ? '<div class="itext small">Sold at the Ribbon Stall.</div>' : ''}
       ${r ? bbtn(`data-recipe="-" data-id="${b.id}"`, '<span>STOP</span><span class="c">ITEMS GO BACK</span>') : ''}
       <div class="itext small">${r ? r.blurb : d.blurb}</div>`;
   }
@@ -708,25 +715,26 @@ function buildingBody(b) {
       <div class="itext small">Haulers carry deliveries over (any pet on Hauling, or the farmer).</div>`;
   }
   if (b.kind === 'balloon') {
+    const vp = RUI.panel(s);
     if (s.trip) {
       const e = EXPEDITIONS[s.trip.to], crew = s.trip.crew.map(id => s.agents.find(a => a.id === id)).filter(Boolean);
-      return [b.id, 'trip', Math.ceil(e.time - s.trip.t)].join() + `|${head}Away at the ${e.name.toLowerCase()}.</div>
+      return [b.id, 'trip', Math.ceil(e.time - s.trip.t), vp.key].join() + `|${head}Away at the ${e.name.toLowerCase()}.</div>
         <div class="irow"><span>${ico(UI.clock, 18, false)}</span>${bar(s.trip.t / e.time)}</div>
         <div class="cells"><span class="w">BACK IN ${secs(e.time - s.trip.t)}</span><span class="w">${crew.map(a => ico(petArt(a), 18) + a.name.toUpperCase()).join(' ')}</span></div>
-        <div class="itext small">The trip only moves on while the game is open.</div>`;
+        <div class="itext small">The trip only moves on while the game is open.</div>` + vp.html;
     }
     const fl = S.farmLevel(s), dest = EXPEDITIONS[tripTo] ? tripTo : EXPEDITION_ORDER[0], e = EXPEDITIONS[dest];
     const pets = s.agents.filter(a => a.kind !== 'farmer'), crew = [...tripCrew].filter(id => pets.some(a => a.id === id && S.canCrew(a)));
     const why = S.tripProblem(s, dest, crew);
     const msg = {level: `Needs Farm level ${e.fl} (you are ${fl}).`, crew: crew.length ? `Up to ${MAX_CREW} pets.` : 'A trip takes 1 to 3 pets.', food: `Needs ${e.food * crew.length} food.`}[why] || `${e.food * crew.length} food for the trip.`;
-    return [b.id, dest, crew.join(), fl, s.food >= e.food * Math.max(1, crew.length), pets.map(a => a.mode + S.canCrew(a)).join(), (b.out || []).length].join() + `|${head}${d.blurb}</div>
+    return [b.id, dest, crew.join(), fl, s.food >= e.food * Math.max(1, crew.length), pets.map(a => a.mode + S.canCrew(a)).join(), (b.out || []).length, vp.key].join() + `|${head}${d.blurb}</div>
       ${(b.out || []).length ? `<div class="cells"><span class="w">LOOT TO CARRY ${b.out.slice(0, 6).map(id => itemIco(id, 18)).join('')} ${b.out.length}</span></div>` : ''}
       ${EXPEDITION_ORDER.map(id => { const x = EXPEDITIONS[id], lock = fl < x.fl;
         return bbtn(`data-dest="${id}"`, `<span>${x.name.toUpperCase()}</span><span class="c">${lock ? ico(UI.lock, 16, false) + 'FL ' + x.fl : clock(x.time)}</span>`, dest === id); }).join('')}
       <div class="itext small">${lootText(e)}</div>
       <div class="jobs">${pets.map(a => bbtn(`data-crew="${a.id}"`, `<span>${ico(petArt(a), 16)}${a.name.toUpperCase()}</span>`, crew.includes(a.id), !S.canCrew(a))).join('') || '<div class="itext">No pets yet.</div>'}</div>
       ${bbtn('data-send="1"', `<span>SEND</span><span class="c">${foodI()}${e.food * crew.length}</span>`, false, !!why)}
-      <div class="itext small">${msg} Pets that are babies, tired or hungry can't go.</div>`;
+      <div class="itext small">${msg} Pets that are babies, tired or hungry can't go.</div>` + vp.html;
   }
   if (b.kind === 'yard') {
     const tr = s.agents.filter(a => a.kind !== 'farmer' && S.enabledWorks(a).includes('training'));
@@ -762,6 +770,7 @@ function buildingBody(b) {
   if (b.kind === 'nest') return [b.id, s.eggs.length, S.homesUsed(s), S.homesTotal(s)].join() + `|${head}${d.blurb}</div><div class="cells"><span class="w">HOMES ${S.homesUsed(s)}/${S.homesTotal(s)}</span><span class="w">EGGS: ${s.eggs.length}</span></div>${bbtn('data-goto="pets"', '<span>OPEN PETS</span>')}`;
   return b.id + `|${head}${d.blurb}</div>`;
 }
+const RUI_BADGE = id => { const t = BADGES[id].text; return t + '.'; };
 const lootText = e => 'Brings back: ' + [...new Set(e.loot.map(([id]) => id.startsWith('seed:') ? 'rare seeds' : id.startsWith('egg:') ? PETS[id.slice(4)].name.toLowerCase() + ' eggs' : id === 'coins' ? 'coins' : ITEMS[id].name.toLowerCase()))].join(', ') + '.';
 function infoFor(id) {
   if (!id) return null;
@@ -847,7 +856,8 @@ function infoFor(id) {
     const moodOn = S.isUnlocked(s, 'sys:mood'), funOn = S.isUnlocked(s, 'sys:fun'), trOn = S.isUnlocked(s, 'sys:traits');
     const mv = moodOn ? (a._mv ?? S.moodValue(s, a)) : null, tier = mv == null ? '' : S.moodTier(mv), shown = (a.traits || []).filter(t => TRAITS[t] && !TRAITS[t].later);
     const bonus = moodOn ? S.petBonuses(s, a) : [];
-    return [id, relAsk === a.id, away, statusOf(a), moodOn ? 'm' : a.energy, a.speedLv, a.carryLv, a.baby, worksKey(a), S.canPay(s, sc), S.canPay(s, cc), pl, Math.floor(pxp), tier, funOn, trOn, shown.join('+'), S.arcadeXpBonus(s)].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}${a.name.toUpperCase()}</b>
+    const pk = RUI.pet(s, a);
+    return [pk.key, id, relAsk === a.id, away, statusOf(a), moodOn ? 'm' : a.energy, a.speedLv, a.carryLv, a.baby, worksKey(a), S.canPay(s, sc), S.canPay(s, cc), pl, Math.floor(pxp), tier, funOn, trOn, shown.join('+'), S.arcadeXpBonus(s)].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}${a.name.toUpperCase()}</b>
       ${d.name}${a.baby ? ' (baby)' : ''} · level ${pl} · ${statusOf(a)}</div>
       <div class="works">${jobs}</div>
       ${moodOn ? petStatsHtml(a, funOn) : `<div class="irow"><span>${ico(ICON.heart, 18)}</span>${bar(Math.max(0, a.energy) / S.cyclesOf(a, s))}</div>`}
@@ -857,6 +867,7 @@ function infoFor(id) {
       ${moodOn && !trOn ? '<div class="pb dim">Traits open at Farm level ' + S.unlockLevel('sys:traits') + '.</div>' : ''}
       <div class="irow"><span>${ico(UI.star, 18, false)}</span>${bar(pneed ? pxp / pneed : 1)}</div>
       <div class="cells"><span class="w">${ico(ICON.heart, 16)} FAVOURITE: +30%</span><span class="w">${foodI()}: ${S.upkeepOf(a)} PER REST</span></div>
+      ${pk.html}
       ${away ? '' : tb('speed', a.speedLv, sc, 'SPEED') + tb('carry', a.carryLv, cc, 'CARRY ' + S.capOf(a))}
       ${PET_LV.perks.map(([L, text]) => `<div class="unl${pl >= L ? ' got' : ''}"><b>LV ${L}</b>${text}</div>`).join('')}`;
   }
@@ -867,7 +878,7 @@ function plotInfo(key) {
   const [x, z] = key.split(',').map(Number), t = S.tileAt(s, x, z);
   if (!t || !t.crop) return null;
   const c = t.crop, C = S.cropById[c.id], q = c.q | 0, G = GRADES[q], m = c.m || [], v = S.harvestValue(s, t), L = S.luckOf(s, t), ripe = c.g >= 1, pct = Math.floor(c.g * 100);
-  const sl = S.soilOf(t), soilRow = S.isUnlocked(s, 'sys:soil') ? (sl >= SOIL.max ? `<div class="itext small">SOIL Lv ${sl} (best)</div>` : `<button class="sb soilb${s.coins >= S.soilCost(sl) ? '' : ' dim'}" data-soil="${key}"><span>SOIL LV ${sl} -> ${sl + 1}</span><span>${coinI()}${fmt(S.soilCost(sl))}</span></button>`) : '';
+  const sl = S.soilOf(t), soilRow = S.isUnlocked(s, 'sys:soil') ? (sl >= SOIL.max ? `<div class="itext small">SOIL Lv ${sl} (best)</div>` : `<button class="sb soilb${s.coins >= S.soilCost(sl) ? '' : ' dim'}" data-soil="${key}"><span>SOIL LV ${sl} -> ${Math.min(SOIL.max, sl + Math.floor(V.mods(s).soilMul))}</span><span>${coinI()}${fmt(S.soilCost(sl))}</span></button>`) : '';
   const left = S.timeLeft(s, t), lg = S.canReplant(s) ? t.lg | 0 : 0;
   const slots = Array.from({length: q}, (_, i) => m[i] ? `<div class="unl got"><b>${ico(MUTATIONS[m[i]].art, 18)}</b>${MUTATIONS[m[i]].name}: ${MUTATIONS[m[i]].text}</div>` : '<div class="unl"><b>-</b>Empty mutation slot</div>').join('');
   const k = [key, c.id, q, m.join('.'), pct, Math.ceil(c.wet), t.fert, t.lg, S.canReplant(s), Math.round(L.total * 100), S.arcadeCoinMul(s), Math.ceil(left / 5), S.soilOf(t), s.coins >= S.soilCost(S.soilOf(t))].join();
@@ -1257,6 +1268,7 @@ function panelClick(e) {
   else if (d.keep) { S.setSell(s, d.keep, !s.sell[d.keep]); toast(s.sell[d.keep] ? `New ${ITEMS[d.keep].name.toLowerCase()} is sold when picked.` : `New ${ITEMS[d.keep].name.toLowerCase()} goes into storage.`); A.ui('click'); }
   else if (d.deliver) { if (S.deliverOrder(s, +d.deliver)) { toast('A hauler will carry it to the board.'); A.ui('buy'); } else A.ui('deny'); }
   else if (d.skip) { S.skipOrder(s, +d.skip); A.ui('click'); }
+  else if (RUI.panelClick(d)) { /* the VOYAGE section (js/route-ui.js) did it */ }
   else if (d.dest) { tripTo = d.dest; A.ui('click'); }
   else if (d.crew) { const id = +d.crew; A.ui('click'); if (tripCrew.has(id)) tripCrew.delete(id); else if (tripCrew.size < MAX_CREW) tripCrew.add(id); else toast(`Up to ${MAX_CREW} pets per trip.`); }
   else if (d.send) {
@@ -1787,7 +1799,7 @@ for (const g of ['gesturestart', 'gesturechange', 'gestureend']) addEventListene
 addEventListener('touchmove', e => { if (e.touches.length > 1 && e.target !== cv) e.preventDefault(); }, {passive: false});
 const MOVE_KEYS = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'];
 addEventListener('keydown', e => {
-  if (!view || e.target.closest('input,textarea')) return;
+  if (!view || e.target.closest('input,textarea') || (RUI && RUI.on)) return;
   if (titled) { if (e.key === 'Escape' && !menuOpen && $('tCard').classList.contains('pick')) setPick(false); if (e.key !== 'Escape') return; }
   const k = e.key.toLowerCase();
   if (MOVE_KEYS.includes(k)) { view.keys[k] = true; e.preventDefault(); }
@@ -1830,6 +1842,10 @@ function simTick(maxSteps) {
 function handleEvents() {
   for (const e of s.events) {
     if (e.type === 'built') { const d = BUILDINGS[e.kind]; toast(`${d.label} is built!`, 3500, 1); menuKey = ''; infoKey = ''; }
+    else if (e.type === 'level' && !e.skill) { toast(`${e.name} is level ${e.level}!`, 4000, 1); menuKey = ''; infoKey = ''; }   // a pet's level from a Sky Route run
+    else if (e.type === 'badge') { toast(`${e.name} earned! ${RUI_BADGE(e.id)}`, 7000, 2); menuKey = ''; infoKey = ''; }
+    else if (e.type === 'voyage') { menuKey = ''; infoKey = ''; }
+    else if (e.type === 'ribbonBuy') { toast(`${RIBBON_STALL[e.id] ? RIBBON_STALL[e.id].name : 'Item'} bought.`); menuKey = ''; infoKey = ''; }
     else if (e.type === 'level') {
       const news = unlocksOf(e.skill).filter(u => u[0] === e.lv).map(u => u[3]);
       const fl = e.fl ? farmUnlocks().filter(u => u[0] === e.fl).map(u => u[2]) : [];
@@ -1895,24 +1911,26 @@ function tick(dt, draw = true, frameDt = 0) {
   if (arcUI.on && draw) arcUI.frame();
   const vdt = dt === undefined ? frameDt : Math.min(0.1, dt), bt = window.__pp && window.__pp.bt;
   if (bt && bt.on) bt.frame(vdt, draw);   // a battle (js/battle-ui.js, dev-only for now) is drawn INSTEAD of the farm: the farm draws nothing extra
-  else view.render(s, selected, draw, vdt);
+  else view.render(s, selected, draw && !(RUI && RUI.on), vdt);   // the Sky Route map covers the farm: nothing is drawn under it
 }
 // the view moves by the frame's own time (rAF timestamp snapped to the display refresh), so a pan glides evenly
 const frameClock = createFrameClock({maxDt: 0.1});
 function frame(t) { tick(undefined, true, frameClock.tick(t)); requestAnimationFrame(frame); }
 // test mode: the timers the real game runs with setInterval, on the virtual clock
 let goalT = 0, uiT = 0;
-function refreshUI() { renderMenu(); renderInfo(); updateChip(); syncSell(); syncPetStats(); syncPetTable(); gridMore(); }
+function refreshUI() { if (RUI) RUI.chip(); renderMenu(); renderInfo(); updateChip(); syncSell(); syncPetStats(); syncPetTable(); gridMore(); }
 function testTimers(dt, last) {
   if ((goalT += dt) >= 1) { goalT = 0; payGoals(); }
   if ((uiT += dt) >= 0.2 || last) { uiT = 0; refreshUI(); }
 }
 
 $('ver').textContent = VER_LABEL;
-Promise.all([loadSheets(SHEETS), document.fonts.load('16px Bramble').catch(() => {}), document.fonts.load('16px "Bramble Small"').catch(() => {}), otherTab(), prepareSlot()]).then(([, , , busy]) => {
+Promise.all([loadSheets([...SHEETS, 'battleui8', 'battle16', 'battle32']), document.fonts.load('16px Bramble').catch(() => {}), document.fonts.load('16px "Bramble Small"').catch(() => {}), otherTab(), prepareSlot()]).then(([, , , busy]) => {
   addSheet('ui8', uiSheet());
   if (busy) pause();
   s = load(); lastSim = Date.now(); owed = 0;
+  RUI = initRouteUI({S, A, toast, secs, itemIco, itemName: id => ITEMS[id] ? ITEMS[id].name : id, save: () => save(), refresh() { menuKey = ''; infoKey = ''; },
+    get s() { return s; }, get view() { return view; }});
   if (lostSlot) { saveBlocked = true; banner('This farm could not be read from the browser storage. Reload the page to try again. Until then nothing here is saved.'); }
   if (!agentPage && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});   // ask the browser not to clear the saved farms
   if (s.notice && s.notice.dockRefund) { const n = s.notice.dockRefund; delete s.notice.dockRefund; toast(`Docks are now Fishing ponds: your ${n} coins for the docks were refunded.`, 7000, 3); save(true); }   // pri 3: shown first, milestones wait their turn
@@ -1922,7 +1940,7 @@ Promise.all([loadSheets(SHEETS), document.fonts.load('16px Bramble').catch(() =>
   buildTabs(); setTool(null); openMenu(false);
   // sound starts on the first click, tap or key (browsers block it before); ?mute never starts it, so tests stay silent
   if (!new URLSearchParams(location.search).has('mute')) { const go = () => { removeEventListener('pointerdown', go, true); removeEventListener('keydown', go, true); A.init(); }; addEventListener('pointerdown', go, true); addEventListener('keydown', go, true); }
-  window.__pp = {get s() { return s; }, view, openMenu, setTool, save, S, selB(id) { selB = id; infoKey = ''; renderInfo(); },
+  window.__pp = {get s() { return s; }, view, rt: RUI, V, openMenu, setTool, save, S, selB(id) { selB = id; infoKey = ''; renderInfo(); }, selA(id) { selected = id; selB = null; selP = null; infoKey = ''; renderInfo(); },
     replace(txt) { saveBlocked = true; ls.set(KEY, txt); location.reload(); }};   // dev: load another save
   // agent dev API (js/dev.js, no UI): only with ?dev in the address, never for players
   if (new URLSearchParams(location.search).has('dev')) import('./dev.js').then(m => m.startDev(window.__pp)).catch(e => console.warn('dev tools:', e));
