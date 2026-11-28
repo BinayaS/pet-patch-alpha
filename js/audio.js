@@ -16,6 +16,9 @@ const SFX = {
   rockbreak: [2, 0.7], hammer: [3, 0.5], place: [1, 0.8], click: [3, 0.5], hover: [2, 0.25], open: [1, 0.45], close: [1, 0.45],
   select: [1, 0.5], buy: [1, 0.55], deny: [1, 0.5], toast: [1, 0.3], net: [1, 0.55], cook: [1, 0.55], hatch: [2, 0.6],
   eat: [2, 0.35], treefall: [1, 0.6], catch: [1, 0.6], honey: [1, 0.5], levelup: [1, 0.6], goal: [1, 0.6], built: [1, 0.6],
+  // the arcade cabinet (synthesised in Sound Forge, loudness -11 to -26 LUFS: the trims are the mix; ticks and clinks are quiet on purpose)
+  pp_arc_tick: [3, 0.25], pp_arc_land: [2, 0.35], pp_arc_whir: [1, 0.25], pp_arc_clunk: [2, 0.45], pp_arc_ding: [3, 0.35], pp_arc_goal: [1, 0.4],
+  pp_arc_stamp: [1, 0.4], pp_arc_boss: [1, 0.45], pp_arc_flip: [2, 0.35], pp_arc_slide: [1, 0.3], pp_arc_clink: [3, 0.3], pp_arc_crack: [1, 0.4], pp_arc_boom: [1, 0.5],
 };
 const DAY_TRACKS = ['sunny-rows', 'morning-patch', 'sky-daydream', 'lazy-afternoon'], NIGHT_TRACK = 'night-lullaby';
 const TRACK_SEC = 150;   // every music track is 150 s long (used when the browser cannot tell the length)

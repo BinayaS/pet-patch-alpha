@@ -195,18 +195,19 @@ export function juice(g, c, info, K) {
   const {fx, v, dt} = info, sp = g.spinT, sch = g.sch;
   if (v.spin === undefined) { v.spin = g.spinNo; v.si = sch ? sch.steps.length : 0; v.stop = [true, true, true]; v.hint = 0; v.done = true; }
   fx.count('score', g.applied || !sch ? g.score : g.score + (v.si > 0 ? sch.steps[Math.min(v.si, sch.steps.length) - 1].run : 0)); K.hudTick(info, K, c.target);
-  if (g.spinNo !== v.spin) { v.spin = g.spinNo; v.si = 0; v.stop = [false, false, false]; v.hint = 0; v.done = false; fx.count('run', 0, true); K.snd('click', 0.7, 0.7); fx.shake(0.12); }
+  if (g.spinNo !== v.spin) { v.spin = g.spinNo; v.si = 0; v.stop = [false, false, false]; v.hint = 0; v.done = false; fx.count('run', 0, true); v.whir2 = false; K.snd('click', 0.7, 0.7); K.snd('pp_arc_whir', 1, 1); fx.shake(0.12); }
   if (!sch || sp < 0) return;
-  for (let col = 0; col < 3; col++) if (!v.stop[col] && sp >= sch.stops[col] + 0.1) { v.stop[col] = true; if (col !== g.held) { K.snd('place', 0.8, 0.7 + 0.08 * col); fx.shake(0.3); } }
+  for (let col = 0; col < 3; col++) if (!v.stop[col] && sp >= sch.stops[col] + 0.1) { v.stop[col] = true; if (col !== g.held) { K.snd('pp_arc_clunk', 1, 0.9 + 0.08 * col); fx.shake(0.3); } }
   const last = Math.max(...sch.stops);
-  if (sch.big && sp > sch.stops[0] && sp < last && sp - v.hint > 0.09) { v.hint = sp; K.snd('hover', 0.4, 1 + 0.5 * (sp - sch.stops[0]) / BIGWAIT); }   // anticipation ticks
+  if (!v.whir2 && sp > 0.3 && sp < last - 0.15) { v.whir2 = true; K.snd('pp_arc_whir', 1, 0.9); }   // the whir is 0.3 s: a second one covers the longer spins
+  if (sch.big && sp > sch.stops[0] && sp < last && sp - v.hint > 0.09) { v.hint = sp; K.snd('pp_arc_tick', 1, 1.6 + 0.8 * (sp - sch.stops[0]) / BIGWAIT); }   // anticipation ticks
   while (v.si < sch.steps.length && sch.steps[v.si].at <= sp) {
     const s = sch.steps[v.si], i = v.si; v.si++;
     const [cx, cy] = cellC(s.line ? s.line[1] : s.i);   // the points show as a label under the symbol (drawn in draw), never as a pop on it
-    fx.count('run', s.run); K.snd('coin', 0.5, 1 + 0.07 * i);
+    fx.count('run', s.run); K.snd('pp_arc_ding', 0.5, 1 + 0.07 * i);
     fx.burst(cx, cy, 3, ['#ffffff', '#ffd166', '#e8872b'], {speed: 24, life: 0.3});
   }
-  if (g.applied && !v.done) { v.done = true; if (g.res.total >= Math.max(8, 1.6 * (c.target || 0) / SPINS)) { fx.confetti(60, 60, 24); fx.hitstop(0.06); fx.shake(0.6); K.snd('place', 0.7, 1.2); } }
+  if (g.applied && !v.done) { v.done = true; if (g.res.total >= Math.max(8, 1.6 * (c.target || 0) / SPINS)) { fx.confetti(60, 60, 24); fx.hitstop(0.06); fx.shake(0.6); K.snd('pp_arc_goal', 1, 1); } }
 }
 export function draw(g2, g, c, info, K) {
   const {R, T, TC, TR, C, E, line} = K, sp = g.spinT, sch = g.sch, fx = info.fx, now = fx.t;
@@ -272,5 +273,8 @@ export function draw(g2, g, c, info, K) {
   T(g2, g.holdLeft <= 0 ? 'HOLD USED' : g.hold >= 0 ? 'HOLD ' + COLN[g.hold] : 'HOLD READY', px, 72, g.holdLeft <= 0 ? C.dim : g.hold >= 0 ? C.gold : C.green);
   if (g.m.day && g.spinNo === 0) T(g2, 'FIRST X2', px, 82, C.gold);
   if (g.m.dry) T(g2, 'RAIN IS DRY', px, 92, C.red);
+  const need = Math.max(0, c.target - Math.floor(fx.val('score', g.score))), sl = Math.max(0, g.n - g.spinNo);   // the lower right: what is still needed, and what each spin must give
+  T(g2, need ? 'NEED ' + need : 'TARGET MET', px, 104, need ? C.ink : C.green);
+  if (need && sl) T(g2, '~' + Math.ceil(need / sl) + ' A SPIN', px, 112, C.dim);
   if (c.bosses.length) TC(g2, c.bosses.map(b => bosses.find(x => x.id === b).name.toUpperCase()).join(' + '), 80, 118, C.red);
 }

@@ -172,23 +172,23 @@ const balls = g => { const n = GUESSES + g.m.steady, step = n > 9 ? 6 : 8; retur
 export function juice(g, c, info, K) {
   const {fx, v} = info, e = elapsed(g), rev = e >= REV, pv = g.pv && !rev;
   if (v.init === undefined) { v.init = 1; v.res = g.res; v.fx = g.fx; v.rev = true; v.hold = false; fx.count('pot', g.pot, true); fx.count('score', g.score, true); }
-  if (g.res !== v.res) { v.res = g.res; v.rev = false; K.snd('hover', 0.6, 0.7); K.snd('click', 0.5, 1.4); }   // the next card lifts
+  if (g.res !== v.res) { v.res = g.res; v.rev = false; K.snd('pp_arc_slide', 1, 1); }   // the next card lifts
   if (g.fx && g.fx !== v.fx && rev) {   // a bank: coins fly from the pot (round the left margin, not over the cards) to the score, then the score counts up
     v.fx = g.fx; const val = Number(g.fx.txt.slice(1)) || 0, n = Math.min(8, 3 + (val / 5 | 0));
     v.hold = true; v.old = g.score - val; fx.pop(POT[0], POP_Y, g.fx.txt, 'gold', true, {rise: 0}); fx.shake(0.2);
-    fx.fly(22, POT[1] - 4, 6, 8, n, '#ffd166', 0.4, i => { K.snd('coin', 0.5, 1 + 0.05 * i); if (i === n - 1) v.hold = false; }, [1, 60]);
+    fx.fly(22, POT[1] - 4, 6, 8, n, '#ffd166', 0.4, i => { K.snd('pp_arc_clink', 1, 1 + 0.05 * i); if (i === n - 1) v.hold = false; }, [1, 60]);
   }
   fx.count('pot', pv ? g.pv.pot : g.pot); fx.count('score', pv ? g.pv.score : v.hold ? v.old : g.score); K.hudTick(info, K, c.target);
   if (!v.rev && rev && g.res) {
-    v.rev = true; const r = g.res, pr = g.pv ? g.pv.pot : 0, st = g.streak, tot = balls(g);
+    v.rev = true; const r = g.res, pr = g.pv ? g.pv.pot : 0, st = g.streak, tot = balls(g); K.snd('pp_arc_flip', 1, 1);
     if (r.ok) {
-      K.snd('coin', 0.8, 1 + 0.09 * Math.min(10, st)); fx.shake(0.1 + 0.07 * st); fx.pop(GAP, RES_Y, '+' + r.gain, 'gold', ('+' + r.gain).length <= 4, {rise: 6, dur: 0.5});
+      K.snd('pp_arc_ding', 0.8, 1 + 0.09 * Math.min(10, st)); fx.shake(0.1 + 0.07 * st); fx.pop(GAP, RES_Y, '+' + r.gain, 'gold', ('+' + r.gain).length <= 4, {rise: 6, dur: 0.5});
       fx.burst(GAP, RES_Y - 6, 4 + Math.min(8, st * 2), ['#ffffff', '#ffd166', '#e8872b'], {speed: 40, life: 0.4, up: true});
       if (st > 1) v.sp = fx.t;
       if (st >= 3) fx.confetti(GAP, RES_Y - 8, 6 + st);
-    } else if (r.kept) { K.snd('place', 0.7, 1); fx.pop(GAP, RES_Y, 'SAVED', 'gold', false, {rise: 6, dur: 0.5}); fx.shake(0.2); }
+    } else if (r.kept) { K.snd('pp_arc_ding', 0.7, 0.8); fx.pop(GAP, RES_Y, 'SAVED', 'gold', false, {rise: 6, dur: 0.5}); fx.shake(0.2); }
     else {
-      K.snd('deny', 0.9, 1); fx.shake(0.5); fx.hitstop(0.06); fx.flash(0.25); v.lostT = fx.t;
+      K.snd('deny', 0.9, 1); K.snd('pp_arc_clunk', 0.8, 0.7); fx.shake(0.5); fx.hitstop(0.06); fx.flash(0.25); v.lostT = fx.t;
       fx.pop(GAP, RES_Y, r.tie ? 'TIE' : 'LOST', 'red', false, {rise: 6, dur: 0.5});
       if (pr > 0) { fx.burst(POT[0], POT[1] - 6, Math.min(18, 4 + (pr / 3 | 0)), ['#ffd166', '#e8a93a', '#8a5a35'], {speed: 55, up: true, life: 0.55}); fx.pop(POT[0], POP_Y, '-' + pr, 'red', true, {rise: 0}); }
       fx.burst(154 - g.left * tot.step, 6, 8, ['#ff8fb8', '#e0605a', '#a8323f'], {speed: 36, life: 0.4});   // a guess ball breaks
@@ -237,5 +237,8 @@ export function draw(g2, g, c, info, K) {
     v.ba = v.ba === undefined ? a : K.ease(v.ba, a, 16, info.dt); v.bb = v.bb === undefined ? b : K.ease(v.bb, b, 16, info.dt);
     R(g2, C.green, 20, 110, Math.round(v.ba), 3); R(g2, C.blue, 140 - Math.round(v.bb), 110, Math.round(v.bb), 3);
   }
+  // the bottom row: what the floor still needs and how many guesses are left (the boss name stays in the middle)
+  const need = Math.max(0, c.target - Math.floor(fx.val('score', g.score)));
+  T(g2, need ? 'NEED ' + need : 'TARGET MET', 20, 119, need ? C.ink : C.green); TR(g2, 'GUESSES ' + left, 140, 119, C.dim);
   if (c.bosses.length) TC(g2, c.bosses.map(b => bosses.find(x => x.id === b).name.toUpperCase()).join(' + '), 80, 119, C.red);
 }

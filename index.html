@@ -7,8 +7,8 @@
 <style>
 /* THE PIXEL RULE (UI): one UI pixel = 2 CSS px. Icons draw at 2 CSS px per art pixel, our Bramble fonts (art/font) at 16px
    (one font pixel = 2 CSS px), borders and outlines in 2px steps. Bramble = mixed-case text, Bramble Small = caps labels. */
-@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.18.6) format('woff2');font-display:block}
-@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.18.6) format('woff2');font-display:block}
+@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.18.7) format('woff2');font-display:block}
+@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.18.7) format('woff2');font-display:block}
 /* UI look (v1.4): the farm's own palette and shape language (Hades: UI drawn in the world's art) as a Stardew-style
    hotbar. Cream paper, wood edges, a dark brown outline, leaf green = can afford / done, soft red = can't. */
 :root{--u:2px;--hb:60px;
@@ -289,7 +289,8 @@ html.mq-narrow .lg-arcade .c-bonus{display:none}
 .arc-mini:active{transform:translateY(2px) scale(1.05,.9)}.arc-mini:disabled{opacity:.5;cursor:default;transform:none}
 .arc-cards{display:flex;flex-direction:column;gap:calc(var(--u)*2)}
 .arc-card{display:block;width:100%;padding:calc(var(--u)*2) calc(var(--u)*3) calc(var(--u)*3);text-align:left;background:#241431;color:#cdb8e8;font:calc(var(--u)*8)/calc(var(--u)*9) var(--f-small);box-shadow:inset 0 0 0 calc(var(--u)*1) #6d4388}
-.arc-card:hover{background:#2f1b42}.arc-card:active{transform:translateY(2px) scale(1.02,.94)}
+.arc-card:hover{background:#2f1b42;box-shadow:inset 0 0 0 calc(var(--u)*1) #b07be0}.arc-tab:hover{background:#4a2f7a}.arc-tab.on:hover{background:var(--gold)}.arc-row:hover{background:#241431}
+@keyframes arcpop{0%{transform:scale(1.35)}55%{transform:scale(.9)}100%{transform:none}}.arc-pane.land .arc-st,.arc-pane.land .arc-pip.cur,.arc-pane.land .arc-h>span{animation:arcpop .28s ease-out 1}.arc-card:active{transform:translateY(2px) scale(1.02,.94)}
 .arc-card b{display:flex;justify-content:space-between;align-items:baseline;gap:calc(var(--u)*4)}.arc-card i{font-style:normal;color:#8f86b0}.arc-card span{display:block}
 .arc-card.r-rare{box-shadow:inset 0 0 0 calc(var(--u)*1) #5aa9e6}.arc-card.r-legendary{box-shadow:inset 0 0 0 calc(var(--u)*1) var(--gold),0 0 0 calc(var(--u)*1) #ffd16655}
 .arc-card.r-rare i,b.r-rare{color:#5aa9e6}.arc-card.r-legendary i,b.r-legendary{color:var(--gold)}b.r-common{color:#fff}
@@ -746,11 +747,11 @@ applyUI();
 <div id="err">The 3D library did not load. Reload the page to try again.</div>
 <script src="vendor/three.min.js"></script>
 <!-- the version tag on every game file: bump it on each release so browsers fetch fresh copies (sprites follow it too) -->
-<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.18.6", "./js/view.js": "./js/view.js?v=1.18.6", "./js/sim.js": "./js/sim.js?v=1.18.6",
-  "./js/data.js": "./js/data.js?v=1.18.6", "./js/models.js": "./js/models.js?v=1.18.6", "./js/goals.js": "./js/goals.js?v=1.18.6", "./js/dev.js": "./js/dev.js?v=1.18.6", "./js/audio.js": "./js/audio.js?v=1.18.6", "./js/font.js": "./js/font.js?v=1.18.6",
-  "./js/arcade.js": "./js/arcade.js?v=1.18.6", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.18.6", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.18.6", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.18.6", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.18.6", "./js/frame_clock.js": "./js/frame_clock.js?v=1.18.6",
-  "./js/battle.js": "./js/battle.js?v=1.18.6", "./js/battle-data.js": "./js/battle-data.js?v=1.18.6", "./js/battle-ui.js": "./js/battle-ui.js?v=1.18.6", "./js/arena.js": "./js/arena.js?v=1.18.6",
-  "./js/voyage.js": "./js/voyage.js?v=1.18.6", "./js/route-ui.js": "./js/route-ui.js?v=1.18.6", "./js/route.js": "./js/route.js?v=1.18.6", "./js/route-data.js": "./js/route-data.js?v=1.18.6"}}</script>
+<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.18.7", "./js/view.js": "./js/view.js?v=1.18.7", "./js/sim.js": "./js/sim.js?v=1.18.7",
+  "./js/data.js": "./js/data.js?v=1.18.7", "./js/models.js": "./js/models.js?v=1.18.7", "./js/goals.js": "./js/goals.js?v=1.18.7", "./js/dev.js": "./js/dev.js?v=1.18.7", "./js/audio.js": "./js/audio.js?v=1.18.7", "./js/font.js": "./js/font.js?v=1.18.7",
+  "./js/arcade.js": "./js/arcade.js?v=1.18.7", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.18.7", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.18.7", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.18.7", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.18.7", "./js/frame_clock.js": "./js/frame_clock.js?v=1.18.7",
+  "./js/battle.js": "./js/battle.js?v=1.18.7", "./js/battle-data.js": "./js/battle-data.js?v=1.18.7", "./js/battle-ui.js": "./js/battle-ui.js?v=1.18.7", "./js/arena.js": "./js/arena.js?v=1.18.7",
+  "./js/voyage.js": "./js/voyage.js?v=1.18.7", "./js/route-ui.js": "./js/route-ui.js?v=1.18.7", "./js/route.js": "./js/route.js?v=1.18.7", "./js/route-data.js": "./js/route-data.js?v=1.18.7"}}</script>
 <script type="module">import './js/main.js';</script>
 </body>
 </html>

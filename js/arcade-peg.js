@@ -226,11 +226,11 @@ export function juice(g, c, info, K) {
       v.hp[key(h.i, h.j)] = {t: 0, k: h.k, kk, order: v.order++, spring: h.kick ? 0 : -1};
       fx.burst(sx, sy, kk === 1 ? 3 : 5, cols, {speed: 26, life: 0.35});
       marginPop(v, fx, h.x, sy, '+' + h.pts, popKind(h.pts));
-      K.snd(kk === 2 ? 'coin' : 'pick', 0.55, Math.pow(2, SCALE[Math.min(h.n - 1, SCALE.length - 1)] / 12));
+      K.snd(kk === 2 ? 'pp_arc_ding' : 'pp_arc_tick', kk === 2 ? 0.5 : 1, Math.pow(2, SCALE[Math.min(h.n - 1, SCALE.length - 1)] / 12));
       v.peb = h.tot * h.mul; fx.count('peb', v.peb);
-      if (h.kick) { K.snd('place', 0.6, 1.5); fx.ring(sx, sy, '#7ed957', 7, 0.25); }
+      if (h.kick) { K.snd('pp_arc_clink', 1, 1.2); fx.ring(sx, sy, '#7ed957', 7, 0.25); }
       if (h.clr.length || kk === 3) {   // a bomb: a ring burst, a shake and every peg it clears lights up
-        fx.ring(sx, sy, '#ff9a8f', 16, 0.35); fx.shake(0.55); fx.hitstop(0.05); K.snd('rockbreak', 0.7, 1.1);
+        fx.ring(sx, sy, '#ff9a8f', 16, 0.35); fx.shake(0.55); fx.hitstop(0.05); K.snd('pp_arc_boom', 0.9, 1);
         for (const q of h.clr) { v.hp[key(q[0], q[1])] = {t: 0, k: q[2], kk: q[2], order: v.order++, spring: -1}; fx.burst(GX + q[3], q[4], 3, ['#ffffff', '#ff9a8f', '#e0605a'], {speed: 22, life: 0.3}); }
       }
     }
@@ -241,7 +241,7 @@ export function juice(g, c, info, K) {
       fx.count('peb', b.val); v.peb = b.val; v.pebT = fx.t;
       fx.burst(sx, 97, big ? 12 : 6, ['#ffffff', '#ffd166', '#e8872b', '#6d4388'], {speed: 40, life: 0.5, up: true});
       if (big) { fx.confetti(sx, 94, 14); fx.hitstop(0.07); fx.shake(0.55); } else fx.shake(0.25);
-      K.snd(big ? 'goal' : 'coin', 0.7, 0.9 + 0.12 * Math.min(4, mul));
+      K.snd('pp_arc_land', 1, 1); K.snd('pp_arc_ding', big ? 0.9 : 0.5, 0.9 + 0.12 * Math.min(4, mul));
       if (g.air.every(a => a.paid)) {   // the last pebble of the drop: the lit pegs pop away in order
         v.popQ = Object.keys(v.hp).map(Number).sort((a, z) => v.hp[a].order - v.hp[z].order); v.popT = 0; v.popI = 0; v.popGap = Math.min(0.035, 0.4 / Math.max(1, v.popQ.length));
       }
@@ -257,7 +257,7 @@ export function juice(g, c, info, K) {
     v.popT += dt;
     while (v.popQ.length && v.popT >= v.popI * v.popGap) {
       const k = v.popQ.shift(), h = v.hp[k]; delete v.hp[k]; v.popI++;
-      if (h) { const i = Math.floor(k / 16), j = k % 16, px = GX + rowX0(i) + 14 * j + offOf(g, i, g.mt); fx.burst(px, Y0 + DY * i, 2, ['#ffffff', '#cfc8e8', '#6d4388'], {speed: 16, life: 0.25}); K.snd('click', 0.3, 1 + 0.04 * v.popI); }
+      if (h) { const i = Math.floor(k / 16), j = k % 16, px = GX + rowX0(i) + 14 * j + offOf(g, i, g.mt); fx.burst(px, Y0 + DY * i, 2, ['#ffffff', '#cfc8e8', '#6d4388'], {speed: 16, life: 0.25}); K.snd('pp_arc_tick', 0.6, 1.4 + 0.04 * v.popI); }
     }
   }
   if (v.slot) { v.slot.t += dt; if (v.slot.t > 0.6) v.slot = null; }

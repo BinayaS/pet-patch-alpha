@@ -4,7 +4,6 @@
 // and panes are rebuilt only when their state key changes and patched in place while values tick, so a click is never lost.
 // No hint lines on screen (owner, 2026-11-27): the buttons say what to do.
 import {drawText, measure} from './font.js';
-import {createFrameClock} from './frame_clock.js';
 import {CAB, ARCADE, PRIZES, ARCADE_BONUS, ctxOfRun, itemOf} from './arcade.js';
 
 export const W = 160, H = 120;
@@ -172,7 +171,7 @@ function hudTick(info, K, target) {
   const {fx, v} = info, sc = fx.val('score', 0);
   if (v.hudOk === undefined) { v.hudOk = sc >= target; v.hudT = -9; return; }
   if (!v.hudOk && sc >= target && target > 0) {
-    v.hudOk = true; v.hudT = fx.t; fx.burst(BAR.x + BAR.w, BAR.y + 1, 16, ['#ffffff', '#ffd166', '#e8a93a', '#6d4388'], {speed: 50, life: 0.5, up: true}); fx.ring(BAR.x + BAR.w, BAR.y + 1, '#ffd166', 9, 0.35); K.snd('goal', 0.6, 1.2);
+    v.hudOk = true; v.hudT = fx.t; fx.burst(BAR.x + BAR.w, BAR.y + 1, 16, ['#ffffff', '#ffd166', '#e8a93a', '#6d4388'], {speed: 50, life: 0.5, up: true}); fx.ring(BAR.x + BAR.w, BAR.y + 1, '#ffd166', 9, 0.35); K.snd('pp_arc_goal', 1, 1);
   }
 }
 function hudDraw(g2, info, K, sc, target) {
@@ -210,7 +209,10 @@ export function initArcadeUI(env) {
   const scr = cv.parentElement, vp = document.createElement('div'), sh = document.createElement('div');   // screen > clip > shaken layer > canvas + pane
   vp.className = 'arc-vp'; sh.className = 'arc-sh'; scr.appendChild(vp); vp.appendChild(sh); sh.append(cv, pane);
   const TEST = new URLSearchParams(location.search).has('test');
-  const snd = (name, vol = 1, rate = 1) => { if (env.A.fx) env.A.fx(name, vol, rate); };
+  const cuItem = el => { const f = el.dataset.from === undefined ? 0 : Number(el.dataset.from); return {el, to: Number(el.dataset.count), v: f, shown: f, from: f}; };
+  const tix = () => { const t = st().arcade.tickets || 0, f = ui.tixSeen === undefined ? t : ui.tixSeen; return `<i data-count="${t}" data-from="${f}">${fmt(f)}</i>`; };
+  const lastSnd = {}, MINGAP = {pp_arc_tick: 0.04, pp_arc_clink: 0.05, pp_arc_ding: 0.06, pp_arc_flip: 0.1};   // seconds between two plays of the quiet repeat sounds: a few per frame at most, never a rattle
+  const snd = (name, vol = 1, rate = 1) => { const n = performance.now() / 1000; if (MINGAP[name] && n - (lastSnd[name] || -9) < MINGAP[name]) return; lastSnd[name] = n; if (env.A.fx) env.A.fx(name, vol, rate); };
   K.snd = snd;
   const fx = makeFx(snd), HOLD = 0.9;   // HOLD: seconds the floor stays on screen under the stamp before the next screen
   const ui = {on: false, cab: null, tab: 'play', heat: 0, held: [], fc: null, keyPane: '', keyPad: '', keyStrip: '', keyOwn: '', tip: '', sure: false, f: 2, lw: 0, lh: 0, lay: true, ph: '', endT: -1, auto: false, vG: null, v: {}, cu: [], shake: ''};
@@ -220,7 +222,7 @@ export function initArcadeUI(env) {
   function open(kind) {
     const s = st(), why = env.readOnly() ? 'This save is read-only' : S.arcadeProblem(s, kind);
     if (why) { A.ui('deny'); toast(why + '.'); return false; }
-    ui.on = true; ui.fc = createFrameClock({maxDt: TEST ? 5 : 0.1}); fx.reset(); fx.fast = false; ui.vG = null; ui.ph = ''; ui.endT = -1; ui.auto = false; ui.lay = true; ui.cab = kind; ui.tab = 'play'; ui.heat = Math.min(ui.heat, s.arcade.heat[kind]); ui.held = []; ui.keyPane = ui.keyPad = ui.keyStrip = ui.keyOwn = ''; ui.tip = ''; ui.sure = false;
+    ui.on = true; fx.reset(); fx.fast = false; ui.vG = null; ui.ph = ''; ui.endT = -1; ui.auto = false; ui.lay = true; ui.cab = kind; ui.tab = 'play'; ui.heat = Math.min(ui.heat, s.arcade.heat[kind]); ui.held = []; ui.keyPane = ui.keyPad = ui.keyStrip = ui.keyOwn = ''; ui.tip = ''; ui.sure = false;
     S.arcadeOpen(s, true); root.classList.add('on'); $('arcTitle').textContent = BUILDINGS[kind].label.toUpperCase(); A.ui('open');
     layout(); if (env.onOpen) env.onOpen(); frame(); return true;
   }
@@ -246,7 +248,7 @@ export function initArcadeUI(env) {
     const s = st(), A_ = s.arcade;
     if (!run) return `<div class="arc-tabs">${[['play', 'PLAY'], ['prizes', 'PRIZES'], ['codex', 'CODEX']].map(([k, n]) => `<button class="arc-tab${ui.tab === k ? ' on' : ''}" data-a="tab" data-i="${k}">${n}</button>`).join('')}<span class="arc-st">${ICON.ticket}${fmt(A_.tickets)}</span></div>`;
     let pips = ''; for (let f = 1; f <= ARCADE.floors; f++) pips += `<i class="arc-pip${f <= run.cleared ? ' done' : f === run.floor && run.phase !== 'won' ? ' cur' : ''}${f === ARCADE.floors ? ' boss' : ''}">${f === ARCADE.floors ? 'B' : f}</i>`;
-    return `<div class="arc-map">${pips}</div><span class="arc-st">${ICON.heart}${run.hearts}</span><span class="arc-st">${ICON.chip}${run.chips}</span><span class="arc-st">${ICON.ticket}${fmt(A_.tickets)}</span>${run.heat ? `<span class="arc-st heat">H${run.heat}</span>` : ''}`;
+    return `<div class="arc-map">${pips}</div><span class="arc-st">${ICON.heart}${run.hearts}</span><span class="arc-st">${ICON.chip}${run.chips}</span><span class="arc-st">${ICON.ticket}${tix()}</span>${run.heat ? `<span class="arc-st heat">H${run.heat}</span>` : ''}`;
   }
   // ---------- the panes (DOM inside the screen) ----------
   const card = (i, id, extra = '') => { const it = itemOf(ui.cab, id); return `<button class="arc-card r-${it.rar}" data-a="pick" data-i="${i}"><b>${esc(it.name)}<i>${RARITY[it.rar]}${it.stack ? ' - STACKS' : ''}</i></b><span>${esc(it.text)}</span>${extra}</button>`; };
@@ -258,7 +260,7 @@ export function initArcadeUI(env) {
           const own = A_.unlocks[p.id];
           return `<div class="arc-row${own ? ' own' : ''}"><span><b>${esc(p.name)}</b>${esc(p.text)}</span>${own ? '<em>OWNED</em>' : `<button class="arc-mini" data-a="prize" data-i="${p.id}"${A_.tickets < p.cost ? ' disabled' : ''}>${ICON.ticket}${p.cost}</button>`}</div>`;
         }).join('');
-        return `<div class="arc-h">PRIZE COUNTER<span>${ICON.ticket}${fmt(A_.tickets)}</span></div>${rows}`;
+        return `<div class="arc-h">PRIZE COUNTER<span>${ICON.ticket}${tix()}</span></div>${rows}`;
       }
       if (ui.tab === 'codex') {
         const cx = A_.codex[ui.cab];
@@ -331,18 +333,18 @@ export function initArcadeUI(env) {
   }
 
   // ---------- one frame: the state may have changed (the sim ticks), so sync the DOM and draw the floor ----------
-  function frame() {
+  function frame(fdt) {   // fdt = the game loop's frame dt (seconds); none when the cabinet opens
     if (!ui.on) return;
     const s = st(), run = runOf(), other = s.arcade.run && !run;
     if (other || !s.arcade.run && ui.cab && !CAB[ui.cab]) { close(); return; }
-    const raw = ui.fc.tick(performance.now()), dt = raw * (fx.fast ? 3 : 1);   // the frame clock's even dt; a tap runs everything at 3x
+    const raw = fdt > 0 ? Math.min(TEST ? 5 : 0.1, fdt) : 0, dt = raw * (fx.fast ? 3 : 1);   // the frame clock's even dt; a tap runs everything at 3x
     const phase = run ? run.phase : '';
     if (phase !== ui.ph) {   // a floor just ended: the stamp slams in over the frozen floor
       ui.ph = phase; ui.endT = phase === 'floorend' ? 0 : -1; ui.auto = false;
       if (phase === 'floorend') {
         const r = run.res, boss = run.floor === ARCADE.floors;
         fx.stamp(r.ok ? (boss ? 'BOSS' : 'CLEAR') : 'MISS', r.ok ? C.gold : C.red, `SCORE ${r.score} / ${r.target}`);
-        fx.shake(0.7); fx.flash(0.45); fx.hitstop(0.05); snd('place', 0.9, 0.6); A.ui(r.ok ? 'goal' : 'deny'); if (r.ok) fx.confetti(80, 60, boss ? 44 : 26);
+        fx.shake(0.7); fx.flash(0.45); fx.hitstop(0.05); snd(r.ok ? (boss ? 'pp_arc_boss' : 'pp_arc_stamp') : 'pp_arc_crack', 1, 1); A.ui(r.ok ? 'goal' : 'deny'); if (r.ok) fx.confetti(80, 60, boss ? 44 : 26);
       }
     }
     if (ui.endT >= 0) ui.endT += dt;
@@ -352,7 +354,7 @@ export function initArcadeUI(env) {
     if (phase === 'floorend' && ui.endT >= HOLD && run.res.ok && !ui.auto) { ui.auto = true; press('next'); return; }   // a cleared floor goes straight on to the draft
     if (floor && ui.held.length) for (const h of ui.held) S.arcadeAct(s, 'move', h * dt);
     const ks = (run ? 'r' : 'l') + JSON.stringify([ui.tab, run && [run.cleared, run.floor, run.hearts, run.chips, run.tickets, run.phase === 'won']]) + s.arcade.tickets;
-    if (ks !== ui.keyStrip) { ui.keyStrip = ks; strip.innerHTML = buildStrip(run); }
+    if (ks !== ui.keyStrip) { ui.keyStrip = ks; strip.innerHTML = buildStrip(run); ui.cuS = [...strip.querySelectorAll('[data-count]')].map(cuItem); }
     $('arcGive').style.display = run && run.phase !== 'won' && run.phase !== 'lost' ? '' : 'none';
     const sure = ui.sure ? 'SURE?' : 'GIVE UP'; if ($('arcGive').textContent !== sure) $('arcGive').textContent = sure;
     const kp = inGame ? 'floor' : JSON.stringify([ui.cab, ui.tab, ui.heat, run && [run.phase, run.floor, run.hearts, run.chips, run.rerolls, run.offers, run.shop && [run.shop.items.map(i => i.sold), run.shop.removed], run.res, run.payout]]) + (run ? '' : [s.arcade.tickets, Object.keys(s.arcade.unlocks).length, s.arcade.plays[ui.cab]].join());
@@ -361,14 +363,16 @@ export function initArcadeUI(env) {
       if (!inGame) {
         pane.innerHTML = paneHtml(run); pane.scrollTop = ui.keyPane === ui.lastPaneKey ? top : 0; ui.lastPaneKey = kp;
         pane.classList.remove('in'); void pane.offsetWidth; pane.classList.add('in');   // screen change: a 0.2 s slide-in
-        ui.cu = [...pane.querySelectorAll('[data-count]')].map(el => ({el, to: Number(el.dataset.count), v: 0, shown: -1}));
+        ui.cu = [...pane.querySelectorAll('[data-count]')].map(cuItem);
+        if (ui.landed) { ui.landed = false; pane.classList.add('land'); } else pane.classList.remove('land');   // after a pick or a buy the new screen's chips and pips pop once
       }
     }
-    for (const c of ui.cu) {   // numbers on the result screens tick up (big ones faster)
+    for (const c of ui.cu.concat(ui.cuS || [])) {   // numbers on the result screens and the ticket totals tick up (big ones faster)
       if (c.v >= c.to) { if (c.shown !== c.to) { c.shown = c.to; c.el.textContent = c.to; } continue; }
       c.v = Math.min(c.to, c.v + Math.max(25, c.to / 0.4) * dt); const n = Math.floor(c.v);
-      if (n !== c.shown) { c.shown = n; c.el.textContent = n; if (!c.tk || fx.t - c.tk > 0.05) { c.tk = fx.t; snd('hover', 0.3, 1 + 0.5 * c.v / Math.max(1, c.to)); } }
+      if (n !== c.shown) { c.shown = n; c.el.textContent = n; if (!c.tk || fx.t - c.tk > 0.05) { c.tk = fx.t; snd('pp_arc_clink', 1, 1 + 0.5 * c.v / Math.max(1, c.to)); } }
     }
+    ui.tixSeen = st().arcade.tickets;
     const pk = floor ? 'floor:' + ui.cab + ':' + run.floor : run ? run.phase + ':' + (run.offers ? run.offers.join() : '') : 'lobby:' + ui.tab;
     if (pk !== ui.keyPad) { ui.keyPad = pk; buildPad(run); } else patchPad(padSpec(run));
     const owned = run && run.phase !== 'won' && run.phase !== 'lost' ? run.items : [], ok = owned.join() + '|' + (owned.includes(ui.tip) ? ui.tip : '');
@@ -403,6 +407,7 @@ export function initArcadeUI(env) {
     }
     if (!run) return;
     const i = arg === undefined ? undefined : /^\d+$/.test(String(arg)) ? Number(arg) : arg;
+    if (id === 'pick' || id === 'buy') ui.landed = true;
     if (act(id, id === 'pick' || id === 'buy' ? i : id === 'remove' ? arg : 0)) { A.ui(id === 'drop' ? 'place' : id === 'buy' || id === 'pick' ? 'buy' : 'click'); if (id !== 'drop') env.save(); } else if (id !== 'drop') A.ui('deny');
   }
   root.addEventListener('click', e => {
@@ -448,7 +453,7 @@ export function initArcadeUI(env) {
     env.save();
     if (e.what === 'end') {
       if (e.first) { toast(`${BUILDINGS[e.cab].label} cleared! Bonus for good: ${ARCADE_BONUS[e.cab].text}.`, 7000, 3); A.ui('levelup'); flash(); }
-      else if (e.won) { A.ui('goal'); flash(); } else A.ui(e.payout > 0 ? 'buy' : 'deny');
+      else if (e.won) { A.ui('goal'); snd('pp_arc_boss', 1, 1); flash(); } else A.ui(e.payout > 0 ? 'buy' : 'deny');
       if (e.payout > 0) toast(`The cabinet paid ${fmt(e.payout)} coins.`);
     }
   }
