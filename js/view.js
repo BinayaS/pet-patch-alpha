@@ -1774,7 +1774,7 @@ vec4 cropFx() {
     const w2 = makeSprite(['crops8', 8, 3, 0], undefined, false, PX, true); root.add(w2);   // the plain swaying crop program
     renderer.compile(scene, camera); root.remove(w, w2); w.material.dispose(); plain.dispose(); w2.material.dispose();
   }
-  let vt = performance.now(), groundT = 0;   // view time (ms): advances by the frame dt the loop gives, never by the wall clock
+  let vt = performance.now(), groundT = 0, clockLock = null;   // view time (ms): advances by the frame dt the loop gives, never by the wall clock
   return {
     cam, camera, scene, renderer, resize, pick, clampCam, keys,
     setCursor(t, ok, w = 1, d = 1) {
@@ -1804,13 +1804,14 @@ vec4 cropFx() {
     orbit(dx, dy) { cam.yaw -= dx * 0.35; cam.pitch += dy * 0.25; clampCam(); },
     zoomBy(f) { cam.dist *= f; clampCam(); },
     reset() { Object.assign(cam, HOME); },
+    setClock(sec) { clockLock = sec == null ? null : sec * 1000; if (clockLock !== null) vt = clockLock; },   // dev: freeze the view clock (wind, clouds, sway) at sec; null = run again
     focus(x, z) { cam.x = x; cam.z = z; clampCam(); },
     setNight(on) { nightOn = on; }, get night() { return nightK; }, get drawCalls() { return renderer.info.render.calls; },
     // where a critter is drawn right now (its sprite glides between the spots the model gives)
     critterAt(id) { const v = critV.get(id); return v ? {x: v.x, z: v.z} : null; },
     redrawGround, landRise, get landBusy() { return landAnims.length; },
     render(s, selected, draw = true, dt = 0) {
-      vt += dt * 1000; const now = vt; decoU.time.value = now / 1000; groundU.time.value = now / 1000;
+      if (clockLock === null) vt += dt * 1000; const now = vt; decoU.time.value = now / 1000; groundU.time.value = now / 1000;
       for (const e of s.events) onEvent(s, e);
       groundT -= dt; if (groundT <= 0 || s.events.some(e => e.type === 'tile' || e.type === 'ground' || e.type === 'feat')) { curS = s; const snaps = groundBefore(s.events); redrawGround(s); groundAfter(snaps); syncFeatures(s, now); groundT = 0.25; }
       s.events.length = 0; renderer.info.reset();

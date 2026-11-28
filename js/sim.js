@@ -44,6 +44,34 @@ export function rand(s) {
   t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 }
+// Dev hooks (js/dev.js; never saved, all start with _): s._rolls = queued outcomes for named rolls, s._iso = the systems that
+// still run (null = all), s._evlog = every event pushed. With nothing queued, every roll uses rand(s) exactly as before.
+export const SYSTEMS = ['time', 'crops', 'features', 'builds', 'stations', 'hives', 'critters', 'sprinklers', 'orders', 'trips', 'eggs', 'agents', 'stats', 'arcade', 'autosave'];
+const gradeNum = v => { const i = typeof v === 'number' ? v : GRADES.findIndex(g => g.id === v); if (!(i >= 0 && i < GRADES.length)) throw new Error('grade: ' + GRADES.map(g => g.id).join(', ')); return i; };
+const oneOf = (what, list) => v => { if (!list.includes(v)) throw new Error(what + ': ' + list.join(', ')); return v; };
+const itemId = v => { if (v === 'coins' || ITEMS[v] || /^(seed|egg):/.test(v)) return v; throw new Error('loot: an item id, coins, seed:<crop> or egg:<kind>'); };
+export const ROLLS = {   // name: [check/convert the value, what the next roll does]
+  grade: [gradeNum, 'grade of the next planted crop: common, uncommon, rare, special (or 0-3); never above what the Farm level opens'],
+  mutation: [oneOf('mutation', ['none', ...MUTATION_ORDER]), 'next mutation slot: a mutation id (it always lands) or none (it fails)'],
+  fish: [oneOf('fish', [...FISH.map(f => f.id), 'treasure']), 'next cast: a fish id, or treasure'],
+  critter: [oneOf('critter', CRITTER_ORDER), 'kind of the next critter that spawns'],
+  net: [v => !!v, 'next net swing: true = caught, false = got away'],
+  loot: [itemId, 'next balloon loot roll: an item id, coins, seed:<crop> or egg:<kind> (amount still random)'],
+  order: [oneOf('order', Object.keys(ITEMS)), 'item of the next task board order'],
+  bonus: [oneOf('bonus', ['none', ...ORDERS.bonusItems.map(b => b[0])]), 'bonus of the next order: an item id or none'],
+  arcade: [v => { if (!(v >= 0 && v < 1)) throw new Error('arcade: a number from 0 up to (not including) 1'); return +v; }, 'next random number an arcade run draws'],
+};
+export function queueRoll(s, name, value, times = 1) {
+  if (!ROLLS[name]) throw new Error('rolls: ' + Object.keys(ROLLS).join(', '));
+  const v = ROLLS[name][0](value), q = (s._rolls || (s._rolls = {}))[name] || (s._rolls[name] = []);
+  for (let i = 0; i < times; i++) q.push(v);
+}
+const forced = (s, name) => { const q = s._rolls && s._rolls[name]; return q && q.length ? q.shift() : undefined; };
+const arcRand = s => () => { const f = forced(s, 'arcade'); return f === undefined ? rand(s) : f; };
+export function setIsolation(s, on, keep = []) {   // on: only the systems in keep run; off: everything runs again
+  for (const k of keep) if (!SYSTEMS.includes(k)) throw new Error('systems: ' + SYSTEMS.join(', '));
+  s._iso = on ? new Set(keep) : null;
+}
 const pickW = (s, list, w) => { const total = list.reduce((n, x) => n + w(x), 0); let r = rand(s) * total; for (const x of list) { if (r < w(x)) return x; r -= w(x); } return list[list.length - 1]; };
 
 // ---------- land ----------
@@ -235,7 +263,7 @@ export function nextUnlock(s) {
 // The Tools-tab tools by the id the code uses -> their UNLOCKS id (the hoe and crop seeds are always open)
 export const TOOL_UNLOCK = {road: 'tool:path', clear: 'tool:clear', axe: 'tool:axe', pick: 'tool:pick', flower: 'tool:flower', net: 'tool:net'};
 export const toolUnlocked = (s, tool) => !TOOL_UNLOCK[tool] || isUnlocked(s, TOOL_UNLOCK[tool]);
-function addXP(s, skill, n, a) {
+export function addXP(s, skill, n, a) {
   const before = levelOf(s, skill), flBefore = farmLevel(s);
   s.skills[skill].xp += n * (a && a.kind !== 'farmer' ? PET_XP : 1);
   const after = levelOf(s, skill);
@@ -580,7 +608,7 @@ function pay(s, c) {
   for (const [id, n] of Object.entries(c.items || {})) takeItem(s, id, n);
   return true;
 }
-const ev = (s, e) => { if (s.events.length < 200) s.events.push(e); };
+const ev = (s, e) => { if (s._evlog && s._evlog.length < 2000) s._evlog.push(e); if (s.events.length < 200) s.events.push(e); };
 
 // ---------- player actions ----------
 export const hoeCost = s => Math.max(0, HOE_COST - 2 * s.tools.hoe);
@@ -773,16 +801,22 @@ function stepStation(s, b, dt) {
 // ---------- task board ----------
 const KIND_SKILL = {crop: 'farming', fish: 'fishing', forage: 'foraging', wood: 'foraging', fungus: 'foraging', ore: 'mining', gem: 'mining', made: 'crafting', brew: 'brewing', bee: 'beekeeping'};
 const board = s => readyOf(s, 'board')[0];
-function newOrder(s) {
+function newOrder(s, forceItem) {
   const taken = new Set(s.orders.map(o => o.item));
   const pool = Object.keys(s.log).filter(id => ITEMS[id] && !ITEMS[id].rare && !taken.has(id) && KIND_SKILL[ITEMS[id].kind]);
-  if (!pool.length) return null;
-  const id = pool[Math.floor(rand(s) * pool.length)], it = ITEMS[id], fl = farmLevel(s);
+  const fq = forceItem !== undefined ? forceItem : forced(s, 'order');
+  if (!pool.length && fq === undefined) return null;
+  if (fq !== undefined && !(ITEMS[fq] && KIND_SKILL[ITEMS[fq].kind])) throw new Error('no task board order for ' + fq);
+  const id = fq !== undefined ? fq : pool[Math.floor(rand(s) * pool.length)], it = ITEMS[id], fl = farmLevel(s);
   const n = Math.max(2, Math.min(30, Math.round((20 + fl * 5) / it.value)));
   const o = {id: s.nextId++, item: id, n, coins: Math.round(n * it.value * ORDERS.pay), skill: KIND_SKILL[it.kind],
     xp: Math.round(n * it.value * ORDERS.xp), bonus: null, state: 'open', reserved: [], items: []};
-  if (rand(s) < ORDERS.bonus) { const [bid, bn] = ORDERS.bonusItems[Math.floor(rand(s) * ORDERS.bonusItems.length)]; o.bonus = [bid, bn]; }
+  const bq = forced(s, 'bonus');
+  if (bq !== undefined ? bq !== 'none' : rand(s) < ORDERS.bonus) { const [bid, bn] = bq !== undefined ? ORDERS.bonusItems.find(b => b[0] === bq) : ORDERS.bonusItems[Math.floor(rand(s) * ORDERS.bonusItems.length)]; o.bonus = [bid, bn]; }
   return o;
+}
+export function addOrder(s, item) {   // dev: the next task board order now (item optional), through the real order maker
+  const o = newOrder(s, item); if (o) { s.orders.push(o); ev(s, {type: 'order'}); } return o;
 }
 function stepOrders(s, dt) {
   if (!board(s) || s.orders.length >= ORDERS.slots) { s.orderT = 0; return; }
@@ -841,7 +875,8 @@ function landTrip(s) {
   for (const a of crew) {
     const rolls = e.rolls + Math.floor(petLevel(a) / 5);
     for (let i = 0; i < rolls; i++) {
-      const [id, , [lo, hi]] = pickW(s, e.loot, l => l[1]);
+      const lq = forced(s, 'loot');
+      const [id, , [lo, hi]] = lq !== undefined ? e.loot.find(l => l[0] === lq) || [lq, 0, [1, 1]] : pickW(s, e.loot, l => l[1]);
       const n = lo + Math.floor(rand(s) * (hi - lo + 1));
       if (id === 'coins') { s.coins += n; s.stats.earned += n; add('coins', n); }
       else if (id.startsWith('seed:')) {
@@ -926,14 +961,35 @@ function stepCritters(s, dt) {
   s._critT = 0;
   const lv = levelOf(s, 'catching'), owned = new Set(Object.values(s.lands));
   const pool = CRITTER_ORDER.filter(k => { const C = CRITTERS[k]; return C.lvl <= lv && (C.when === 'night') === night && C.lands.some(l => owned.has(l)); });
-  if (!pool.length) return;
-  const k = pickW(s, pool, k => CRITTERS[k].w), C = CRITTERS[k];
-  const cells = s.tiles.filter(t => critterOk(s, C, t)); if (!cells.length) return;
-  const t = cells[Math.floor(rand(s) * cells.length)];
+  const fq = forced(s, 'critter');
+  if (!pool.length && fq === undefined) return;
+  spawnCritter(s, fq !== undefined ? fq : pickW(s, pool, k => CRITTERS[k].w));
+}
+// a critter of kind k appears on a random fitting cell (or on `at` = a cell {x, z}); null if it has no cell. Night critters leave by day.
+export function spawnCritter(s, k, at) {
+  const C = CRITTERS[k], list = crittersOf(s);
+  const cells = at ? [tileAt(s, at.x, at.z)].filter(t => critterOk(s, C, t)) : s.tiles.filter(t => critterOk(s, C, t)); if (!cells.length) return null;
+  const t = at ? cells[0] : cells[Math.floor(rand(s) * cells.length)];
   s._cid = (s._cid | 0) + 1;
   list.push({id: s._cid, k, x: t.x + 0.2 + rand(s) * 0.6, z: t.z + 0.2 + rand(s) * 0.6, t: 0,
     life: CATCH.life[0] + rand(s) * (CATCH.life[1] - CATCH.life[0]), hop: CATCH.hop[0] + rand(s) * (CATCH.hop[1] - CATCH.hop[0])});
   ev(s, {type: 'critter', id: s._cid, born: true});
+  return list[list.length - 1];
+}
+
+// the end of a cast: treasure or a fish (also called by the dev tools: dev.force('catch'))
+export const castResult = (s, a) => reelIn(s, a, levelOf(s, 'fishing') + s.tools.rod);
+function reelIn(s, a, lv) {
+  const fq = forced(s, 'fish');
+  if (fq === 'treasure' || (fq === undefined && hasPerk(s, 'fishing', 1) && rand(s) < FISHING.treasure)) {
+    const c = FISHING.treasureCoins(lv); s.coins += c; s.stats.earned += c; addXP(s, 'fishing', 5, a);
+    ev(s, {type: 'float', x: a.x, z: a.z, text: 'treasure +' + c, color: '#ffd166'}); ev(s, {type: 'catch', id: a.id, item: null});
+    return;
+  }
+  const f = fq !== undefined ? fishById[fq] : pickW(s, FISH.filter(f => f.lvl <= lv), f => f.w);
+  a.carry.push(f.id); a._last = f.id; s.coins += f.value; s.stats.caught++; s.stats.earned += f.value; logItem(s, f.id); addXP(s, 'fishing', f.xp, a);
+  if (a.kind === 'farmer') { a.held = f.id; act(a, 0.55, () => { a.held = null; }, 'lift'); }
+  ev(s, {type: 'float', x: a.x, z: a.z, text: '+' + f.value, color: '#ffd166'}); ev(s, {type: 'catch', id: a.id, item: f.id});
 }
 
 // ---------- jobs ----------
@@ -1099,7 +1155,7 @@ const JOBS = {
       act(a, CATCH.swing, () => {
         const i = crittersOf(s).indexOf(c); if (i < 0) return;
         crittersOf(s).splice(i, 1); if (s._net === c.id) s._net = null;
-        const C = CRITTERS[c.k], ok = rand(s) < Math.min(0.97, CATCH.chance(levelOf(s, 'catching')) + (hasPerk(s, 'catching', 0) ? 0.15 : 0));
+        const C = CRITTERS[c.k], nq = forced(s, 'net'), ok = nq !== undefined ? nq : rand(s) < Math.min(0.97, CATCH.chance(levelOf(s, 'catching')) + (hasPerk(s, 'catching', 0) ? 0.15 : 0));
         if (ok) {
           logItem(s, 'c:' + c.k); s.coins += C.coins; s.stats.earned += C.coins; s.stats.critters = (s.stats.critters || 0) + 1;
           addXP(s, 'catching', C.xp, a);
@@ -1182,17 +1238,7 @@ const JOBS = {
       const lv = levelOf(s, 'fishing') + s.tools.rod;
       const dur = (FISHING.cast + (rand(s) * 2 - 1) * FISHING.castVar) * (hasPerk(s, 'fishing', 0) ? 0.8 : 1) * (1 - 0.1 * s.tools.rod);
       act(a, 0.5, () => {}, 'cast');
-      act(a, dur, () => {
-        if (hasPerk(s, 'fishing', 1) && rand(s) < FISHING.treasure) {
-          const c = FISHING.treasureCoins(lv); s.coins += c; s.stats.earned += c; addXP(s, 'fishing', 5, a);
-          ev(s, {type: 'float', x: a.x, z: a.z, text: 'treasure +' + c, color: '#ffd166'}); ev(s, {type: 'catch', id: a.id, item: null});
-          return;
-        }
-        const f = pickW(s, FISH.filter(f => f.lvl <= lv), f => f.w);
-        a.carry.push(f.id); a._last = f.id; s.coins += f.value; s.stats.caught++; s.stats.earned += f.value; logItem(s, f.id); addXP(s, 'fishing', f.xp, a);
-        if (a.kind === 'farmer') { a.held = f.id; act(a, 0.55, () => { a.held = null; }, 'lift'); }
-        ev(s, {type: 'float', x: a.x, z: a.z, text: '+' + f.value, color: '#ffd166'}); ev(s, {type: 'catch', id: a.id, item: f.id});
-      }, 'fish');
+      act(a, dur, () => reelIn(s, a, lv), 'fish');
       return true;
     }}),
   },
@@ -1536,6 +1582,7 @@ export function luckOf(s, t, a) {
 // P(Special) = .01 L, P(Rare) = .03 L, P(Uncommon) = .10 L; a grade that is not open counts as the best open one
 function rollGrade(s, t, a) {
   const best = bestGrade(s, t); if (best <= 0) return 0;   // no roll (and no random number used) until Uncommon opens
+  const fq = forced(s, 'grade'); if (fq !== undefined) return Math.min(fq, best);
   const L = luckOf(s, t, a).total, r = rand(s), p3 = GRADES[3].p, p2 = p3 + GRADES[2].p, p1 = p2 + GRADES[1].p;
   return Math.min(r < p3 * L ? 3 : r < p2 * L ? 2 : r < p1 * L ? 1 : 0, best);
 }
@@ -1548,8 +1595,10 @@ function rollMutations(s, t, c) {
     if (c.g < at || (c.r & (1 << i))) return;
     c.r |= 1 << i;
     for (let slot = c.m.length; slot < c.q; slot++) {
-      if (rand(s) >= (c.wet > 0 ? MUTATION.wet : MUTATION.dry)) continue;
-      const m = pickW(s, MUTATION_ORDER.filter(id => !c.m.includes(id)), id => MUTATIONS[id].w);
+      const fq = forced(s, 'mutation');
+      if (fq === 'none' || (fq === undefined && rand(s) >= (c.wet > 0 ? MUTATION.wet : MUTATION.dry))) continue;
+      const left = MUTATION_ORDER.filter(id => !c.m.includes(id)); if (fq !== undefined && !left.includes(fq)) continue;
+      const m = fq !== undefined ? fq : pickW(s, left, id => MUTATIONS[id].w);
       c.m.push(m); const al = almanacOf(s, c.id); if (!al.m.includes(m)) al.m.push(m);
       s.stats.mutated = (s.stats.mutated || 0) + 1;
       ev(s, {type: 'float', x: t.x + 1, z: t.z + 1, text: MUTATIONS[m].name + '!', color: GRADES[c.q].col}); ev(s, {type: 'mutation', x: t.x, z: t.z, id: m});
@@ -1570,9 +1619,10 @@ export function timeLeft(s, t) {
   return (1 - c.g) * C.grow / rate;
 }
 export function step(s, dt) {
-  s.time += dt;
+  const on = sys => !s._iso || s._iso.has(sys);   // dev isolation: only the kept systems run
+  if (on('time')) s.time += dt;
   const grow = hasPerk(s, 'farming', 1) ? 1.15 : 1;
-  for (const t of plots(s)) {
+  if (on('crops')) for (const t of plots(s)) {
     const c = t.crop; if (!c || c.g >= 1) continue;
     if (c.wet > 0) {
       const was = c.g; c.wet -= dt; c.g = Math.min(1, c.g + dt * grow * (t.fert > 0 ? USES.fertilizer.boost : 1) * (hasMut(c, 'quick') ? QUICK_GROW : 1) / cropById[c.id].grow);
@@ -1580,24 +1630,24 @@ export function step(s, dt) {
       if (c.wet <= 0 || (was < 0.5 && c.g >= 0.5) || c.g >= 1) ev(s, {type: 'tile', x: t.x, z: t.z, what: 'grow'});
     }
   }
-  for (const t of featTiles(s)) growFeature(s, t, dt);
-  for (const b of s.buildings) {
+  if (on('features')) for (const t of featTiles(s)) growFeature(s, t, dt);
+  if (on('builds')) for (const b of s.buildings) {
     if (!b.build) continue;
     b.build.t += dt;
     if (b.build.t >= b.build.need) { delete b.build; ev(s, {type: 'built', id: b.id, kind: b.kind, x: b.x + b.fw / 2, z: b.z + b.fd / 2}); }
   }
-  for (const b of s.buildings) if (b.rb) { b.rb.t -= dt; if (b.rb.t <= 0) { delete b.rb; ev(s, {type: 'build', id: b.id}); } }
-  for (const b of stationsOf(s)) stepStation(s, b, dt);
-  stepHives(s, dt);
-  stepCritters(s, dt);
+  if (on('builds')) for (const b of s.buildings) if (b.rb) { b.rb.t -= dt; if (b.rb.t <= 0) { delete b.rb; ev(s, {type: 'build', id: b.id}); } }
+  if (on('stations')) for (const b of stationsOf(s)) stepStation(s, b, dt);
+  if (on('hives')) stepHives(s, dt);
+  if (on('critters')) stepCritters(s, dt);
   // sprinklers water every plot that touches the 8 cells around them whenever its crop dries
-  for (const b of readyOf(s, 'sprinkler')) for (const [dx, dz] of DIR8) {
+  if (on('sprinklers')) for (const b of readyOf(s, 'sprinkler')) for (const [dx, dz] of DIR8) {
     const t = plotAt(s, b.x + dx, b.z + dz);
     if (t && t.crop && t.crop.g < 1 && t.crop.wet <= 0) { t.crop.wet = wetFor(t.crop); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'sprinkle'}); ev(s, {type: 'spray', id: b.id}); }
   }
-  stepOrders(s, dt);
-  if (s.trip) { s.trip.t += dt; if (s.trip.t >= EXPEDITIONS[s.trip.to].time) landTrip(s); }
-  for (let i = s.eggs.length - 1; i >= 0; i--) {
+  if (on('orders')) stepOrders(s, dt);
+  if (s.trip && on('trips')) { s.trip.t += dt; if (s.trip.t >= EXPEDITIONS[s.trip.to].time) landTrip(s); }
+  if (on('eggs')) for (let i = s.eggs.length - 1; i >= 0; i--) {
     const e = s.eggs[i]; e.t += dt;
     if (e.t >= HATCH_TIME) {
       s.eggs.splice(i, 1);
@@ -1606,9 +1656,9 @@ export function step(s, dt) {
       s.agents.push(a); logItem(s, 'p:' + e.kind); ev(s, {type: 'hatch', id: a.id, x: e.x, z: e.z, text: a.name + ' hatched!'});
     }
   }
-  for (const a of s.agents) stepAgent(s, a, dt);
-  stepStats(s, dt);
-  stepArcade(s, dt);
+  if (on('agents')) for (const a of s.agents) stepAgent(s, a, dt);
+  if (on('stats')) stepStats(s, dt);
+  if (on('arcade')) stepArcade(s, dt);
 }
 
 // ---------- arcade cabinets (arcade.js is the roguelike run engine; this is the coins, the save and the bonuses) ----------
@@ -1629,18 +1679,18 @@ export function arcadeStart(s, kind, heat = 0) {
   const bad = arcadeProblem(s, kind); if (bad) return bad;
   if (s.arcade.run) return 'A run is already going';
   const cost = arcadeCost(s); if (s.coins < cost) return 'Not enough coins';
-  s.coins -= cost; startRun(s.arcade, kind, heat, cost, () => rand(s));
+  s.coins -= cost; startRun(s.arcade, kind, heat, cost, arcRand(s));
   ev(s, {type: 'arcade', what: 'start', cab: kind}); return null;
 }
 // the player's move in the open cabinet (see arcade.js act): true if it did something
 export function arcadeAct(s, what, arg) {
-  const r = arcAct(s.arcade, what, arg, () => rand(s)); if (!r) return false;
+  const r = arcAct(s.arcade, what, arg, arcRand(s)); if (!r) return false;
   arcEvents(s, r); return true;
 }
 export function arcadeOpen(s, on) { s._arcOpen = !!on; }
 function stepArcade(s, dt) {
   if (!s._arcOpen || !s.arcade.run) return;
-  const r = arcStep(s.arcade, dt, () => rand(s)); if (r.length) arcEvents(s, r);
+  const r = arcStep(s.arcade, dt, arcRand(s)); if (r.length) arcEvents(s, r);
 }
 function arcEvents(s, list) {   // the coin prize is paid once, when the run ends
   for (const e of list) { if (e.t === 'end') s.coins += e.payout; ev(s, {...e, type: 'arcade', what: e.t}); }

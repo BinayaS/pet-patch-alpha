@@ -2,7 +2,8 @@
 // Loaded only when the URL has ?dev, as window.__pp.dev. `__pp.dev.help()` lists everything.
 // tools/play.cjs drives it from the command line; tools/shots.cjs takes screenshot matrices with it.
 // Everything here works on the live state (__pp.s) through the same sim functions the game uses (__pp.S).
-import {DAY, UNLOCKS} from './data.js';
+import {DAY, UNLOCKS, HATCH_TIME, EXPEDITIONS, CRITTERS, CRITTER_ORDER, PETS, MUTATION, HIVE, isNight} from './data.js';
+import {GOALS} from './goals.js';
 
 export function startDev(pp) {
   const {S, view} = pp, cam = view.cam;
@@ -17,6 +18,103 @@ export function startDev(pp) {
     turn: () => { cam.yaw += 90; }, diag: () => { cam.yaw += 45; },
   };
   const TIMES = {morning: 0.08, noon: 0.25, evening: 0.55, dusk: 0.62, night: 0.8, dawn: 0.95};
+
+  const evlog = () => s()._evlog || (s()._evlog = []);
+  evlog();
+  // run fn with these systems also running (even when isolated) and these rolls first in line; the old queues come back after
+  const using = (systems, rolls, fn) => {
+    const st = s(), iso = st._iso, q = st._rolls;
+    if (iso) st._iso = new Set([...iso, ...systems]);
+    st._rolls = {}; for (const [k, list] of Object.entries(rolls)) for (const v of list) S.queueRoll(st, k, v);
+    try { return fn(st); } finally { st._iso = iso; st._rolls = q; }
+  };
+  const nudge = (systems, rolls, dt = 0) => using(systems, rolls, st => S.step(st, dt));
+  const need = (v, msg) => { if (!v) throw new Error(msg); return v; };
+  const plotFor = o => {
+    const p = o.x !== undefined ? S.plotAt(s(), o.x, o.z) : S.plots(s())[0];
+    return need(p, o.x !== undefined ? `no tilled plot at ${o.x},${o.z}` : 'no tilled plot (dev.till first)');
+  };
+  const GRADE_IDS = ['common', 'uncommon', 'rare', 'special'];
+  // name: [opts and what happens, the function, the event type it must push]. Each one uses the real sim code path.
+  const FORCE = {
+    grade: ['{grade: common|uncommon|rare|special, crop?, x?, z?}: plant a crop on a plot (its old crop is cleared first) with that grade', (o, st) => {
+      const p = plotFor(o), g = GRADE_IDS.indexOf(o.grade); need(g >= 0, 'grade: ' + GRADE_IDS.join(', '));
+      need(S.bestGrade(st, p) >= g, `grade ${o.grade} is not open at this Farm level (best open: ${GRADE_IDS[S.bestGrade(st, p)]})`);
+      if (p.crop) S.paintTile(st, p, 'clear');
+      const r = using([], {grade: [g]}, () => S.paintTile(st, p, o.crop || st.crops[0]));
+      need(r === true, r === 'poor' ? 'not enough coins for the seed (dev.coins())' : 'could not plant ' + (o.crop || st.crops[0]));
+      return {x: p.x, z: p.z, q: p.crop.q};
+    }, 'tile'],
+    mutation: ['{id: giant|glowing|twin|sweet|..., x?, z?, grade?}: the crop on that plot (replanted at uncommon or better if needed) gets that mutation at its next check', (o, st) => {
+      need(S.isUnlocked(st, 'sys:mutations'), 'mutations are not open yet (dev.unlockAll())');
+      let p = plotFor(o); if (!p.crop || p.crop.q < 1) { dev.force('grade', {...o, grade: o.grade || 'uncommon'}); p = plotFor(o); }
+      const c = p.crop, i = [0, 1, 2].find(i => !(c.r & (1 << i))), slots = c.q - c.m.length;
+      need(i !== undefined, 'every mutation check of this crop has run: replant it (force grade)'); need(slots > 0, 'this crop has no free mutation slot');
+      if (c.g < MUTATION.checks[i]) c.g = MUTATION.checks[i] - 1e-6;   // just before the next check
+      c.wet = Math.max(c.wet, S.wetFor(c));
+      nudge(['crops'], {mutation: [o.id, ...Array(slots - 1).fill('none')]}, 0.01);
+      need(c.m.includes(o.id), `${o.id} did not land (is it on this crop already?)`); return {x: p.x, z: p.z, mutations: [...c.m]};
+    }, 'mutation'],
+    critter: ['{kind?, x?, z?}: a critter of that kind appears (on that cell if given). Night critters leave by day: dev.time("night") first', (o, st) => {
+      const k = o.kind || CRITTER_ORDER[0]; need(CRITTERS[k], 'critter kinds: ' + CRITTER_ORDER.join(', '));
+      const c = S.spawnCritter(st, k, o.x !== undefined ? {x: o.x, z: o.z} : undefined); need(c, 'no fitting cell for ' + k);
+      return {id: c.id, kind: k, x: +c.x.toFixed(2), z: +c.z.toFixed(2), leavesSoon: (CRITTERS[k].when === 'night') !== isNight(st.time)};
+    }, 'critter'],
+    net: ['{ok = true, kind?}: the farmer nets the first critter (one is spawned if none) and catches it, or misses it (ok: false). Needs the net tool and a reachable critter', (o, st) => {
+      if (!S.crittersOf(st).length) dev.force('critter', {kind: o.kind});
+      const c = S.crittersOf(st)[0]; need(S.netCritter(st, c.id), 'the bug net is not unlocked (dev.unlockAll())');
+      using(['agents'], {net: [o.ok !== false]}, () => { const log = evlog(), from = log.length; for (let t = 0; t < 90 && !log.slice(from).some(e => e.type === 'critter' && e.caught); t += 0.1) S.step(st, 0.1); });
+      return {id: c.id};
+    }, 'critter'],
+    hatch: ['{kind?}: a free egg of that pet kind is laid in a nest and hatches now', (o, st) => {
+      const k = o.kind || Object.keys(PETS)[0]; need(PETS[k], 'pet kinds: ' + Object.keys(PETS).join(', '));
+      const why = S.eggProblem(st, k); need(!why, `cannot get a ${k} egg: ${why}`);
+      st.freeEggs[k] = (st.freeEggs[k] || 0) + 1; need(S.buyEgg(st, k), 'egg not bought');
+      st.eggs.at(-1).t = HATCH_TIME; nudge(['eggs'], {}); return {pet: st.agents.at(-1).id, kind: k};
+    }, 'hatch'],
+    catch: ['{fish?: fish id|treasure, pet?: agent id}: a cast ends now; the farmer (or that pet) gets the catch', (o, st) => {
+      const a = o.pet !== undefined ? st.agents.find(a => a.id === o.pet) : st.agents.find(a => a.kind === 'farmer'); need(a, 'no such worker');
+      using([], {fish: o.fish ? [o.fish] : []}, () => S.castResult(st, a)); return {worker: a.id};
+    }, 'catch'],
+    order: ['{item?, bonus?: item id|none}: a task board order arrives (any orderable item; the board is not needed)', (o, st) => {
+      const r = using([], {bonus: o.bonus ? [o.bonus] : []}, () => S.addOrder(st, o.item)); need(r, 'nothing is orderable yet: pass item (a crop, fish, ...)');
+      return {order: r.id, item: r.item, n: r.n, bonus: r.bonus};
+    }, 'order'],
+    trip: ['{to?, loot?: id or [ids], crew?: [agent ids]}: the balloon trip (sent now if none is away) lands now with that loot (one id = every roll)', (o, st) => {
+      if (!st.trip) { const to = o.to || Object.keys(EXPEDITIONS)[0], ids = o.crew || st.agents.filter(S.canCrew).slice(0, 1).map(a => a.id); need(S.sendTrip(st, to, ids), 'cannot send a trip: ' + S.tripProblem(st, to, ids)); }
+      const loot = o.loot === undefined ? [] : [].concat(o.loot), to = st.trip.to;
+      st.trip.t = EXPEDITIONS[to].time; nudge(['trips'], {loot: loot.length === 1 ? Array(60).fill(loot[0]) : loot}); return {to};
+    }, 'trip'],
+    hive: ['{id?}: a built hive fills one more jar of honey', (o, st) => {
+      const b = S.readyOf(st, 'hive').find(b => o.id === undefined || b.id === o.id); need(b, 'no built hive (dev.place("hive",x,z), dev.build())');
+      need(b.honey < HIVE.max, 'that hive is full'); b.honey = Math.floor(b.honey) + 1 - 1e-6; nudge(['hives'], {}, 0.01); return {id: b.id, honey: +b.honey.toFixed(2)};
+    }, 'hive'],
+    built: ['{id?, kind?}: a building site finishes now (the first one, or that id/kind)', (o, st) => {
+      const b = st.buildings.find(b => b.build && (o.id === undefined || b.id === o.id) && (!o.kind || b.kind === o.kind)); need(b, 'no building site');
+      b.build.t = b.build.need; nudge(['builds'], {}); return {id: b.id, kind: b.kind};
+    }, 'built'],
+    level: ['{skill = farming, levels = 1}: that skill gains levels through the real XP code (a Farm level up opens the card)', (o, st) => {
+      const k = o.skill || 'farming'; need(st.skills[k], 'skills: ' + Object.keys(st.skills).join(', '));
+      for (let i = 0; i < (o.levels || 1); i++) { const [, , left] = S.levelInfo(st, k); need(left, k + ' is at the top level'); S.addXP(st, k, left, null); }
+      return {skill: k, level: S.levelOf(st, k), farmLevel: S.farmLevel(st)};
+    }, 'level'],
+    arcade: ['{cab?, heat = 0, end = false}: start a run on a built cabinet (pays the price); end: give up at once (the run ends and pays). Draws come from roll("arcade", n)', (o, st) => {
+      const cab = o.cab || (st.buildings.find(b => /^cab_/.test(b.kind) && !b.build) || {}).kind; need(cab, 'no built cabinet');
+      const bad = S.arcadeStart(st, cab, o.heat || 0); need(!bad, bad);
+      if (o.end) need(S.arcadeAct(st, 'giveup'), 'could not end the run'); return {cab};
+    }, 'arcade'],
+    spray: ['{}: a sprinkler waters a dry, growing crop next to it', (o, st) => {
+      for (const b of S.readyOf(st, 'sprinkler')) for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+        const p = S.plotAt(st, b.x + dx, b.z + dz); if (p && p.crop && p.crop.g < 1) { p.crop.wet = 0; nudge(['sprinklers'], {}); return {x: p.x, z: p.z}; }
+      }
+      throw new Error('no built sprinkler next to a growing crop');
+    }, 'spray'],
+    ground: ['{cx, cz}: buy the chunk next to your land (pays)', (o, st) => { need(S.buyChunk(st, o.cx, o.cz), 'cannot buy chunk ' + o.cx + ',' + o.cz); }, 'ground'],
+    milestone: ['{id}: pay a milestone (goal) reward through the real claim code (no toast, no event)', (o, st) => {
+      const g = need(GOALS.find(g => g.id === o.id), 'goal ids: ' + GOALS.map(g => g.id).join(', ')); need(S.claim(st, 'g:' + g.id, g.reward), 'already paid'); return {reward: g.reward};
+    }],
+    time: ['{part: ' + Object.keys(TIMES).join('|') + '}: jump forward to that part of the day (no event; night makes day critters leave)', o => dev.time(o.part)],
+  };
 
   const dev = {
     help() { return Object.entries(DOC).map(([k, v]) => `${k}: ${v}`).join('\n'); },
@@ -64,6 +162,34 @@ export function startDev(pp) {
     },
     build() { for (const b of s().buildings) if (b.build) b.build.t = b.build.need; },
     critter() { s()._critT = 1e9; },
+    // ---- force, roll, isolate, watch: check one event on its own (all through the real sim code, nothing is faked) ----
+    // force(name, opts): make that event happen now with the outcome you choose; no args lists the names. Returns what it did + the events it pushed.
+    force(name, opts = {}) {
+      if (!name) return Object.fromEntries(Object.entries(FORCE).map(([k, v]) => [k, v[0]]));
+      if (!FORCE[name]) throw new Error('force names: ' + Object.keys(FORCE).join(', '));
+      const st = s(), log = evlog(), from = log.length, res = FORCE[name][1](opts, st), made = log.slice(from), want = FORCE[name][2];
+      if (want && !made.some(e => e.type === want)) throw new Error(`force(${name}) did not push a "${want}" event (got: ${made.map(e => e.type).join(', ') || 'none'})`);
+      return {...(res || {}), events: JSON.parse(JSON.stringify(made))};
+    },
+    // roll(name, value, times = 1): the next roll(s) of that name give value; value null clears that queue; no args = rolls()
+    roll(name, value, times = 1) {
+      if (!name) return dev.rolls();
+      if (value === null) { if (s()._rolls) delete s()._rolls[name]; return; }
+      S.queueRoll(s(), name, value, times);
+    },
+    rolls() { return Object.fromEntries(Object.entries(S.ROLLS).map(([k, v]) => [k, v[1] + ' [queued: ' + ((s()._rolls && s()._rolls[k]) || []).length + ']'])); },
+    // isolate(on = true, keep = []): only the systems in keep keep running (names: S.SYSTEMS); isolate(false) lets everything run. Never saved.
+    isolate(on = true, keep = []) { S.setIsolation(s(), on, keep); return {isolated: !!s()._iso, running: s()._iso ? [...s()._iso] : S.SYSTEMS}; },
+    // events(clear = true): every sim event pushed since the last call, as plain JSON. expect(type, n?): throws unless it happened (n times)
+    events(clear = true) { const log = evlog(), out = JSON.parse(JSON.stringify(log)); if (clear) log.length = 0; return out; },
+    expect(type, n) {
+      const got = evlog().filter(e => e.type === type);
+      if (n === undefined ? !got.length : got.length !== n) throw new Error(`expected ${n === undefined ? 'a' : n} "${type}" event${n === undefined || n === 1 ? '' : 's'}, got ${got.length}; events seen: ${[...new Set(evlog().map(e => e.type))].join(', ') || 'none'}`);
+      return JSON.parse(JSON.stringify(got));
+    },
+    // fx(type, x, z, extra): draw one visual effect at a cell now (float text, hatch, hit, ...): the view reads it like a sim event, the sim is not touched
+    fx(type, x, z, extra = {}) { s().events.push({type, x, z, ...extra}); },
+    clock(sec = 0) { if (view.setClock) view.setClock(sec); },   // freeze the shader clocks (wind, cloud drift, sway) at sec seconds; clock(null) runs them again
     // a farm with a bit of everything, on top of the current one
     rich() {
       const st = s(); st.coins = Math.max(st.coins, 1e6); st.food = Math.max(st.food, 500); st.tut = 2;
@@ -105,10 +231,16 @@ export function startDev(pp) {
     'unlockAll()': 'raise the Farm level to the top of the unlock ladder (everything open, no level-up cards)',
     'rich()': 'a farm with a bit of everything (unlocks everything first)', 'state()': 'a plain summary of the farm', 'screen(x,z,y?)': 'world -> screen px',
     'save() load(txt) fresh()': 'read the save / load a save / start a fresh farm (both reload the page)',
+    'force(name, opts)': 'make one event happen now with the outcome you pick, through the real sim code: ' + Object.keys(FORCE).join(', ') + '. force() lists each name with its opts',
+    'roll(name, value, times?) rolls()': 'queue the next outcome of a named random roll (null clears); rolls() lists the names: ' + Object.keys(S.ROLLS).join(', '),
+    'isolate(on, keep?)': 'freeze every system except those in keep (' + S.SYSTEMS.join(', ') + ') so only your forced event shows; never saved; isolate(false) ends it',
+    'events(clear?) expect(type, n?)': 'the sim events since the last call as JSON; expect throws if that event type did not happen (n times)',
+    'fx(type,x,z,extra?) clock(sec|null)': 'draw one visual effect at a cell (float, hatch, hit...) / freeze the wind and cloud clocks at sec for repeatable shots',
   };
   pp.dev = dev;
   if (!pp.test) setInterval(() => { if (speed > 1 && s()) for (let i = 0; i < speed - 1; i++) S.step(s(), 0.1); }, 100);
 
+  if (typeof document === 'undefined') return dev;   // the node tests run this file without a page
   const css = document.createElement('style');   // ui(false): hide every HUD element
   css.textContent = ['#ui', '#menu', '#menuBtn', '#wallet', '#goal', '#clock', '#ver', '#toast', '#tip', '#toolchip', '#info', '#banner', '#tut', '#help', '#bottom']
     .map(id => 'body.dev-noui ' + id).join(',') + '{visibility:hidden!important}';
