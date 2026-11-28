@@ -41,8 +41,14 @@ const SYM = {sprout: 1, seed: 0, sun: 1, rain: 0, flower: 2, crow: 2, bee: 1, pu
 const BASE = {sprout: 8, seed: 4}, MIN_BAG = 10, SPINS = 5, LINE_BONUS = 8;
 // seconds: the reels stop left to right 180 ms apart (the last one BIGWAIT later when the spin sets up a big combo), then the cells score one by one
 // (~150 ms apart, down to ~55 ms), the score lands, and the last spin shows its points for SHOW before the floor ends
-const STOP = [0.42, 0.6, 0.78], LAND = 0.22, SPIN_D = 30, SPIN_V = 560, BIGWAIT = 0.3, SHOW = 0.35;
-const GX = 6, GY = 15, CW = 28;
+const STOP = [0.42, 0.6, 0.78], LAND = 0.22, SPIN_D = 10, SPIN_V = 560, BIGWAIT = 0.3, SHOW = 0.35;
+// a reel slows down before it stops (the anticipation beat): full speed SPIN_V until DECEL seconds before the stop, then the speed eases down to SLOW,
+// which is the speed the landing (outBack over LAND, SPIN_D px) starts with, so the motion is smooth all the way
+const DECEL = 0.28, SLOW = 220;
+const spinDist = r => (r >= DECEL ? SLOW * DECEL + (SPIN_V - SLOW) * DECEL / 2 + SPIN_V * (r - DECEL) : SLOW * r + (SPIN_V - SLOW) * r * r / (2 * DECEL));   // px still to scroll, r seconds before the stop
+const spinSpeed = r => (r >= DECEL ? SPIN_V : SLOW + (SPIN_V - SLOW) * r / DECEL);
+const GX = 5, GY = 14, CW = 30, SY = 3;   // 3 x 3 cells of 30 px; a 16 px symbol sits SY px above the cell middle, so its points show below it
+
 const count = (list, id) => list.filter(x => x === id).length;
 const NBS = Array.from({length: 9}, (_, i) => { const r = i / 3 | 0, c = i % 3, o = []; if (r > 0) o.push(i - 3); if (r < 2) o.push(i + 3); if (c > 0) o.push(i - 1); if (c < 2) o.push(i + 1); return o; });
 const LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
@@ -180,16 +186,15 @@ function paintSym(K, c, id) {   // paints a 16 x 16 sprite (the 8 x 8 icon at 2x
 }
 const symbol = (K, g2, id, cx, cy, sx = 1, sy = 1, o) => K.sprite(g2, 'rl' + id, 16, 16, c => paintSym(K, c, id), cx, cy, sx, sy, o);
 const cellXY = i => [GX + (i % 3) * CW, GY + (i / 3 | 0) * CW];
-const cellC = i => { const [x, y] = cellXY(i); return [x + CW / 2, y + CW / 2]; };
+const cellC = i => { const [x, y] = cellXY(i); return [x + CW / 2, y + CW / 2 - SY]; };
 const hash = (a, b, c) => { let h = (a * 374761393 + b * 668265263 + c * 1274126177) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return (h ^ (h >>> 16)) >>> 0; };
-const popKind = n => (n >= 12 ? 'orange' : n >= 6 ? 'gold' : n >= 3 ? 'green' : 'ink');
 const stepAt = (sch, sp) => { let k = -1; for (let i = 0; i < sch.steps.length && sch.steps[i].at <= sp; i++) k = i; return k; };
 
 // presentation: what happened since the last frame (reels stopping, cells scoring) -> sounds, pops, sparks, shake
 export function juice(g, c, info, K) {
   const {fx, v, dt} = info, sp = g.spinT, sch = g.sch;
   if (v.spin === undefined) { v.spin = g.spinNo; v.si = sch ? sch.steps.length : 0; v.stop = [true, true, true]; v.hint = 0; v.done = true; }
-  fx.count('score', g.applied || !sch ? g.score : g.score + (v.si > 0 ? sch.steps[Math.min(v.si, sch.steps.length) - 1].run : 0));
+  fx.count('score', g.applied || !sch ? g.score : g.score + (v.si > 0 ? sch.steps[Math.min(v.si, sch.steps.length) - 1].run : 0)); K.hudTick(info, K, c.target);
   if (g.spinNo !== v.spin) { v.spin = g.spinNo; v.si = 0; v.stop = [false, false, false]; v.hint = 0; v.done = false; fx.count('run', 0, true); K.snd('click', 0.7, 0.7); fx.shake(0.12); }
   if (!sch || sp < 0) return;
   for (let col = 0; col < 3; col++) if (!v.stop[col] && sp >= sch.stops[col] + 0.1) { v.stop[col] = true; if (col !== g.held) { K.snd('place', 0.8, 0.7 + 0.08 * col); fx.shake(0.3); } }
@@ -197,8 +202,7 @@ export function juice(g, c, info, K) {
   if (sch.big && sp > sch.stops[0] && sp < last && sp - v.hint > 0.09) { v.hint = sp; K.snd('hover', 0.4, 1 + 0.5 * (sp - sch.stops[0]) / BIGWAIT); }   // anticipation ticks
   while (v.si < sch.steps.length && sch.steps[v.si].at <= sp) {
     const s = sch.steps[v.si], i = v.si; v.si++;
-    const [cx, cy] = cellC(s.line ? s.line[1] : s.i);
-    if (s.pts > 0) fx.pop(cx, cy - 4, '+' + s.pts, popKind(s.pts));
+    const [cx, cy] = cellC(s.line ? s.line[1] : s.i);   // the points show as a label under the symbol (drawn in draw), never as a pop on it
     fx.count('run', s.run); K.snd('coin', 0.5, 1 + 0.07 * i);
     fx.burst(cx, cy, 3, ['#ffffff', '#ffd166', '#e8872b'], {speed: 24, life: 0.3});
   }
@@ -206,25 +210,24 @@ export function juice(g, c, info, K) {
 }
 export function draw(g2, g, c, info, K) {
   const {R, T, TC, TR, C, E, line} = K, sp = g.spinT, sch = g.sch, fx = info.fx, now = fx.t;
-  const sc = Math.floor(fx.val('score', g.score));
-  T(g2, 'SCORE ' + sc + '/' + c.target, 4, 9, sc >= c.target ? C.green : C.ink);
+  K.hud(g2, info, K, Math.floor(fx.val('score', g.score)), c.target);
   for (let i = 0; i < SPINS; i++) K.ball(g2, 154 - i * 8, 6, i < g.left ? C.ink : C.line);
   R(g2, C.bg2, GX, GY, CW * 3, CW * 3);
   const bagIds = g.bag.length ? g.bag : ['sprout'], cur = sch && sp >= 0 ? stepAt(sch, sp) : -1;
-  const age = cur >= 0 ? sp - sch.steps[cur].at : 9, curCell = cur >= 0 && !sch.steps[cur].line ? sch.steps[cur].i : -1;
+  const idle = !sch || sp < 0 || g.applied, age = cur >= 0 ? sp - sch.steps[cur].at : 9, curCell = cur >= 0 && !sch.steps[cur].line ? sch.steps[cur].i : -1;
   for (let col = 0; col < 3; col++) {
     const x = GX + col * CW, held = col === g.held && sp >= 0, stop = sch ? sch.stops[col] : 0;
     g2.save(); g2.beginPath(); g2.rect(x + 1, GY + 1, CW - 1, CW * 3 - 1); g2.clip();
     let D = 0, fast = false;
-    if (sch && sp >= 0 && !held) { if (sp < stop) { D = SPIN_D + SPIN_V * (stop - sp); fast = true; } else if (sp < stop + LAND) D = SPIN_D * (1 - E.outBack((sp - stop) / LAND)); }
+    if (sch && sp >= 0 && !held) { if (sp < stop) { D = SPIN_D + spinDist(stop - sp); fast = spinSpeed(stop - sp) > 300; } else if (sp < stop + LAND) D = SPIN_D * (1 - E.outBack((sp - stop) / LAND)); }
     const k1 = 3 + Math.ceil(Math.max(0, D) / CW);   // the strip: filler symbols above (k < 0, shows on the overshoot) and below (k > 2, what scrolls past) the 3 result cells
     for (let k = -1; k <= k1; k++) {
-      const y = GY + k * CW - Math.round(D), cx = x + CW / 2, cy = y + CW / 2; if (y > GY + CW * 3 || y + CW < GY) continue;
+      const y = GY + k * CW - Math.round(D), cx = x + CW / 2, cy = y + CW / 2 - SY; if (y > GY + CW * 3 || y + CW < GY) continue;
       if (k >= 0 && k <= 2) {
         const i = col + 3 * k, id = g.grid[i];
-        if (!id) { TC(g2, '?', cx, cy - 2, C.line, 'body'); continue; }
-        const s = i === curCell && age < 0.14 ? 1.25 - 0.25 * E.outBack(age / 0.14) : 1;
-        symbol(K, g2, id, cx, cy, s, s, i === curCell && age < 0.07 ? {flash: 0.8} : undefined);
+        if (!id) { TC(g2, '?', cx, cy + 4, C.line, 'body'); continue; }
+        const s = i === curCell && age < 0.14 ? 1.125 - 0.125 * E.outBack(age / 0.14) : 1;   // the cell that scores swells 2 px, never over its label
+        symbol(K, g2, id, cx, cy + (idle && Math.sin(now * 1.8 + i * 0.7) > 0.4 ? -1 : 0), s, s, i === curCell && age < 0.07 ? {flash: 0.8} : undefined);
       } else {
         const id = bagIds[hash(col, k, g.spinNo) % bagIds.length];
         if (fast) { symbol(K, g2, id, cx, cy - 7, 1, 1.15, {alpha: 0.3}); symbol(K, g2, id, cx, cy + 7, 1, 1.15, {alpha: 0.3}); }   // the streak
@@ -241,11 +244,15 @@ export function draw(g2, g, c, info, K) {
       line(g2, ax, ay, ax + (bx - ax) * e, ay + (by - ay) * e, u < 0.25 ? '#ffffff' : C.gold);
     }
     for (const s of sch.steps) if (s.line && s.at <= sp) for (const i of s.line) { const [x, y] = cellXY(i); R(g2, C.green, x + 1, y + 1, CW - 1, 1); R(g2, C.green, x + 1, y + CW - 1, CW - 1, 1); }
-    for (const s of sch.steps) if (!s.line && s.at <= sp && s.pts > 0) { const [x, y] = cellXY(s.i); TR(g2, '+' + s.pts, x + CW - 2, y + CW - 7, C.gold); }
+    for (const s of sch.steps) if (!s.line && s.at <= sp && s.pts > 0) { const [x, y] = cellXY(s.i), a = sp - s.at; TC(g2, '+' + s.pts, x + CW / 2, y + CW - 3 + (a < 0.08 ? 2 : 0), a < 0.06 ? '#fff' : C.gold); }   // the points sit under the symbol
     if (sch.big && sp > sch.stops[0] && sp < Math.max(...sch.stops) + 0.1) {   // anticipation: the last reel flashes a gold frame
       const last = [2, 1, 0].find(i => i !== g.held), x = GX + last * CW;
       if (Math.floor(now * 14) % 2) { R(g2, C.gold, x, GY - 2, CW + 1, 2); R(g2, C.gold, x, GY + CW * 3 + 1, CW + 1, 2); R(g2, C.gold, x - 1, GY, 1, CW * 3 + 1); R(g2, C.gold, x + CW, GY, 1, CW * 3 + 1); }
     }
+  }
+  if (idle) {   // idle: a glass shine sweeps over the cells now and then, and the symbols bob one at a time
+    const ph = (now % 4.2) / 0.8;
+    if (ph < 1) { g2.save(); g2.beginPath(); g2.rect(GX + 1, GY + 1, CW * 3 - 1, CW * 3 - 1); g2.clip(); g2.globalAlpha = 0.16; const sx = GX - 30 + ph * (CW * 3 + 60); for (let w = 0; w < 4; w++) line(g2, sx + w, GY + CW * 3, sx + w + CW * 3, GY, '#ffffff'); g2.restore(); g2.globalAlpha = 1; }
   }
   if (g.m.lock) { const [x, y] = cellXY(4); R(g2, C.red, x + 2, y + 2, CW - 3, 1); R(g2, C.red, x + 2, y + CW - 2, CW - 3, 1); R(g2, C.red, x + 2, y + 2, 1, CW - 3); R(g2, C.red, x + CW - 2, y + 2, 1, CW - 3); }
   const hc = g.hold >= 0 ? g.hold : g.held >= 0 && sch && sp >= 0 && sp < sch.end ? g.held : -1;   // the column picked for the hold, or the one just kept: a locked frame with a moving shine
@@ -255,15 +262,15 @@ export function draw(g2, g, c, info, K) {
     g2.save(); g2.beginPath(); g2.rect(x + 1, GY + 1, CW - 1, CW * 3 - 1); g2.clip(); g2.globalAlpha = 0.3;
     const sx = x + ((now * 46) % (CW * 3 + 16)) - 16; for (let w = 0; w < 3; w++) line(g2, sx + w, GY + CW * 3, sx + w + CW, GY, '#ffffff'); g2.restore(); g2.globalAlpha = 1;
   }
-  const px = 98;
+  const px = 102;
   T(g2, 'SPIN ' + g.spinNo + '/' + g.n, px, 19, C.ink); T(g2, 'BAG ' + g.bag.length, px, 29, C.dim);
   if (g.res && sp >= 0) {
     T(g2, 'LAST SPIN', px, 38, C.dim);
-    T(g2, cur >= 0 || g.applied ? '+' + Math.floor(fx.val('run', 0)) : '...', px, 46, g.applied ? C.gold : C.ink, 'body');
+    T(g2, cur >= 0 || g.applied ? '+' + Math.floor(fx.val('run', 0)) : '...', px, 50, g.applied ? C.gold : C.ink, 'body');
     if (g.res.lines.length) T(g2, g.res.lines.length + ' LINE' + (g.res.lines.length > 1 ? 'S' : '') + ' +' + g.res.lines.length * LINE_BONUS * (g.m.day && g.spinNo === 1 ? 2 : 1), px, 58, C.green);
   }
   T(g2, g.holdLeft <= 0 ? 'HOLD USED' : g.hold >= 0 ? 'HOLD ' + COLN[g.hold] : 'HOLD READY', px, 72, g.holdLeft <= 0 ? C.dim : g.hold >= 0 ? C.gold : C.green);
-  if (g.m.day && g.spinNo === 0) T(g2, 'FIRST SPIN X2', px, 82, C.gold);
+  if (g.m.day && g.spinNo === 0) T(g2, 'FIRST X2', px, 82, C.gold);
   if (g.m.dry) T(g2, 'RAIN IS DRY', px, 92, C.red);
-  if (c.bosses.length) TC(g2, c.bosses.map(b => bosses.find(x => x.id === b).name.toUpperCase()).join(' + '), 80, 112, C.red);
+  if (c.bosses.length) TC(g2, c.bosses.map(b => bosses.find(x => x.id === b).name.toUpperCase()).join(' + '), 80, 118, C.red);
 }

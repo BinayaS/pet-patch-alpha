@@ -25,7 +25,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.18.5';
+const VERSION = 'v1.18.6';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -388,11 +388,11 @@ function updateTabs() {
     b.querySelector('.new').hidden = !newSet.has('tab:' + id) || (menuOpen && tab === id);
   }
 }
-// one card of the drawer: icon, name, price or state. sub = price / state html; lvb = a small count on the icon
+// one card of the drawer: icon, name, price or state. sub = price / state html; lvb = a small count at the right edge
 function card({id, icon, name, sub = '', bar = null, state = '', act = false, lvb = '', title = ''}) {
   const u = id.startsWith('tease:') ? null : id;
   return `<button class="card${state ? ' ' + state : ''}${selCard === id ? ' sel' : ''}${act ? ' act' : ''}" data-slot="${id}" title="${title}">
-    <span class="ic">${icon}${lvb !== '' ? `<i class="lvb">${lvb}</i>` : ''}</span><span class="nm">${name}</span>${bar === null ? '' : `<span class="cbar"><i style="width:${Math.round(Math.min(1, Math.max(0, bar)) * 100)}%"></i></span>`}<span class="sub">${sub}</span>${u && newCard.has(u) ? '<i class="new">NEW</i>' : ''}</button>`;
+    <span class="ic">${icon}</span><span class="nm">${name}</span>${lvb !== '' ? `<i class="lvb">${lvb}</i>` : ''}${bar === null ? '' : `<span class="cbar"><i style="width:${Math.round(Math.min(1, Math.max(0, bar)) * 100)}%"></i></span>`}<span class="sub">${sub}</span>${u && newCard.has(u) ? '<i class="new">NEW</i>' : ''}</button>`;
 }
 let newCard = new Set();   // slot ids that show a NEW badge in the open tab (filled by renderMenu from newSet)
 const priceSub = (c, can = S.canPay(s, c)) => `<span class="${can ? 'ok' : 'no'}">${costHtml(c)}</span>`;

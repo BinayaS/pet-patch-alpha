@@ -1,3 +1,4 @@
+import {measure} from './font.js';
 // Pebble Drop: the peg-board cabinet (see arcade.js for the cabinet interface and claude_ARCADE_DESIGN.md).
 // A floor gives 5 pebbles. Move the dropper, drop one pebble at a time. A pebble is a circle that really falls: gravity, bounces off the pegs
 // (restitution 0.55) and the walls, a small seeded spin so no drop repeats. act('drop') runs the WHOLE drop at once on a fixed 120 Hz step
@@ -200,13 +201,22 @@ function posAt(b, pt) {
   const n = b.path.length / 2 - 1, k = Math.min(u, n), i0 = Math.floor(k), i1 = Math.min(n, i0 + 1), f = k - i0, p = b.path;
   return [p[2 * i0] * (1 - f) + p[2 * i1] * f, p[2 * i0 + 1] * (1 - f) + p[2 * i1 + 1] * f];
 }
+// a hit's points show in the free margin beside the board (left or right, the side of the peg), level with the peg: never on the pegs
+function marginPop(v, fx, hx, sy, txt, kind) {
+  if (txt.length > 3) return;
+  const mp = v.mp || (v.mp = [[], []]), side = hx < 0 ? 0 : 1;
+  for (const s of [side, 1 - side]) {
+    mp[s] = mp[s].filter(e => fx.t - e.t < 0.5);
+    if (!mp[s].some(e => Math.abs(e.y - sy) < 7)) { mp[s].push({y: sy, t: fx.t}); fx.pop(s ? 152 : 7, sy + 3, txt, kind, false, {rise: 0, dur: 0.5}); return; }
+  }
+}
 // presentation events: fires what happened in the playback since the last frame (sounds, bursts, pops, shake) and keeps the peg states
 export function juice(g, c, info, K) {
   const {fx, v, dt} = info, pt = g.pt || 0;
   if (!v.hp) { v.hp = {}; v.order = 0; v.popQ = []; v.popT = 0; v.popI = 0; v.popGap = 0.035; v.slot = null; v.n = g.n; v.prev = g.air.length ? pt : 0; v.seen = new WeakSet(); for (const b of g.air) if (b.paid) v.seen.add(b); v.pend = {}; v.peb = 0; v.sway = 0; }
   if (v.n !== g.n) { v.n = g.n; v.prev = 0; v.slowed = false; v.peb = 0; }
   const prev = v.prev; v.prev = g.air.length ? pt : 0; v.sway += dt;
-  fx.count('score', g.score);
+  fx.count('score', g.score); K.hudTick(info, K, c.target);
   const pend = {};
   for (const b of g.air) {
     for (const h of b.ev) {
@@ -215,7 +225,7 @@ export function juice(g, c, info, K) {
       const sx = GX + h.x, sy = h.y, kk = h.kk, col = KCOL[kk] || '#cfc8e8', cols = ['#ffffff', KLIT[kk] || '#e8e2ff', col, '#6d4388'];
       v.hp[key(h.i, h.j)] = {t: 0, k: h.k, kk, order: v.order++, spring: h.kick ? 0 : -1};
       fx.burst(sx, sy, kk === 1 ? 3 : 5, cols, {speed: 26, life: 0.35});
-      fx.pop(sx, sy - 3, '+' + h.pts, popKind(h.pts));
+      marginPop(v, fx, h.x, sy, '+' + h.pts, popKind(h.pts));
       K.snd(kk === 2 ? 'coin' : 'pick', 0.55, Math.pow(2, SCALE[Math.min(h.n - 1, SCALE.length - 1)] / 12));
       v.peb = h.tot * h.mul; fx.count('peb', v.peb);
       if (h.kick) { K.snd('place', 0.6, 1.5); fx.ring(sx, sy, '#7ed957', 7, 0.25); }
@@ -228,7 +238,7 @@ export function juice(g, c, info, K) {
       v.seen.add(b);
       const mul = slotMul(g, Math.abs(b.slot)), big = b.val >= 20, sx = GX + b.slot * 14;
       v.slot = {s: b.slot, t: 0, mul};
-      fx.pop(sx, 90, '+' + b.val, popKind(b.val), true); fx.count('peb', b.val); v.peb = b.val;
+      fx.count('peb', b.val); v.peb = b.val; v.pebT = fx.t;
       fx.burst(sx, 97, big ? 12 : 6, ['#ffffff', '#ffd166', '#e8872b', '#6d4388'], {speed: 40, life: 0.5, up: true});
       if (big) { fx.confetti(sx, 94, 14); fx.hitstop(0.07); fx.shake(0.55); } else fx.shake(0.25);
       K.snd(big ? 'goal' : 'coin', 0.7, 0.9 + 0.12 * Math.min(4, mul));
@@ -267,20 +277,24 @@ function pegDraw(K, g2, x, y, k, hp) {
   disc(g2, KCOL[k], x, y, 2); R(g2, k === 3 ? '#3a0d12' : '#fffa', x, y - 1, 1, 2);
 }
 export function draw(g2, g, c, info, K) {
-  const {R, T, TC, TR, ball, C} = K, v = info.v, fx = info.fx, gx = GX, pt = g.pt || 0, hp = v.hp || {}, pend = v.pend || {};
-  const sc = Math.floor(fx.val('score', g.score));
-  T(g2, 'SCORE ' + sc + '/' + c.target, 4, 9, sc >= c.target ? C.green : C.ink);
+  const {R, T, TC, TR, ball, C} = K, v = info.v, fx = info.fx, gx = GX, pt = g.pt || 0, hp = v.hp || {}, pend = v.pend || {}, now = fx.t;
+  K.hud(g2, info, K, Math.floor(fx.val('score', g.score)), c.target);
   for (let i = 0; i < Math.min(9, g.left + g.air.length); i++) ball(g2, 154 - i * 8, 6, i < g.left ? C.ink : C.line);
   R(g2, C.line, gx - 65, 13, 1, 97); R(g2, C.line, gx + 64, 13, 1, 97);
   for (let i = 0; i < ROWS; i++) for (let j = 0; j < rowN(i); j++) {
     const k0 = key(i, j), h = hp[k0], k = h ? h.k : pend[k0] || g.pegs[i][j]; if (!k) continue;
-    pegDraw(K, g2, Math.round(gx + pegX(g, i, j)), Y0 + DY * i, k, h);
+    const px = Math.round(gx + pegX(g, i, j)), py = Y0 + DY * i;
+    pegDraw(K, g2, px, py, k, h);
+    if (k > 1 && !h && Math.floor((now * 0.8 + (i * 7 + j * 3) * 0.37) % 1 * 10) === 0) { R(g2, '#fff', px + 2, py - 3, 1, 1); R(g2, '#ffffff88', px + 3, py - 3, 1, 1); }   // idle: the special pegs twinkle, each on its own beat
   }
+  let pre = -9;   // anticipation: the slot under a pebble that is nearly down pulses before it lands
+  for (const b of g.air) { if (b.paid) continue; const p = posAt(b, pt); if (p && p[1] > SLOT_Y - 20 && p[1] < SLOT_Y + 4) pre = Math.max(-4, Math.min(4, Math.round(p[0] / 14))); }
   for (let s = -4; s <= 4; s++) {   // the slots
     const a = gx + s * 14 - 7, val = slotMul(g, Math.abs(s)), hot = v.slot && v.slot.s === s ? v.slot : null, lit = hot ? 1 - hot.t / 0.5 : 0;
     R(g2, hot && lit > 0.5 ? C.gold : hot && lit > 0 ? '#8a6a2a' : val >= 3 ? '#5c4a1a' : val > 1 ? '#2c2a55' : C.bg2, a + 1, 96, 13, 14); R(g2, C.line, a, 96, 1, 14);
-    const pop = hot && hot.t < 0.3;
-    if (!g.fog) TC(g2, +val.toFixed(1), a + 7.5, pop ? 100 : 102, hot && lit > 0.5 ? '#3a2460' : val >= 3 ? C.gold : val > 1 ? C.ink : C.dim, pop ? 'body' : 'small');
+    if (pre === s && !hot) { g2.globalAlpha = 0.35 + 0.25 * Math.sin(now * 40); R(g2, C.gold, a + 1, 96, 13, 14); g2.globalAlpha = 1; }
+    const lab = String(+val.toFixed(1)), pop = hot && hot.t < 0.3 && measure('body', lab).w <= 11;   // the number swells to the bigger font while it is hit, if it fits the slot
+    if (!g.fog) TC(g2, lab, a + 7.5, pop ? 107 : 105, hot && lit > 0.5 ? '#3a2460' : val >= 3 ? C.gold : val > 1 ? C.ink : C.dim, pop ? 'body' : 'small');
   }
   R(g2, C.line, gx + 63, 96, 1, 14); R(g2, C.line, gx - 64, 110, 129, 1);
   if (g.fog) { g2.globalAlpha = 0.93; R(g2, C.bg, gx - 64, 62, 129, 48); g2.globalAlpha = 1; TC(g2, 'FOG', gx, 88, C.dim); }
@@ -289,18 +303,22 @@ export function draw(g2, g, c, info, K) {
     for (let k = 2; k >= 1; k--) { const q = posAt(b, pt - k * 0.03); if (q && pt - k * 0.03 > b.t0) { g2.globalAlpha = 0.28 / k; R(g2, C.ink, gx + q[0] - 1, q[1] - 2, 3, 3); g2.globalAlpha = 1; } }
     ball(g2, gx + Math.round(p[0]), Math.round(p[1]));
   }
-  if (!g.over && g.left > 0 && !g.air.length) {   // the dropper (it sways a little) and the aim guide: a dotted line down to the first peg
-    const ax = gx + g.aim, sway = Math.round(Math.sin(v.sway * 2.4) * 1.2);
-    R(g2, C.gold, ax - 4 + sway, 12, 9, 3); R(g2, C.gold, ax - 1 + sway, 15, 3, 3);
-    let hy = SLOT_Y - 2;
-    for (let i = 0; i < ROWS; i++) for (let j = 0; j < rowN(i); j++) {
-      const k = g.pegs[i][j]; if (!k) continue; const dx = g.aim - (rowX0(i) + 14 * j + offOf(g, i, g.mt)), rr = RB + pegR(k);
-      if (Math.abs(dx) < rr) hy = Math.min(hy, Y0 + DY * i - Math.sqrt(rr * rr - dx * dx));
+  if (!g.over && g.left > 0) {   // the dropper: a cup (rows 11-16) that holds the waiting pebble where the drop starts
+    const ax = gx + Math.round(g.aim);
+    R(g2, C.gold, ax - 4, 11, 1, 6); R(g2, C.gold, ax + 4, 11, 1, 6); R(g2, C.gold, ax - 3, 16, 2, 1); R(g2, C.gold, ax + 2, 16, 2, 1);
+    if (!g.air.length) {   // the pebble breathes: a 1 px bob and a glint that walks across it
+      const bob = Math.sin(now * 2.4) > 0.2 ? 1 : 0; ball(g2, ax, 13 + bob);
+      const gl = Math.floor(now * 2.5) % 5; if (gl < 3) R(g2, '#fff', ax - 1 + gl, 12 + bob + (gl === 1 ? 0 : 1), 1, 1);
+      let hy = SLOT_Y - 2;
+      for (let i = 0; i < ROWS; i++) for (let j = 0; j < rowN(i); j++) {
+        const k = g.pegs[i][j]; if (!k) continue; const dx = g.aim - (rowX0(i) + 14 * j + offOf(g, i, g.mt)), rr = RB + pegR(k);
+        if (Math.abs(dx) < rr) hy = Math.min(hy, Y0 + DY * i - Math.sqrt(rr * rr - dx * dx));
+      }
+      g2.globalAlpha = 0.5; const sh = Math.floor(now * 12) % 4; for (let y = 19 + sh; y < hy - 2; y += 4) R(g2, '#fff', ax, y, 1, 2); g2.globalAlpha = 1;   // the dots march down
+      const rp = 1 + Math.floor(now * 4) % 2; R(g2, C.gold, ax - rp, Math.round(hy), 2 * rp + 1, 1); R(g2, C.gold, ax, Math.round(hy) - rp, 1, 2 * rp + 1);
     }
-    g2.globalAlpha = 0.5; for (let y = 19; y < hy - 2; y += 4) R(g2, '#fff', ax, y, 1, 2); g2.globalAlpha = 1;
-    R(g2, C.gold, ax - 1, Math.round(hy), 3, 1); R(g2, C.gold, ax, Math.round(hy) - 1, 1, 3);
   }
-  const pv = Math.floor(fx.val('peb', 0));
-  if (pv > 0) { T(g2, 'PEBBLE', 4, 114, C.dim); T(g2, pv, 4 + 36, 114, C.gold); }
-  if (c.bosses.length) TR(g2, c.bosses.map(b => bosses.find(x => x.id === b).name.toUpperCase()).join(' + '), 156, 114, C.red);
+  const pv = Math.floor(fx.val('peb', 0)), lab = measure('small', 'PEBBLE ').w;
+  if (pv > 0) { T(g2, 'PEBBLE', 4, 118, C.dim); T(g2, pv, 4 + lab, 118, fx.t - (v.pebT || -9) < 0.15 ? '#fff' : C.gold); }
+  if (c.bosses.length) TR(g2, c.bosses.map(b => bosses.find(x => x.id === b).name.toUpperCase()).join(' + '), 156, 118, C.red);
 }

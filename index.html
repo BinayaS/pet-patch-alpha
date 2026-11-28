@@ -7,8 +7,8 @@
 <style>
 /* THE PIXEL RULE (UI): one UI pixel = 2 CSS px. Icons draw at 2 CSS px per art pixel, our Bramble fonts (art/font) at 16px
    (one font pixel = 2 CSS px), borders and outlines in 2px steps. Bramble = mixed-case text, Bramble Small = caps labels. */
-@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.18.5) format('woff2');font-display:block}
-@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.18.5) format('woff2');font-display:block}
+@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.18.6) format('woff2');font-display:block}
+@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.18.6) format('woff2');font-display:block}
 /* UI look (v1.4): the farm's own palette and shape language (Hades: UI drawn in the world's art) as a Stardew-style
    hotbar. Cream paper, wood edges, a dark brown outline, leaf green = can afford / done, soft red = can't. */
 :root{--u:2px;--hb:60px;
@@ -190,13 +190,13 @@ html:not(.mq-narrow):not(.mq-land) .tab:hover .tl{display:block}
 .new[hidden]{display:none}
 
 /* the drawer above the hotbar: cards on the left, the selected card's details on the right */
-#menu{position:absolute;left:0;right:0;margin:0 auto;bottom:calc(var(--hb) + 16px);width:min(900px,calc(100% - 20px));height:auto;min-height:200px;max-height:max(250px,min(calc(100vh / var(--vk,1) * .42),400px));
+#menu{position:absolute;left:0;right:0;margin:0 auto;bottom:calc(var(--hb) + 16px);width:min(1040px,calc(100% - 20px));height:auto;min-height:200px;max-height:max(220px,min(calc(100vh / var(--vk,1) * .32),300px));
   display:none;grid-template-columns:minmax(0,1fr) 290px;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden;z-index:2}
 #menu.open{display:grid}
 /* the Pets sheet: a wider drawer (and a slimmer info column) so every column shows; phones keep their own layout below */
 #menu.tbl{width:min(1160px,calc(100% - 20px));grid-template-columns:minmax(0,1fr) 260px}
 /* a world panel (building, plot, pet) at the left and the drawer never overlap: the drawer centres in the space to its right */
-html:not(.mq-narrow):not(.mq-land):has(#info.on) #menu{left:298px;width:min(900px,calc(100% - 308px))}
+html:not(.mq-narrow):not(.mq-land):has(#info.on) #menu{left:298px;width:min(1040px,calc(100% - 308px))}
 html:not(.mq-narrow):not(.mq-land):has(#info.on) #menu.tbl{width:min(1160px,calc(100% - 308px))}
 html.mq-narrow:has(#menu.open) #info,html.mq-land:has(#menu.open) #info{display:none}   /* phones: no room for both; the panel comes back when the drawer closes */
 #mhead{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px 5px 12px;background:var(--wood);color:var(--paper);box-shadow:inset 0 -2px 0 var(--wood2)}
@@ -249,27 +249,28 @@ html.mq-narrow #menu[data-tab="ledger"]{grid-template-rows:auto minmax(0,1fr)}
 .lg-arcade .lg-row{grid-template-columns:minmax(0,1.5fr) minmax(0,.6fr) minmax(0,.6fr) minmax(0,.7fr) minmax(0,1.7fr)}
 html.mq-narrow .lg-arcade .lg-row{grid-template-columns:minmax(0,1.5fr) minmax(0,.6fr) minmax(0,.6fr) minmax(0,.8fr)}
 html.mq-narrow .lg-arcade .c-bonus{display:none}
-/* Arcade cabinet: a purple pixel cabinet around a 160x120 screen drawn at 2 CSS px per pixel (js/arcade-ui.js). Floors draw on the canvas, every other screen is DOM in .arc-pane. */
+/* Arcade cabinet: the whole cabinet is one separate screen at a whole-number factor F (--af, picked by js/arcade-ui.js): 1 art pixel = --u = F CSS px for the frame, bars, buttons and text too (fonts at 8 x --u: 1 font pixel = 1 art pixel). Floors draw on the canvas, every other screen is DOM in .arc-pane. */
 #arc{display:none;position:fixed;inset:0;z-index:20;align-items:center;justify-content:center;background:#141317d9;touch-action:pan-x pan-y;-webkit-user-select:none;user-select:none}
 #arc{--af:2;--u:calc(var(--af)*1px)}
 #arc.on{display:flex}
-.arc-cab{box-sizing:border-box;width:max-content;max-width:calc(100% - 8px);padding:6px 8px 8px;background:#4b2a63;box-shadow:inset 0 0 0 2px #6d4388,inset 0 -6px 0 #35194a,0 0 0 2px var(--line),0 0 0 4px var(--gold),0 8px 0 4px #0005}
+.arc-cab{box-sizing:border-box;width:max-content;max-width:calc(100% - 8px);padding:calc(var(--u)*3) calc(var(--u)*4) calc(var(--u)*4);background:#4b2a63;box-shadow:inset 0 0 0 var(--u) #6d4388,inset 0 calc(var(--u)*-3) 0 #35194a,0 0 0 var(--u) var(--line),0 0 0 calc(var(--u)*2) var(--gold),0 calc(var(--u)*4) 0 calc(var(--u)*2) #0005}
 .arc-cab.flash{animation:arcflash .9s steps(6) 1}
 @keyframes arcflash{0%,40%{filter:brightness(1.7) saturate(1.4)}100%{filter:none}}
-.arc-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;padding:2px 2px 2px 10px;background:#241431;box-shadow:inset 0 0 0 2px #0006;color:var(--gold);font:16px/24px var(--f-small)}
-.arc-tr{display:flex;align-items:center;gap:6px}
-.arc-give{min-height:24px;padding:0 8px;background:#5a3b8a;color:#e8d9ff;font:16px/24px var(--f-small);box-shadow:inset 0 -2px 0 #3a2460,0 0 0 2px #0006}
+.arc-top{display:flex;align-items:center;justify-content:space-between;gap:calc(var(--u)*3);height:calc(var(--u)*11);margin-bottom:calc(var(--u)*2);padding:0 var(--u) 0 calc(var(--u)*3);background:#241431;box-shadow:inset 0 0 0 var(--u) #0006;color:var(--gold);font:calc(var(--u)*8)/calc(var(--u)*11) var(--f-small)}
+.arc-tr{display:flex;align-items:center;gap:calc(var(--u)*2)}
+.arc-give{height:calc(var(--u)*9);padding:0 calc(var(--u)*3);background:#5a3b8a;color:#e8d9ff;font:calc(var(--u)*8)/calc(var(--u)*9) var(--f-small);box-shadow:inset 0 calc(var(--u)*-1) 0 #3a2460,0 0 0 var(--u) #0006}
+#arc .xbtn{width:calc(var(--u)*9);height:calc(var(--u)*9);font:calc(var(--u)*8)/calc(var(--u)*9) var(--f-small);box-shadow:inset 0 calc(var(--u)*-1) 0 var(--berry2),inset 0 var(--u) 0 #fff5,0 0 0 var(--u) var(--line)}
 .arc-give:hover{background:#6d4aa3}
-.arc-strip{display:flex;align-items:center;gap:8px;min-height:28px;margin-bottom:6px;padding:2px 6px;background:#241431;box-shadow:inset 0 0 0 2px #0006;color:#e8d9ff;font:16px/20px var(--f-small)}
-.arc-map{display:flex;gap:2px;flex:1;min-width:0}
-.arc-pip{flex:1;max-width:22px;height:20px;background:#3a2460;color:#8f86b0;font:16px/20px var(--f-small);font-style:normal;text-align:center}
-.arc-pip.done{background:#4f9a2c;color:#fff}.arc-pip.cur{background:var(--gold);color:#3a2460}.arc-pip.boss{box-shadow:inset 0 0 0 2px #e0605a}
-.arc-st{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.arc-st.heat{color:#ff8a7a}
+.arc-strip{display:flex;align-items:center;gap:calc(var(--u)*4);height:calc(var(--u)*13);margin-bottom:calc(var(--u)*2);padding:0 calc(var(--u)*3);background:#241431;box-shadow:inset 0 0 0 var(--u) #0006;color:#e8d9ff;font:calc(var(--u)*8)/calc(var(--u)*9) var(--f-small)}
+.arc-map{display:flex;gap:var(--u);flex:1;min-width:0}
+.arc-pip{flex:1;min-width:0;max-width:calc(var(--u)*11);height:calc(var(--u)*9);background:#3a2460;color:#8f86b0;font:calc(var(--u)*8)/calc(var(--u)*9) var(--f-small);font-style:normal;text-align:center}
+.arc-pip.done{background:#4f9a2c;color:#fff}.arc-pip.cur{background:var(--gold);color:#3a2460}.arc-pip.boss{box-shadow:inset 0 0 0 var(--u) #e0605a}
+.arc-st{display:inline-flex;align-items:center;gap:calc(var(--u)*2);white-space:nowrap}.arc-st.heat{color:#ff8a7a}
 .ai{display:inline-block;vertical-align:middle}
-.arc-tabs{display:flex;align-items:center;gap:4px;flex:1}.arc-tabs .arc-st{margin-left:auto}
-.arc-tab{min-height:24px;padding:0 8px;background:#3a2460;color:#cdb8e8;font:16px/24px var(--f-small)}.arc-tab.on{background:var(--gold);color:#3a2460}
+.arc-tabs{display:flex;align-items:center;gap:calc(var(--u)*2);flex:1}.arc-tabs .arc-st{margin-left:auto}
+.arc-tab{height:calc(var(--u)*9);padding:0 calc(var(--u)*3);background:#3a2460;color:#cdb8e8;font:calc(var(--u)*8)/calc(var(--u)*9) var(--f-small)}.arc-tab.on{background:var(--gold);color:#3a2460}
 /* the screen: 160x120 art pixels, 1 art px = --af CSS px (js/arcade-ui.js picks the whole number that fits); every DOM screen inside uses var(--u) */
-.arc-scr{padding:4px;width:max-content;max-width:100%;background:#0d0a14;box-shadow:inset 0 0 0 2px #000,0 0 0 2px #6d4388}
+.arc-scr{padding:calc(var(--u)*2);width:max-content;max-width:100%;background:#0d0a14;box-shadow:inset 0 0 0 var(--u) #000,0 0 0 var(--u) #6d4388}
 .arc-vp{position:relative;width:calc(var(--u)*160);height:calc(var(--u)*120);overflow:hidden;background:#1b1730;touch-action:none}
 .arc-sh{position:absolute;left:0;top:0;width:100%;height:100%}
 #arcCv{display:block;width:100%;height:100%;image-rendering:pixelated;background:#1b1730;touch-action:none;cursor:pointer}
@@ -300,42 +301,43 @@ html.mq-narrow .lg-arcade .c-bonus{display:none}
 .arc-end{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:calc(var(--u)*4);text-align:center}
 .arc-big{font:calc(var(--u)*16)/calc(var(--u)*18) var(--f-body);color:#fff}.arc-end.ok .arc-big{color:var(--gold)}.arc-end.bad .arc-big{color:#ff8a7a}
 .arc-line{display:flex;align-items:center;justify-content:center;gap:calc(var(--u)*2);color:#e8d9ff}.arc-line.gold{color:var(--gold)}
-.arc-pad{display:flex;gap:8px;margin-top:8px}
+.arc-pad{display:flex;flex-wrap:wrap;gap:calc(var(--u)*3);margin-top:calc(var(--u)*3)}
 .arc-locks{display:flex;flex-wrap:wrap;gap:calc(var(--u)*2);align-items:center;margin-top:calc(var(--u)*1)}.arc-locks span{width:100%;color:#8f86b0}
 .arc-locks i{width:calc(var(--u)*14);height:calc(var(--u)*14);display:grid;place-items:center;font-style:normal;color:#5b5078;background:#241431;box-shadow:inset 0 0 0 calc(var(--u)*1) #0006}
 .sq{animation:arcsq .16s ease-out 1}
 @keyframes arcsq{0%{transform:scale(1.08,.86)}60%{transform:scale(.97,1.05)}100%{transform:none}}
-.arc-own{margin-top:8px}
-.arc-chips{display:flex;flex-wrap:wrap;gap:8px 4px;max-height:92px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#6d4388 #120e22}
+.arc-own{margin-top:calc(var(--u)*3)}
+.arc-chips{display:flex;flex-wrap:wrap;gap:calc(var(--u)*2);max-height:calc(var(--u)*22);overflow-y:auto;scrollbar-width:thin;scrollbar-color:#6d4388 #120e22}
 .arc-own:empty{display:none}
-.arc-chips::-webkit-scrollbar{width:8px}.arc-chips::-webkit-scrollbar-track{background:#120e22}.arc-chips::-webkit-scrollbar-thumb{background:#6d4388}
-.arc-chip{position:relative;min-height:24px;padding:0 6px;background:#241431;color:#e8d9ff;font:16px/24px var(--f-small);white-space:nowrap;box-shadow:inset 0 0 0 2px #6d4388}
+.arc-chips::-webkit-scrollbar{width:calc(var(--u)*3)}.arc-chips::-webkit-scrollbar-track{background:#120e22}.arc-chips::-webkit-scrollbar-thumb{background:#6d4388}
+.arc-chip{position:relative;height:calc(var(--u)*10);padding:0 calc(var(--u)*3);background:#241431;color:#e8d9ff;font:calc(var(--u)*8)/calc(var(--u)*10) var(--f-small);white-space:nowrap;box-shadow:inset 0 0 0 var(--u) #6d4388}
 .arc-chip:hover,.arc-chip.on{background:#3a2460}
-.arc-chip.r-rare{box-shadow:inset 0 0 0 2px #5aa9e6}.arc-chip.r-legendary{box-shadow:inset 0 0 0 2px var(--gold)}
-.arc-tip{margin-top:8px;padding:4px 6px;background:#241431;color:#cdb8e8;font:16px/20px var(--f-small);box-shadow:inset 0 0 0 2px #0006}.arc-tip b{display:inline;color:#fff;font:16px/20px var(--f-body)}
-/* phones: every control reaches 44 CSS px (a hit area past the drawing for the small ones) */
-html.mq-narrow .arc-tab,html.mq-narrow .arc-give,html.mq-narrow .arc-chip{position:relative}
-html.mq-narrow .arc-tab::before,html.mq-narrow .arc-give::before,html.mq-narrow .arc-chip::before{content:'';position:absolute;inset:-10px -2px}
-html.mq-narrow .arc-chip::before{inset:-10px -2px}
-html.mq-narrow .arc-chips{gap:10px 4px}
+.arc-chip.r-rare{box-shadow:inset 0 0 0 var(--u) #5aa9e6}.arc-chip.r-legendary{box-shadow:inset 0 0 0 var(--u) var(--gold)}
+.arc-tip{margin-top:calc(var(--u)*2);padding:calc(var(--u)*2) calc(var(--u)*3);background:#241431;color:#cdb8e8;font:calc(var(--u)*8)/calc(var(--u)*10) var(--f-small);box-shadow:inset 0 0 0 var(--u) #0006}.arc-tip b{display:inline;color:#fff;font:calc(var(--u)*8)/calc(var(--u)*10) var(--f-body)}
+/* phones (portrait and landscape): every control reaches 44 CSS px (a hit area past the drawing for the small ones, a taller body for the big ones) */
+html.mq-narrow .arc-tab,html.mq-narrow .arc-give,html.mq-narrow .arc-chip,html.mq-land .arc-tab,html.mq-land .arc-give,html.mq-land .arc-chip{position:relative}
+html.mq-narrow .arc-tab::before,html.mq-narrow .arc-give::before,html.mq-narrow .arc-chip::before,html.mq-land .arc-tab::before,html.mq-land .arc-give::before,html.mq-land .arc-chip::before{content:'';position:absolute;inset:-10px -2px}
+html.mq-narrow .arc-chip::before,html.mq-land .arc-chip::before{inset:-10px -2px}
+html.mq-narrow .arc-chips,html.mq-land .arc-chips{gap:calc(var(--u)*4) calc(var(--u)*2)}
 html.mq-narrow .arc-mini{min-height:44px;min-width:56px}
 html.mq-narrow .arc-card{min-height:44px}
 /* landscape: the screen on the left, the title, run map, charms and buttons in a column on the right (the whole cabinet must fit 390 px) */
-html.mq-land .arc-cab{display:grid;width:max-content;max-width:calc(100% - 8px);grid-template-columns:auto 236px;grid-template-rows:auto auto 1fr auto;column-gap:10px;align-items:start}
+html.mq-land .arc-cab{display:grid;width:max-content;max-width:calc(100% - 8px);grid-template-columns:auto calc(var(--u)*132);grid-template-rows:auto auto 1fr auto;column-gap:calc(var(--u)*4);align-items:start}
 html.mq-land .arc-scr{grid-column:1;grid-row:1/5}
 html.mq-land .arc-top,html.mq-land .arc-strip,html.mq-land .arc-own,html.mq-land .arc-pad{grid-column:2}
 html.mq-land .arc-own{margin-top:0}
-html.mq-land .arc-chips{max-height:76px}
+html.mq-land .arc-chips{max-height:calc(var(--u)*22)}
 html.mq-land .arc-pad{margin-top:0;align-self:end}
-.arc-b{flex:1;min-width:0;min-height:48px;padding:6px 6px 8px;background:var(--cream2);color:var(--ink);font:16px/20px var(--f-small);text-align:center;box-shadow:inset 0 -4px 0 var(--cream3),inset 0 2px 0 #fff9,0 0 0 2px var(--line)}
+.arc-b{flex:1 1 0;min-width:max-content;min-height:calc(var(--u)*16);display:flex;align-items:center;justify-content:center;padding:0 calc(var(--u)*3) calc(var(--u)*2);background:var(--cream2);color:var(--ink);font:calc(var(--u)*8)/calc(var(--u)*8) var(--f-body);text-align:center;white-space:nowrap;box-shadow:inset 0 calc(var(--u)*-2) 0 var(--cream3),inset 0 var(--u) 0 #fff9,0 0 0 var(--u) var(--line)}
 .arc-b:hover{background:var(--hov)}
-.arc-b.big{flex:2;min-height:56px;background:var(--berry);color:#fff;text-shadow:0 2px 0 #0004;box-shadow:inset 0 -4px 0 var(--berry2),inset 0 2px 0 #fff5,0 0 0 2px var(--line)}
+.arc-b.big{flex:2 1 0;background:var(--berry);color:#fff;text-shadow:0 var(--u) 0 #0004;box-shadow:inset 0 calc(var(--u)*-2) 0 var(--berry2),inset 0 var(--u) 0 #fff5,0 0 0 var(--u) var(--line)}
 .arc-b.big:hover{background:#dd6a50}
-.arc-b.go{background:var(--leaf);color:#fff;text-shadow:0 2px 0 #0004;box-shadow:inset 0 -4px 0 var(--leaf2),inset 0 2px 0 #fff5,0 0 0 2px var(--line)}
+.arc-b.go{background:var(--leaf);color:#fff;text-shadow:0 var(--u) 0 #0004;box-shadow:inset 0 calc(var(--u)*-2) 0 var(--leaf2),inset 0 var(--u) 0 #fff5,0 0 0 var(--u) var(--line)}
 .arc-b.go:hover{background:#82c55b}
-.arc-b:active{transform:translateY(2px) scale(1.04,.92)}
+.arc-b:active{transform:translateY(var(--u)) scale(1.04,.92)}
 .arc-b:disabled{opacity:.5;cursor:default;transform:none}
-.arc-b:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.arc-b:focus-visible{outline:calc(var(--u)*1) solid var(--gold);outline-offset:calc(var(--u)*1)}
+html.mq-narrow .arc-b,html.mq-land .arc-b{min-height:max(calc(var(--u)*16),44px)}
 /* phones: its own compact Ledger. Each row has two lines (the crop and its coins, then the details); the header becomes a row of SORT chips. */
 html.mq-narrow .lg-pages{flex-wrap:wrap;gap:6px}
 html.mq-narrow .lg-pages .sb{min-height:44px;display:flex;align-items:center;justify-content:center}
@@ -374,7 +376,7 @@ html.mq-narrow .lg-row:not(.lg-head) .c-grow,html.mq-narrow .lg-row:not(.lg-head
 /* cards: a readable icon, the name, the price or state */
 .card{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 2px 6px;min-height:104px;text-align:center;font:16px var(--f-small)}
 .card .ic{position:relative;width:44px;height:44px;display:grid;place-items:center;background:var(--cream3);box-shadow:inset 0 0 0 2px #0002}
-.card .ic .lvb{position:absolute;right:-2px;bottom:-2px;font:16px/14px var(--f-small);font-style:normal;background:var(--line);color:var(--paper);padding:0 3px 2px}
+.card>.lvb{grid-column:3;grid-row:2;align-self:center;justify-self:end;font:16px/14px var(--f-small);font-style:normal;background:var(--line);color:var(--paper);padding:0 3px 2px}
 .card .nm{width:100%;line-height:17px;max-height:34px;overflow:hidden;word-break:break-word;font-weight:400}
 .card .cbar{width:80%;height:8px;background:var(--cream3);box-shadow:inset 0 0 0 2px var(--wood2)}
 .card .cbar i{display:block;height:100%;background:var(--leaf)}
@@ -437,21 +439,26 @@ button.hd:hover{background:var(--hov)}
 .cells>span{display:flex;align-items:center;gap:5px;background:var(--cream);padding:4px 7px;font:16px var(--f-small);white-space:nowrap;box-shadow:inset 0 0 0 2px var(--cream3)}
 .cells>span.w{grid-column:1/-1;justify-content:center;white-space:normal;text-align:center}
 /* Nothing touches in the UI (Binaya, 2026-11-27: "Don't allow things to touch in the UI like icons and text/numbers"): an icon and its text or number keep a gap of 4px (2 UI px) or more. */
-/* Plant drawer: short cards, the icon beside the name and price, 4 to a row; the planted share is a thin strip along the
-   card's bottom, so a row of seeds or tools is about 59px tall, not 136
-   (Binaya, 2026-11-27: "smaller vertical wise") */
-#menu[data-tab="crops"] #grid{grid-template-columns:repeat(auto-fill,minmax(136px,1fr));gap:8px 6px}
-#menu[data-tab="crops"] .card{display:grid;grid-template-columns:32px minmax(0,1fr);grid-template-rows:auto auto;column-gap:6px;row-gap:4px;align-content:center;align-items:center;justify-items:start;text-align:left;min-height:0;padding:6px 6px 12px}
-#menu[data-tab="crops"] .card .ic{grid-row:1/3;width:32px;height:32px}
-#menu[data-tab="crops"] .card :is(.nm,.sub){grid-column:2;max-height:none;white-space:nowrap}
-#menu[data-tab="crops"] .card .cbar{position:absolute;left:6px;right:6px;bottom:4px;width:auto;height:4px;box-shadow:none}
-#menu[data-tab="crops"] .card .sub{justify-content:flex-start}
+/* Card drawers (Plant, Storage, Skills, Pets, Build): short cards, the icon beside the name and price, 4 to a row; a bar
+   (planted share, skill XP, pet mood) is a thin strip along the card's bottom, so a row is about 59px tall, not 110-136
+   (Binaya, 2026-11-27: "smaller vertical wise"; "All the menus for like storage, skills, journal, etc. take up too much space vertically") */
+#menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) #grid{grid-template-columns:repeat(auto-fill,minmax(172px,1fr));gap:8px 6px}   /* 172px: 4 to a row in the 1040px drawer, and a 12-letter name fits beside the icon */
+#menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) .card:not(.goalrow){display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:auto auto;column-gap:6px;row-gap:4px;align-content:center;align-items:center;justify-items:start;text-align:left;min-height:0;padding:6px 6px 12px}
+#menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) .card:not(.goalrow) .ic{grid-row:1/3;width:auto;height:auto;min-width:32px;min-height:32px;padding:2px}   /* 32px for 8x8 art, 40px for 16x16 (buildings) */
+#menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) .card:not(.goalrow) :is(.nm,.sub){grid-column:2;max-height:none;white-space:nowrap}
+#menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) .card:not(.goalrow) .nm{grid-column:2/4}   /* the name uses the full width; the count sits under it at the right, beside the price */
+#menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) .card:not(.goalrow) .cbar{position:absolute;left:6px;right:6px;bottom:4px;width:auto;height:4px;box-shadow:none}
+#menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) .card:not(.goalrow) .sub{justify-content:flex-start;white-space:normal}   /* a long state (SOLD ON PICK) wraps rather than run into the count */
 /* the detail pane never sets the drawer height (a hovered seed's facts made the drawer grow, the cards jumped up under the mouse and the click
    missed): it takes the cards' height and scrolls; on phones it sits under the cards at one fixed height */
-html:not(.mq-narrow) #menu[data-tab="crops"] #detail{contain:size}
+/* a picked pet's work list needs rows, so the Pets drawer is a little taller, at one fixed height: a height that changed when a pet was picked
+   shrank the drawer between the press and the release on another card, and the click was lost */
+html:not(.mq-narrow):not(.mq-land) #menu[data-tab="pets"]{height:max(250px,min(calc(100vh / var(--vk,1) * .36),320px));max-height:none}
+html:not(.mq-narrow) #menu #detail{contain:size}
 html.mq-narrow #menu[data-tab="crops"] #detail{height:130px}
-#menu[data-tab="crops"] .card .sub>span{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
-#menu[data-tab="crops"] .card.tease .lk img{display:none}   /* no room for the lock beside the text, and on the icon it touches it: the dark shape and the grey level say it is locked */
+#menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) .card:not(.goalrow) .sub>span{display:inline-flex;flex-wrap:wrap;align-items:center;gap:2px 4px;white-space:nowrap}   /* a cost of several parts (coins and planks) wraps part by part */
+#menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) .card:not(.goalrow) .sub .cp+.cp{margin-left:0}
+#menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) .card.tease:not(.goalrow) .lk img{display:none}   /* no room for the lock beside the text, and on the icon it touches it: the dark shape and the grey level say it is locked */
 #menu[data-tab="farm"] .cells{display:flex;flex-wrap:wrap}#menu[data-tab="farm"] .cells>span.w{flex:1 1 auto;white-space:nowrap}#menu[data-tab="farm"] .cells>span.w:has(>.cp:only-child){display:none}   /* the drawer fits its content: short facts share a row, the cost shows on the button only (Binaya, 2026-11-27: "takes up too much space vertically") */
 .tbtn{display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;margin-top:6px;padding:6px 8px;font:16px var(--f-small);text-align:left}
 .tbtn:disabled{opacity:.55;cursor:default;transform:none}
@@ -585,7 +592,7 @@ html.mq-narrow #bottom{bottom:6px;gap:5px;padding:5px;max-width:calc(100% - 8px)
 html.mq-narrow .tab,html.mq-narrow .tab.gear{flex:0 1 44px;min-width:34px;width:auto;height:48px;padding:0}
 html.mq-narrow .tab::before,html.mq-land .tab::before{content:'';position:absolute;inset:-4px -5px}
 html.mq-narrow .tab .tl{display:none}
-html.mq-narrow #menu{max-height:none;width:calc(100% - 12px);bottom:calc(var(--hb) + 12px);height:max(300px,calc(100vh / var(--vk,1) * .6));grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto auto}
+html.mq-narrow #menu{max-height:none;width:calc(100% - 12px);bottom:calc(var(--hb) + 12px);height:auto;max-height:max(300px,calc(100vh / var(--vk,1) * .5));grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto auto}
 html.mq-narrow #detail{grid-column:1;grid-row:3;max-height:130px;box-shadow:inset 0 2px 0 var(--wood)}
 html.mq-narrow #menu.picked #detail{max-height:max(130px,calc(100vh / var(--vk,1) * .26))}   /* a picked card (a pet, an item) gets room for its buttons */
 html.mq-narrow #foot{grid-row:4}
@@ -633,12 +640,6 @@ html.mq-land .card{min-height:92px}
 /* Pets and Storage have a sell bar under the cards: here the cards go sideways (icon left, name and price right) so two rows show above it */
 html.mq-land #menu:is([data-tab="pets"],[data-tab="storage"]) #foot{padding:3px 8px}
 html.mq-land #menu:is([data-tab="pets"],[data-tab="storage"]) #sell{padding:3px 10px}
-html.mq-land #menu:is([data-tab="pets"],[data-tab="storage"]) #grid{grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:8px 6px;padding:6px 8px}
-html.mq-land #menu:is([data-tab="pets"],[data-tab="storage"]) .card{display:grid;grid-template-columns:44px minmax(0,1fr);column-gap:6px;row-gap:0;align-content:center;align-items:center;text-align:left;min-height:56px;padding:6px}
-html.mq-land #menu:is([data-tab="pets"],[data-tab="storage"]) .card .ic{grid-row:1/4}
-html.mq-land #menu:is([data-tab="pets"],[data-tab="storage"]) .card .nm,html.mq-land #menu:is([data-tab="pets"],[data-tab="storage"]) .card .cbar,html.mq-land #menu:is([data-tab="pets"],[data-tab="storage"]) .card .sub{grid-column:2}
-html.mq-land #menu:is([data-tab="pets"],[data-tab="storage"]) .card .cbar{width:100%;margin:2px 0}
-html.mq-land #menu:is([data-tab="pets"],[data-tab="storage"]) .card .sub{justify-content:flex-start}
 html.mq-land #info{width:240px;bottom:calc(var(--hb) + 10px);max-height:calc(100vh / var(--vk,1) - 90px)}
 
 /* showing and hiding UI: a short eased slide and fade (main.js showUI); the drawer slides up from the hotbar */
@@ -745,11 +746,11 @@ applyUI();
 <div id="err">The 3D library did not load. Reload the page to try again.</div>
 <script src="vendor/three.min.js"></script>
 <!-- the version tag on every game file: bump it on each release so browsers fetch fresh copies (sprites follow it too) -->
-<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.18.5", "./js/view.js": "./js/view.js?v=1.18.5", "./js/sim.js": "./js/sim.js?v=1.18.5",
-  "./js/data.js": "./js/data.js?v=1.18.5", "./js/models.js": "./js/models.js?v=1.18.5", "./js/goals.js": "./js/goals.js?v=1.18.5", "./js/dev.js": "./js/dev.js?v=1.18.5", "./js/audio.js": "./js/audio.js?v=1.18.5", "./js/font.js": "./js/font.js?v=1.18.5",
-  "./js/arcade.js": "./js/arcade.js?v=1.18.5", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.18.5", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.18.5", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.18.5", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.18.5", "./js/frame_clock.js": "./js/frame_clock.js?v=1.18.5",
-  "./js/battle.js": "./js/battle.js?v=1.18.5", "./js/battle-data.js": "./js/battle-data.js?v=1.18.5", "./js/battle-ui.js": "./js/battle-ui.js?v=1.18.5", "./js/arena.js": "./js/arena.js?v=1.18.5",
-  "./js/voyage.js": "./js/voyage.js?v=1.18.5", "./js/route-ui.js": "./js/route-ui.js?v=1.18.5", "./js/route.js": "./js/route.js?v=1.18.5", "./js/route-data.js": "./js/route-data.js?v=1.18.5"}}</script>
+<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.18.6", "./js/view.js": "./js/view.js?v=1.18.6", "./js/sim.js": "./js/sim.js?v=1.18.6",
+  "./js/data.js": "./js/data.js?v=1.18.6", "./js/models.js": "./js/models.js?v=1.18.6", "./js/goals.js": "./js/goals.js?v=1.18.6", "./js/dev.js": "./js/dev.js?v=1.18.6", "./js/audio.js": "./js/audio.js?v=1.18.6", "./js/font.js": "./js/font.js?v=1.18.6",
+  "./js/arcade.js": "./js/arcade.js?v=1.18.6", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.18.6", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.18.6", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.18.6", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.18.6", "./js/frame_clock.js": "./js/frame_clock.js?v=1.18.6",
+  "./js/battle.js": "./js/battle.js?v=1.18.6", "./js/battle-data.js": "./js/battle-data.js?v=1.18.6", "./js/battle-ui.js": "./js/battle-ui.js?v=1.18.6", "./js/arena.js": "./js/arena.js?v=1.18.6",
+  "./js/voyage.js": "./js/voyage.js?v=1.18.6", "./js/route-ui.js": "./js/route-ui.js?v=1.18.6", "./js/route.js": "./js/route.js?v=1.18.6", "./js/route-data.js": "./js/route-data.js?v=1.18.6"}}</script>
 <script type="module">import './js/main.js';</script>
 </body>
 </html>

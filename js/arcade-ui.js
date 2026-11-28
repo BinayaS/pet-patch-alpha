@@ -40,11 +40,12 @@ export function drawSymbol(g, id, cx, cy) {
   }
 }
 const RANK = r => r === 1 ? 'A' : r === 11 ? 'J' : r === 12 ? 'Q' : r === 13 ? 'K' : String(r);
+export const CARD = {w: 48, h: 64};   // a playing card in art pixels; its symbol is drawn at 2x (a whole number: still crisp)
 function card(g, x, y, c, border) {   // c = {r, k} (face) or null (back)
-  R(g, border || C.ink, x - 1, y - 1, 42, 58); R(g, c ? '#f3e9d2' : '#5a3b8a', x, y, 40, 56);
-  if (!c) { for (let j = 0; j < 14; j++) for (let i = 0; i < 10; i++) if ((i + j) % 2) R(g, '#7a5aa8', x + 2 + i * 4, y + 2 + j * 4, 4, 4); R(g, '#5a3b8a', x + 8, y + 12, 24, 32); TC(g, '?', x + 20, y + 33, C.gold, 'body'); return; }
+  R(g, border || C.ink, x - 1, y - 1, CARD.w + 2, CARD.h + 2); R(g, c ? '#f3e9d2' : '#5a3b8a', x, y, CARD.w, CARD.h);
+  if (!c) { for (let j = 0; j < 15; j++) for (let i = 0; i < 11; i++) if ((i + j) % 2) R(g, '#7a5aa8', x + 2 + i * 4, y + 2 + j * 4, 4, 4); R(g, '#5a3b8a', x + 9, y + 14, 30, 36); TC(g, '?', x + 24, y + 36, C.gold, 'body'); return; }
   const col = c.k === 1 || c.k === 2 ? '#a8323f' : '#3e2a1f';
-  T(g, RANK(c.r), x + 4, y + 11, col, 'body'); TR(g, RANK(c.r), x + 36, y + 51, col, 'body'); drawSymbol(g, c.k, x + 20, y + 28);
+  T(g, RANK(c.r), x + 4, y + 11, col, 'body'); TR(g, RANK(c.r), x + CARD.w - 4, y + CARD.h - 4, col, 'body'); symSprite(g, c.k, x + 24, y + 34, 2, 2);
 }
 // ---------- the juice kit (presentation only: the rules never read it) ----------
 // Every motion here runs on dt from the frame clock (never performance.now/Date for motion); smoothing uses 1 - exp(-k dt).
@@ -106,9 +107,9 @@ export function makeFx(snd) {
     const set = [['#ffd166', '#e8a93a'], ['#7ed957', '#4f9a2c'], ['#5aa9e6', '#2f6da0'], ['#ff8fb8', '#d95c8a'], ['#ffffff', '#cfc8e8']];
     for (let i = 0; i < n; i++) { const a = -Math.PI * (0.1 + 0.8 * rnd()), v = 40 + 60 * rnd(), l = 0.9 + 0.5 * rnd(); f.parts.push({x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: 110, life: l, max: l, s: rnd() < 0.5 ? 2 : 1, cols: set[i % 5]}); }
   };
-  f.pop = (x, y, txt, kind = 'ink', big = false) => f.pops.push({x, y, txt: String(txt), kind, t: 0, dur: 0.6, big});   // a number that rises ~10 px over 0.6 s (outCubic) and fades
+  f.pop = (x, y, txt, kind = 'ink', big = false, o = {}) => f.pops.push({x, y, txt: String(txt), kind, t: 0, dur: o.dur || 0.6, big, rise: o.rise === undefined ? 10 : o.rise});   // a number that rises (default ~10 px) over 0.6 s (outCubic) and fades; always in clear space (the caller picks the spot)
   f.ring = (x, y, col, r, dur = 0.3) => f.rings.push({x, y, col, r, t: 0, dur});
-  f.fly = (x0, y0, x1, y1, n, col, dur, on) => { for (let i = 0; i < n; i++) f.flies.push({x0, y0, x1, y1, t: -i * 0.035, dur, col, on, i, arc: 10 + rnd() * 8}); };
+  f.fly = (x0, y0, x1, y1, n, col, dur, on, via) => { for (let i = 0; i < n; i++) f.flies.push({x0, y0, x1, y1, t: -i * 0.035, dur, col, on, i, via, arc: via ? 0 : 10 + rnd() * 8}); };   // via [x, y]: a curve that bends through that point
   f.tween = (dur, fn, ease = E.outCubic, done) => f.tws.push({t: 0, dur, ease, fn, done});
   f.count = (id, tgt, snap) => {   // a number that ticks up to `tgt` (big totals tick faster, the pitch rises)
     let c = f.ctr.get(id); if (!c) { c = {v: tgt, t: tgt, from: tgt, tk: 0, last: Math.floor(tgt)}; f.ctr.set(id, c); }
@@ -147,26 +148,48 @@ export function makeFx(snd) {
       const u = r.t / r.dur, rad = r.r * E.outCubic(u), n = Math.max(8, Math.round(rad * 3));
       g2.globalAlpha = 1 - u; for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; R(g2, r.col, r.x + Math.cos(a) * rad, r.y + Math.sin(a) * rad, 1, 1); } g2.globalAlpha = 1;
     }
-    for (const y of f.flies) { if (y.t < 0) continue; const e = E.outCubic(clamp(y.t / y.dur, 0, 1)); const x = y.x0 + (y.x1 - y.x0) * e, yy = y.y0 + (y.y1 - y.y0) * e - Math.sin(Math.PI * e) * y.arc; R(g2, y.col, x - 1, yy - 1, 2, 2); R(g2, '#fff', x - 1, yy - 1, 1, 1); }
+    for (const y of f.flies) { if (y.t < 0) continue; const e = E.outCubic(clamp(y.t / y.dur, 0, 1)); let x = y.x0 + (y.x1 - y.x0) * e, yy = y.y0 + (y.y1 - y.y0) * e - Math.sin(Math.PI * e) * y.arc; if (y.via) { const m = 1 - e; x = m * m * y.x0 + 2 * m * e * y.via[0] + e * e * y.x1; yy = m * m * y.y0 + 2 * m * e * y.via[1] + e * e * y.y1; } R(g2, y.col, x - 1, yy - 1, 2, 2); R(g2, '#fff', x - 1, yy - 1, 1, 1); }
     for (const p of f.pops) {
-      const u = p.t / p.dur, y = p.y - 10 * E.outCubic(Math.min(1, u)), a = u > 0.75 ? (1 - u) / 0.25 : 1, st = p.big ? 'body' : 'small';
-      g2.globalAlpha = a; TC(g2, p.txt, p.x + 1, y + 1, '#120e22', st); TC(g2, p.txt, p.x, y, POPCOL[p.kind] || p.kind, st); g2.globalAlpha = 1;
+      const u = p.t / p.dur, y = p.y - p.rise * E.outCubic(Math.min(1, u)), a = u > 0.75 ? (1 - u) / 0.25 : 1, st = p.big ? 'body' : 'small', hw = measure(st, p.txt).w >> 1, x = clamp(p.x, hw + 2, W - hw - 3);
+      g2.globalAlpha = a; TC(g2, p.txt, x + 1, y + 1, '#120e22', st); TC(g2, p.txt, x, y, POPCOL[p.kind] || p.kind, st); g2.globalAlpha = 1;
     }
     if (f.st) {   // the stamp slams in: scale 1.9x -> 1x (outBack) of its 3x size
       const s = f.st, u = clamp(s.t / 0.28, 0, 1), sc = 3 * (1.9 - 0.9 * E.outBack(u));
-      g2.globalAlpha = 0.65 * Math.min(1, s.t / 0.12); R(g2, '#120e22', 0, 45, 160, 30); g2.globalAlpha = 1;
+      g2.globalAlpha = 0.97 * Math.min(1, s.t / 0.12); R(g2, '#120e22', 0, 34, 160, 52); g2.globalAlpha = 1;   // the band holds the letters (rows 38-70) and, 4 px below them, the sub line
       const w = measure('body', s.text).w + 3;
-      sprite(g2, 'stamp:' + s.text + s.col, w, 11, c => { drawText(c, 'body', s.text, 1, 9, '#120e22'); drawText(c, 'body', s.text, 0, 8, s.col); }, 80, 59, sc, sc);
-      if (s.sub && s.t > 0.3) TC(g2, s.sub, 80, 70, '#cdb8e8');
+      sprite(g2, 'stamp:' + s.text + s.col, w, 11, c => { drawText(c, 'body', s.text, 1, 9, '#120e22'); drawText(c, 'body', s.text, 0, 8, s.col); }, 80, 54, sc, sc);
+      if (s.sub && s.t > 0.3) TC(g2, s.sub, 80, 80, '#cdb8e8');
     }
     if (f.white > 0.01) { g2.globalAlpha = Math.min(0.7, f.white); R(g2, '#fff', 0, 0, W, H); g2.globalAlpha = 1; }
   };
   return f;
 }
 
+// the score readout every cabinet shares: "SCORE n/target" and a bar that fills toward the target; reaching it fires a burst, a ring and a check mark.
+// hudTick runs in juice (events), hudDraw in draw. The text sits in rows 1-5, the bar in rows 7-9 and ends at x 76; nothing else is drawn in that corner.
+const BAR = {x: 4, y: 7, w: 72, h: 3};
+function hudTick(info, K, target) {
+  const {fx, v} = info, sc = fx.val('score', 0);
+  if (v.hudOk === undefined) { v.hudOk = sc >= target; v.hudT = -9; return; }
+  if (!v.hudOk && sc >= target && target > 0) {
+    v.hudOk = true; v.hudT = fx.t; fx.burst(BAR.x + BAR.w, BAR.y + 1, 16, ['#ffffff', '#ffd166', '#e8a93a', '#6d4388'], {speed: 50, life: 0.5, up: true}); fx.ring(BAR.x + BAR.w, BAR.y + 1, '#ffd166', 9, 0.35); K.snd('goal', 0.6, 1.2);
+  }
+}
+function hudDraw(g2, info, K, sc, target) {
+  const {fx, v} = info, p = clamp(sc / Math.max(1, target), 0, 1), done = sc >= target, age = fx.t - (v.hudT === undefined ? -9 : v.hudT);
+  T(g2, 'SCORE ' + sc + '/' + target, BAR.x, 6, done ? C.green : C.ink);
+  R(g2, C.line, BAR.x, BAR.y, BAR.w, BAR.h);
+  const w = Math.round(BAR.w * p), flash = age < 0.4 && Math.floor(age * 20) % 2 === 0;
+  if (w > 0) { const col = flash ? '#fff' : done ? C.gold : p > 0.66 ? C.green : C.blue; R(g2, col, BAR.x, BAR.y, w, BAR.h); R(g2, flash ? '#fff' : done ? '#fff0b0' : p > 0.66 ? '#c4ff9f' : '#c8eeff', BAR.x, BAR.y, w, 1); }
+  if (done) {   // a shine runs along the full bar, and the check mark pops in beside it
+    const sx = BAR.x + ((fx.t * 40) % (BAR.w + 24)) - 12; g2.save(); g2.beginPath(); g2.rect(BAR.x, BAR.y, BAR.w, BAR.h); g2.clip(); g2.globalAlpha = 0.55; R(g2, '#fff', sx, BAR.y, 3, BAR.h); g2.restore(); g2.globalAlpha = 1;
+    const k = age < 0.2 ? 1 : 0; R(g2, C.green, BAR.x + BAR.w + 4, BAR.y + 1 - k, 1, 1); R(g2, C.green, BAR.x + BAR.w + 5, BAR.y + 2 - k, 1, 1); R(g2, C.green, BAR.x + BAR.w + 6, BAR.y + 1 - k, 1, 1); R(g2, C.green, BAR.x + BAR.w + 7, BAR.y - k, 1, 1); R(g2, C.green, BAR.x + BAR.w + 8, BAR.y - 1 - k, 1, 1);
+  }
+}
+
 const symSprite = (g2, id, cx, cy, sx = 1, sy = 1, o) => sprite(g2, 'sym' + id, 16, 16, c => drawSymbol(c, id, 8, 8), cx, cy, sx, sy, o);
 // the drawing kit handed to every cabinet's draw(g2, g, c, info, K) and juice(g, c, info, K); info = {now, cost, v (view scratch of this floor), fx, dt}
-export const K = {W, H, C, R, T, TC, TR, ball, disc, symbol: drawSymbol, card, rank: RANK, E, sprite, line, popScale, squash, ease, sym: symSprite, snd: () => {}};
+export const K = {W, H, C, R, T, TC, TR, ball, disc, symbol: drawSymbol, card, rank: RANK, E, sprite, line, popScale, squash, ease, sym: symSprite, hudTick, hud: hudDraw, CARD, snd: () => {}};
 
 
 // ---------- small pixel icons for the run strip (1 art px = 2 CSS px) ----------
@@ -212,7 +235,7 @@ export function initArcadeUI(env) {
   function layout() {
     const cab = root.firstElementChild, r0 = root.getBoundingClientRect(); if (!r0.width) return;
     let f = 1; cab.style.maxWidth = 'none';   // measure the natural size
-    for (let k = 8; k >= 1; k--) { root.style.setProperty('--af', k); const r = cab.getBoundingClientRect(); if (r.width <= r0.width - 8 && r.height <= r0.height - 18) { f = k; break; } }
+    for (let k = 8; k >= 1; k--) { root.style.setProperty('--af', k); const r = cab.getBoundingClientRect(); if (r.width <= r0.width - 8 - 4 * k && r.height <= r0.height - 8 - 8 * k) { f = k; break; } }
     cab.style.maxWidth = ''; root.style.setProperty('--af', f); ui.f = f; ui.lw = r0.width; ui.lh = r0.height; ui.lay = false;
   }
   const sq = n => { n.classList.remove('sq'); void n.offsetWidth; n.classList.add('sq'); };
