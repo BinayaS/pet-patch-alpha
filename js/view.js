@@ -146,7 +146,7 @@ let shadowTexC = null;
 function shadowTex() {
   if (shadowTexC) return shadowTexC;
   const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
-  const g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(0,0,0,0.5)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+  const g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(0,0,0,0.32)'); g.addColorStop(1, 'rgba(0,0,0,0)');
   x.fillStyle = g; x.fillRect(0, 0, 64, 64); return shadowTexC = new THREE.CanvasTexture(c);
 }
 
@@ -163,7 +163,7 @@ function glowTex(r, [R, G, B]) {
   x.putImageData(im, 0, 0);
   const t = new THREE.CanvasTexture(c); t.magFilter = t.minFilter = 1006; t.generateMipmaps = false; glowC.set(key, t); return t;
 }
-const WARM = [255, 196, 110], FIRE = [255, 140, 60], FLY = [220, 255, 140];
+const WARM = [255, 196, 110], FIRE = [255, 140, 60], FLY = [200, 250, 110], TAIL = [250, 255, 150];   // TAIL: the firefly's lit tail pixels (#fdff87)
 
 const damp = (k, dt) => 1 - Math.exp(-k * dt);   // frame-rate independent easing factor
 const calmMQ = matchMedia('(prefers-reduced-motion: reduce)');   // no world animations for players who asked for less motion
@@ -191,12 +191,12 @@ export function createView(canvas) {
   // Cloud shadows: slow soft clouds drift over the ground. Computed in the ground shader from the world position and the
   // shared time (no per-frame CPU work): the field is smooth, at screen resolution. cloud = 0 at night, in reduced motion and when the player turned the look off.
   const groundU = {time: {value: 0}, cloud: {value: 0}};
-  function groundMaterial(map, occ) {
+  function groundMaterial(map, occ, landT, org) {
     const m = new THREE.MeshBasicMaterial({map});
     m.onBeforeCompile = sh => {
-      sh.uniforms.gTime = groundU.time; sh.uniforms.gCloud = groundU.cloud; sh.uniforms.gOcc = {value: occ}; sh.uniforms.gCS = {value: CS};
+      sh.uniforms.gTime = groundU.time; sh.uniforms.gCloud = groundU.cloud; sh.uniforms.gOcc = {value: occ}; sh.uniforms.gCS = {value: CS}; sh.uniforms.gLand = {value: landT}; sh.uniforms.gOrg = {value: org};
       sh.vertexShader = 'varying vec2 vGp;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vGp = (modelMatrix * vec4(position, 1.0)).xz;');
-      sh.fragmentShader = 'varying vec2 vGp; uniform float gTime; uniform float gCloud; uniform sampler2D gOcc; uniform float gCS;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      sh.fragmentShader = 'varying vec2 vGp; uniform float gTime; uniform float gCloud; uniform sampler2D gOcc; uniform float gCS; uniform sampler2D gLand; uniform vec2 gOrg;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
         // Everything below is smooth, full-resolution shader light (not art pixels). It only touches grass-coloured pixels.
         float gw = clamp((diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) * 9.0 + 0.15, 0.0, 1.0);
         // big meadow zones, soft-edged: deeper green, yellow-green dry, mossy blue-green
@@ -205,10 +205,18 @@ export function createView(canvas) {
         float wDeep = smoothstep(0.1, 0.75, z1), wDry = smoothstep(0.1, 0.75, -z1), wMoss = smoothstep(0.25, 0.7, z2) * (1.0 - wDry);
         vec3 zt = vec3(1.0) + wDeep * vec3(-0.2, -0.07, -0.12) + wDry * vec3(0.1, 0.04, -0.22) + wMoss * vec3(-0.17, 0.0, 0.03);
         diffuseColor.rgb *= mix(vec3(1.0), zt, gw);
-        // contact shadow: soft darkening of grass around beds, buildings, trees and rocks (cell grid blurred in JS, bilinear here)
+        // land blend: the woods tint (mossy, cooler, darker grass) fades in over the border band. gLand holds the woods weight of the
+        // chunk's land (smooth ramp across chunk borders, bilinear, same world formula in every chunk so the seam is continuous); the
+        // sample point is warped and the threshold jittered with smooth noise, so the edge is irregular at any border shape.
+        vec2 lw = vec2(sin(vGp.y * 0.61 + 1.0) + 0.6 * sin(vGp.y * 1.37 + vGp.x * 0.4), sin(vGp.x * 0.57 + 4.0) + 0.6 * sin(vGp.x * 1.23 - vGp.y * 0.5)) * 0.45;
+        float lj = 0.5 * sin(vGp.x * 0.83 + sin(vGp.y * 0.71) * 1.7) + 0.3 * sin(vGp.y * 1.09 - vGp.x * 0.47 + 2.0);
+        float wl = texture2D(gLand, clamp((vGp + lw - gOrg) / (gCS + 2.0), 0.001, 0.999)).r;
+        wl = smoothstep(0.12, 0.88, wl + lj * 0.4);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(diffuseColor.r * 0.74, diffuseColor.g * 0.88 + 0.008, diffuseColor.b * 0.86 + 0.055), wl * gw);
+        // contact shadow: a slight darkening of the grass around 3D buildings only (cell grid blurred in JS, bilinear here)
         vec2 gl = vec2(vUv.x, 1.0 - vUv.y) * gCS;
         float ao = texture2D(gOcc, (gl + 1.0) / (gCS + 2.0)).r;
-        diffuseColor.rgb *= 1.0 - smoothstep(0.04, 0.42, ao) * 0.4 * gw;
+        diffuseColor.rgb *= 1.0 - smoothstep(0.04, 0.42, ao) * 0.16 * gw;
         if (gCloud > 0.0) {
           vec2 q = vGp; q.x -= gTime * 0.42; q.y -= gTime * 0.17;
           float n = sin(q.x * 0.19 + 1.3) * sin(q.y * 0.23) + 0.6 * sin((q.x + q.y * 1.7) * 0.13 + 4.0) + 0.35 * sin(q.x * 0.41 - q.y * 0.37);
@@ -218,10 +226,10 @@ export function createView(canvas) {
     };
     return m;
   }
-  // occupancy of one chunk plus a 1-cell border (12x12): 1 where soil, a building, a tree or a rock stands; blurred 3x3
+  // occupancy of one chunk plus a 1-cell border (12x12): 1 where a building stands; blurred 3x3
   function updateOcc(c) {
     const N = CS + 2, raw = [], ctx = c.ocv.getContext('2d'), img = ctx.createImageData(N, N), d = img.data;
-    const occ1 = (x, z) => { const t = tileAt(curS, x, z); if (!t) return 0; return t.b || (t.n && (t.n.k === 'tree' || t.n.k === 'rock')) ? 1 : t.soil ? 0.8 : 0; };
+    const occ1 = (x, z) => { const t = tileAt(curS, x, z); return t && t.b ? 1 : 0; };   // buildings only: no contact shadow for plots, trees or rocks (Binaya, 2026-11-27)
     for (let j = -2; j < CS + 2; j++) for (let i = -2; i < CS + 2; i++) raw.push(occ1(c.cx * CS + i, c.cz * CS + j));
     const W = CS + 4;
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
@@ -230,12 +238,54 @@ export function createView(canvas) {
     }
     ctx.putImageData(img, 0, 0); c.occ.needsUpdate = true;
   }
+  // ---------- land blend: where two land types touch ----------
+  // landW(land, wx, wz) (world cells) = how much of the ground there belongs to `land`: each owned chunk in the 3x3 around the point
+  // counts with a separable smoothstep ramp BLEND cells either side of its edges, and the sum is normalised over the owned chunks.
+  // Across a straight border it is a smoothstep from 0 to 1 (0.5 on the line); corners of 3 types and the island's rim fall out of
+  // the same formula. Every chunk evaluates it in world space, so the two sides agree exactly.
+  const BLEND = 6;
+  let landMap = new Map();
+  const mixSig = (cx, cz) => { let q = ''; for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) q += (landMap.get((cx + dx) + ',' + (cz + dz)) || '-')[0]; return q; };
+  const mixed = c => { const m = c.sig; for (let i = 0; i < m.length; i++) if (m[i] !== '-' && m[i] !== m[4]) return true; return false; };
+  const rampS = d => { const q = Math.min(1, Math.max(0, d / (2 * BLEND) + 0.5)); return q * q * (3 - 2 * q); };
+  function landW(land, wx, wz) {
+    const cx0 = Math.floor(wx / CS), cz0 = Math.floor(wz / CS); let a = 0, tot = 0;
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const l = landMap.get((cx0 + dx) + ',' + (cz0 + dz)); if (!l) continue;
+      const x0 = (cx0 + dx) * CS, z0 = (cz0 + dz) * CS, f = rampS(wx - x0) * rampS(x0 + CS - wx) * rampS(wz - z0) * rampS(z0 + CS - wz);
+      tot += f; if (l === land) a += f;
+    }
+    return tot > 0 ? a / tot : 0;
+  }
+  // the woods weight of a chunk and a 1-cell margin, 2 texels per cell (R channel), for the ground shader
+  function buildLand(c) {
+    const N = (CS + 2) * 2, ctx = c.lcv.getContext('2d'), img = ctx.createImageData(N, N), d = img.data;
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const o = (j * N + i) * 4; d[o] = Math.round(landW('woods', c.cx * CS - 1 + (i + 0.5) / 2, c.cz * CS - 1 + (j + 0.5) / 2) * 255); d[o + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0); c.landT.needsUpdate = true; c.landDirty = false;
+  }
+  // when land is bought, the chunks around it see a new neighbour: redraw those whose 3x3 land signature changed
+  let nOwned = -1;
+  function landRefresh(s) {
+    if (s.chunks.length === nOwned) return; nOwned = s.chunks.length;
+    landMap = new Map(s.chunks.map(k => [k, s.lands[k] || 'meadow']));
+    for (const c of chunkV.values()) { const q = mixSig(c.cx, c.cz); if (q !== c.sig) { c.sig = q; c.keys.fill(''); c.landDirty = c.decoDirty = true; } }
+  }
+  // stone weight of a pixel (X, Z: world px) with the art-pixel dither: 1 = gravel look, 0 = grass look. Ragged: a hash per 2x2
+  // block and slow noise move the threshold, strongest on the border, so no straight line and no gradient at art-pixel size.
+  function stonePx(c, land, X, Z) {
+    if (!mixed(c)) return land === 'stone' ? 1 : 0;
+    const w = landW('stone', (X + 0.5) / 8, (Z + 0.5) / 8), p = (hash((X >> 1) + 11, (Z >> 1) + 17) % 100) / 100 - 0.5 + (vnoiseP(X + 300, Z + 120, 40) - 0.5);
+    return w + p * 0.7 * 4 * w * (1 - w) > 0.5 ? 1 : 0;
+  }
   function chunkView(cx, cz) {
     const k = cx + ',' + cz; let c = chunkV.get(k); if (c) return c;
     const cv = document.createElement('canvas'); cv.width = cv.height = CS * 8; const g = cv.getContext('2d'); g.imageSmoothingEnabled = false;
     const t = nearest(new THREE.CanvasTexture(cv));
-    const ocv = document.createElement('canvas'); ocv.width = ocv.height = CS + 2; const occ = new THREE.CanvasTexture(ocv); occ.minFilter = occ.magFilter = THREE.LinearFilter; occ.generateMipmaps = false; occ.flipY = false;
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(CS, CS), groundMaterial(t, occ));
+    const ocv = document.createElement('canvas'); ocv.width = ocv.height = CS + 2; const occ = new THREE.CanvasTexture(ocv); occ.minFilter = occ.magFilter = 1006; occ.generateMipmaps = false; occ.flipY = false;
+    const lcv = document.createElement('canvas'); lcv.width = lcv.height = (CS + 2) * 2; const landT = new THREE.CanvasTexture(lcv); landT.minFilter = landT.magFilter = 1006; landT.generateMipmaps = false; landT.flipY = false;
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(CS, CS), groundMaterial(t, occ, landT, new THREE.Vector2(cx * CS - 1, cz * CS - 1)));
     mesh.rotation.x = -Math.PI / 2; mesh.position.set(cx * CS + CS / 2, 0, cz * CS + CS / 2); root.add(mesh);
     mesh.userData.am = 'xfade'; appear(mesh);   // v1.3: bought land fades in over its for-sale look
     // faint grid lines over the chunk, shown while something is in your hand
@@ -244,7 +294,7 @@ export function createView(canvas) {
     const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
     const grid = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({color: 0xffffff, transparent: true, opacity: 0.16, depthWrite: false}));
     grid.visible = false; root.add(grid);
-    c = {g, t, occ, ocv, mesh, grid, keys: new Array(CS * CS).fill(''), dirty: false, deco: null, decoDirty: true, cx, cz}; chunkV.set(k, c); return c;
+    c = {g, t, occ, ocv, mesh, grid, keys: new Array(CS * CS).fill(''), dirty: false, deco: null, decoDirty: true, cx, cz, lcv, landT, landDirty: true, sig: mixSig(cx, cz)}; chunkV.set(k, c); return c;
   }
   // Meadow look: the 4 grass shades of farmenv8 are stretched to a 6-shade ramp, and a slow value noise moves big
   // patches one shade darker (lush, a bit bluer) or lighter (sunlit, a bit yellower), so the grass is not one flat repeat.
@@ -325,7 +375,7 @@ export function createView(canvas) {
     // grass details baked into the tile, each a small cluster (never a lone pixel): tone[] is a shade step per pixel
     // (-2 dark .. +2 light), ov[] a fixed colour. A mottle, sometimes a blade tuft, a clover or a pebble.
     let tone = null, ov = null;
-    if (!t.soil && land !== 'stone') {
+    if (!t.soil) {
       tone = new Int8Array(64); ov = new Array(64).fill(null);
       if (!road) {
       const at = (x, y, v) => { tone[y * 8 + x] = v; }, h2 = hash(t.x * 3 + 11, t.z * 5 + 7), h3 = hash(t.x * 7 + 3, t.z * 11 + 19);
@@ -379,7 +429,7 @@ export function createView(canvas) {
       if (!t.soil) {
         const m = meadow(t.x * 8 + x, t.z * 8 + y), sh = m < 0.36 ? -1 : m > 0.64 ? 1 : 0;
         const k = grassIdx.get((r << 16) | (g << 8) | b);
-        if (land === 'stone') {
+        if (stonePx(c, land, t.x * 8 + x, t.z * 8 + y)) {
           // gravel, with grass only in the lush patches of the noise
           if (m < 0.6 || k === undefined) { const q = hash(((t.x * 8 + x) >> 1) + 3, ((t.z * 8 + y) >> 1) + 5) % 13; /* 2x2 px clumps, not single pixels */ [r, g, b] = GRAVEL[q === 0 ? 0 : q === 1 ? 4 : Math.min(3, (k || 2) - 1 + (m > 0.45 ? 1 : 0))]; }
           else if (sh) [r, g, b] = RAMP[Math.max(0, Math.min(RAMP.length - 1, k + sh))];
@@ -398,8 +448,8 @@ export function createView(canvas) {
           const zn = vnoiseP(X2 + 400, Z2 + 250, 96) * 0.7 + vnoiseP(X2 * 1.9 + 90, Z2 * 1.9 + 30, 96) * 0.3, jit = (hash((X2 >> 1) + 5, (Z2 >> 1) + 9) % 100) / 100 * 0.08 - 0.04;
           const zs = zn + jit > 0.58 ? 1 : zn + jit < 0.42 ? -1 : 0;
           if (zs > 0) { r += 8; g += 2; b -= 8; } else if (zs < 0) { r -= 8; g -= 1; b += 8; }
-          if (land === 'woods') { r = r * 0.74; g = g * 0.88 + 2; b = b * 0.86 + 14; }   // mossy, cooler shade under the trees
-          const o2 = ov[y * 8 + x]; if (o2) [r, g, b] = land === 'woods' ? [o2[0] * 0.8, o2[1] * 0.9, o2[2] * 0.95] : o2;
+          // (woods: the mossy tint is added by the ground shader, so it can fade across the land border)
+          const o2 = ov[y * 8 + x]; if (o2) [r, g, b] = o2;
           if (shS && y === 0) { r *= 0.8; g *= 0.84; b *= 0.86; }   // the bed's shadow
         }
         const pc = road && pathPx(t.x * 8 + x, t.z * 8 + y, x, y, rm, rc);
@@ -429,15 +479,16 @@ export function createView(canvas) {
       const oi = x * 4, [r, g, b] = RAMP[2]; o[oi] = r; o[oi + 1] = g; o[oi + 2] = b;
     }
     c.g.putImageData(img, px, pz);
-    if (!t.soil && !road && land !== 'stone' && (h >> 4) % 9 === 0) c.g.drawImage(E(), ((h >> 7) % 6) * 8, 16, 8, 8, px, pz, 8, 8);
+    if (!t.soil && !road && stonePx(c, land, t.x * 8 + 4, t.z * 8 + 4) === 0 && (h >> 4) % 9 === 0) c.g.drawImage(E(), ((h >> 7) % 6) * 8, 16, 8, 8, px, pz, 8, 8);
   }
   function redrawGround(s, force) {
-    curS = s;
+    curS = s; landRefresh(s);
     if (force) for (const c of chunkV.values()) c.keys.fill('');
     for (const t of s.tiles) drawTile(t);
     const q = yawQ(); if (q !== decoQ) { decoQ = q; for (const c of chunkV.values()) c.decoDirty = true; }   // turned: tufts move
     for (const c of chunkV.values()) {
       if (c.dirty) { c.t.needsUpdate = true; c.dirty = false; updateOcc(c); }
+      if (c.landDirty) buildLand(c);
       if (c.decoDirty) { buildDeco(c); c.decoDirty = false; }
     }
   }
@@ -629,15 +680,15 @@ export function createView(canvas) {
       if (back && (back.b || back.soil || back.road || (back.n && (back.n.k === 'tree' || back.n.k === 'rock')))) continue;
       const open = (dx, dz) => { const n = tileAt(curS, x + dx, z + dz); return !n || n.soil || n.road; };
       const lo = bz ? open(-1, 0) : open(0, -1), hi = bz ? open(1, 0) : open(0, 1);   // the neighbours across the view
-      const stone = landOf(curS, x, z) === 'stone';
+      const sf = mixed(c) ? landW('stone', x + 0.5, z + 0.5) : landOf(curS, x, z) === 'stone' ? 1 : 0;   // stone weight: tufts thin out and turn to pebbles over the border band
       // sparse, and gathered in the lush (dark) patches of the meadow noise so most of the lawn reads clean
       const lush = meadow(x * 8 + 4, z * 8 + 4) < 0.42, h = hash(x + 3000, z + 1000), p = h % 100;
-      const n = p < (stone ? 6 : lush ? 24 : 4) ? 1 : p < (stone ? 7 : lush ? 30 : 4) ? 2 : 0;
+      const g1 = lush ? 24 : 4, g2 = lush ? 30 : 4, n = p < g1 + (6 - g1) * sf ? 1 : p < g2 + (7 - g2) * sf ? 2 : 0;
       for (let k = 0; k < n; k++) {
         const r = hash(x * 7 + k * 131, z * 13 + k * 71);
         let w = r % DECO_SUM, d = DECO[0];
         for (const e of DECO) { if (w < e[3]) { d = e; break; } w -= e[3]; }
-        if (stone && d[2] && r % 3) d = DECO[7 + (r >> 3) % 2];   // mostly pebbles on stone land
+        if (d[2] && r % 3 && ((r >> 12) % 100) < sf * 100) d = DECO[7 + (r >> 3) % 2];   // mostly pebbles on stone land
         let sa = 0.15 + ((r >> 8) % 70) / 100, da = 0.15 + ((r >> 16) % 70) / 100;   // across and along the view, in the cell
         if (lo) sa = Math.max(sa, 0.5); if (hi) sa = Math.min(sa, 0.5);
         if (!back) da = bx + bz < 0 ? 0.95 : 0.05;   // rim behind: feet at the near edge
@@ -1369,22 +1420,30 @@ vec4 cropFx() {
     for (const [id, v] of agV) if (!seen.has(id)) { for (const o of Object.values(v)) if (o && o.isObject3D) vanish(o, () => root.remove(o)); agV.delete(id); }
   }
   // ---------- critters: they flutter from spot to spot; a ladybug walks. Fireflies glow at night ----------
-  const critV = new Map(), critOut = [], FLY_MS = 900;
+  const critV = new Map(), critOut = [], FLY_MS = 900, FLY_TAIL = [-2.5 * PX, 4 * PX];   // the tail's centre in the 8 px firefly art: 2.5 px left of the middle, 4 px above the feet
   // layer 3: a light (lamp, fire) drawn into the light map; layer 2: a glow added on top (fireflies)
   function makeGlow(r, rgb, x = 0, y = 0, z = 0, layer = 2) {
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({map: glowTex(r, rgb), transparent: true, depthWrite: false, depthTest: layer === 2, blending: THREE.AdditiveBlending, opacity: 0}));
     sp.scale.set(r * 2, r * 2, 1); sp.layers.set(layer); sp.position.set(x, y, z); root.add(sp); return sp;
   }
-  function dropCritter(v) { for (const o of [v.sp, v.sh, v.glow]) if (o) { root.remove(o); o.material.dispose(); } }
+  function dropCritter(v) { for (const o of [v.sp, v.sh, v.glow, v.light]) if (o) { root.remove(o); o.material.dispose(); } }
+  // a firefly's tail glows like a real one: a small bright glow sits on the yellow tail pixels (left in the art, right when
+  // flipped) and a soft light of the same colour falls on the ground around it through the light map. Both follow one
+  // blink: a short flash, then mostly dark (each firefly has its own timing).
+  const flyBlink = (now, ph) => { const k = Math.max(0, Math.sin(now / 520 + ph * 7)); return 0.12 + 0.88 * k * k * k; };
+  function placeFly(v, op) {
+    v.glow.position.copy(v.sp.position).addScaledVector(camUp, FLY_TAIL[1]).addScaledVector(camRight, v.face < 0 ? -FLY_TAIL[0] : FLY_TAIL[0]);
+    v.glow.material.opacity = op; v.light.position.copy(v.glow.position); v.light.material.opacity = op * 0.8;
+  }
   function syncCritters(s, now, dt) {
-    const list = crittersOf(s), seen = new Set(); camRight.setFromMatrixColumn(camera.matrixWorld, 0);
+    const list = crittersOf(s), seen = new Set(); camRight.setFromMatrixColumn(camera.matrixWorld, 0); camUp.setFromMatrixColumn(camera.matrixWorld, 1);
     for (const c of list) {
       seen.add(c.id); const C = CRITTERS[c.k]; let v = critV.get(c.id);
       if (!v) {
         const sp = makeSprite(C.art[0]); sp.userData.critter = c.id; root.add(sp);
         const sh = makeShadow(C.art[0]); sh.scale.set(0.3, 0.3, 1); root.add(sh);
         v = {sp, sh, C, x: c.x, z: c.z, fx: c.x, fz: c.z, tx: c.x, tz: c.z, t0: -1e9, born: now, face: 1, ph: Math.random() * 6.3, y: 0};
-        if (C.glow) v.glow = makeGlow(0.6, FLY);
+        if (C.glow) { v.glow = makeGlow(0.42, TAIL); v.light = makeGlow(1.7, FLY, 0, 0, 0, 3); }
         critV.set(c.id, v);
       }
       if (c.x !== v.tx || c.z !== v.tz) { v.fx = v.x; v.fz = v.z; v.tx = c.x; v.tz = c.z; v.t0 = now; if (Math.hypot(v.tx - v.fx, v.tz - v.fz) > 0.05) v.fd = [v.tx - v.fx, v.tz - v.fz]; }
@@ -1399,11 +1458,11 @@ vec4 cropFx() {
       setArt(v.sp, C.art[fr], undefined, v.face < 0);
       v.sp.position.set(v.x, v.y, v.z); v.sp.material.opacity = b;
       v.sh.visible = !C.walk; v.sh.position.set(v.x, 0.012, v.z); v.sh.material.opacity = b;
-      if (v.glow) { v.glow.position.set(v.x, v.y + 0.15, v.z); v.glow.material.opacity = nightK * b * (0.55 + 0.45 * Math.sin(now / 420 + v.ph * 3)); }
+      if (v.glow) placeFly(v, nightK * b * flyBlink(now, v.ph));
     }
     for (const [id, v] of critV) if (!seen.has(id)) {   // gone: caught ones sparkle, the rest fly off and fade
       critV.delete(id);
-      if (v.caught) { burst(v.x, v.y + 0.2, v.z, ['#fff3b0', '#ffd166', '#ffffff'], 14, {up: 2, spread: 1, life: 0.7}); vanish(v.sp, () => dropCritter(v)); show(v.sh, false); if (v.glow) show(v.glow, false); }
+      if (v.caught) { burst(v.x, v.y + 0.2, v.z, ['#fff3b0', '#ffd166', '#ffffff'], 14, {up: 2, spread: 1, life: 0.7}); vanish(v.sp, () => dropCritter(v)); show(v.sh, false); if (v.glow) { show(v.glow, false); show(v.light, false); } }
       else { v.out = now; critOut.push(v); }
     }
     for (let i = critOut.length - 1; i >= 0; i--) {
@@ -1412,7 +1471,7 @@ vec4 cropFx() {
       v.y += dt * 2.2; v.x += dt * v.face * 1.2 * camRight.x; v.z += dt * v.face * 1.2 * camRight.z;   // off the way it faces on screen
       const fr = Math.floor(now / 80) % 2; setArt(v.sp, v.C.art[fr], undefined, v.face < 0);
       v.sp.position.set(v.x, v.y, v.z); v.sp.material.opacity = 1 - k; v.sh.material.opacity = 1 - k;
-      if (v.glow) { v.glow.position.set(v.x, v.y + 0.15, v.z); v.glow.material.opacity = nightK * (1 - k); }
+      if (v.glow) placeFly(v, nightK * (1 - k) * flyBlink(now, v.ph));
     }
   }
 

@@ -2,13 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Pet Patch</title>
 <style>
 /* THE PIXEL RULE (UI): one UI pixel = 2 CSS px. Icons draw at 2 CSS px per art pixel, our Bramble fonts (art/font) at 16px
    (one font pixel = 2 CSS px), borders and outlines in 2px steps. Bramble = mixed-case text, Bramble Small = caps labels. */
-@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.11.1) format('woff2');font-display:block}
-@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.11.1) format('woff2');font-display:block}
+@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.11.2) format('woff2');font-display:block}
+@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.11.2) format('woff2');font-display:block}
 /* UI look (v1.4): the farm's own palette and shape language (Hades: UI drawn in the world's art) as a Stardew-style
    hotbar. Cream paper, wood edges, a dark brown outline, leaf green = can afford / done, soft red = can't. */
 :root{--u:2px;--hb:72px;
@@ -16,7 +16,7 @@
   --paper:#f3e9d2;--head:#6b4129;--warn:#8f3524;--good:#3f7a2c;--dim:#cdb88a;--hov:#faf2de;--sel:#fff9ea;--on:#e4f1cd;--gold:#e8b53a;--berry:#c8553d;--berry2:#8f3524;--dark:#3e2a1f;--soft:#6b4a33;--f-body:Bramble,monospace;--f-small:'Bramble Small',Bramble,monospace}
 :root.dark{--ink:#f1e6cc;--line:#0f0a12;--cream:#2a2133;--cream2:#372c44;--cream3:#1c1524;--wood:#6b4a33;--wood2:#3f2a1d;--soft:#c2b296;--paper:#f3e9d2;--head:#e6bf8c;--warn:#ff9a85;--good:#9be36d;--dim:#a99bb8;--hov:#463a56;--sel:#4b3d5e;--on:#2e4a2c;--dark:#0f0a12;--leaf2:#4f9a2c;color-scheme:dark}
 :root.dark #desk{background:linear-gradient(#08070b,#0d0b12 55%,#15111f)}
-:root.dark .tab,:root.dark .card,:root.dark .tbtn,:root.dark .sb,:root.dark #goal,:root.dark #fl,:root.dark .tc-sl{box-shadow:inset 0 -4px 0 var(--cream3),inset 0 2px 0 #fff2,0 0 0 2px var(--wood)}
+:root.dark .tab,:root.dark .card,:root.dark .tbtn,:root.dark .sb,:root.dark #goal,:root.dark #fl{box-shadow:inset 0 -4px 0 var(--cream3),inset 0 2px 0 #fff2,0 0 0 2px var(--wood)}
 :root.dark .panel,:root.dark .pf{box-shadow:inset 0 0 0 2px var(--cream2),0 0 0 2px var(--wood),0 0 0 4px var(--line),0 6px 0 4px #0006}
 *{box-sizing:border-box;min-width:0}
 /* UI size (Settings, main.js applyUI): the whole page is zoomed by --z, the 3D view is zoomed back so it stays full
@@ -120,9 +120,9 @@ html.mq-land #title{padding:8px}
 #view{position:absolute;inset:0;width:100%;height:100%;display:block;zoom:calc(1 / var(--z,1));touch-action:none;cursor:grab}
 #view.drag{cursor:grabbing}
 #view.paint{cursor:crosshair}
-/* phones: no long-press callouts, text selection or double-tap zoom on the game UI */
+/* phones: no long-press callouts, text selection, pinch zoom or double-tap zoom on the game UI (pan-x pan-y lets panels scroll but never zoom the page) */
 body{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
-button,#menu,#info,#help,#bottom,#lvl{touch-action:manipulation}
+html,body,button,#menu,#info,#help,#bottom,#lvl{touch-action:pan-x pan-y}
 #help .touch{display:none}
 @media (pointer:coarse){#help .touch{display:block}#help .mouse{display:none}}
 #toolchip.on{display:flex}#banner.on{display:flex}#goal.on{display:flex}#tip.on{display:block}#toast.on{display:block}#tut.on{display:block}#help.on{display:block}#info.on{display:block}#lvl.on{display:block}
@@ -146,32 +146,24 @@ html.mq-narrow .sumb,html.mq-land .sumb{display:none}
 .gbar{height:10px;background:var(--cream3);box-shadow:inset 0 0 0 2px var(--wood2)}
 .gbar i{display:block;height:100%;background:var(--leaf);box-shadow:inset 0 2px 0 #fff4}
 .gbar.red i{background:var(--berry)}
-/* the held-tool panel: bottom centre, just above the hotbar (thumb reach). Hidden while the drawer is open (it shows the pick itself). */
-#toolchip{position:absolute;left:50%;bottom:calc(var(--hb) + 22px);transform:translateX(-50%);width:max-content;display:none;flex-direction:column;gap:8px;padding:10px;font:16px var(--f-small);max-width:calc(100% - 28px);z-index:2;--ay:14px}
+/* the held-tool panel: one slim row at bottom centre, just above the hotbar (Binaya, 2026-11-27: small and minimal, not in
+   the way). Hidden while the drawer is open (it shows the pick itself). */
+#toolchip{position:absolute;left:50%;bottom:calc(var(--hb) + 14px);transform:translateX(-50%);width:max-content;display:none;align-items:center;padding:4px;font:16px var(--f-small);max-width:calc(100% - 28px);z-index:2;--ay:10px}
 #toolchip.on{display:flex}
-.tc-main{display:flex;align-items:center;gap:10px}
-.tc-ic{flex:none;width:56px;height:56px;display:grid;place-items:center;background:var(--cream3);box-shadow:inset 0 0 0 2px #0002,0 0 0 2px var(--line),0 0 0 4px var(--gold);margin-left:4px}
-.tc-ic .px.x2{zoom:2}
-.tc-tx{flex:1;display:flex;flex-direction:column;gap:3px;min-width:0}
-.tc-nm{font:16px/18px var(--f-small);font-weight:400;letter-spacing:1px;white-space:nowrap}
-.tc-hint{font:16px/22px var(--f-body);color:var(--soft);min-width:9em}
-.tc-facts{display:flex;flex-wrap:wrap;gap:4px}
+.tc-main{display:flex;align-items:center;gap:8px}
+.tc-ic{flex:none;display:grid;place-items:center;padding:2px;background:var(--cream3);box-shadow:inset 0 0 0 2px #0002}
+.tc-tx{display:flex;align-items:center;gap:8px;min-width:0}
+.tc-nm{font:16px/20px var(--f-small);font-weight:400;letter-spacing:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tc-facts{display:flex;gap:4px}
 .tc-facts:empty{display:none}
-.tc-facts>span{display:inline-flex;align-items:center;gap:4px;background:var(--cream);padding:1px 6px 1px 3px;font:16px/20px var(--f-small);white-space:nowrap;box-shadow:inset 0 0 0 2px var(--cream3)}
-.tc-stop{flex:none;width:64px;height:56px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;background:var(--berry);color:#fff;font:16px/16px var(--f-small);text-shadow:0 2px 0 #0004;box-shadow:inset 0 -4px 0 var(--berry2),inset 0 2px 0 #fff5,0 0 0 2px var(--line)}
+.tc-facts>span{display:inline-flex;align-items:center;gap:2px;font:16px/20px var(--f-small);white-space:nowrap;color:var(--soft)}
+.tc-stop{flex:none;width:28px;height:28px;display:grid;place-items:center;background:var(--berry);box-shadow:inset 0 -2px 0 var(--berry2),inset 0 2px 0 #fff5,0 0 0 2px var(--line)}
 .tc-stop:hover{background:#dd6a50}.tc-stop:active{transform:translateY(2px)}
 .tc-stop:focus-visible{outline:2px solid var(--gold);outline-offset:4px}
 .tc-stop svg{width:14px;height:14px;display:block;shape-rendering:crispEdges}
-/* quick swap: one slot for every unlocked seed; it scrolls sideways (drag or wheel) with no visible bar */
-.tc-sw{position:relative;align-self:flex-start;max-width:100%;box-sizing:border-box;display:flex;gap:8px;padding:6px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior:contain;touch-action:pan-x;background:var(--cream2);box-shadow:inset 0 0 0 2px var(--cream3)}
-.tc-sw::-webkit-scrollbar{display:none}
-.tc-sw[hidden]{display:none}
-.tc-sl{flex:none;width:44px;height:44px;display:grid;place-items:center;background:var(--cream2);box-shadow:inset 0 -4px 0 var(--cream3),inset 0 2px 0 #fff9,0 0 0 2px var(--wood)}
-.tc-sl:hover{background:var(--hov)}.tc-sl:active{transform:translateY(2px)}
-.tc-sl.cur{background:var(--sel);box-shadow:inset 0 -4px 0 var(--cream3),0 0 0 2px var(--line),0 0 0 4px var(--gold)}
-.tc-sl:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
-html.mq-narrow #toolchip{bottom:calc(var(--hb) + 18px)}
-html.mq-land #toolchip{bottom:calc(var(--hb) + 16px);padding:8px}
+html.mq-narrow #toolchip{bottom:calc(var(--hb) + 12px)}
+html.mq-narrow .tc-stop{width:36px;height:36px}
+html.mq-land #toolchip{bottom:calc(var(--hb) + 10px)}
 /* the Plant tab shows the seed in your hand, with a gold corner mark */
 .tab.held:not(.on){box-shadow:inset 0 -4px 0 var(--cream3),inset 0 2px 0 #fff9,0 0 0 2px var(--gold)}
 .tab.held::after{content:'';position:absolute;left:-4px;top:-4px;width:10px;height:10px;background:var(--gold);box-shadow:0 0 0 2px var(--line)}
@@ -251,7 +243,7 @@ html.mq-narrow #menu[data-tab="ledger"]{grid-template-rows:auto minmax(0,1fr)}
 html.mq-narrow .lg-arcade .lg-row{grid-template-columns:minmax(0,1.5fr) minmax(0,.6fr) minmax(0,.6fr) minmax(0,.8fr)}
 html.mq-narrow .lg-arcade .c-bonus{display:none}
 /* Arcade cabinet: a purple pixel cabinet around a 160x120 screen drawn at 2 CSS px per pixel (js/arcade-ui.js). Floors draw on the canvas, every other screen is DOM in .arc-pane. */
-#arc{display:none;position:fixed;inset:0;z-index:20;align-items:center;justify-content:center;background:#141317d9;touch-action:manipulation;-webkit-user-select:none;user-select:none}
+#arc{display:none;position:fixed;inset:0;z-index:20;align-items:center;justify-content:center;background:#141317d9;touch-action:pan-x pan-y;-webkit-user-select:none;user-select:none}
 #arc.on{display:flex}
 .arc-cab{box-sizing:border-box;width:360px;max-width:calc(100% - 12px);padding:8px 12px 10px;background:#4b2a63;box-shadow:inset 0 0 0 2px #6d4388,inset 0 -6px 0 #35194a,0 0 0 2px var(--line),0 0 0 4px var(--gold),0 8px 0 4px #0005}
 .arc-cab.flash{animation:arcflash .9s steps(6) 1}
@@ -696,9 +688,9 @@ applyUI();
 <div id="err">The 3D library did not load. Reload the page to try again.</div>
 <script src="vendor/three.min.js"></script>
 <!-- the version tag on every game file: bump it on each release so browsers fetch fresh copies (sprites follow it too) -->
-<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.11.1", "./js/view.js": "./js/view.js?v=1.11.1", "./js/sim.js": "./js/sim.js?v=1.11.1",
-  "./js/data.js": "./js/data.js?v=1.11.1", "./js/models.js": "./js/models.js?v=1.11.1", "./js/goals.js": "./js/goals.js?v=1.11.1", "./js/dev.js": "./js/dev.js?v=1.11.1", "./js/audio.js": "./js/audio.js?v=1.11.1", "./js/font.js": "./js/font.js?v=1.11.1",
-  "./js/arcade.js": "./js/arcade.js?v=1.11.1", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.11.1", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.11.1", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.11.1", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.11.1", "./js/frame_clock.js": "./js/frame_clock.js?v=1.11.1"}}</script>
+<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.11.2", "./js/view.js": "./js/view.js?v=1.11.2", "./js/sim.js": "./js/sim.js?v=1.11.2",
+  "./js/data.js": "./js/data.js?v=1.11.2", "./js/models.js": "./js/models.js?v=1.11.2", "./js/goals.js": "./js/goals.js?v=1.11.2", "./js/dev.js": "./js/dev.js?v=1.11.2", "./js/audio.js": "./js/audio.js?v=1.11.2", "./js/font.js": "./js/font.js?v=1.11.2",
+  "./js/arcade.js": "./js/arcade.js?v=1.11.2", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.11.2", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.11.2", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.11.2", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.11.2", "./js/frame_clock.js": "./js/frame_clock.js?v=1.11.2"}}</script>
 <script type="module">import './js/main.js';</script>
 </body>
 </html>

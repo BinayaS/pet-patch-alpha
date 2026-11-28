@@ -21,7 +21,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.11.1';
+const VERSION = 'v1.11.2';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -278,9 +278,9 @@ function toolInfo(t) {
 }
 // the panel's pieces are built once; changing tools or numbers patches text and icons in place (a tap is never lost to a re-render)
 const chip = $('toolchip');
-chip.innerHTML = `<div class="tc-main"><span class="tc-ic"></span><span class="tc-tx"><b class="tc-nm"></b><span class="tc-hint"></span><span class="tc-facts"></span></span>` +
-  `<button class="tc-stop" aria-label="Stop"><svg viewBox="0 0 7 7" fill="#fff"><path d="M0 0h1v1H0zM1 1h1v1H1zM2 2h1v1H2zM3 3h1v1H3zM4 4h1v1H4zM5 5h1v1H5zM6 6h1v1H6zM6 0h1v1H6zM5 1h1v1H5zM4 2h1v1H4zM2 4h1v1H2zM1 5h1v1H1zM0 6h1v1H0z"/></svg>STOP</button></div><div class="tc-sw" hidden></div>`;
-const tcIc = chip.querySelector('.tc-ic'), tcNm = chip.querySelector('.tc-nm'), tcHint = chip.querySelector('.tc-hint'), tcFacts = chip.querySelector('.tc-facts'), tcSw = chip.querySelector('.tc-sw');
+chip.innerHTML = `<div class="tc-main"><span class="tc-ic"></span><span class="tc-tx"><b class="tc-nm"></b><span class="tc-facts"></span></span>` +
+  `<button class="tc-stop" aria-label="Stop"><svg viewBox="0 0 7 7" fill="#fff"><path d="M0 0h1v1H0zM1 1h1v1H1zM2 2h1v1H2zM3 3h1v1H3zM4 4h1v1H4zM5 5h1v1H5zM6 6h1v1H6zM6 0h1v1H6zM5 1h1v1H5zM4 2h1v1H4zM2 4h1v1H2zM1 5h1v1H1zM0 6h1v1H0z"/></svg></button></div>`;
+const tcIc = chip.querySelector('.tc-ic'), tcNm = chip.querySelector('.tc-nm'), tcFacts = chip.querySelector('.tc-facts');
 function updateChip() {
   if (!s) return;
   const pt = document.querySelector('.tab[data-tab="crops"]'), held = S.cropById[tool] ? tool : '';   // the Plant tab shows the seed in your hand
@@ -291,24 +291,10 @@ function updateChip() {
   if (!tool) { chip._tool = null; return; }
   const [art, name, hint, facts] = toolInfo(tool), k = tool + '|' + name + '|' + hint + '|' + facts;
   if (chip._k !== k) {
-    if (chip._tool !== tool) { chip._tool = tool; tcIc.innerHTML = ico(art, 32).replace('class="px"', art[1] === 8 ? 'class="px x2"' : 'class="px"'); }
-    tcNm.textContent = name; tcHint.textContent = say(hint);
+    if (chip._tool !== tool) { chip._tool = tool; tcIc.innerHTML = ico(art, 32); }
+    tcNm.textContent = name;   // no hint line: what to click is plain from the grid and the ghost (no control-hint text)
     if (chip._f !== facts) { chip._f = facts; tcFacts.innerHTML = facts; }
     chip._k = k;
-  }
-  const crop = !!S.cropById[tool];
-  tcSw.hidden = !crop;
-  if (crop) {
-    const key = s.crops.join();
-    if (tcSw._k !== key) { tcSw._k = key; tcSw.innerHTML = s.crops.map(id => S.cropById[id]).filter(Boolean).map(c => `<button class="tc-sl" data-crop="${c.id}" title="${c.name}" aria-label="${c.name}">${ico(produceArt(c), 32)}</button>`).join(''); tcSw._cur = null; }
-    if (tcSw._cur !== tool) {
-      tcSw._cur = tool; tcSw._scroll = null;
-      for (const b of tcSw.children) { const on = b.dataset.crop === tool; b.classList.toggle('cur', on); if (on) tcSw._scroll = b; }
-    }
-    if (tcSw._scroll && tcSw.clientWidth) {   // bring the held seed into view once the panel is showing
-      const b = tcSw._scroll, l = b.offsetLeft, r = l + b.offsetWidth; tcSw._scroll = null;
-      if (l < tcSw.scrollLeft + 8) tcSw.scrollLeft = l - 8; else if (r > tcSw.scrollLeft + tcSw.clientWidth - 8) tcSw.scrollLeft = r - tcSw.clientWidth + 8;
-    }
   }
 }
 function syncChip() { showUI(chip, !!tool && !menuOpen); }   // the open drawer already shows the pick, so the panel waits
@@ -321,11 +307,8 @@ function setTool(t) {
 }
 chip.addEventListener('click', e => {
   e.stopPropagation();
-  const sl = e.target.closest('.tc-sl');
-  if (sl) { if (sl.dataset.crop !== tool) { setTool(sl.dataset.crop); A.ui('select'); } }
-  else if (e.target.closest('.tc-stop')) { A.ui('click'); setTool(null); }
+  if (e.target.closest('.tc-stop')) { A.ui('click'); setTool(null); }
 });
-chip.addEventListener('wheel', e => { if (tcSw.contains(e.target) && tcSw.scrollWidth > tcSw.clientWidth) { e.preventDefault(); tcSw.scrollLeft += e.deltaY + e.deltaX; } }, {passive: false});
 
 // ---------- menu: a hotbar at the bottom, a drawer above it ----------
 // UI look: the farm's own palette and shapes (Hades: UI drawn in the world's art) as a Stardew-style hotbar.
@@ -1712,6 +1695,11 @@ cv.addEventListener('wheel', e => {
   if (!e.ctrlKey && Math.abs(e.deltaX) > Math.abs(e.deltaY)) view.pan(-e.deltaX, 0);
   else view.zoomBy(Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)));
 }, {passive: false});
+// the page itself never zooms (Binaya, 2026-11-27): a touchpad pinch or Ctrl+wheel over the HUD and panels, Safari's pinch gesture,
+// and a two-finger pinch outside the play area are stopped; the play area zooms the camera instead (above)
+addEventListener('wheel', e => { if (e.ctrlKey) e.preventDefault(); }, {passive: false});
+for (const g of ['gesturestart', 'gesturechange', 'gestureend']) addEventListener(g, e => e.preventDefault(), {passive: false});
+addEventListener('touchmove', e => { if (e.touches.length > 1 && e.target !== cv) e.preventDefault(); }, {passive: false});
 const MOVE_KEYS = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'];
 addEventListener('keydown', e => {
   if (!view || e.target.closest('input,textarea')) return;
