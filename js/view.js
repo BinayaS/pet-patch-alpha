@@ -485,7 +485,6 @@ export function createView(canvas) {
     curS = s; landRefresh(s);
     if (force) for (const c of chunkV.values()) c.keys.fill('');
     for (const t of s.tiles) drawTile(t);
-    const q = yawQ(); if (q !== decoQ) { decoQ = q; for (const c of chunkV.values()) c.decoDirty = true; }   // turned: tufts move
     for (const c of chunkV.values()) {
       if (c.dirty) { c.t.needsUpdate = true; c.dirty = false; updateOcc(c); }
       if (c.landDirty) buildLand(c);
@@ -546,7 +545,7 @@ export function createView(canvas) {
   // clock alone (start spot, height, length, an optional curl loop), so it is the same on every run of the virtual clock.
   // Shader effect, so it is smooth at screen resolution: no snapping to the pixel grid, a thin line whose alpha falls off softly
   // along it and across it (anti-aliased by the falloff itself).
-  const TR_N = 6, TR_S = 40, trailU = {uArea: {value: [0, 0, 16, 16]}, uDim: {value: 1}};
+  const TR_N = 6, TR_S = 40, trailU = {uOrg: {value: Array.from({length: TR_N}, () => new THREE.Vector2())}, uDim: {value: 1}}, trailC = new Array(TR_N).fill(NaN);
   const trailMesh = (() => {
     const tr = [], idx = [];
     for (let s = 0; s < TR_N; s++) for (let j = 0; j <= TR_S; j++) {
@@ -557,7 +556,7 @@ export function createView(canvas) {
     g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(tr.length), 3)); g.setAttribute('tr', new THREE.Float32BufferAttribute(tr, 3)); g.setIndex(idx);
     const m = new THREE.Mesh(g, new THREE.ShaderMaterial({
       uniforms: {uWindT: WIND.time, uWindK: WIND.k, ...trailU}, transparent: true, depthWrite: false, side: THREE.DoubleSide,
-      vertexShader: `attribute vec3 tr; uniform vec4 uArea; varying float vA, vX;
+      vertexShader: `attribute vec3 tr; uniform vec2 uOrg[6]; varying float vA, vX;
         ${WIND_GLSL}
         float hh(float n) { return fract(sin(n * 127.1 + 311.7) * 43758.5); }
         vec3 pathAt(float d, vec4 q, vec2 p0, float y0) {
@@ -568,8 +567,8 @@ export function createView(canvas) {
         }
         void main() {
           float slot = tr.x, per = 8.0 + 2.6 * slot, life = 6.0, tt = uWindT + slot * 4.3, c = floor(tt / per), age = tt - c * per;
-          float sd = slot * 31.7 + c * 7.13;
-          vec2 p0 = uArea.xy + vec2(hh(sd + 1.0), hh(sd + 2.0)) * uArea.zw - WDIR * 3.0;
+          float sd = slot * 31.7 + mod(c, 997.0) * 7.13;   // mod: the hash stays accurate after hours of play
+          vec2 p0 = uOrg[int(slot + 0.5)] + vec2(hh(sd + 1.0), hh(sd + 2.0)) * 20.0 - WDIR * 3.0;
           float y0 = 0.45 + 0.9 * hh(sd + 3.0), speed = 0.75 + 0.35 * hh(sd + 7.0), len = 2.6 + 1.6 * hh(sd + 8.0);
           vec4 q = vec4(1.2 + 1.6 * hh(sd + 4.0), step(0.45, hh(sd + 5.0)), hh(sd + 6.0) * 6.28, 0.0);
           float d = age * speed + 0.2 - (1.0 - tr.y) * len;
@@ -588,8 +587,14 @@ export function createView(canvas) {
   root.add(trailMesh);
   function stepWind(now) {   // the shared wind clock, and the trails' area and night dimming; reduced motion: no sway, no trails
     const calm = calmMQ.matches; WIND.time.value = now / 1000; WIND.k.value = calm ? 0 : 1; trailMesh.visible = !calm;
-    // streaks start in a 20 x 20 patch around the view, which moves in 10-unit steps (so a streak never slides with the camera)
-    const a = trailU.uArea.value; a[0] = Math.round(view.x / 10) * 10 - 10; a[1] = Math.round(view.z / 10) * 10 - 10; a[2] = a[3] = 20; trailU.uDim.value = 1 - 0.6 * nightK;
+    // A streak starts in a 20 x 20 patch around the view (the patch moves in 10-unit steps). Each slot keeps the patch it started in
+    // (uOrg) until its next streak begins, so a streak never slides with the camera and never jumps when the view crosses a step.
+    // The shader's cycle number is worked out here the same way; a slot is invisible (alpha 0) when its cycle changes.
+    for (let sl = 0; sl < TR_N; sl++) {
+      const c = Math.floor((WIND.time.value + sl * 4.3) / (8 + 2.6 * sl));
+      if (c !== trailC[sl]) { trailC[sl] = c; trailU.uOrg.value[sl].set(Math.round(view.x / 10) * 10 - 10, Math.round(view.z / 10) * 10 - 10); }
+    }
+    trailU.uDim.value = 1 - 0.6 * nightK;
   }
 
   // ---------- natural features: trees and rocks as merged 3D models, bushes and flowers as cards, per chunk ----------
@@ -686,10 +691,8 @@ export function createView(canvas) {
       const [x, z, h] = sp.userData.at; sp.position.set(x, h, z).addScaledVector(camUp, 0.1 + Math.sin(now / 300 + x + z) * 0.05);
     }
   }
-  // which neighbour is behind a cell on screen, for the camera's yaw rounded to a quarter turn (yaw 0 looks north)
+  // the four neighbours of a cell: N, W, S, E (index k = bit k of a tuft's blocked mask; yaw 0 looks north, so N is behind)
   const BEHIND = [[0, -1], [-1, 0], [0, 1], [1, 0]];
-  const yawQ = () => ((Math.round(view.yaw / 90) % 4) + 4) % 4;
-  let decoQ = 0;
   function buildDeco(c) {
     if (c.deco) { root.remove(c.deco); c.deco.geometry.dispose(); c.deco = null; }
     if (!curS || !imgs.farmdeco8) return;
@@ -698,12 +701,10 @@ export function createView(canvas) {
       const x = c.cx * CS + lx, z = c.cz * CS + lz, t = tileAt(curS, x, z);
       if (!t || t.soil || t.b || t.n || t.road) continue;
       // A tuft is a card a cell wide and a cell tall: seen from above it covers the cell behind it (away from the camera).
-      // So none in front of soil, buildings, trees and rocks; on the rim its feet go to the near edge, and beside soil
-      // or the rim it stands far enough in not to hang over.
-      const [bx, bz] = BEHIND[decoQ], back = tileAt(curS, x + bx, z + bz);
-      if (back && (back.b || back.soil || back.road || (back.n && (back.n.k === 'tree' || back.n.k === 'rock')))) continue;
+      // So none beside soil, buildings, trees and rocks on any side: its place and size never depend on the camera (a turn must
+      // not move or change it). Beside the rim it stands far enough in not to hang over.
+      if (BEHIND.some(([bx, bz]) => { const back = tileAt(curS, x + bx, z + bz); return back && (back.b || back.soil || back.road || (back.n && (back.n.k === 'tree' || back.n.k === 'rock'))); })) continue;
       const open = (dx, dz) => { const n = tileAt(curS, x + dx, z + dz); return !n || n.soil || n.road; };
-      const lo = bz ? open(-1, 0) : open(0, -1), hi = bz ? open(1, 0) : open(0, 1);   // the neighbours across the view
       const sf = mixed(c) ? landW('stone', x + 0.5, z + 0.5) : landOf(curS, x, z) === 'stone' ? 1 : 0;   // stone weight: tufts thin out and turn to pebbles over the border band
       // sparse, and gathered in the lush (dark) patches of the meadow noise so most of the lawn reads clean
       const lush = meadow(x * 8 + 4, z * 8 + 4) < 0.42, h = hash(x + 3000, z + 1000), p = h % 100;
@@ -713,10 +714,10 @@ export function createView(canvas) {
         let w = r % DECO_SUM, d = DECO[0];
         for (const e of DECO) { if (w < e[3]) { d = e; break; } w -= e[3]; }
         if (d[2] && r % 3 && ((r >> 12) % 100) < sf * 100) d = DECO[7 + (r >> 3) % 2];   // mostly pebbles on stone land
-        let sa = 0.15 + ((r >> 8) % 70) / 100, da = 0.15 + ((r >> 16) % 70) / 100;   // across and along the view, in the cell
-        if (lo) sa = Math.max(sa, 0.5); if (hi) sa = Math.min(sa, 0.5);
-        if (!back) da = bx + bz < 0 ? 0.95 : 0.05;   // rim behind: feet at the near edge
-        const ax = x + (bz ? sa : da), az = z + (bz ? da : sa), i = pos.length / 3;
+        let sa = 0.15 + ((r >> 8) % 70) / 100, da = 0.15 + ((r >> 16) % 70) / 100;   // x and z in the cell
+        if (open(-1, 0)) sa = Math.max(sa, 0.5); if (open(1, 0)) sa = Math.min(sa, 0.5);
+        if (open(0, -1)) da = Math.max(da, 0.5); if (open(0, 1)) da = Math.min(da, 0.5);
+        const ax = x + sa, az = z + da, i = pos.length / 3;
         const u0 = d[0] * 8 / W, u1 = (d[0] + 1) * 8 / W, v1 = 1 - d[1] * 8 / H, v0 = 1 - (d[1] + 1) * 8 / H;
         const flip = (r >> 5) & 1, hw = 4 * PX;
         for (const [cxo, cyo, uu, vv] of [[-hw, 0, flip ? u1 : u0, v0], [hw, 0, flip ? u0 : u1, v0], [hw, 8 * PX, flip ? u0 : u1, v1], [-hw, 8 * PX, flip ? u1 : u0, v1]]) {
@@ -1279,7 +1280,8 @@ vec4 cropFx() {
   }
   // one crop per plot at the plot's middle, its feet a little toward the camera so the standing sprite looks centred
   function syncTiles(s, now) {
-    const seen = new Set(), [bx, bz] = BEHIND[yawQ()];
+    const seen = new Set(), yr = view.yaw * Math.PI / 180, bx = -Math.sin(yr), bz = -Math.cos(yr);   // bx, bz: the camera's real forward on the ground (continuous, no quarter-turn steps)
+    camUp.setFromMatrixColumn(camera.matrixWorld, 1);
     cropFxT.value = now / 1000; cropFxNight.value = nightK;   // the view clock (virtual in tests), never the wall clock
     for (const t of plots(s)) {
       const i = t.x * 1000 + t.z, c = t.crop; seen.add(i);
@@ -1828,7 +1830,7 @@ vec4 cropFx() {
     view.dist *= Math.pow(cam.dist / view.dist, r);
     const y = view.yaw * Math.PI / 180, p = view.pitch * Math.PI / 180;
     camera.position.set(view.x + Math.sin(y) * Math.cos(p) * view.dist, Math.sin(p) * view.dist, view.z + Math.cos(y) * Math.cos(p) * view.dist);
-    camera.lookAt(view.x, 0, view.z);
+    camera.lookAt(view.x, 0, view.z); camera.updateMatrixWorld();   // so camUp / camRight (read by the sprite syncs) are this frame's, not last frame's
   }
   let dragging = false, lastPan = [0, 0, 0];
   const ray = new THREE.Raycaster(), mv = new THREE.Vector2(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit = new THREE.Vector3();
@@ -1901,8 +1903,7 @@ vec4 cropFx() {
       s.events.length = 0; renderer.info.reset();
       lim = bounds(s); curS = s;
       syncSale(s); syncIsland(s); syncSky(s, now, dt); stepCam(dt); stepSale();
-      spriteTilt.value = Math.tan(view.pitch * Math.PI / 180);
-      nightK = nightOn ? nightness(s.time) : 0; stepSky(nightK, now); stepWind(now); groundU.cloud.value = calmMQ.matches ? 0 : Math.max(0, 1 - nightK * 1.6);
+      spriteTilt.value = Math.tan(view.pitch * Math.PI / 180);      nightK = nightOn ? nightness(s.time) : 0; stepSky(nightK, now); stepWind(now); groundU.cloud.value = calmMQ.matches ? 0 : Math.max(0, 1 - nightK * 1.6);
       syncTiles(s, now); syncBuildings(s, now, dt); syncEggs(s, now); syncAgents(s, now, selected); syncCritters(s, now, dt); stepMarks(now); stepFloats(dt); stepParts(dt); stepAnims(now); stepLand(dt); warm = true;
       if (!draw) return;   // test mode steps many frames and draws only the last
       renderer.autoClear = false; renderer.clear();
