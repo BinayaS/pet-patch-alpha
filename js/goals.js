@@ -1,6 +1,6 @@
 // Milestones and collection log pages, with one-time rewards. Ids are saved (s.claimed['g:<id>'] / ['log:<id>']):
 // never rename or reuse one. Texts fit the NEXT chip on a phone (about 22 characters). Order in GOALS is the order the "NEXT" hint walks through; a goal can be done out of order.
-import {CROPS, ORCHARD, FISH, ITEMS, PETS, CRITTERS, CRITTER_ORDER, BUILDINGS} from './data.js';
+import {CROPS, ORCHARD, FISH, ITEMS, PETS, CRITTERS, CRITTER_ORDER, BUILDINGS, TRADE} from './data.js';
 import * as S from './sim.js';
 
 const lv = (s, k) => S.levelOf(s, k);
@@ -36,8 +36,8 @@ export const GOALS = [
   {id: 'fl6',       text: 'Reach Farm level 6', tab: 'skills', done: s => S.farmLevel(s) >= 6, reward: c(100)},
   // level 7
   {id: 'shed',      text: 'Build a Seed Shed', tab: 'farm', unlock: 'build:shed', done: s => built(s, 'shed'), reward: c(60)},
-  // level 8 (woods land opens with Foraging)
-  {id: 'woods',     text: 'Buy woods land (east)', tab: 'farm', unlock: 'skill:foraging', done: s => Object.values(s.lands).includes('woods'), reward: {coins: 60, items: {sapling: 2}}},
+  // level 8 (Foraging: trees and bushes grow on grass)
+  {id: 'woods',     text: 'Plant a tree', tab: 'crops', unlock: 'item:sapling', done: s => (s.stats.trees || 0) > 0, reward: {coins: 60, items: {sapling: 2}}},
   {id: 'axe',       text: 'Mark a tree to chop', tab: 'crops', unlock: 'tool:axe', done: s => (s.stats.chopped || 0) > 0 || S.featTiles(s).some(t => t.n.mark && t.n.k === 'tree'), reward: c(30)},
   {id: 'mut3',      text: 'Find 3 mutations', tab: 'farm', unlock: 'sys:mutations', done: s => (s.stats.mutated || 0) >= 3, reward: c(250)},   // mutations open at Farm level 8
   // level 9
@@ -54,6 +54,7 @@ export const GOALS = [
   {id: 'board',     text: 'Build a Notice board', tab: 'farm', unlock: 'build:board', done: s => built(s, 'board'), reward: c(60)},
   {id: 'order',     text: 'Deliver an order', tab: 'farm', unlock: 'build:board', done: s => (s.stats.orders || 0) > 0, reward: c(80)},
   {id: 'fl12',      text: 'Reach Farm level 12', tab: 'skills', done: s => S.farmLevel(s) >= 12, reward: c(200)},
+  {id: 'stars10',   text: 'Earn 10 Mastery stars', tab: 'log', unlock: 'sys:mastery', done: s => S.masteryTotal(s) >= 10, reward: c(500)},
   {id: 'special',   text: 'Grow a Special crop', tab: 'farm', unlock: 'build:greenhouse', done: s => (s.stats.bestGrade || 0) >= 3, reward: c(500)},   // the Greenhouse opens at Farm level 12
   // level 13
   {id: 'mine',      text: 'Mine a rock', tab: 'crops', unlock: 'tool:pick', done: s => (s.stats.mined || 0) > 0, reward: c(60)},
@@ -71,13 +72,18 @@ export const GOALS = [
   {id: 'rare',      text: 'Find a rare seed', tab: 'farm', unlock: 'build:balloon', done: s => s.crops.some(id => S.cropById[id].rare), reward: c(300)},
   {id: 'fl20',      text: 'Reach Farm level 20', tab: 'skills', done: s => S.farmLevel(s) >= 20, reward: c(400)},
   // level 22
-  {id: 'flowers',   text: 'Buy flower land (west)', tab: 'farm', unlock: 'skill:beekeeping', done: s => Object.values(s.lands).includes('flowers'), reward: c(200)},
+  {id: 'flowers',   text: 'Plant wild flowers', tab: 'crops', unlock: 'tool:flower', done: s => (s.stats.flowers || 0) > 0, reward: c(200)},
   {id: 'net',       text: 'Catch a critter', tab: 'crops', unlock: 'tool:net', done: s => (s.stats.critters || 0) > 0, reward: c(40)},
   {id: 'firefly',   text: 'Net a firefly at night', tab: 'crops', unlock: 'tool:net', done: s => !!s.log['c:firefly'], reward: c(80)},
   {id: 'hive',      text: 'Build a Beehive', tab: 'farm', unlock: 'build:hive', done: s => built(s, 'hive'), reward: {items: {plank: 3}}},
   {id: 'honey',     text: 'Collect honey', tab: 'storage', unlock: 'build:hive', done: s => !!s.log.honey, reward: c(80)},
   {id: 'candle',    text: 'Make a candle', tab: 'farm', unlock: 'build:hive', done: s => !!s.log.candle, reward: c(120)},
   {id: 'logpage',  text: 'Fill a whole Log page', tab: 'log', done: s => LOG_PAGES.some(p => pageDone(s, p)), reward: c(300)},
+  // Mastery & Workshops (Part 7)
+  {id: 'mill',      text: 'Build a Mill', tab: 'farm', unlock: 'build:mill', done: s => built(s, 'mill'), reward: {items: {plank: 6, brick: 4}}},
+  {id: 'goods20',   text: 'Make 20 trade goods', tab: 'farm', unlock: 'build:mill', done: s => (s.stats.goods || 0) >= 20, reward: c(1500)},
+  {id: 'wagon',     text: 'Build the Market wagon', tab: 'farm', unlock: 'build:wagon', done: s => built(s, 'wagon'), reward: c(1000)},
+  {id: 'contract',  text: 'Fill a wagon contract', tab: 'farm', unlock: 'build:wagon', done: s => (s.stats.contracts || 0) > 0, reward: c(2000)},
 ];
 // a goal is open when the feature it needs is unlocked (no `unlock` = always open)
 export const goalOpen = (s, g) => !g.unlock || S.isUnlocked(s, g.unlock);
@@ -91,6 +97,7 @@ export const LOG_PAGES = [
   {id: 'forage', name: 'Forage', ids: Object.keys(ITEMS).filter(id => ['forage', 'wood', 'fungus', 'bee'].includes(ITEMS[id].kind) && !ORCHARD.some(o => o.honey === id && o.ord > 1)), reward: c(400)},   // the 7 orchard honeys are not on this page (the top one needs Beekeeping 20)
   {id: 'ores', name: 'Ores and gems', ids: Object.keys(ITEMS).filter(id => ['ore', 'gem'].includes(ITEMS[id].kind)), reward: c(400)},
   {id: 'made', name: 'Made', ids: Object.keys(ITEMS).filter(id => ['made', 'brew'].includes(ITEMS[id].kind)), reward: c(300)},
+  {id: 'trade', name: 'Trade goods', ids: TRADE.map(g => g.id), reward: c(6000)},
   {id: 'critters', name: 'Critters', ids: CRITTER_ORDER.map(k => 'c:' + k), reward: c(500)},
   {id: 'pets', name: 'Pets', ids: Object.keys(PETS).map(k => 'p:' + k), reward: c(600)},
 ];

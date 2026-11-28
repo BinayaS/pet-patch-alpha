@@ -2,7 +2,7 @@
 // steep angle, unlit pixel textures and camera-facing sprites with soft round shadows. The land is a grid of 10x10 chunks.
 // The camera eases toward where you steer it, so panning, turning and zooming are smooth. Reads the model; never changes it.
 import {CHUNK, BUILDINGS, CROPS, PETS, FARMER, HATCH_TIME, RECIPES, ITEMS, SKILLS, LANDS, BUSHES, FLOWERS, EXPEDITIONS, CRITTERS, nightness, cropStage, produceArt, toolArt, EGG_COL, ICON, GRADES, MUTATION_ORDER} from './data.js';
-import {cropById, buyableChunks, chunkCost, chunkLand, chunkLock, bounds, tileAt, plotAt, plots, recipeCount, buildingAt, landOf, featTiles, featStage, isStation, crittersOf} from './sim.js';
+import {cropById, buyableChunks, chunkCost, chunkLand, chunkLock, bounds, tileAt, plotAt, plots, recipeCount, buildingAt, landOf, needLack, featTiles, featStage, isStation, crittersOf} from './sim.js';
 import {measure, drawText} from './font.js';
 import {buildModel, buildScaffold, buildFeatures, modelHeight, setOpacity, setClip, disposeModel, WIND, WIND_GLSL, windy} from './models.js';
 
@@ -18,7 +18,8 @@ import {buildModel, buildScaffold, buildFeatures, modelHeight, setOpacity, setCl
 const PX = 1 / 8, PX_S = PX / 2, UI = 'ui', CS = CHUNK.size;
 const FAR_PX = 1.5;   // far camera: when one world art pixel is under this many device pixels, minor pop-ups (+12, -1 food) are hidden
 const STATUS = {drop: ['status8', 8, 0, 0], heart: ['status8', 8, 1, 0], cloud: ['status8', 8, 2, 0],
-  gem: [null, ['status8', 8, 3, 0], ['status8', 8, 4, 0], ['status8', 8, 5, 0]]};   // gem[q]: the grade gem on a ripe graded crop
+  gem: [null, ['status8', 8, 3, 0], ['status8', 8, 4, 0], ['status8', 8, 5, 0]],
+  shade: ['status8', 8, 6, 0], bloom: ['status8', 8, 7, 0]};   // shade / bloom: a growing plant that lost the tree or flowers it needs   // gem[q]: the grade gem on a ripe graded crop
 // status icons (drawn at one UI pixel per art pixel, see UI above), side by side in one 48 x 8 sheet: o outline, b blue, l light, w white (drop);
 // r red, R light red (heart: a Joyful pet); g grey-blue, G light grey (cloud: a Glum pet); then the 3 grade gems
 const STATUS_DROP = [
@@ -61,11 +62,21 @@ GEM_COLORS.forEach((cols, i) => {
   for (let y = 0; y < 8; y++) STATUS_ROWS[y] += [...GEM[y]].map(ch => ch === 'l' ? GEM_KEYS[i][0] : ch === 'b' ? GEM_KEYS[i][1] : ch === 'd' ? GEM_KEYS[i][2] : ch).join('');
   cols.forEach((c, j) => { STATUS_PAL[GEM_KEYS[i][j]] = c; });
 });
+// a tree (shade) and a flower (bloom): cells 6 and 7 of the status sheet
+const NEED_ICONS = [
+  ['..oooo..', '.oeeEEo.', 'oeeEEEEo', 'oEEEEEEo', '.oEEEEo.', '..okko..', '...ko...', '...oo...'],
+  ['..oppo..', '.opPPpo.', 'oppyyppo', 'oPpyyPpo', '.oppppo.', '..oEEo..', '...Eo...', '...oo...'],
+];
+for (const rows of NEED_ICONS) for (let y = 0; y < 8; y++) STATUS_ROWS[y] += rows[y];
+Object.assign(STATUS_PAL, {e: '#9be36f', E: '#3fa34d', k: '#8a5a2b', p: '#f06aa0', P: '#ffa3c6', y: '#ffd23f'});
 const imgs = {};
 const ASSET_V = new URL(import.meta.url).search;   // the ?v= tag index.html gave this file, so sprites refresh with each release
+const OPTIONAL_SHEETS = ['trade8'];   // the Mastery & Workshops art (trade8.png): the game still starts without it
 export function loadSheets(names) {
   return Promise.all(names.map(n => new Promise((res, rej) => {
-    const i = new Image(); i.onload = () => res(imgs[n] = i); i.onerror = rej; i.src = 'sprites/' + n + '.png' + ASSET_V;
+    const i = new Image(); i.onload = () => res(imgs[n] = i); i.src = 'sprites/' + n + '.png' + ASSET_V;
+    // an optional sheet that is not there yet draws as empty cells; any other missing sheet is an error
+    i.onerror = () => { if (!OPTIONAL_SHEETS.includes(n)) return rej(new Error('missing sprite sheet ' + n)); const c = document.createElement('canvas'); c.width = 64; c.height = 32; res(imgs[n] = c); };
   })));
 }
 export function addSheet(name, canvas) { imgs[name] = canvas; }
@@ -399,7 +410,7 @@ export function createView(canvas) {
   const meadow = (x, z) => 0.65 * vnoise(x, z) + 0.35 * vnoise(x * 2.3 + 51, z * 2.3 + 17);
   const MOTTLE = [[[0, 0], [1, 0]], [[0, 0], [1, 0], [0, 1], [1, 1]], [[0, 0], [1, 0], [2, 0], [1, 1]], [[0, 0], [0, 1], [1, 1]], [[0, 0], [1, 0], [2, 0]]];
   let curS = null;
-  const isSoil = (x, z) => { const n = curS && tileAt(curS, x, z); return !!(n && n.soil); };
+  const isSoil = (x, z) => { const n = curS && tileAt(curS, x, z); return !!(n && n.soil && !n.gr); };
   const isRoad = (x, z) => { const n = curS && tileAt(curS, x, z); return !!(n && n.road && !n.soil); };
   // Paths: packed dirt between soil and the sand of farmenv8, darker where they meet anything that isn't path.
   const PATH = [[112, 88, 60], [140, 113, 80], [156, 128, 92], [170, 143, 104], [184, 158, 118]];   // edge, shade, base, light, pale
@@ -420,24 +431,24 @@ export function createView(canvas) {
     return q === 0 ? PATH[1] : q === 1 ? PATH[4] : PATH[m < 0.4 ? 2 : m > 0.62 ? 4 : 3];
   }
   function drawTile(t) {
-    const cx = Math.floor(t.x / CS), cz = Math.floor(t.z / CS), c = chunkView(cx, cz);
-    const p = t.soil && plotAt(curS, t.x, t.z), wet = p && p.crop && p.crop.wet > 0 && p.crop.g < 1;   // a plot is wet as one
+    const cx = Math.floor(t.x / CS), cz = Math.floor(t.z / CS), c = chunkView(cx, cz), soil = t.soil && !t.gr;   // an orchard plant on grass has no dirt under it
+    const p = soil && plotAt(curS, t.x, t.z), wet = p && p.crop && p.crop.wet > 0 && p.crop.g < 1;   // a plot is wet as one
     // soil beds are sunken a little: which sides touch grass decides the dark rim. Plots are 2x2 beds on even cells; where
     // two plots meet, a 1 px groove on the far (north) or west side of the next plot keeps them apart (16, 32)
     // v1.6: touching plots merge into one field, so only the outer edge of the field has a rim
-    const mask = t.soil ? (isSoil(t.x, t.z - 1) ? 0 : 1) | (isSoil(t.x + 1, t.z) ? 0 : 2) | (isSoil(t.x, t.z + 1) ? 0 : 4)
+    const mask = soil ? (isSoil(t.x, t.z - 1) ? 0 : 1) | (isSoil(t.x + 1, t.z) ? 0 : 2) | (isSoil(t.x, t.z + 1) ? 0 : 4)
       | (isSoil(t.x - 1, t.z) ? 0 : 8) : 0;
-    const shS = !t.soil && isSoil(t.x, t.z - 1);   // grass just south of a bed: the bed's shadow falls on its first pixel row
+    const shS = !soil && isSoil(t.x, t.z - 1);   // grass just south of a bed: the bed's shadow falls on its first pixel row
     // the island's rim: a sunlit lip on grass cells at the edge, so the top reads as a slab even from straight above
-    const rim = t.soil ? 0 : (tileAt(curS, t.x, t.z - 1) ? 0 : 1) | (tileAt(curS, t.x + 1, t.z) ? 0 : 2) | (tileAt(curS, t.x, t.z + 1) ? 0 : 4) | (tileAt(curS, t.x - 1, t.z) ? 0 : 8);
+    const rim = soil ? 0 : (tileAt(curS, t.x, t.z - 1) ? 0 : 1) | (tileAt(curS, t.x + 1, t.z) ? 0 : 2) | (tileAt(curS, t.x, t.z + 1) ? 0 : 4) | (tileAt(curS, t.x - 1, t.z) ? 0 : 8);
     // a path: which sides meet something else (rm), and inner corners where the diagonal cell is not path (rc)
-    const road = !t.soil && !!t.road, R = (dx, dz) => isRoad(t.x + dx, t.z + dz);
+    const road = !soil && !!t.road, R = (dx, dz) => isRoad(t.x + dx, t.z + dz);
     const rm = road ? (R(0, -1) ? 0 : 1) | (R(1, 0) ? 0 : 2) | (R(0, 1) ? 0 : 4) | (R(-1, 0) ? 0 : 8) : 0;
     const rc = road ? (!(rm & 3) && !R(1, -1) ? 1 : 0) | (!(rm & 6) && !R(1, 1) ? 2 : 0) | (!(rm & 12) && !R(-1, 1) ? 4 : 0) | (!(rm & 9) && !R(-1, -1) ? 8 : 0) : 0;
     // worn grass: sides that touch a path, a bed or a building are trampled (drier, thinner)
-    const WN = (dx, dz) => { const n = tileAt(curS, t.x + dx, t.z + dz); return !!(n && (n.soil || n.road || n.b)); };
-    const worn = !t.soil && !road ? (WN(0, -1) ? 1 : 0) | (WN(1, 0) ? 2 : 0) | (WN(0, 1) ? 4 : 0) | (WN(-1, 0) ? 8 : 0) : 0;
-    const flags = (t.b ? 'b' : '') + (t.n ? 'n' : '') + (worn ? 'k' + worn : ''), key = (t.soil ? 's' + mask : (road ? 'r' + rm + '.' + rc + '.' : 'g') + rim + (shS ? 'z' : '')) + (wet ? 'w' : '') + '|' + flags;
+    const WN = (dx, dz) => { const n = tileAt(curS, t.x + dx, t.z + dz); return !!(n && ((n.soil && !n.gr) || n.road || n.b)); };
+    const worn = !soil && !road ? (WN(0, -1) ? 1 : 0) | (WN(1, 0) ? 2 : 0) | (WN(0, 1) ? 4 : 0) | (WN(-1, 0) ? 8 : 0) : 0;
+    const flags = (t.b ? 'b' : '') + (t.n ? 'n' : '') + (worn ? 'k' + worn : ''), key = (soil ? 's' + mask : (road ? 'r' + rm + '.' + rc + '.' : 'g') + rim + (shS ? 'z' : '')) + (wet ? 'w' : '') + '|' + flags;
     const lx = t.x - cx * CS, lz = t.z - cz * CS, i = lx * CS + lz; if (c.keys[i] === key) return;
     if (c.keys[i].split('|')[0].replace(/w$/, '') !== key.split('|')[0].replace(/w$/, '') || c.keys[i].split('|')[1] !== flags) {   // soil, a building, a tree or the rim changed
       c.decoDirty = true;   // and the chunks of the cells around it, whose tufts keep off soil
@@ -450,7 +461,7 @@ export function createView(canvas) {
     // grass details baked into the tile, each a small cluster (never a lone pixel): tone[] is a shade step per pixel
     // (-2 dark .. +2 light), ov[] a fixed colour. A mottle, sometimes a blade tuft, a clover or a pebble.
     let tone = null, ov = null;
-    if (!t.soil) {
+    if (!soil) {
       tone = new Int8Array(64); ov = new Array(64).fill(null);
       if (!road) {
       const at = (x, y, v) => { tone[y * 8 + x] = v; }, h2 = hash(t.x * 3 + 11, t.z * 5 + 7), h3 = hash(t.x * 7 + 3, t.z * 11 + 19);
@@ -496,12 +507,12 @@ export function createView(canvas) {
       }
     }
     const sm = [0, 0, 0];   // soil: the tile's mean colour, so the furrows can be drawn clean over the sheet's noise
-    const sx0 = t.soil ? (wet ? 0 : 4) * 8 + (h % 4) * 8 : (h % 4) * 8, sy0 = t.soil && wet ? 8 : 0;
-    if (t.soil) { for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { const si = ((sy0 + y) * W + sx0 + x) * 4; sm[0] += d[si] / 64; sm[1] += d[si + 1] / 64; sm[2] += d[si + 2] / 64; } }
+    const sx0 = soil ? (wet ? 0 : 4) * 8 + (h % 4) * 8 : (h % 4) * 8, sy0 = soil && wet ? 8 : 0;
+    if (soil) { for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { const si = ((sy0 + y) * W + sx0 + x) * 4; sm[0] += d[si] / 64; sm[1] += d[si + 1] / 64; sm[2] += d[si + 2] / 64; } }
     for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
       const si = ((sy0 + y) * W + sx0 + x) * 4, oi = (y * 8 + x) * 4;
       let r = d[si], g = d[si + 1], b = d[si + 2];
-      if (!t.soil) {
+      if (!soil) {
         const m = meadow(t.x * 8 + x, t.z * 8 + y), sh = m < 0.36 ? -1 : m > 0.64 ? 1 : 0;
         const k = grassIdx.get((r << 16) | (g << 8) | b);
         if (stonePx(c, land, t.x * 8 + x, t.z * 8 + y)) {
@@ -550,11 +561,11 @@ export function createView(canvas) {
       const x = 2 + p % 4, y = 2 + (p >> 3) % 3;
       for (const [yy, [r, g, b]] of [[y, PEBBLE[(p >> 6) & 1]], [y + 1, PATH[1]]].map(([yy, c]) => [yy, pathTint(c, land)])) { const oi = (yy * 8 + x) * 4; o[oi] = r; o[oi + 1] = g; o[oi + 2] = b; }
     }
-    if (t.soil && (mask & 1)) for (let x = 0; x < 8; x++) if (hash(t.x * 8 + x, t.z) % 4 === 0) {   // grass blades hanging over the far edge
+    if (soil && (mask & 1)) for (let x = 0; x < 8; x++) if (hash(t.x * 8 + x, t.z) % 4 === 0) {   // grass blades hanging over the far edge
       const oi = x * 4, [r, g, b] = RAMP[2]; o[oi] = r; o[oi + 1] = g; o[oi + 2] = b;
     }
     c.g.putImageData(img, px, pz);
-    if (!t.soil && !road && stonePx(c, land, t.x * 8 + 4, t.z * 8 + 4) === 0 && (h >> 4) % 9 === 0) c.g.drawImage(E(), ((h >> 7) % 6) * 8, 16, 8, 8, px, pz, 8, 8);
+    if (!soil && !road && stonePx(c, land, t.x * 8 + 4, t.z * 8 + 4) === 0 && (h >> 4) % 9 === 0) c.g.drawImage(E(), ((h >> 7) % 6) * 8, 16, 8, 8, px, pz, 8, 8);
   }
   function redrawGround(s, force) {
     curS = s; landRefresh(s);
@@ -816,7 +827,7 @@ export function createView(canvas) {
   const saleV = [];
   let saleGrass = null;
   function syncSale(s) {
-    const list = buyableChunks(s), k = list.map(([cx, cz]) => cx + ',' + cz + (chunkLock(s, cx, cz) || '')).join(';');
+    const list = buyableChunks(s), k = list.map(([cx, cz]) => cx + ',' + cz).join(';');
     if (k === saleKey) return; saleKey = k;
     for (const o of saleV.splice(0)) { root.remove(o.mesh, o.label); o.label.material.map.dispose(); }
     if (!saleGrass) {
@@ -827,8 +838,7 @@ export function createView(canvas) {
     for (const [cx, cz] of list) {
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(CS, CS), aaMat(new THREE.MeshBasicMaterial({map: saleGrass, transparent: true, opacity: 0.32, depthWrite: false})));
       mesh.rotation.x = -Math.PI / 2; mesh.position.set(cx * CS + CS / 2, -0.002, cz * CS + CS / 2); mesh.userData.chunk = [cx, cz]; mesh.userData.am = 'fade'; root.add(mesh);
-      const lock = chunkLock(s, cx, cz), L = LANDS[chunkLand(s, cx, cz)];
-      const label = makeText(L.label + ' ' + (lock === 'soon' ? 'SOON' : lock ? 'FARM LV ' + lock : chunkCost(cx, cz).coins), lock ? '#c9c2d6' : '#ffe6a0', 'rgba(20,16,24,.8)'); label.position.set(cx * CS + CS / 2, 0.3, cz * CS + CS / 2); root.add(label);
+      const label = makeText(String(chunkCost(cx, cz).coins), '#ffe6a0', 'rgba(20,16,24,.8)'); label.position.set(cx * CS + CS / 2, 0.3, cz * CS + CS / 2); root.add(label);
       mesh.visible = label.visible = saleOn;
       saleV.push({mesh, label, cx, cz});
     }
@@ -1122,6 +1132,9 @@ export function createView(canvas) {
       v.jar = makeSprite(ITEMS.honey.art, undefined, true, UI); v.jar.position.set(cx, top + 0.1, b.z + 0.6); v.jar.visible = false; root.add(v.jar);
       v.bees = [0, 1, 2].map(i => { const sp = new THREE.Sprite(new THREE.SpriteMaterial({color: i === 1 ? 0x2a2026 : 0xf2c14e})); sp.scale.set(PX, PX, 1); sp.visible = false; sp.userData.am = 'fade'; root.add(sp); return sp; });
     }
+    if (b.kind === 'msign' && b.plant && cropById[b.plant]) {   // a Mastery sign shows the plant it honours
+      v.plantSp = makeSprite(produceArt(cropById[b.plant]), undefined, true, UI); v.plantSp.position.set(cx, top + 0.1, b.z + 0.5); v.plantSp.visible = false; root.add(v.plantSp);
+    }
     if (b.kind === 'lamp') { v.glow = makeGlow(3.25, WARM, cx, 0.9, b.z + 0.5, 3); v.bulb = makeGlow(0.5, WARM, cx, 1.45, b.z + 0.5); }
     if (b.kind === 'pot' || b.kind === 'cauldron') v.glow = makeGlow(2.25, FIRE, cx, 0.35, b.z + b.fd / 2, 3);
     return v;
@@ -1159,7 +1172,7 @@ export function createView(canvas) {
   function dropBldView(v) {
     if (v.fb) v.fb.material.dispose();
     root.remove(v.grp); disposeModel(v.model); if (v.scaf) disposeModel(v.scaf);
-    for (const o of [...(v.icons || []), ...(v.bees || []), v.bar, v.barBg, v.jar, v.outSp, v.glow, v.bulb]) if (o) { root.remove(o); o.material.dispose(); }
+    for (const o of [...(v.icons || []), ...(v.bees || []), v.bar, v.barBg, v.jar, v.plantSp, v.outSp, v.glow, v.bulb]) if (o) { root.remove(o); o.material.dispose(); }
   }
   function syncBuildings(s, now, dt) {
     const seen = new Set();
@@ -1271,6 +1284,7 @@ export function createView(canvas) {
           sp.position.set(b.x + 0.5 + Math.cos(a) * r, 0.75 + 0.25 * Math.sin(now / 310 + i * 1.7), b.z + 0.5 + Math.sin(a * 1.3) * r);
         });
       }
+      if (v.plantSp) show(v.plantSp, !b.build);
       pinBuilding(v, b, h, now);
       if (b.kind === 'lamp') { const lit = !b.build && nightK > 0.25; an.lit.visible = lit; an.off.visible = !lit; v.glow.material.opacity = lit ? nightK * (0.92 + 0.08 * Math.sin(now / 230 + b.id)) : 0; v.bulb.material.opacity = lit ? nightK * 0.6 : 0; }
       if (v.glow && b.kind !== 'lamp') v.glow.material.opacity = cooking ? nightK * (0.8 + 0.2 * Math.sin(now / 90)) : 0;
@@ -1278,12 +1292,12 @@ export function createView(canvas) {
     for (const [id, v] of bldV) if (!seen.has(id)) {   // cancelled or removed: sinks into the ground in a puff of dust
       bldV.delete(id); burst(v.at[0], 0.1, v.at[1], ['#d8cfae', '#bfb48e', '#a87547'], 12, {up: 1.6, spread: 1.2, life: 0.55});
       for (const o of [v.glow, v.bulb]) if (o) o.userData.am = 'fade';
-      for (const o of [...(v.icons || []), ...(v.bees || []), v.bar, v.barBg, v.jar, v.outSp, v.glow, v.bulb]) if (o) show(o, false);
+      for (const o of [...(v.icons || []), ...(v.bees || []), v.bar, v.barBg, v.jar, v.plantSp, v.outSp, v.glow, v.bulb]) if (o) show(o, false);
       vanish(v.grp, () => dropBldView(v));
     }
   }
   // per-tile crop sprites
-  const cropSp = new Map(), signSp = new Map(), dropSp = new Map(), gemSp = new Map();
+  const cropSp = new Map(), signSp = new Map(), dropSp = new Map(), gemSp = new Map(), needSp = new Map();
   // last seen state of each soil cell, so planting, watering and harvesting can puff a few particles
   const tileWas = new Map(), popT = new Map();
   const DIRT = ['#a3794a', '#c49a62', '#86603a'], LEAF = ['#62a83a', '#9cc55a', '#3f7a2a'], SPLASH = ['#78c4ff', '#b8e2ff', '#4f9be0'];
@@ -1443,6 +1457,13 @@ vec4 cropFx() {
         show(dp, !!dry);
         if (dry) { dp.position.set(cx - bz * 0.28, 0, cz + bx * 0.28).addScaledVector(camUp, 0.5 + Math.sin(now / 250 + i) * 0.04); dp.material.opacity = 0.7 + 0.3 * Math.sin(now / 400 + i); }
       }
+      let np = needSp.get(i); const lack = c ? needLack(curS, t) : null;   // shade or bloom missing: the plant waits
+      if (lack && !np) { np = makeSprite(STATUS[lack], undefined, true, UI); np.material.transparent = true; np.visible = false; root.add(np); needSp.set(i, np); }
+      if (np) {
+        if (lack) swapArt(np, STATUS[lack]);
+        show(np, !!lack);
+        if (lack) { np.position.set(cx, 0, cz).addScaledVector(camUp, 0.5 + Math.sin(now / 350 + i) * 0.03); np.material.opacity = 0.75 + 0.25 * Math.sin(now / 500 + i); }
+      }
       let gp = gemSp.get(i); const gem = c && c.g >= 1 && c.q > 0;
       if (gem && !gp) { gp = makeSprite(STATUS.gem[c.q], undefined, true, UI); gp.material.transparent = true; gp.visible = false; root.add(gp); gemSp.set(i, gp); }
       if (gp) {
@@ -1452,7 +1473,7 @@ vec4 cropFx() {
       }
     }
     // a plot that went back to grass (or a new save) leaves nothing behind
-    for (const m of [cropSp, signSp, dropSp, gemSp]) for (const [i, sp] of m) if (!seen.has(i)) show(sp, false);
+    for (const m of [cropSp, signSp, dropSp, gemSp, needSp]) for (const [i, sp] of m) if (!seen.has(i)) show(sp, false);
     for (const i of tileWas.keys()) if (!seen.has(i)) tileWas.delete(i);
   }
   const barSprite = (color, op) => { const sp = new THREE.Sprite(screenMat(new THREE.SpriteMaterial({color, transparent: true, opacity: op, depthTest: false}))); sp.renderOrder = 10; sp.layers.set(1); sp.userData.am = 'fade'; return sp; };   // screen space: scale = art pixels   // fades: its width is the progress
@@ -1578,6 +1599,7 @@ vec4 cropFx() {
     const add = (sp, pr, kind) => { if (sp && sp.visible && sp.parent) dcList.push({sp, pr, kind}); };
     for (const v of agV.values()) { add(v.hungry, 0, 'hungry'); add(v.drop, 0, 'water'); add(v.zz, 4, 'zz'); add(v.heart, 4, 'heart'); add(v.cloud, 4, 'cloud'); }
     for (const sp of dropSp.values()) add(sp, 1, 'cropdrop');
+    for (const sp of needSp.values()) add(sp, 1, 'cropdrop');
     for (const sp of markSp.values()) add(sp, 2, 'mark');
     for (const sp of gemSp.values()) add(sp, 3, 'gem');
     for (const m of dcList) m.sp.material.userData.off.value.y = 0;

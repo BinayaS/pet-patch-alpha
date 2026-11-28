@@ -57,7 +57,7 @@ export function startDev(pp) {
     }, 'mutation'],
     critter: ['{kind?, x?, z?}: a critter of that kind appears (on that cell if given). Night critters leave by day: dev.time("night") first', (o, st) => {
       const k = o.kind || CRITTER_ORDER[0]; need(CRITTERS[k], 'critter kinds: ' + CRITTER_ORDER.join(', '));
-      const c = S.spawnCritter(st, k, o.x !== undefined ? {x: o.x, z: o.z} : undefined); need(c, 'no fitting cell for ' + k);
+      const c = S.spawnCritter(st, k, o.x !== undefined ? {x: o.x, z: o.z} : undefined, true); need(c, 'no fitting cell for ' + k);
       return {id: c.id, kind: k, x: +c.x.toFixed(2), z: +c.z.toFixed(2), leavesSoon: (CRITTERS[k].when === 'night') !== isNight(st.time)};
     }, 'critter'],
     net: ['{ok = true, kind?}: the farmer nets the first critter (one is spawned if none) and catches it, or misses it (ok: false). Needs the net tool and a reachable critter', (o, st) => {
@@ -187,7 +187,7 @@ export function startDev(pp) {
     },
     unlockAll() {   // raise Farming until the Farm level is at the top of the unlock ladder (UNLOCKS), and mark it all seen
       const st = s(), top = Math.max(...Object.values(UNLOCKS));
-      while (S.farmLevel(st) < top) { const [, , need] = S.levelInfo(st, 'farming'); if (!need) break; st.skills.farming.xp += need; }
+      while (S.farmLevel(st) < top) { const k = Object.keys(st.skills).filter(k => k !== 'farming').concat('farming').find(k => S.levelInfo(st, k)[2]); if (!k) break; st.skills[k].xp += S.levelInfo(st, k)[2]; }   // every skill counts toward the Farm level; Farming goes last
       st.seenFL = S.farmLevel(st); return st.seenFL;
     },
     // ---- act (same rules as a player) ----
@@ -241,21 +241,65 @@ export function startDev(pp) {
       for (const [cx, cz] of [[-1, 0], [1, 0], [0, 1]]) if (!st.chunks.includes(cx + ',' + cz)) S.buyChunk(st, cx, cz);
       dev.items({plank: 30, stone: 40, copper: 6});
       const free = k => st.tiles.filter(t => S.canPlace(st, k, t.x, t.z));
-      for (const k of ['shed', 'hive', 'lamp', 'fpot', 'seat', 'statue', 'pond', 'lamp']) { const f = free(k); const t = f[Math.floor(f.length / 2)]; if (t) S.placeBuilding(st, k, t.x, t.z); }
+      for (const k of ['shed', 'hive', 'lamp', 'fpot', 'seat', 'statue', 'pond', 'lamp', 'quarry']) { const f = free(k); const t = f[Math.floor(f.length / 2)]; if (t) S.placeBuilding(st, k, t.x, t.z); }
+      st.seenFL = S.farmLevel(st);
       dev.build();
-      // an orchard example: four orchard plants (sapling, young, mature, fruiting) on plots next to the hive, with their seeds owned
+      // an orchard example: four orchard plants (sapling, young, mature, fruiting) on free grass next to the hive, with their seeds owned
       const hv = st.buildings.find(b => b.kind === 'hive');
       if (hv) {
         const ids = ['dewberry', 'russetapple', 'sunpeach', 'cherrybell'], stages = [[0.2, 0], [0.6, 0], [1, 0.3], [1, 1]];
         for (const id of ids) if (!st.crops.includes(id)) st.crops.push(id);
-        const spots = []; for (let ax = (hv.x & ~1) - 6; ax <= (hv.x & ~1) + 6; ax += 2) for (let az = (hv.z & ~1) - 6; az <= (hv.z & ~1) + 6; az += 2) if (S.canTill(st, ax, az)) spots.push([ax, az]);
+        const spots = []; for (let ax = (hv.x & ~1) - 6; ax <= (hv.x & ~1) + 6; ax += 2) for (let az = (hv.z & ~1) - 6; az <= (hv.z & ~1) + 6; az += 2) if (S.plotCells(st, ax, az).every(c => c && !c.soil && !c.b && !c.n && !c.road)) spots.push([ax, az]);
         spots.sort((a, b) => Math.hypot(a[0] - hv.x, a[1] - hv.z) - Math.hypot(b[0] - hv.x, b[1] - hv.z));
         ids.forEach((id, i) => {
-          const sp = spots[i]; if (!sp || S.paintTile(st, tile(sp[0], sp[1]), 'hoe') !== true || S.paintTile(st, tile(sp[0], sp[1]), id) !== true) return;
+          const sp = spots[i]; if (!sp || S.paintTile(st, tile(sp[0], sp[1]), id) !== true) return;
           const c = S.plotAt(st, sp[0], sp[1]).crop; [c.g, c.f] = stages[i];
         });
       }
+      for (const v of ['berry', 'herb', 'mushroom']) if (!st.cuts.includes(v)) st.cuts.push(v);   // the bush cuttings are owned
       redraw();
+    },
+    // stress(n, {fill}): make the farm own n chunks (square spiral out from home, no radius limit, no price), each bought through the
+    // real buyChunk (so features and land types are what the generator picks). fill: ~30% of each chunk's plots tilled and planted
+    // with random crops at random growth, plus a few buildings. Returns {chunks, tiles, plots, features}. For tools/claude_stress.cjs.
+    stress(n, opts = {}) {
+      const st = s(), coins = st.coins, radius = S.CHUNK.radius;
+      dev.unlockAll(); st.coins = 1e18; S.CHUNK.radius = 1e9;
+      try {
+        let x = 0, z = 0, dx = 1, dz = 0, leg = 1, run = 0, turns = 0;
+        for (let guard = 0; st.chunks.length < n && guard < n * 8 + 50; guard++) {
+          if (!S.ownsChunk(st, x, z) && !S.buyChunk(st, x, z)) throw new Error(`stress: could not buy chunk ${x},${z}`);
+          x += dx; z += dz;
+          if (++run === leg) { run = 0; [dx, dz] = [-dz, dx]; if (++turns % 2 === 0) leg++; }
+        }
+      } finally { S.CHUNK.radius = radius; }
+      if (opts.fill) {
+        const ids = S.cropById ? Object.keys(S.cropById).filter(id => !S.cropById[id].orchard) : [];
+        for (const id of ids) if (!st.crops.includes(id)) st.crops.push(id);
+        const CS = S.CHUNK.size, rnd = Math.random;
+        for (const k of st.chunks) {
+          const [cx, cz] = k.split(',').map(Number);
+          for (let px = 0; px < CS; px += 2) for (let pz = 0; pz < CS; pz += 2) {
+            if (rnd() > 0.3) continue;
+            const ax = cx * CS + px, az = cz * CS + pz, t = S.tileAt(st, ax, az); if (!t) continue;
+            if (S.paintTile(st, t, 'hoe') !== true) continue;
+            S.paintTile(st, t, ids[Math.floor(rnd() * ids.length)]);
+            const p = S.plotAt(st, ax, az); if (p && p.crop) p.crop.g = rnd();
+          }
+        }
+        // a few buildings: one per 6th chunk, spread out
+        st.chunks.forEach((k, i) => {
+          if (i % 6) return;
+          const [cx, cz] = k.split(',').map(Number), kind = ['lamp', 'seat', 'shed', 'hive'][(i / 6) % 4 | 0];
+          for (let tries = 0; tries < 30; tries++) {
+            const bx = cx * CS + Math.floor(rnd() * CS), bz = cz * CS + Math.floor(rnd() * CS);
+            if (S.canPlace(st, kind, bx, bz) && S.placeBuilding(st, kind, bx, bz, true)) break;
+          }
+        });
+        dev.build();
+      }
+      st.coins = coins; redraw();
+      return {chunks: st.chunks.length, tiles: st.tiles.length, plots: S.plots(st).length, features: S.featTiles(st).length, buildings: st.buildings.length};
     },
     // ---- read ----
     battle() { return pp.bt && pp.bt.on ? pp.bt.state() : null; },   // the live battle state (plain JSON, js/battle.js), or null
@@ -287,7 +331,8 @@ export function startDev(pp) {
     'till(x,z) plant(crop,x,z)': 'act on a cell like a player (the hoe tills the 2x2 plot holding it)', 'road(x0,z0,x1?,z1?)': 'lay paths over a rectangle (pays like a player)', 'place(kind,x,z,free=true)': 'place a building site',
     'grow()': 'ripen crops, bushes, flowers', 'build()': 'finish every building site', 'critter()': 'spawn a critter soon',
     'unlockAll()': 'raise the Farm level to the top of the unlock ladder (everything open, no level-up cards)',
-    'rich()': 'a farm with a bit of everything (unlocks everything first)', 'state()': 'a plain summary of the farm', 'screen(x,z,y?)': 'world -> screen px',
+    'stress(n, {fill})': 'own n chunks (spiral, no limit, free), optionally tilled and planted ~30%; returns counts. For tools/claude_stress.cjs',
+    'rich()':'a farm with a bit of everything (unlocks everything first)', 'state()': 'a plain summary of the farm', 'screen(x,z,y?)': 'world -> screen px',
     'save() load(txt) fresh()': 'read the save / load a save / start a fresh farm (both reload the page)',
     'force(name, opts)': 'make one event happen now with the outcome you pick, through the real sim code: ' + Object.keys(FORCE).join(', ') + '. force() lists each name with its opts',
     'roll(name, value, times?) rolls()': 'queue the next outcome of a named random roll (null clears); rolls() lists the names: ' + Object.keys(S.ROLLS).join(', '),

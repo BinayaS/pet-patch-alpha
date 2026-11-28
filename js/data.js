@@ -3,7 +3,8 @@ import {onPhase4} from './route-data.js';
 import {HELD, TYPES} from './battle-data.js';   // pure data: the held items a pet can carry into a Sky Route battle
 
 // Sprite cells: [sheet, cell size, col, row]. One sprite pixel = one ground texel (a tile is 8 px).
-export const SHEETS = ['farmer8', 'pets8', 'crops8', 'crops8t', 'items8', 'farmenv8', 'farmprops16', 'farmdeco8', 'fish8', 'goods8', 'wild8', 'deco8', 'arcade16', 'orchard16', 'orchard8'];
+export const SHEETS = ['farmer8', 'pets8', 'crops8', 'crops8t', 'items8', 'farmenv8', 'farmprops16', 'farmdeco8', 'fish8', 'goods8', 'wild8', 'deco8', 'arcade16', 'orchard16', 'orchard8', 'trade8'];
+const TR = (c, r) => ['trade8', 8, c, r];   // trade8: rows 0-3 = the goods of mill, jamhouse, press, loom; r0c6 empty star, r0c7 star, r1c6 gold star, r1c7 mastery seal
 const G = (c, r) => ['goods8', 8, c, r], W = (c, r) => ['wild8', 8, c, r], D = c => ['deco8', 8, c, 0], A = c => ['arcade16', 16, c, 0];
 // goods8 rows 8-10: battle gear icons (art/goods8/gen_battle.py): [col, row] per item id
 const BATTLE_CELL = {iron_shell: [0, 8], wind_chime: [1, 8], clover_pin: [2, 8], fossil_charm: [3, 8], brew_heal: [4, 8], brew_pep: [5, 8], brew_cure: [6, 8],
@@ -23,27 +24,24 @@ export const PLOT_YIELD = 2;
 // routes prefer them when that is quicker overall. Clearing one gives nothing back.
 export const ROAD = {cost: 3, speed: 1.5};
 
-// ---------- land types ----------
-// The farm is one connected island grown in chunks. Each chunk has a land type: the 3x3 chunks around the start are
-// meadow; further out it depends on the direction (east woods, north stone, west flowers, south meadow). The type of
-// a chunk you own is saved when you buy it, so changing this table never changes land a player already has.
-// fl = Farm level needed to buy that kind of land (Farm level = 1 + every level gained in any skill, so adding a
-// skill never changes it). soon = not open in this version. On a tie (|cx| = |cz|) east / west wins. Ids are saved.
+// ---------- land (v1.24: one land type) ----------
+// Every chunk is grass. The old land types (woods, stone, flowers) are gone: a save made before v1.24 turns every chunk
+// into meadow (migration 26) and keeps its trees, rocks, bushes and flowers. LANDS.meadow stays as the one entry the
+// old code paths read (fl = Farm level needed to buy land, the same as UNLOCKS['build:land']). Ids are saved.
 export const LANDS = {
-  meadow:  {name: 'Meadow',        fl: 6,  soil: true,  label: 'MEADOW'},
-  woods:   {name: 'Mossy woods',   fl: 8,  soil: true,  label: 'WOODS'},
-  stone:   {name: 'Stone spire',   fl: 13, soil: false, label: 'STONE'},
-  flowers: {name: 'Flower meadow', fl: 22, soil: true,  label: 'FLOWERS'},
+  meadow:  {name: 'Meadow', fl: 6, soil: true, label: 'MEADOW'},
 };
-export function landAt(cx, cz) {
-  if (Math.abs(cx) <= 1 && Math.abs(cz) <= 1) return 'meadow';
-  if (Math.abs(cx) >= Math.abs(cz)) return cx > 0 ? 'woods' : 'flowers';
-  return cz < 0 ? 'stone' : 'meadow';
-}
-// What grows on a newly bought chunk: [feature, variant or null, how many]
-export const LAND_SPAWN = {
-  meadow: [], woods: [['tree', null, 10], ['bush', 'berry', 4], ['bush', 'herb', 2], ['bush', 'mushroom', 2]],
-  stone: [['rock', null, 12]], flowers: [['flower', null, 14], ['bush', 'berry', 2]],
+// What a new chunk holds (seeded: a hash of the chunk key and the farm seed, so a chunk always looks the same): how many of
+// each, [min, max]. About 1 chunk in 1/find gets one find on top: a rock outcrop, an old grove, a flower patch or one old
+// orchard plant (mature, tier 1-3).
+export const SCATTER = {tree: [1, 4], rock: [0, 2], bush: [0, 2], flower: [3, 8], find: 1 / 6,
+  finds: {outcrop: {rock: [5, 7]}, grove: {tree: [6, 6], bush: [2, 2]}, flowerpatch: {flower: [12, 16]}, orchard: {}},
+  orchardTier: [1, 3], bushKinds: ['berry', 'herb', 'mushroom']};
+// Condition crops (v1.24): the woods crops need shade (a grown tree within `r` cells of the plot), the flower crops need bloom
+// (wild flowers, a flower pot, a hive or a mature orchard plant within `r` cells). Ids of the drawer tabs stay woods / flowers.
+export const NEEDS = {
+  shade: {name: 'Shade', tab: 'SHADE', r: 2, text: 'a tree within 2 cells', short: 'NEEDS SHADE'},
+  bloom: {name: 'Bloom', tab: 'BLOOM', r: 3, text: 'wild flowers, a flower pot, a beehive or a mature orchard plant within 3 cells', short: 'NEEDS BLOOM'},
 };
 
 // ---------- natural features (on tiles: t.n = {k, g, v, mark}) ----------
@@ -61,9 +59,9 @@ export const TREE_YIELD = {wood: 3, sapling: 0.12};
 // art: [bare, ripe]; a mushroom patch is bare earth until it sprouts. rare: at Foraging `lvl` a ripe patch is sometimes
 // the rare item instead (shown with its own art).
 export const BUSHES = {
-  berry:    {name: 'Berry bush',     item: 'berry',    n: 2, grow: 40, lvl: 1, xp: 4, art: [W(0, 0), W(1, 0)]},
-  herb:     {name: 'Herb bush',      item: 'herb',     n: 1, grow: 60, lvl: 3, xp: 6, art: [W(2, 0), W(3, 0)]},
-  mushroom: {name: 'Mushroom patch', item: 'mushroom', n: 1, grow: 50, lvl: 1, xp: 5, art: [null, W(4, 0)],
+  berry:    {name: 'Berry bush',     item: 'berry',    n: 2, grow: 40, lvl: 1, xp: 4, cut: 150, art: [W(0, 0), W(1, 0)]},
+  herb:     {name: 'Herb bush',      item: 'herb',     n: 1, grow: 60, lvl: 3, xp: 6, cut: 300, art: [W(2, 0), W(3, 0)]},
+  mushroom: {name: 'Mushroom patch', item: 'mushroom', n: 1, grow: 50, lvl: 1, xp: 5, cut: 250, art: [null, W(4, 0)],
              rare: {item: 'glowcap', lvl: 8, chance: 0.15, xp: 14, art: W(5, 0)}},
 };
 // What a rock holds, rolled each time it forms. w = weight; lvl = Mining level needed to find it there.
@@ -75,6 +73,13 @@ export const ORES = [
   {id: 'fossil', lvl: 1,  w: 0.4, xp: 20},
 ];
 export const ROCK_STONE = 2;   // every rock gives this much stone, plus its ore
+// Planting on grass (v1.24): a bush cutting is bought once in the Plant drawer (BUSHES[v].cut coins, Foraging opens at Farm level 8),
+// then every bush costs BUSH_PLANT coins on a free grass cell. A sapling comes from a chopped tree, or costs SAPLING_COST coins.
+export const BUSH_PLANT = 10, SAPLING_COST = 40;
+// The Quarry (v1.24): fills one load per time[lv] seconds (up to `max` loads waiting). A load is `stone` stone and one roll of ORES by
+// Mining level; the upgrade level `ore[lv]` multiplies the weight of every ore but plain stone. up[lv] = the price of level lv + 1.
+export const QUARRY = {max: 4, stone: 3, time: [120, 90, 65, 45], ore: [1, 1.6, 2.4, 3.5], xp: 1,
+  up: [{coins: 1500, items: {stone: 20, plank: 6}}, {coins: 5000, items: {stone: 50, plank: 14}}, {coins: 15000, items: {stone: 120, plank: 30}}]};
 export const FLOWERS = ['red', 'yellow', 'white', 'blue'];   // flower variants, wild8 row 1
 
 // Buildings stand on grid cells (fw x fd cells). `max` only on one-of-a-kind buildings (none = no limit; each extra one costs more instead). cost(n) = price of the next one when you have n. time(n) = seconds the
@@ -120,6 +125,8 @@ export const BUILDINGS = {
            blurb: 'Plots within 4 cells grow better crops: +0.5 luck, and only here can a Special crop grow.'},
   hive:   {label: 'Beehive', art: D(0), fw: 1, fd: 1, cost: n => scaled(600, 1.6, n, {plank: 3}), time: () => 30, hive: true,
            blurb: 'Bees make honey, and sometimes wax, from the orchard plants nearby. Better plants give better honey. Bee flower crops make them faster.'},
+  quarry: {label: 'Quarry', art: G(1, 1), fw: 2, fd: 2, cost: n => scaled(1800, 1.7, n, {plank: 6}), time: grow(40, 1.25), quarry: true,
+           blurb: 'A rock pit that fills with stone and ore by itself. The farmer, or a pet on Mining, empties it. Upgrades make it faster and richer.'},
   // decor: no work, just charm (see CHARM). Every decor costs coins and the materials it is made of (Binaya, 2026-11-28: one rule for all).
   fence:  {label: 'Fence', art: D(1), fw: 1, fd: 1, cost: n => scaled(12, 1.08, n, {plank: 1}), time: () => 4, decor: 1, blurb: 'A bit of fence.'},
   fpot:   {label: 'Flower pot', art: D(3), fw: 1, fd: 1, cost: n => scaled(40, 1.5, n, {stone: 1}), time: () => 6, decor: 2, blurb: 'Pretty flowers in a pot. Bees like them too.'},
@@ -143,9 +150,25 @@ export const BUILDINGS = {
   fountain: {label: 'Fountain', art: A(3), fw: 2, fd: 2, cost: n => scaled(15000, 1.5, n, {stone: 20, copper: 4}), time: () => 45, decor: 16, blurb: 'Splashes all day. The whole farm hums happier.'},
   windmill: {label: 'Windmill', art: A(4), fw: 2, fd: 2, cost: n => scaled(40000, 1.5, n, {plank: 24, stone: 10, iron: 6}), time: () => 60, decor: 24, blurb: 'Its sails turn for show. It grinds nothing, but it looks grand.'},
   gazebo:   {label: 'Gazebo', art: A(5), fw: 2, fd: 2, max: 1, cost: () => ({coins: 100000, items: {plank: 30, stone: 20, iron: 8}}), time: () => 90, decor: 30, blurb: 'The finest spot on the farm for a cup of tea.'},
+  // workshops (Part 7b): stations with a queue and a level. station 'workshop' = the generic station code runs them; recipes are in RECIPES (ws: true).
+  mill:     {label: 'Mill', art: TR(0, 0), fw: 2, fd: 2, cost: n => scaled(6000, 1.8, n, {plank: 10, stone: 8}), time: grow(60, 1.25), station: 'workshop', workshop: true,
+             blurb: 'Grinds crops in bulk into meal, flour and sugar. Haulers bring the crops and carry the goods away.'},
+  jamhouse: {label: 'Preserve house', art: TR(0, 1), fw: 2, fd: 2, cost: n => scaled(12000, 1.8, n, {plank: 14, stone: 10, brick: 4}), time: grow(75, 1.25), station: 'workshop', workshop: true,
+             blurb: 'Boils fruit and sugar into jams, butters and jellies.'},
+  press:    {label: 'Press', art: TR(0, 2), fw: 2, fd: 2, cost: n => scaled(24000, 1.8, n, {plank: 18, brick: 8}), time: grow(90, 1.25), station: 'workshop', workshop: true,
+             blurb: 'Squeezes fruit and seeds into juice, cordial and oil.'},
+  loom:     {label: 'Loom', art: TR(0, 3), fw: 2, fd: 2, cost: n => scaled(48000, 1.8, n, {plank: 24, brick: 12}), time: grow(105, 1.25), station: 'workshop', workshop: true,
+             blurb: 'Spins plants into thread and dye, and weaves them into baskets and quilts.'},
+  wagon:    {label: 'Market wagon', art: ['items8', 8, 0, 2], fw: 2, fd: 2, max: 1, cost: () => ({coins: 20000, items: {plank: 12}}), time: () => 60, wagon: true,
+             blurb: 'A trader parks here with contracts: bring the goods and crops it asks for and it pays more than they sell for, plus a lot of Farm XP, and sometimes a prize.'},
+  // mastery signs (Part 7a): free decor, one for every plant mastered with 3 stars; the sign shows that plant. The gold sign is a reward of the 150 star mark.
+  msign:    {label: 'Mastery sign', art: TR(7, 1), fw: 1, fd: 1, cost: () => ({}), time: () => 5, decor: 4, sign: true,
+             blurb: 'A sign for a plant you have mastered with 3 stars. It is free: you get one for every mastered plant.'},
+  msign_gold: {label: 'Gold sign', art: TR(6, 1), fw: 1, fd: 1, max: 1, cost: () => ({}), time: () => 8, decor: 12, sign: true,
+             blurb: 'The gold mastery sign, for 150 mastery stars. It shows one of your mastered plants.'},
 };
-export const BUILD_ORDER = ['crate', 'well', 'pot', 'kennel', 'playmat', 'shed', 'nest', 'bench', 'fishpond', 'board', 'cauldron', 'sprinkler', 'balloon', 'yard', 'greenhouse', 'hive', 'cab_drop', 'cab_reels', 'cab_hilo'];
-export const DECOR_ORDER = ['fence', 'fpot', 'lamp', 'seat', 'statue', 'pond', 'gnome', 'birdbath', 'sundial', 'topiary', 'arch', 'fountain', 'windmill', 'gazebo'];
+export const BUILD_ORDER = ['crate', 'well', 'pot', 'kennel', 'playmat', 'shed', 'nest', 'bench', 'fishpond', 'board', 'cauldron', 'sprinkler', 'balloon', 'yard', 'greenhouse', 'quarry', 'hive', 'mill', 'jamhouse', 'press', 'loom', 'wagon', 'cab_drop', 'cab_reels', 'cab_hilo'];
+export const DECOR_ORDER = ['fence', 'fpot', 'lamp', 'seat', 'statue', 'pond', 'gnome', 'birdbath', 'sundial', 'topiary', 'arch', 'fountain', 'windmill', 'gazebo', 'msign', 'msign_gold'];
 // ---------- unlock ladder (v1.4) ----------
 // What the player sees opens up one Farm level at a time, so a new farm starts small: plant, pick, sell. Farm level =
 // 1 + every level gained in any skill. Anything not listed here is open from the start (level 1). Locked things are
@@ -164,13 +187,28 @@ export const UNLOCKS = {
   'egg:hedgehog': 10, 'sys:traits': 10, 'build:fishpond': 10, 'skill:fishing': 10,   // fishing comes later: the first hours are farming, cooking and foraging
   'build:board': 11,
   'build:greenhouse': 12,
-  'skill:mining': 13, 'tool:pick': 13, 'build:lamp': 13, 'egg:snail': 13,
+  'skill:mining': 13, 'tool:pick': 13, 'build:quarry': 13, 'build:lamp': 13, 'egg:snail': 13,
   'build:cauldron': 15, 'skill:brewing': 15, 'item:fertilizer': 15, 'item:tonic': 15, 'build:statue': 15,
   'build:sprinkler': 17, 'build:yard': 17,
   'build:balloon': 19,
   'build:cab_drop': 6, 'build:cab_reels': 10, 'build:cab_hilo': 14,
   'skill:beekeeping': 22, 'build:hive': 22, 'skill:catching': 22, 'tool:net': 22, 'tool:flower': 22, 'build:pond': 22,
   'build:gnome': 8, 'build:birdbath': 9, 'build:sundial': 11, 'build:topiary': 13, 'build:arch': 15, 'build:fountain': 17, 'build:windmill': 20, 'build:gazebo': 23,
+  // Plant Mastery (FL12) and Workshops (Part 7 of claude_MIDGAME_PLAN.md). Every Farm level from 24 to 50 opens something:
+  // rec:<good> = that trade good's recipe (a workshop also needs the level in the recipe's `wl`), ws:<n> = workshop upgrades to level n.
+  'sys:mastery': 12, 'build:msign': 12,
+  'build:mill': 24,
+  'build:wagon': 25, 'ws:2': 25,
+  'rec:canesugar': 26, 'rec:potatostarch': 27,
+  'build:jamhouse': 28,
+  'rec:peachpreserve': 29, 'ws:3': 30, 'rec:sunseedmeal': 31,
+  'build:press': 32,
+  'rec:fizzjam': 33, 'rec:lemonade': 34, 'rec:sunseedoil': 35,
+  'build:loom': 36,
+  'rec:rosedye': 37, 'rec:inkdye': 38, 'ws:4': 39, 'rec:goldmeal': 40, 'rec:frostjelly': 41, 'rec:meloncooler': 42, 'rec:basket': 43,
+  'sys:prizes': 44,
+  'ws:5': 45, 'rec:plumconserve': 46, 'rec:mooncider': 47, 'rec:quilt': 48,
+  'sys:gold': 49, 'build:msign_gold': 50,
 };
 // ---------- pet stats, mood and traits (v1.7, depth design section 4) ----------
 // Stats run 0..100. Mood is the weighted mean of the UNLOCKED stats; before Farm level 7 there is no mood at all.
@@ -240,11 +278,11 @@ export const PET_XP = 0.5;
 // minutes is Farming only, later every skill adds to it.
 export const FARM_XP = [
   0, 0, 30, 80, 220, 400, 680, 1140, 1695, 2330,
-  2960, 3625, 4565, 5830, 7450, 9360, 11675, 14935, 19025, 23280,
-  28260, 33970, 39485, 45350, 51845, 58365, 69085, 80875, 93845, 108105,
-  123795, 141055, 160045, 180925, 203895, 229165, 256965, 287545, 321185, 358185,
-  398885, 443655, 492905, 547075, 606665, 672215, 744315, 823625, 910865, 1006835,
-  1112395,
+  2960, 3625, 4565, 5836, 8205, 11555, 14850, 20430, 26540, 33785,
+  49155, 71590, 88305, 108855, 130210, 148735, 175395, 204520, 239745, 280050,
+  325940, 361000, 402290, 442210, 488445, 541150, 596340, 657250, 722685, 799740,
+  881905, 977150, 1079190, 1185740, 1305375, 1434485, 1581005, 1734910, 1911790, 2100370,
+  2311515,
 ];
 // What each level unlocks (shown in the Skills tab). Crop, fish and recipe gates read their own `lvl`.
 export const PERKS = {
@@ -299,7 +337,7 @@ export const REGROW_HARVESTS = 3, REGROW_G = 0.6, NIGHT_GROW = 2, DAY_GROW = 0.6
 const round2 = x => { const p = 10 ** (Math.max(2, Math.ceil(Math.log10(x + 1))) - 2); return Math.round(x / p) * p; };
 // xp per crop picked from the XP rate: a plot gives PLOT_YIELD crops per pick; Regrows picks 3 times in 1.8 grow times. Halves only.
 const xpFor = (L, grow, trait) => Math.max(0.5, Math.round(xpPerSec(L) * (trait === 'fast' ? 1.5 : 1) * grow * (trait === 'regrows' ? 1.8 / 3 : 1) / PLOT_YIELD * 2) / 2);
-function cropRow({id, name, group, family, trait, arg = null, lvl = 1, tier, land = null, desc, row}) {
+function cropRow({id, name, group, family, trait, arg = null, lvl = 1, tier, need = null, desc, row}) {
   const L = tier ?? lvl, T = TRAIT_NUMS[trait] || {}, cm = T.cm ?? 1, rare = group === 'rare';
   const grow = Math.max(trait === 'fast' ? 15 : 1, Math.round(baseGrow(L) * (T.gm ?? 1)));
   const gross = netPerSec(L) * cm * grow / 0.7;
@@ -307,7 +345,7 @@ function cropRow({id, name, group, family, trait, arg = null, lvl = 1, tier, lan
   const c = {id, name, group, family, trait, arg, seed: Math.round(gross * 0.3), sell: Math.max(1, Math.round(gross / PLOT_YIELD)), grow, food,
     unlock: rare ? 0 : round2(8000 * (L <= 10 ? 1.5 : 1.22) ** (L - 10)), lvl: rare ? 1 : lvl, xp: xpFor(L, grow, trait),
     tm: cm, desc, art: ['crops8', 8, 3, row]};
-  if (rare) c.rare = true; if (rare) c.tier = L; if (land) c.land = land;
+  if (rare) c.rare = true; if (rare) c.tier = L; if (need) c.need = need;
   if (T.wetMul) c.wetMul = T.wetMul; if (trait === 'dry') c.dry = true; if (trait === 'regrows') c.regrow = REGROW_HARVESTS;
   if (trait === 'night') c.night = true; if (trait === 'bee') c.bee = true;
   return c;
@@ -341,14 +379,14 @@ const ROSTER = [
   {id: 'thunderbloom', name: 'Thunderbloom', group: 'shop', family: 'bud', trait: 'thirsty', lvl: 40, desc: 'A violet bud with a yellow zigzag that crackles when it is dry.'},
   {id: 'frostberry', name: 'Frostberry', group: 'shop', family: 'vine', trait: 'pet', lvl: 42, desc: 'Frosted pale-blue berry clusters that every pet begs for.'},
   {id: 'kingcap', name: 'Kingcap', group: 'shop', family: 'cap', trait: 'big', lvl: 44, desc: 'A huge crimson cap with a gold crown ring, the pride of the patch.'},
-  {id: 'shadeshroom', name: 'Shadeshroom', group: 'woods', family: 'cap', trait: 'night', lvl: 10, land: 'woods', desc: 'A dark teal cap with glowing green spots from the mossy woods.'},
-  {id: 'mossmelon', name: 'Moss melon', group: 'woods', family: 'gourd', trait: 'thirsty', lvl: 14, land: 'woods', desc: 'A furry moss-green melon that soaks up every drop.'},
-  {id: 'owlfern', name: 'Owlfern', group: 'woods', family: 'fern', trait: 'regrows', lvl: 18, land: 'woods', desc: 'Brown-green fronds with owl-eye spots that unfurl again and again.'},
-  {id: 'truffleroot', name: 'Truffle root', group: 'woods', family: 'root', trait: 'big', lvl: 22, land: 'woods', desc: 'A knobbly dark tuber that takes a long time and sells high.'},
-  {id: 'rainbowbell', name: 'Rainbow bell', group: 'flowers', family: 'bell', trait: 'bee', lvl: 24, land: 'flowers', desc: 'A bell with banded pastel petals that the bees follow.'},
-  {id: 'petalpea', name: 'Petal pea', group: 'flowers', family: 'vine', trait: 'fast', lvl: 29, land: 'flowers', desc: 'Pink sweet-pea flowers and pods that come up fast.'},
-  {id: 'sunwheel', name: 'Sunwheel', group: 'flowers', family: 'stalk', trait: 'big', lvl: 35, land: 'flowers', desc: 'A tall sunflower with gold petals that turns slowly with the day.'},
-  {id: 'nectarbud', name: 'Nectar bud', group: 'flowers', family: 'bud', trait: 'lucky', arg: 'sweet', lvl: 41, land: 'flowers', desc: 'A peach bud dripping with nectar that often makes sweet treats.'},
+  {id: 'shadeshroom', name: 'Shadeshroom', group: 'woods', family: 'cap', trait: 'night', lvl: 10, need: 'shade', desc: 'A dark teal cap with glowing green spots from the mossy woods.'},
+  {id: 'mossmelon', name: 'Moss melon', group: 'woods', family: 'gourd', trait: 'thirsty', lvl: 14, need: 'shade', desc: 'A furry moss-green melon that soaks up every drop.'},
+  {id: 'owlfern', name: 'Owlfern', group: 'woods', family: 'fern', trait: 'regrows', lvl: 18, need: 'shade', desc: 'Brown-green fronds with owl-eye spots that unfurl again and again.'},
+  {id: 'truffleroot', name: 'Truffle root', group: 'woods', family: 'root', trait: 'big', lvl: 22, need: 'shade', desc: 'A knobbly dark tuber that takes a long time and sells high.'},
+  {id: 'rainbowbell', name: 'Rainbow bell', group: 'flowers', family: 'bell', trait: 'bee', lvl: 24, need: 'bloom', desc: 'A bell with banded pastel petals that the bees follow.'},
+  {id: 'petalpea', name: 'Petal pea', group: 'flowers', family: 'vine', trait: 'fast', lvl: 29, need: 'bloom', desc: 'Pink sweet-pea flowers and pods that come up fast.'},
+  {id: 'sunwheel', name: 'Sunwheel', group: 'flowers', family: 'stalk', trait: 'big', lvl: 35, need: 'bloom', desc: 'A tall sunflower with gold petals that turns slowly with the day.'},
+  {id: 'nectarbud', name: 'Nectar bud', group: 'flowers', family: 'bud', trait: 'lucky', arg: 'sweet', lvl: 41, need: 'bloom', desc: 'A peach bud dripping with nectar that often makes sweet treats.'},
   {id: 'wyrmfruit', name: 'Wyrmfruit', group: 'rare', family: 'gourd', trait: 'big', tier: 30, desc: 'A magenta scaly fruit with green tips, warm like a sleeping dragon.'},
   {id: 'phoenixbell', name: 'Phoenix bell', group: 'rare', family: 'bell', trait: 'lucky', arg: 'golden', tier: 34, desc: 'A flame-gold bell with red edges that rings with embers.'},
   {id: 'prismcorn', name: 'Prism corn', group: 'rare', family: 'stalk', trait: 'regrows', tier: 26, desc: 'A cob of rainbow kernels that grows back after it is picked.'},
@@ -425,6 +463,90 @@ export const FISH = [
   {id: 'koi',     name: 'Star koi',     lvl: 14, w: 1,  value: 90, xp: 55, food: 6, desc: 'A deep blue koi with tiny stars on its scales.', art: ['fish8', 8, 4, 0]},
 ];
 export const FISHING = {cast: 7, castVar: 2, treasure: 0.06, treasureCoins: lv => 20 + lv * 6};
+// ---------- Plant Mastery (Part 7a, FL12 `sys:mastery`) ----------
+// Every plant (the 50 crops and the 8 orchard plants = 58) earns 3 stars from its harvest count (the Almanac's PICKED count). A star needs
+// PLOT_YIELD x W[i] / cycle crops, where cycle = the plant's grow time (an orchard plant: its fruit time), clamped to lo..hi and rounded:
+// a slow plant needs fewer picks, a fast one more. Star 1: +10% Farming XP from that plant. Star 2: +10% coins. Star 3: a Mastery sign (free
+// decor) and a Farming XP lump of `lump` x the plant's XP per crop. The star total pays the MASTERY_MARKS (all are one-time rewards).
+export const MASTERY = {xp: 0.10, coin: 0.10, lump: 20, W: [900, 2700, 7200], lo: [10, 30, 80], hi: [150, 450, 1200], seeds: 0.9, pets: 1.1, orderSlots: 1};
+const niceCount = n => n < 100 ? Math.round(n / 5) * 5 : Math.round(n / 10) * 10;
+export const masteryNeeds = c => [0, 1, 2].map(i => niceCount(Math.min(MASTERY.hi[i], Math.max(MASTERY.lo[i], PLOT_YIELD * MASTERY.W[i] / (c.orchard ? c.fruitEvery : c.grow)))));
+// star totals that pay out; perk = what stays on once reached (read by sim.js masteryPerk)
+export const MASTERY_MARKS = [
+  {n: 10,  reward: {coins: 2000},   text: '2,000 coins'},
+  {n: 25,  reward: {coins: 6000},   perk: 'seeds',  text: 'Seeds cost 10% less'},
+  {n: 50,  reward: {coins: 20000},  perk: 'orders', text: 'One more order slot'},
+  {n: 100, reward: {coins: 80000},  perk: 'pets',   text: 'Pet harvests pay 10% more'},
+  {n: 150, reward: {coins: 250000}, perk: 'gold',   text: 'The gold mastery sign'},
+  {n: 174, reward: {coins: 1000000}, perk: 'title', text: 'Title: Master Farmer'},
+];
+export const MASTERY_TITLE = 'Master Farmer';
+export const STAR_ART = {empty: TR(6, 0), full: TR(7, 0), gold: TR(6, 1), seal: TR(7, 1)};
+
+// ---------- Workshops (Part 7b): 24 trade goods ----------
+// Four workshops turn crops (and goods) in bulk into goods. ONE formula makes every number: a good's value = ceil(its inputs' summed values x
+// WS_MULT[workshop]) (so a good sells for more than its inputs sold raw, and later workshops earn more per second on average); its time = 20 + 5 x sqrt(input value) seconds; its Crafting XP = 1.5 x sqrt(value). wl = the workshop level that opens it.
+// Art: trade8.png, row = workshop, column = position in the list.
+export const WORKSHOP_ORDER = ['mill', 'jamhouse', 'press', 'loom'];
+// (the preserve house multiplier is lowest because every jam also eats a cane sugar, which is already a dear good; tuned so the average profit per second
+// of a workshop's goods rises mill < jamhouse < press < loom)
+export const WS_MULT = {mill: 1.5, jamhouse: 1.4, press: 1.9, loom: 2.8};
+// Workshop levels 1-5: goods made to reach each level (WS_MADE[n - 1]), then an upgrade (coins, planks, bricks). A level adds a queue slot and cuts the time 10%.
+export const WS_MADE = [0, 20, 60, 150, 320];
+export const WS_MAX = 5;
+export const wsSlots = lv => lv + 1;
+export const wsSpeed = lv => 1 / (1 - 0.1 * (lv - 1));   // time x 0.9, 0.8, 0.7, 0.6: work 1.11x ... 1.67x as fast
+export const wsUpgrade = (kind, lv) => {   // the price of the upgrade from level lv to lv + 1
+  const base = {mill: 3000, jamhouse: 6000, press: 12000, loom: 24000}[kind];
+  return {coins: Math.round(base * 1.7 ** (lv - 1)), items: {plank: 4 + 4 * lv, brick: 2 + 3 * lv}};
+};
+const TRADE_DEF = [
+  ['mill', 'cornmeal', 'Cornmeal', [['puffcorn', 3]], 1, 'Coarse yellow meal ground from puffcorn.'],
+  ['mill', 'thistleflour', 'Thistle flour', [['thistlecorn', 3]], 1, 'Fine purple-grey flour from thistlecorn.'],
+  ['mill', 'potatostarch', 'Potato starch', [['pebblepot', 3]], 2, 'Silky white starch from pebble potatoes.'],
+  ['mill', 'canesugar', 'Cane sugar', [['candystalk', 3]], 2, 'Pink-white sugar crushed from candystalk. Jams and cordials need it.'],
+  ['mill', 'sunseedmeal', 'Sunseed meal', [['sunwheel', 3]], 3, 'Rich golden meal pressed from sunwheel seeds.'],
+  ['mill', 'goldmeal', 'Gold meal', [['goldgourd', 1], ['puffcorn', 2]], 4, 'A shining meal of gold gourd and puffcorn.'],
+  ['jamhouse', 'dewberryjam', 'Dewberry jam', [['dewberry', 3], ['canesugar', 1]], 1, 'Deep blue jam boiled with cane sugar.'],
+  ['jamhouse', 'applebutter', 'Apple butter', [['russetapple', 3], ['canesugar', 1]], 1, 'Smooth brown butter of russet apples.'],
+  ['jamhouse', 'peachpreserve', 'Peach preserve', [['sunpeach', 3], ['canesugar', 1]], 2, 'Golden peach slices set in syrup.'],
+  ['jamhouse', 'fizzjam', 'Fizzberry jam', [['fizzberry', 3], ['canesugar', 1]], 3, 'Cyan jam that still fizzes a little.'],
+  ['jamhouse', 'frostjelly', 'Frostberry jelly', [['frostberry', 3], ['canesugar', 1]], 4, 'A pale, clear jelly that is cold to the touch.'],
+  ['jamhouse', 'plumconserve', 'Plum conserve', [['starplum', 3], ['canesugar', 1]], 5, 'A violet conserve with star-shaped spots.'],
+  ['press', 'grapejuice', 'Grape juice', [['pearlgrape', 3]], 1, 'Sweet pale juice from pearl grapes.'],
+  ['press', 'cherrycordial', 'Cherry cordial', [['cherrybell', 2], ['canesugar', 1]], 1, 'A dark red cordial in a small bottle.'],
+  ['press', 'lemonade', 'Lemonade', [['honeylemon', 2], ['canesugar', 1]], 2, 'Cold lemonade with a honey taste.'],
+  ['press', 'sunseedoil', 'Sunseed oil', [['sunwheel', 3]], 3, 'Clear golden oil for the kitchen.'],
+  ['press', 'meloncooler', 'Melon cooler', [['sandmelon', 1], ['mossmelon', 1]], 4, 'A green and gold cooler of two melons.'],
+  ['press', 'mooncider', 'Moon cider', [['moonpear', 2], ['russetapple', 2]], 5, 'A silver cider that glows a little in the dark.'],
+  ['loom', 'cottonthread', 'Cotton thread', [['cloudpuff', 3]], 1, 'Soft white thread spun from cloudpuff.'],
+  ['loom', 'fernfiber', 'Fern fiber', [['fern', 3]], 1, 'Green fiber stripped from curlferns.'],
+  ['loom', 'rosedye', 'Rose dye', [['bramblerose', 3]], 2, 'A rich red dye from bramble roses.'],
+  ['loom', 'inkdye', 'Ink dye', [['inkcap', 3]], 3, 'A violet-black dye from inkcaps.'],
+  ['loom', 'basket', 'Woven basket', [['fernfiber', 2], ['wood', 2]], 4, 'A sturdy basket woven from fern fiber.'],
+  ['loom', 'quilt', 'Patch quilt', [['cottonthread', 1], ['rosedye', 1], ['inkdye', 1]], 5, 'A warm quilt of thread and both dyes.'],
+];
+// {id, name, ws, wl, needs: [[id, n]], raw (the inputs' value), value, time, xp, desc, art}
+export const TRADE = (() => {
+  const price = Object.fromEntries([...CROPS, ...ORCHARD].map(c => [c.id, c.sell])); price.wood = 3;
+  const col = {}, out = [];
+  for (const [ws, id, name, needs, wl, desc] of TRADE_DEF) {
+    const raw = needs.reduce((n, [i, k]) => n + price[i] * k, 0), value = Math.ceil(raw * WS_MULT[ws]);
+    price[id] = value; col[ws] = (col[ws] ?? -1) + 1;
+    out.push({id, name, ws, wl, needs, raw, value, time: Math.round(20 + 5 * Math.sqrt(raw)), xp: Math.max(4, Math.round(1.5 * Math.sqrt(value))), desc, art: TR(col[ws], WORKSHOP_ORDER.indexOf(ws))});
+  }
+  return out;
+})();
+export const TRADE_BY_ID = Object.fromEntries(TRADE.map(g => [g.id, g]));
+// ---------- Market wagon (Part 7c) ----------
+// 3 contracts of 2-3 lines (trade goods you can make, and a crop), each open `time` s of game time. It pays `pay` x the lines' full value in coins,
+// Farming XP of `xp` x the XP the current Farm level takes (x lines / 2.5), and from Farm level `sys:prizes` sometimes a prize (`prize` chance; before that only an upgrade part). Golden contracts
+// (Farm level `sys:gold`, 1 in 5) pay x1.5 more and always carry a prize. A new contract appears `gap` s after one ends.
+export const WAGON = {slots: 3, time: [1800, 3600], gap: 120, pay: 1.5, xp: 0.05, prize: 0.3, goldChance: 0.2, goldMul: 1.5, target: fl => 120 + 14 * fl};
+// prizes: a rare seed (a rare crop you do not have), a free decor building, or an upgrade part (planks and bricks for the workshops)
+export const WAGON_DECOR = ['fpot', 'gnome', 'birdbath', 'sundial', 'topiary', 'arch'];
+export const WAGON_PARTS = [{plank: 8, brick: 6}, {plank: 12, brick: 10}, {plank: 20, brick: 16}];
+
 // Station recipes. Every station (feed pot, workbench, cauldron) works the same way: haulers reserve the whole recipe
 // from storage, carry it in, the station works for `time` s and gives `out`:
 //   {food: n}  pet food = 1.5 x the ingredients' food values (rounded down) + n (feed pots); `mixed: m` = m more for 3 different crops
@@ -506,7 +628,13 @@ for (const t of TOOL_ORDER) for (let k = 1; k < TIERS.length; k++) RECIPES[t + k
   name: TIERS[k] + ' ' + TOOLS[t].name.toLowerCase(), station: 'crafting', lvl: TIER_LVL[k], needs: TIER_NEEDS[k].map(([id, n]) => ({id, n})),
   time: TIER_TIME[k], out: {tool: [t, k]}, xp: TIER_XP[k], blurb: TOOLS[t].about,
 };
-export const STATIONS = {cooking: 'pot', crafting: 'bench', brewing: 'cauldron'};   // which building runs which recipes
+// Brick (Part 7b): the workshops' upgrades need bricks, so the bench bakes them from stone.
+RECIPES.brick = {name: 'Brick', station: 'crafting', lvl: 3, needs: [{id: 'stone', n: 4}], time: 20, out: {items: {brick: 2}}, xp: 8,
+                 blurb: '4 stone into 2 bricks. Workshop upgrades need them.'};
+// Workshop recipes (ws: true): the id is the good's id; `wl` = the workshop level that opens it. Queued, not set (see sim.js addQueue).
+for (const g of TRADE) RECIPES[g.id] = {name: g.name, station: g.ws, ws: true, wl: g.wl, lvl: 1, needs: g.needs.map(([id, n]) => ({id, n})), time: g.time,
+  out: {items: {[g.id]: 1}}, xp: g.xp, blurb: g.desc};
+export const STATIONS = {cooking: 'pot', crafting: 'bench', brewing: 'cauldron', mill: 'mill', jamhouse: 'jamhouse', press: 'press', loom: 'loom'};   // which building runs which recipes
 export const RECIPE_ORDER = Object.keys(RECIPES);
 export const recipesFor = kind => RECIPE_ORDER.filter(id => STATIONS[RECIPES[id].station] === kind);
 export const WET_FOR = 0.55;
@@ -560,8 +688,8 @@ export const WORKS = {farming: 'Farming', foraging: 'Foraging', fishing: 'Fishin
 export const FARMER_WORKS = ['catching', 'farming', 'hauling', 'foraging', 'mining', 'fishing'];
 export const WORK_LABELS = {...WORKS, catching: 'Catching'};
 // each work's sub-tasks (job ids) in their default order, and their names in the work cards
-export const WORK_SUBS = {farming: ['harvest', 'plant', 'water'], foraging: ['chop', 'honey', 'forage'], hauling: ['haul', 'collect'], catching: ['net'], mining: ['mine'], fishing: ['fish'], training: ['train']};
-export const SUB_LABELS = {harvest: 'Harvest', plant: 'Plant', water: 'Water', chop: 'Chop', honey: 'Honey', forage: 'Forage', haul: 'Haul to storage', collect: 'Collect', net: 'Net', mine: 'Mine', fish: 'Fish', train: 'Train'};
+export const WORK_SUBS = {farming: ['harvest', 'plant', 'water'], foraging: ['chop', 'honey', 'forage'], hauling: ['haul', 'collect'], catching: ['net'], mining: ['mine', 'quarry'], fishing: ['fish'], training: ['train']};
+export const SUB_LABELS = {harvest: 'Harvest', plant: 'Plant', water: 'Water', chop: 'Chop', honey: 'Honey', forage: 'Forage', haul: 'Haul to storage', collect: 'Collect', net: 'Net', mine: 'Mine', quarry: 'Quarry', fish: 'Fish', train: 'Train'};
 export const PETS = {
   frog:     {name: 'Frog',     role: 'water', fav: 'fishing',   cycles: 5, speed: 1.1, cap: 4, capStep: 2, art: ['pets8', 8, 0, 0],
              egg: {coins: 40, food: 10},  blurb: 'Loves fishing. Can also water, harvest and replant (with a Seed Shed), or haul.'},
@@ -621,6 +749,7 @@ const GOODS = [
   ['gem', 'Gem', 'gem', 60, 0, G(3, 1)], ['fossil', 'Fossil', 'gem', 45, 0, G(4, 1)],
   ['fertilizer', 'Fertilizer', 'brew', 6, 0, G(0, 2)], ['tonic', 'Grow tonic', 'brew', 25, 0, G(1, 2)],
   ['treat', 'Treat', 'treat', 14, 2, G(7, 0)], ['honey', 'Honey', 'bee', 12, 2, G(4, 2)], ['wax', 'Wax', 'bee', 10, 0, G(5, 2)], ['candle', 'Candle', 'made', 40, 0, G(6, 2)],
+  ['brick', 'Brick', 'made', 14, 0, G(6, 1)],
   // Sky Route gear (v1.17). Icons: goods8 rows 8-10 (BATTLE_CELL).
   // brews and trail meals (the run effects live in route-data.js BREW_ITEMS / MEALS)
   ['brew_heal', 'Heal Draught', 'brew', 30, 0, GB('brew_heal')], ['brew_pep', 'Pep Tonic', 'brew', 30, 0, GB('brew_pep')], ['brew_cure', 'Cure Salve', 'brew', 28, 0, GB('brew_cure')],
@@ -637,6 +766,7 @@ export const ITEMS = Object.fromEntries([
   ...ORCHARD.slice(1).map(c => [c.honey, {id: c.honey, name: c.honeyName, kind: 'bee', value: c.honeyValue, food: 2, art: ['orchard8', 8, 1, c.art[3]]}]),
   ...FISH.map(f => [f.id, {id: f.id, name: f.name, kind: 'fish', value: f.value, food: f.food, art: f.art}]),
   ...GOODS.map(([id, name, kind, value, food, art]) => [id, {id, name, kind, value, food, art}]),
+  ...TRADE.map(g => [g.id, {id: g.id, name: g.name, kind: 'trade', value: g.value, food: 0, art: g.art}]),
 ]);
 export const SELL_RATE = 0.5;   // stored items sell for half: you already got their full value when they were picked
 // Items that act on the world from the Plant tab.
@@ -650,6 +780,8 @@ export const ITEM_DESC = {
   ...Object.fromEntries(CROPS.map(c => [c.id, c.desc])), ...Object.fromEntries(FISH.map(f => [f.id, f.desc])),
   ...Object.fromEntries(ORCHARD.map(c => [c.id, `Fruit of the ${c.name.toLowerCase()}.`])),
   ...Object.fromEntries(ORCHARD.slice(1).map(c => [c.honey, `Honey the bees make from the ${c.name.toLowerCase()}. It sells for more than plain honey.`])),
+  ...Object.fromEntries(TRADE.map(g => [g.id, g.desc])),
+  brick: 'A fired clay brick baked from stone. Workshop upgrades need them.',
   wood: 'Rough logs from the farm trees, still smelling of sap.',
   plank: 'Smooth boards sawn at the Workbench. Buildings and better tools are made of them.',
   berry: 'A small sweet berry from the bushes. Berry mash is made from it.',
@@ -716,13 +848,13 @@ export const isNight = t => nightness(t) > 0.5;
 // when: 'day' or 'night'; lands: where they show up; lvl = Catching level needed; w = how common.
 // Caught critters go into the collection log (ids 'c:<id>'), they are not stored items.
 export const CRITTERS = {
-  butterfly: {name: 'Orange butterfly', art: [W(0, 2), W(1, 2)], when: 'day',   lands: ['meadow', 'flowers'], lvl: 1, w: 5, coins: 15, xp: 8},
-  ladybug:   {name: 'Ladybug',          art: [W(4, 2), W(5, 2)], when: 'day',   lands: ['meadow', 'woods', 'flowers'], lvl: 1, w: 4, coins: 12, xp: 6, walk: true},
-  bee:       {name: 'Honeybee',         art: [W(6, 2), W(7, 2)], when: 'day',   lands: ['meadow', 'woods', 'flowers'], orchard: true, lvl: 2, w: 4, coins: 18, xp: 9},
-  bluefly:   {name: 'Blue butterfly',   art: [W(2, 2), W(3, 2)], when: 'day',   lands: ['flowers', 'woods'], lvl: 3, w: 3, coins: 25, xp: 12},
-  dragonfly: {name: 'Dragonfly',        art: [W(4, 3), W(5, 3)], when: 'day',   lands: ['meadow', 'stone'], lvl: 6, w: 2, coins: 40, xp: 18},
-  firefly:   {name: 'Firefly',          art: [W(0, 3), W(1, 3)], when: 'night', lands: ['meadow', 'woods', 'flowers'], lvl: 1, w: 5, coins: 20, xp: 10, glow: true},
-  moth:      {name: 'Moth',             art: [W(2, 3), W(3, 3)], when: 'night', lands: ['meadow', 'woods', 'flowers', 'stone'], lvl: 4, w: 3, coins: 30, xp: 14},
+  butterfly: {name: 'Orange butterfly', art: [W(0, 2), W(1, 2)], when: 'day',   near: [['flower', 'fpot'], 4], lvl: 1, w: 5, coins: 15, xp: 8},
+  ladybug:   {name: 'Ladybug',          art: [W(4, 2), W(5, 2)], when: 'day',   near: [['bush', 'crop', 'flower'], 3], lvl: 1, w: 4, coins: 12, xp: 6, walk: true},
+  bee:       {name: 'Honeybee',         art: [W(6, 2), W(7, 2)], when: 'day',   near: [['orchard'], 4], lvl: 2, w: 4, coins: 18, xp: 9},
+  bluefly:   {name: 'Blue butterfly',   art: [W(2, 2), W(3, 2)], when: 'day',   near: [['flower', 'tree'], 3], lvl: 3, w: 3, coins: 25, xp: 12},
+  dragonfly: {name: 'Dragonfly',        art: [W(4, 3), W(5, 3)], when: 'day',   near: [['fishpond', 'pond', 'rock'], 5], lvl: 6, w: 2, coins: 40, xp: 18},
+  firefly:   {name: 'Firefly',          art: [W(0, 3), W(1, 3)], when: 'night', near: [['crop', 'tree', 'bush'], 4], lvl: 1, w: 5, coins: 20, xp: 10, glow: true},
+  moth:      {name: 'Moth',             art: [W(2, 3), W(3, 3)], when: 'night', near: [['tree', 'bush', 'flower', 'lamp'], 5], lvl: 4, w: 3, coins: 30, xp: 14},
 };
 export const CRITTER_ORDER = Object.keys(CRITTERS);
 // max = critters flying at once; every = seconds between new ones; life and hop (seconds between moves) ranges.

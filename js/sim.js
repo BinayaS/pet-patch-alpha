@@ -4,18 +4,19 @@
 // Saves are versioned (SAVE_VERSION): old saves walk up through MIGRATIONS, then normalize() repairs anything odd.
 import {CHUNK, HOE_COST, BUILDINGS, CROPS, ORCHARD, FISH, ITEMS, RECIPES, SKILLS, SKILL_ORDER, PERKS, MAX_LEVEL, xpToNext, PET_XP, WET_FOR,
   PETS, PET_AFFINITY, WORKS, WORK_SUBS, FARMER_WORKS, EGG_GROWTH, HATCH_TIME, BABY_TRIPS, BABY_SPEED, REST_TIME, TRAIN, FARMER, START, PET_NAMES,
-  FOOD_PRICE, UPGRADES, FISHING, SELL_RATE, LANDS, landAt, LAND_SPAWN, FEATURES, TREE_STAGE, TREE_YIELD, BUSHES, ORES,
+  FOOD_PRICE, UPGRADES, FISHING, SELL_RATE, LANDS, SCATTER, NEEDS, QUARRY, BUSH_PLANT, SAPLING_COST, FEATURES, TREE_STAGE, TREE_YIELD, BUSHES, ORES,
   ROCK_STONE, TOOL_ORDER, TIERS, STATIONS, recipesFor, USES, ORDERS, EXPEDITIONS, MAX_CREW, PET_LV, HIT_TIME, CHARM, HIVE,
   CRITTERS, CRITTER_ORDER, CATCH, FLOWER_COST, CLEAR_COST,ROAD, isNight, PLOT_YIELD, UNLOCKS, FARM_XP,
   REGROW_G, NIGHT_GROW, DAY_GROW, BEE_PER, BEE_MAX, LUCKY_MUL,
   GRADES, LUCK, MUTATION, MUTATIONS, MUTATION_ORDER, GREENHOUSE, QUICK_GROW, HARDY_WET, TWIN_G, GIANT_N, HEARTY_FOOD, GOLDEN_MUL, GLOW_XP,
-  STAT_ORDER, STATS, MOOD, PLAY, TRAITS, TRAIT_POOL, SOIL} from './data.js';
+  STAT_ORDER, STATS, MOOD, PLAY, TRAITS, TRAIT_POOL, SOIL,
+  MASTERY, masteryNeeds, MASTERY_MARKS, WS_MADE, WS_MAX, wsSlots, wsSpeed, wsUpgrade, TRADE, TRADE_BY_ID, WAGON, WAGON_DECOR, WAGON_PARTS} from './data.js';
 import {CABS, CAB, ARCADE_BONUS, newArcade, normalizeArcade, playCost, startRun, act as arcAct, step as arcStep} from './arcade.js';
 import {PET_BATTLE, MOVES, HELD, movesAt} from './battle-data.js';
 import {RIBBON_STALL} from './route-data.js';
 import {mods as badgeMods, newBattleSave, normalizeBattleSave, validMoves} from './voyage.js';   // voyage.js also imports sim.js: only functions, used after both have loaded
 
-export const SAVE_VERSION = 26;
+export const SAVE_VERSION = 28;
 export const cropById = Object.fromEntries([...CROPS, ...ORCHARD].map(c => [c.id, c]));   // plants of both kinds; CROPS alone is the 50 plants of the seed list and the Journal
 export const fishById = Object.fromEntries(FISH.map(f => [f.id, f]));
 const CS = CHUNK.size;
@@ -32,8 +33,9 @@ export function newGame(seed) {
     skills: Object.fromEntries(Object.keys(SKILLS).map(k => [k, {xp: 0}])),
     stats: {harvested: 0, earned: 0, cooked: 0, caught: 0}, orphans: {},
     tools: Object.fromEntries(TOOL_ORDER.map(t => [t, 0])), orders: [], orderT: 0, trip: null,
-    found: {}, cropsFound: {}, freeEggs: {}, log: {}, sell: {}, claimed: {}, seenFL: 1, almanac: {},
+    found: {}, cropsFound: {}, freeEggs: {}, log: {}, sell: {}, claimed: {}, seenFL: 1, almanac: {}, cuts: [],
     arcade: newArcade(), battle: newBattleSave(),
+    mastery: {seen: {}}, wagon: {c: [], gap: 0, n: 0, credit: {}},
   };
   addChunk(s, 0, 0, 'meadow');
   placeBuilding(s, 'house', 1, 1, true);
@@ -50,7 +52,7 @@ export function rand(s) {
 }
 // Dev hooks (js/dev.js; never saved, all start with _): s._rolls = queued outcomes for named rolls, s._iso = the systems that
 // still run (null = all), s._evlog = every event pushed. With nothing queued, every roll uses rand(s) exactly as before.
-export const SYSTEMS = ['time', 'crops', 'features', 'builds', 'stations', 'hives', 'critters', 'sprinklers', 'orders', 'trips', 'eggs', 'agents', 'stats', 'arcade', 'autosave'];
+export const SYSTEMS = ['time', 'crops', 'features', 'builds', 'stations', 'hives', 'critters', 'sprinklers', 'orders', 'wagon', 'trips', 'eggs', 'agents', 'stats', 'arcade', 'autosave'];
 const gradeNum = v => { const i = typeof v === 'number' ? v : GRADES.findIndex(g => g.id === v); if (!(i >= 0 && i < GRADES.length)) throw new Error('grade: ' + GRADES.map(g => g.id).join(', ')); return i; };
 const oneOf = (what, list) => v => { if (!list.includes(v)) throw new Error(what + ': ' + list.join(', ')); return v; };
 const itemId = v => { if (v === 'coins' || ITEMS[v] || /^(seed|egg):/.test(v)) return v; throw new Error('loot: an item id, coins, seed:<crop> or egg:<kind>'); };
@@ -76,7 +78,7 @@ export function setIsolation(s, on, keep = []) {   // on: only the systems in ke
   for (const k of keep) if (!SYSTEMS.includes(k)) throw new Error('systems: ' + SYSTEMS.join(', '));
   s._iso = on ? new Set(keep) : null;
 }
-const pickW = (s, list, w) => { const total = list.reduce((n, x) => n + w(x), 0); let r = rand(s) * total; for (const x of list) { if (r < w(x)) return x; r -= w(x); } return list[list.length - 1]; };
+const pickW = (s, list, w, rng) => { const total = list.reduce((n, x) => n + w(x), 0); let r = (rng ? rng() : rand(s)) * total; for (const x of list) { if (r < w(x)) return x; r -= w(x); } return list[list.length - 1]; };
 
 // ---------- land ----------
 const key = (x, z) => x + ',' + z;
@@ -96,7 +98,7 @@ export const plotAt = (s, x, z) => { const t = tileAt(s, x & ~1, z & ~1); return
 export const plotCells = (s, x, z) => [[0, 0], [1, 0], [0, 1], [1, 1]].map(([i, j]) => tileAt(s, (x & ~1) + i, (z & ~1) + j));
 export const plots = s => s._soil || (s._soil = s.tiles.filter(t => t.soil && !(t.x & 1) && !(t.z & 1)));
 // grass that may become part of a plot (a road, a building, a tree, rock or bush, or stone land can't; wild flowers are tilled over)
-const tillable = (s, t) => !!t && !t.soil && !t.b && (!t.n || t.n.k === 'flower') && !t.road && LANDS[landOf(s, t.x, t.z)].soil;
+const tillable = (s, t) => !!t && !t.soil && !t.b && (!t.n || t.n.k === 'flower') && !t.road;
 export const canTill = (s, x, z) => plotCells(s, x, z).every(t => tillable(s, t));
 export const featTiles = s => s._feat || (s._feat = s.tiles.filter(t => t.n));
 function addChunk(s, cx, cz, land) {
@@ -104,15 +106,11 @@ function addChunk(s, cx, cz, land) {
   for (let x = cx * CS; x < cx * CS + CS; x++) for (let z = cz * CS; z < cz * CS + CS; z++) s.tiles.push(newTile(x, z));
   index(s);
 }
+// one land type since v1.24: every chunk is meadow (the s.lands table stays in the save, all 'meadow')
 export const landOf = (s, x, z) => s.lands[key(...chunkOf(x, z))] || 'meadow';
-// the land type of a chunk: saved for chunks you own, from the map for the rest
-export const chunkLand = (s, cx, cz) => s.lands[key(cx, cz)] || landAt(cx, cz);
-// why a chunk can't be bought yet: null, 'soon' (not in this version) or the Farm level it needs
-export function chunkLock(s, cx, cz) {
-  const L = LANDS[chunkLand(s, cx, cz)];
-  if (L.soon) return 'soon';
-  return farmLevel(s) < L.fl ? L.fl : null;
-}
+export const chunkLand = (s, cx, cz) => s.lands[key(cx, cz)] || 'meadow';
+// why a chunk can't be bought yet: always null now (land opens as a whole at Farm level 6, see isUnlocked 'build:land')
+export const chunkLock = (s, cx, cz) => null;
 export function buyableChunks(s) {
   const out = [];
   if (!isUnlocked(s, 'build:land')) return out;
@@ -129,8 +127,7 @@ export function buyableChunks(s) {
 export const chunkCost = (cx, cz) => ({coins: CHUNK.cost(Math.abs(cx) + Math.abs(cz))});
 export function buyChunk(s, cx, cz) {
   if (!isUnlocked(s, 'build:land') || !buyableChunks(s).some(c => c[0] === cx && c[1] === cz) || chunkLock(s, cx, cz) || !pay(s, chunkCost(cx, cz))) return false;
-  const land = landAt(cx, cz);
-  addChunk(s, cx, cz, land); spawnFeatures(s, cx, cz, land); ev(s, {type: 'ground'}); return true;
+  addChunk(s, cx, cz, 'meadow'); scatterChunk(s, cx, cz); ev(s, {type: 'ground'}); return true;
 }
 // owned land bounds in cells: [x0, z0, x1, z1] (x1, z1 exclusive)
 export function bounds(s) {
@@ -156,27 +153,57 @@ function roomFor(s, x, z, self) {
   }
   return true;
 }
-function rollOre(s) {
-  const lv = levelOf(s, 'mining'), less = 0.04 * s.tools.pick + (hasPerk(s, 'mining', 1) ? 0.25 : 0);
-  return pickW(s, ORES.filter(o => o.lvl <= lv), o => o.id === 'stone' ? o.w * Math.max(0.2, 1 - less) : o.w).id;
+// What a rock holds: a roll of ORES by Mining level (or by `lv`, for the seeded scatter, so a chunk never depends on the player).
+// oreMul multiplies the weight of every ore but stone (the Quarry's upgrade levels); rng = a seeded generator instead of the game's.
+function rollOre(s, oreMul = 1, rng, lv = levelOf(s, 'mining')) {
+  const less = 0.04 * s.tools.pick + (hasPerk(s, 'mining', 1) ? 0.25 : 0);
+  return pickW(s, ORES.filter(o => o.lvl <= lv), o => o.id === 'stone' ? o.w * Math.max(0.2, 1 - less) : o.w * oreMul, rng).id;
 }
-function spawnFeatures(s, cx, cz, land) {
-  const cells = [];   // the chunk's cells, shuffled with the game's seed (trees and rocks keep a cell apart: roomFor)
+// Puts `list` = [[feature, variant or null, how many], ...] on a chunk's free cells (shuffled with rng, default the game's
+// generator). Trees and rocks keep a cell apart (roomFor). Also used by the tests to stock a chunk.
+export function spawnFeatures(s, cx, cz, list, rng = () => rand(s)) {
+  const cells = [];
   for (let x = 0; x < CS; x++) for (let z = 0; z < CS; z++) cells.push(tileAt(s, cx * CS + x, cz * CS + z));
-  for (let i = cells.length - 1; i > 0; i--) { const j = Math.floor(rand(s) * (i + 1)); [cells[i], cells[j]] = [cells[j], cells[i]]; }
-  for (const [k, v, n] of LAND_SPAWN[land] || []) {
+  for (let i = cells.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [cells[i], cells[j]] = [cells[j], cells[i]]; }
+  for (const [k, v, n] of list) {
     let left = n;
     for (const t of cells) {
       if (left <= 0) break;
-      if (t.n || t.b || t.soil || (FEATURES[k].block && !roomFor(s, t.x, t.z, t))) continue;
-      t.n = k === 'tree' ? {k, g: 1, v: Math.floor(rand(s) * 5), mark: false}
-        : k === 'rock' ? {k, g: 1, v: rollOre(s), mark: false}
-        : k === 'bush' ? {k, g: rand(s), v, mark: false}
-        : {k, g: 1, v: v || Math.floor(rand(s) * 4), mark: false};
+      if (t.n || t.b || t.soil || t.road || (FEATURES[k].block && !roomFor(s, t.x, t.z, t))) continue;
+      t.n = k === 'tree' ? {k, g: 1, v: Math.floor(rng() * 5), mark: false}
+        : k === 'rock' ? {k, g: 1, v: rollOre(s, 1, rng, 6), mark: false}
+        : k === 'bush' ? {k, g: rng(), v: v || SCATTER.bushKinds[Math.floor(rng() * SCATTER.bushKinds.length)], mark: false}
+        : {k, g: 1, v: v || Math.floor(rng() * 4), mark: false};
       left--;
     }
   }
   dirty(s);
+}
+// A seeded generator for one chunk: a hash of the farm seed and the chunk, so a chunk always looks the same.
+function chunkRng(s, cx, cz) {
+  let h = (s.seed | 0) ^ 0x5bd1e995; for (const v of [cx, cz]) { h = Math.imul(h ^ (v + 0x9e3779b9), 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16; }
+  return () => { h = (h + 0x6D2B79F5) | 0; let t = Math.imul(h ^ (h >>> 15), h | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+// The content of a new chunk (v1.24): 1-4 trees, 0-2 rocks, 0-2 bushes, 3-8 flowers, and about 1 chunk in 6 a find on top (a rock
+// outcrop, an old grove, a flower patch, or one mature old orchard plant of tier 1-3). Returns the find's name or null.
+export function scatterChunk(s, cx, cz) {
+  const rng = chunkRng(s, cx, cz), span = ([a, b]) => a + Math.floor(rng() * (b - a + 1));
+  let find = null, plus = {};
+  if (rng() < SCATTER.find) { const names = Object.keys(SCATTER.finds); find = names[Math.floor(rng() * names.length)]; plus = SCATTER.finds[find]; }
+  if (find === 'orchard') {   // one old orchard plant on a free 2x2 of even cells (a plot's cells; the grass shows, no dirt)
+    const anchors = []; for (let x = 0; x < CS; x += 2) for (let z = 0; z < CS; z += 2) anchors.push([cx * CS + x, cz * CS + z]);
+    for (let i = anchors.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [anchors[i], anchors[j]] = [anchors[j], anchors[i]]; }
+    const tier = span(SCATTER.orchardTier), C = ORCHARD[tier - 1];
+    const a = anchors.find(([x, z]) => [0, 1].every(i => [0, 1].every(j => { const t = tileAt(s, x + i, z + j); return t && !t.b && !t.n && !t.soil; })));
+    if (a) {
+      for (const t of plotCells(s, a[0], a[1])) { t.soil = true; t.gr = true; t.sl = 0; }
+      tileAt(s, a[0], a[1]).crop = {id: C.id, g: 1, wet: 0, q: 0, m: [], r: 0, f: rng()};
+      s._soil = null;
+    } else find = null;
+  }
+  const n = k => [k, null, span(plus[k] || SCATTER[k])];   // a find replaces the usual count of what it holds
+  spawnFeatures(s, cx, cz, [n('tree'), n('rock'), n('bush'), n('flower')], rng);
+  return find;
 }
 const occupied = (s, t) => s.agents.some(a => a.mode !== 'away' && Math.floor(a.x) === t.x && Math.floor(a.z) === t.z);
 function growFeature(s, t, dt) {
@@ -244,7 +271,7 @@ export const levelOf = (s, skill) => levelInfo(s, skill)[0];
 export const hasPerk = (s, skill, i) => levelOf(s, skill) >= PERKS[skill][i][0];
 // Seed Shed: plots remember their crop and workers replant them. Seed saver (Farming perk 0): seeds cost 25% less.
 export const canReplant = s => readyOf(s, 'shed').length > 0;
-export const seedCost = (s, c) => c.seed && hasPerk(s, 'farming', 0) ? Math.round(c.seed * 0.75) : c.seed;
+export const seedCost = (s, c) => !c.seed ? c.seed : Math.round(c.seed * (hasPerk(s, 'farming', 0) ? 0.75 : 1) * (masteryPerk(s, 'seeds') ? MASTERY.seeds : 1));
 // Farm level: from the total XP of every skill against the FARM_XP table (data.js). A new skill adds XP, never a jump.
 export const totalXP = s => Object.keys(SKILLS).reduce((n, k) => n + ((s.skills[k] || {}).xp || 0), 0);
 // [level, XP into it, XP this level needs]; need = 0 at the top
@@ -316,7 +343,7 @@ export const builtOf = (s, kind) => s.buildings.filter(b => b.kind === kind && b
 export const potsOf = s => readyOf(s, 'pot');
 export const isStation = b => !!BUILDINGS[b.kind].station;
 export const stationsOf = s => s.buildings.filter(b => ready(b) && isStation(b));
-export function buildCost(s, kind) { const d = BUILDINGS[kind]; return d.cost ? d.cost(buildingsOf(s, kind).length) : {}; }
+export function buildCost(s, kind) { const d = BUILDINGS[kind]; return d.cost && !giftCredit(s, kind) ? d.cost(buildingsOf(s, kind).length) : {}; }
 export const buildMax = kind => BUILDINGS[kind].max ?? Infinity;   // only one-of-a-kind buildings have a limit
 export const atBuildMax = (s, kind) => buildingsOf(s, kind).length >= buildMax(kind);   // a save with more than the limit keeps them: it only blocks new ones
 export const buildTime = (s, kind) => BUILDINGS[kind].time(buildingsOf(s, kind).length);
@@ -327,6 +354,8 @@ const DIR8 = [[0, 1], [1, 0], [-1, 0], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -
 export function placeProblem(s, kind, x, z) {
   const d = BUILDINGS[kind];
   if (!isUnlocked(s, 'build:' + kind)) return 'locked';
+  if (kind === 'msign' && !nextSignPlant(s)) return 'nosign';   // every mastered plant already has its sign
+  if (kind === 'msign_gold' && !masteryPerk(s, 'gold')) return 'nosign';
   if (d.onGrid && ((x | 0) & 1 || (z | 0) & 1)) return 'grid';
   for (let i = 0; i < d.fw; i++) for (let j = 0; j < d.fd; j++) {
     const t = tileAt(s, x + i, z + j);
@@ -342,14 +371,19 @@ export const canPlace = (s, kind, x, z) => !placeProblem(s, kind, x, z);
 export function placeBuilding(s, kind, x, z, free = false) {
   const d = BUILDINGS[kind];
   if (!d || !canPlace(s, kind, x, z)) return false;
-  const cost = free ? {} : buildCost(s, kind);
+  const gift = !free && giftCredit(s, kind) > 0;   // a market wagon prize: this one costs nothing
+  const cost = free ? {} : buildCost(s, kind);   // (buildCost is already {} for a gift)
   if (!free && (atBuildMax(s, kind) || !pay(s, cost))) return false;
   const need = free ? 0 : buildTime(s, kind);
   const b = {id: s.nextId++, kind, x, z, fw: d.fw, fd: d.fd};
+  if (gift) { s.wagon.credit[kind]--; b.gift = true; }
+  if (kind === 'msign') b.plant = nextSignPlant(s);
+  if (d.workshop) Object.assign(b, {queue: [], lv: 1, made: 0, loop: true});
   if (need > 0) b.build = {t: 0, need, paid: {coins: cost.coins || 0, food: cost.food || 0, items: {...(cost.items || {})}}};
   if (d.station) Object.assign(b, {recipe: DEFAULT_RECIPE[kind] || null, items: [], reserved: [], t: 0});
   if (kind === 'fishpond') b.farmer = true;
   if (d.hive) b.honey = 0;
+  if (d.quarry) { b.ore = 0; b.lv = 0; }
   if (d.station || kind === 'balloon') b.out = [];
   s.buildings.push(b);
   for (let i = 0; i < d.fw; i++) for (let j = 0; j < d.fd; j++) tileAt(s, x + i, z + j).b = b.id;
@@ -374,7 +408,7 @@ function releaseWorkers(s, b) {
   const d = BUILDINGS[b.kind], wide = !!d.store || b.kind === 'well';
   for (const a of s.agents) {
     const j = a.job;
-    if (j && (wide || j.pond === b || j.hive === b || j.h === b || j.mat === b || j.src === b || (j.x && j.x.b === b))) { dropJob(s, a); a.job = null; a.steps = []; if (a.mode === 'work') a.mode = 'idle'; }
+    if (j && (wide || j.pond === b || j.hive === b || j.quarry === b || j.h === b || j.mat === b || j.src === b || (j.x && j.x.b === b))) { dropJob(s, a); a.job = null; a.steps = []; if (a.mode === 'work') a.mode = 'idle'; }
   }
   b.res = null; b.hauler = null;
 }
@@ -409,6 +443,7 @@ export function moveBuilding(s, id, x, z) {
 // makes money), or everything for a site (it is a cancel). {coins, food, items}
 export function sellRefund(s, b) {
   if (b.build) { const p = b.build.paid; return {coins: p.coins || 0, food: p.food || 0, items: {...p.items}}; }
+  if (b.gift) return {coins: 0, food: 0, items: {}};   // a prize costs nothing, so it sells for nothing
   const d = BUILDINGS[b.kind], c = d.cost ? d.cost(Math.max(0, buildingsOf(s, b.kind).length - 1)) : {}, items = {};
   for (const [id, n] of Object.entries(c.items || {})) if (Math.floor(n / 2) > 0) items[id] = Math.floor(n / 2);
   return {coins: Math.floor((c.coins || 0) / 2), food: Math.floor((c.food || 0) / 2), items};
@@ -429,6 +464,7 @@ export function sellBuilding(s, id) {
   releaseWorkers(s, b);   // first, so a hauler's load goes back to the station before it is emptied below
   for (const it of [...(b.items || []), ...(b.reserved || [])]) putItem(s, it);
   if (b.honey >= 1) putItem(s, 'honey', Math.floor(b.honey));
+  if (b.ore >= 1) putItem(s, 'stone', Math.floor(b.ore) * QUARRY.stone);
   for (const it of b.out || []) putItem(s, it);
   const others = b.kind === 'nest' ? builtOf(s, 'nest').filter(o => o !== b) : [];
   for (const a of s.agents) if (a.nest === b.id) { const f = freeNests(s, a).filter(o => o !== b); a.nest = f.length ? nearestB(a, f).id : null; }   // its pet moves to a free nest
@@ -560,7 +596,7 @@ export function petBonuses(s, a) {
   if (arcadeXpBonus(s) && a.kind !== 'farmer') out.push({text: 'Pet XP +' + Math.round(arcadeXpBonus(s) * 100) + '%', src: ARCADE_BONUS.cab_hilo.part});
   return out;
 }
-const gatherJobs = new Set(['harvest', 'forage', 'honey', 'chop', 'mine', 'fish']);
+const gatherJobs = new Set(['harvest', 'forage', 'honey', 'chop', 'mine', 'quarry', 'fish']);
 // Once a second: drift every pet's stats and refresh its mood. Cheap on purpose (one loop over the pets).
 function stepStats(s, dt) {
   s._stT = (s._stT || 0) + dt; if (s._stT < 1) return;
@@ -684,26 +720,64 @@ export function paintTile(s, t, tool) {
     t.n = null; s._feat = null; blockChanged(s); ev(s, {type: 'feat', x: t.x, z: t.z}); return true;
   }
   if (tool === 'flower') {   // wild flowers on grass: pretty (decoration only; bees need orchard plants)
-    if (t.soil || t.n || t.road || !LANDS[landOf(s, t.x, t.z)].soil) return false;
+    if (t.soil || t.n || t.road) return false;
     if (!pay(s, {coins: FLOWER_COST})) return 'poor';
     t.n = {k: 'flower', g: 1, v: Math.floor(rand(s) * 4), mark: false}; s._feat = null;
     s.stats.flowers = (s.stats.flowers || 0) + 1; ev(s, {type: 'feat', x: t.x, z: t.z}); return true;
   }
+  if (tool.startsWith('bush:')) return plantBush(s, t, tool.slice(5));
+  if (tool === 'sapling') return plantTree(s, t);
+  if (cropById[tool] && cropById[tool].orchard && s.crops.includes(tool) && !t.soil) {   // an orchard plant goes on free grass (2x2, no plot, no dirt)
+    const c = cropById[tool], cells = plotCells(s, t.x, t.z);
+    if (!cells.every(u => tillable(s, u)) || cells.some(u => u.res)) return false;
+    if (!canSeed(s, c)) return 'poor';
+    s.coins = Math.max(0, s.coins - seedCost(s, c));
+    for (const u of cells) { u.soil = true; u.gr = true; u.sl = 0; if (u.n) { u.n = null; s._feat = null; ev(s, {type: 'feat', x: u.x, z: u.z}); } }   // wild flowers go under
+    const p = cells[0]; p.crop = newCrop(s, p, c); p.order = null; p.sign = canReplant(s) ? c.id : null; s._soil = null; s._hf = null;
+    s.stats.planted = (s.stats.planted || 0) + 1; addXP(s, 'farming', 1, null);
+    ev(s, {type: 'tile', x: p.x, z: p.z, what: 'plant'}); return true;
+  }
   if (!t.soil) return false;
   const p = plotAt(s, t.x, t.z); if (!p) return false;
   if (tool === 'clear') {
+    if (p.gr) {   // an orchard plant on grass: clearing it takes the plant and leaves plain grass
+      if (p.res) return false;
+      for (const c of plotCells(s, p.x, p.z)) { c.soil = false; c.gr = false; c.fert = 0; c.sl = 0; }
+      p.crop = null; p.sign = null; p.lg = 0; p.order = null; s._soil = null; s._hf = null; ev(s, {type: 'tile', x: p.x, z: p.z, what: 'clear'}); return true;
+    }
     if (p.sign || p.crop) { p.sign = null; p.crop = null; p.lg = 0; p.order = null; ev(s, {type: 'tile', x: p.x, z: p.z, what: 'clear'}); return true; }
     if (p.res) return false;
     for (const c of plotCells(s, p.x, p.z)) { c.soil = false; c.fert = 0; c.sl = 0; }   // an empty plot goes back to grass
     s._soil = null; ev(s, {type: 'tile', x: p.x, z: p.z, what: 'clear'}); return true;
   }
   // a seed in your hand plants the crop right away; with a Seed Shed the plot remembers it for the workers
-  const c = cropById[tool]; if (!c || !s.crops.includes(tool) || p.crop || !landOk(s, c, p)) return false;
+  const c = cropById[tool]; if (!c || c.orchard || !s.crops.includes(tool) || p.crop || !needMet(s, p, c)) return false;
   if (!canSeed(s, c)) return 'poor';
   s.coins = Math.max(0, s.coins - seedCost(s, c)); p.crop = newCrop(s, p, c); p.order = null; s.stats.planted = (s.stats.planted || 0) + 1;
   p.sign = canReplant(s) ? c.id : null;
   addXP(s, 'farming', 1, null);
   ev(s, {type: 'tile', x: p.x, z: p.z, what: 'plant'}); return true;
+}
+// ---------- trees and bushes on grass (v1.24) ----------
+// A sapling (one from storage, else SAPLING_COST coins) grows into a wild tree on any free grass cell. A bush cutting is bought once
+// (BUSHES[v].cut), then every bush costs BUSH_PLANT coins. Both need Foraging (Farm level 8). true, false or 'poor'.
+export const cuttingProblem = (s, v) => !BUSHES[v] || !isUnlocked(s, 'skill:foraging') ? 'locked' : s.cuts.includes(v) ? 'owned' : levelOf(s, 'foraging') < BUSHES[v].lvl ? 'level' : null;
+export function buyCutting(s, v) {
+  if (cuttingProblem(s, v) || !pay(s, {coins: BUSHES[v].cut})) return false;
+  s.cuts.push(v); return true;
+}
+const grassFree = t => !!t && !t.b && !t.soil && !t.n && !t.road;
+export function plantTree(s, t) {
+  if (!grassFree(t) || !isUnlocked(s, 'item:sapling') || !roomFor(s, t.x, t.z, t) || t.res) return false;
+  if (s.items.sapling > 0) takeItem(s, 'sapling'); else if (!pay(s, {coins: SAPLING_COST})) return 'poor';
+  t.n = {k: 'tree', g: TREE_STAGE[0], v: Math.floor(rand(s) * 5), mark: false}; s._feat = null; s.stats.trees = (s.stats.trees || 0) + 1;
+  ev(s, {type: 'feat', x: t.x, z: t.z}); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'item'}); return true;
+}
+export function plantBush(s, t, v) {
+  if (!grassFree(t) || !BUSHES[v] || !s.cuts.includes(v) || !isUnlocked(s, 'skill:foraging')) return false;
+  if (!pay(s, {coins: BUSH_PLANT})) return 'poor';
+  t.n = {k: 'bush', g: 0, v, mark: false}; s._feat = null;
+  ev(s, {type: 'feat', x: t.x, z: t.z}); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'item'}); return true;
 }
 // use an item from storage on a cell (Tools tab). true, false (not here) or 'none' (you have none)
 export function useItem(s, id, t) {
@@ -718,8 +792,8 @@ export function useItem(s, id, t) {
     else if (t.n && t.n.k === 'tree' && t.n.g < 1 && !occupied(s, t) && !t.res) { t.n.g = 1; blockChanged(s); ev(s, {type: 'feat', x: t.x, z: t.z}); }
     else return false;
   } else if (id === 'sapling') {
-    if (t.soil || t.n || t.road || !LANDS[landOf(s, t.x, t.z)].soil || !roomFor(s, t.x, t.z, t)) return false;
-    t.n = {k: 'tree', g: TREE_STAGE[0], v: Math.floor(rand(s) * 5), mark: false}; s._feat = null;
+    if (t.soil || t.n || t.road || !roomFor(s, t.x, t.z, t)) return false;
+    t.n = {k: 'tree', g: TREE_STAGE[0], v: Math.floor(rand(s) * 5), mark: false}; s._feat = null; s.stats.trees = (s.stats.trees || 0) + 1;
     ev(s, {type: 'feat', x: t.x, z: t.z});
   }
   takeItem(s, id); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'item'}); return true;
@@ -767,12 +841,34 @@ export function cropAvailable(s, c) {
   if (c.rare) return {ok: false, reason: 'rare'};
   if (cropLocked(s, c)) return {ok: false, reason: 'level'};
   if (c.orchard && levelOf(s, 'beekeeping') < c.bk) return {ok: false, reason: 'skill'};
-  if (c.land && !Object.values(s.lands).includes(c.land)) return {ok: false, reason: 'land'};
   const goal = cropGoal(s, c); if (goal.some(g => !g.done)) return {ok: false, reason: 'harvest', goal};
   return {ok: true, reason: null};
 }
-// land crops grow only on tilled soil of their land
-export const landOk = (s, c, t) => !c.land || landOf(s, t.x, t.z) === c.land;
+// Condition crops (v1.24): a woods crop (c.need 'shade') needs a grown tree within 2 cells of its plot; a flower crop (c.need 'bloom')
+// needs wild flowers, a flower pot, a beehive or a mature orchard plant within 3 cells. Measured from the plot's edge. It is
+// asked fresh when planting; while growing it is cached for 2 s per plot (`cached`).
+function needScan(s, p, c) {
+  const N = NEEDS[c.need], x0 = p.x & ~1, z0 = p.z & ~1;
+  for (let x = x0 - N.r; x <= x0 + 1 + N.r; x++) for (let z = z0 - N.r; z <= z0 + 1 + N.r; z++) {
+    const t = tileAt(s, x, z); if (!t) continue;
+    if (c.need === 'shade') { if (t.n && t.n.k === 'tree' && t.n.g >= TREE_STAGE[1]) return true; continue; }
+    if (t.n && t.n.k === 'flower') return true;
+    if (t.b) { const b = buildingAt(s, x, z); if (b && built(b) && (b.kind === 'fpot' || b.kind === 'hive')) return true; }
+    if (t.soil) { const q = plotAt(s, x, z); if (q && q.crop && cropById[q.crop.id].orchard && q.crop.g >= 1) return true; }
+  }
+  return false;
+}
+export function needMet(s, p, c, cached = false) {
+  if (!c.need) return true;
+  const k = p._nm;
+  if (cached && k && k.n === c.need && k.t <= s.time && s.time - k.t < 2) return k.ok;
+  const ok = needScan(s, p, c); p._nm = {n: c.need, ok, t: s.time}; return ok;
+}
+// the condition a growing plant on this plot is missing now ('shade' or 'bloom'), or null (the status marker in the view reads this)
+export function needLack(s, p) {
+  const c = p.crop; if (!c || c.g >= 1) return null;
+  const C = cropById[c.id]; return C.need && !needMet(s, p, C, true) ? C.need : null;
+}
 // how many different plants the player has ever picked (the Journal's PLANTS n/50)
 export const plantsFound = s => CROPS.filter(c => s.cropsFound[c.id]).length;
 export function unlockCrop(s, id) {
@@ -795,6 +891,7 @@ export function toolRecipeOk(s, r, b) {
 export function recipeProblem(s, b, id) {
   const r = RECIPES[id];
   if (!r || STATIONS[r.station] !== b.kind) return 'kind';
+  if (r.ws) return !isUnlocked(s, 'rec:' + id) ? 'locked' : (b.lv || 1) < r.wl ? 'level' : null;   // a workshop recipe opens with the Farm level and the workshop level
   if (levelOf(s, r.station) < r.lvl) return 'level';
   if (r.ribbons && !s.battle.recipes.includes(id)) return 'ribbons';   // sold at the Ribbon Stall first
   if (b.recipe !== id && !toolRecipeOk(s, r, b)) return 'tool';
@@ -831,7 +928,7 @@ export function buyRibbon(s, id) {
 // Pick a station's recipe (null = stop). Anything already in it (or on the way) goes back to storage.
 export function setRecipe(s, id, recipe) {
   const b = s.buildings.find(b => b.id === id);
-  if (!b || !isStation(b) || b.recipe === recipe || (recipe !== null && recipeProblem(s, b, recipe))) return false;
+  if (!b || !isStation(b) || isWorkshop(b) || b.recipe === recipe || (recipe !== null && recipeProblem(s, b, recipe))) return false;
   for (const it of [...b.items, ...b.reserved]) putItem(s, it);
   b.items = []; b.reserved = []; b.t = 0; b.recipe = recipe; b.hauler = null; return true;
 }
@@ -923,6 +1020,7 @@ const STATION_FAST = {cooking: ['cooking', 1], crafting: ['crafting', 0], brewin
 function stepStation(s, b, dt) {
   const r = RECIPES[b.recipe];
   if (!r || b.items.length < recipeCount(r)) { b.t = 0; return; }
+  if (r.ws) return stepWorkshop(s, b, r, dt);
   const [sk, pi] = STATION_FAST[r.station];
   b.t += dt * (hasPerk(s, sk, pi) ? 1.25 : 1) * badgeMods(s).cookMul;   // the Kiln Badge: cooking and brewing 25% faster (crafting too: one station clock)
   if (b.t < r.time) return;
@@ -971,7 +1069,7 @@ export function addOrder(s, item) {   // dev: the next task board order now (ite
   const o = newOrder(s, item); if (o) { s.orders.push(o); ev(s, {type: 'order'}); } return o;
 }
 function stepOrders(s, dt) {
-  if (!board(s) || s.orders.length >= ORDERS.slots) { s.orderT = 0; return; }
+  if (!board(s) || s.orders.length >= orderSlots(s)) { s.orderT = 0; return; }
   s.orderT += dt;
   if (s.orderT >= ORDERS.every || !s.orders.length) { const o = newOrder(s); if (o) { s.orders.push(o); ev(s, {type: 'order'}); } s.orderT = 0; }
 }
@@ -1074,6 +1172,149 @@ export function claim(s, key, reward) {
   return true;
 }
 
+// ---------- Plant Mastery (Part 7a) ----------
+// Stars come straight from the Almanac's picked count (s.almanac[id].n), so they need no counter of their own. s.mastery.seen[id] = the stars
+// already paid, so a new star is noticed once. Star 1 and 2 are multipliers (harvestValue); star 3 pays a Farming XP lump (claim key m3:<id>) and
+// opens a Mastery sign. The star total pays MASTERY_MARKS once each (claim key ms:<n>); a mark's perk stays on while the total holds.
+const MNEEDS = {};   // cache: the picks each star needs, per plant
+export const masteryNeedsOf = id => MNEEDS[id] || (MNEEDS[id] = masteryNeeds(cropById[id]));
+export const masteryStars = (s, id) => { if (!cropById[id]) return 0; const n = pickedOf(s, id); return masteryNeedsOf(id).filter(k => n >= k).length; };
+export const MASTERY_TOTAL = Object.keys(cropById).length * 3;   // 174
+export const masteryTotal = s => { let n = 0; for (const id in cropById) n += masteryStars(s, id); return n; };
+export const masteryPerk = (s, perk) => { const m = MASTERY_MARKS.find(m => m.perk === perk); return !!m && masteryTotal(s) >= m.n; };
+export const masteryTitle = s => masteryPerk(s, 'title') ? 'Master Farmer' : '';
+// the plant the next Mastery sign shows: a 3-star plant that has no sign yet
+export const nextSignPlant = s => { const used = new Set(s.buildings.filter(b => b.kind === 'msign').map(b => b.plant)); return Object.keys(cropById).find(id => masteryStars(s, id) >= 3 && !used.has(id)) || null; };
+export function masteryCheck(s, quiet = false, only = null) {
+  const m = s.mastery || (s.mastery = {seen: {}}); let any = false;
+  for (const id of only ? [only] : Object.keys(cropById)) {
+    const st = masteryStars(s, id);
+    if (st <= (m.seen[id] | 0)) continue;
+    m.seen[id] = st; any = true;
+    if (st >= 3 && claim(s, 'm3:' + id, null)) addXP(s, 'farming', Math.round(MASTERY.lump * cropById[id].xp), null);
+    if (!quiet) ev(s, {type: 'star', id, n: st});
+  }
+  if (!any) return;
+  const total = masteryTotal(s);
+  for (const mk of MASTERY_MARKS) if (total >= mk.n && claim(s, 'ms:' + mk.n, mk.reward) && !quiet) ev(s, {type: 'mark', n: mk.n, text: mk.text});
+}
+export const orderSlots = s => ORDERS.slots + (masteryPerk(s, 'orders') ? MASTERY.orderSlots : 0);
+
+// ---------- Workshops (Part 7b) ----------
+// A workshop (mill, jamhouse, press, loom) is a station with a queue: b.queue = recipe ids (slots = wsSlots(b.lv)), the head is b.recipe. The
+// haulers and the collector work as for any station. b.made = goods made, b.lv = workshop level 1-5, b.loop = the queue repeats.
+const WS_KINDS = ['mill', 'jamhouse', 'press', 'loom'];
+export const isWorkshop = b => !!BUILDINGS[b.kind].workshop;
+export const wsUpgradeCost = b => b.lv >= WS_MAX ? null : wsUpgrade(b.kind, b.lv);
+// why a workshop can't go up a level: null, 'max', 'made' (too few goods), 'locked' (Farm level), 'poor'
+export function wsUpgradeProblem(s, b) {
+  if (!isWorkshop(b) || !ready(b)) return 'kind';
+  if (b.lv >= WS_MAX) return 'max';
+  if (b.made < WS_MADE[b.lv]) return 'made';
+  if (!isUnlocked(s, 'ws:' + (b.lv + 1))) return 'locked';
+  const c = wsUpgradeCost(b);
+  if (s.coins < c.coins || Object.entries(c.items).some(([id, n]) => (s.items[id] || 0) < n)) return 'poor';
+  return null;
+}
+export function upgradeWorkshop(s, id) {
+  const b = s.buildings.find(b => b.id === id);
+  if (!b || wsUpgradeProblem(s, b)) return false;
+  const c = wsUpgradeCost(b); s.coins -= c.coins;
+  for (const [i, n] of Object.entries(c.items)) takeItem(s, i, n);
+  b.lv++; ev(s, {type: 'wsup', id: b.id, lv: b.lv}); return true;
+}
+// a new head recipe: whatever the old one held goes back to storage
+function wsHead(s, b) {
+  const head = b.queue[0] || null;
+  if (head === b.recipe) return;
+  for (const it of [...b.items, ...b.reserved]) putItem(s, it);
+  b.items = []; b.reserved = []; b.t = 0; b.recipe = head; b.hauler = null;
+}
+export function queueRecipe(s, id, rid) {
+  const b = s.buildings.find(b => b.id === id);
+  if (!b || !isWorkshop(b) || !ready(b) || b.queue.length >= wsSlots(b.lv) || recipeProblem(s, b, rid)) return false;
+  b.queue.push(rid); wsHead(s, b); return true;
+}
+export function unqueueRecipe(s, id, i) {
+  const b = s.buildings.find(b => b.id === id);
+  if (!b || !isWorkshop(b) || !(i >= 0 && i < b.queue.length)) return false;
+  b.queue.splice(i, 1); wsHead(s, b); return true;
+}
+export function setLoop(s, id, on) { const b = s.buildings.find(b => b.id === id); if (!b || !isWorkshop(b)) return false; b.loop = !!on; return true; }
+function stepWorkshop(s, b, r, dt) {
+  b.t += dt * wsSpeed(b.lv);
+  if (b.t < r.time) return;
+  if (b.out.length >= OUT_CAP) { b.t = r.time; return; }   // the out box is full: wait for a pet to carry it away
+  const at = {x: b.x + b.fw / 2, z: b.z + b.fd / 2};
+  for (const [id, n] of Object.entries(r.out.items)) { for (let i = 0; i < n; i++) b.out.push(id); logItem(s, id, n); ev(s, {type: 'float', ...at, text: '+' + n + ' ' + ITEMS[id].name.toLowerCase(), color: '#9be564'}); }
+  s.stats.goods = (s.stats.goods || 0) + 1; b.made++;
+  addXP(s, 'crafting', r.xp, null);
+  b.items = []; b.t = 0;
+  if (b.loop) b.queue.push(b.queue.shift()); else b.queue.shift();
+  wsHead(s, b);
+}
+
+// ---------- Market wagon (Part 7c) ----------
+// s.wagon = {c: contracts, gap: seconds to the next one, n: contracts made so far, credit: {decor kind: free placements won}}.
+// A contract: {id, lines: [{item, n}], coins, xp, prize, left, total, gold}. It only asks for goods a built workshop can make now.
+export const wagonOf = s => readyOf(s, 'wagon')[0] || null;
+export const makeableGoods = s => TRADE.filter(g => readyOf(s, g.ws).some(b => b.lv >= g.wl) && isUnlocked(s, 'rec:' + g.id));
+export const giftCredit = (s, kind) => (s.wagon && s.wagon.credit && s.wagon.credit[kind]) || 0;
+function newContract(s) {
+  const goods = makeableGoods(s); if (!goods.length) return null;
+  const fl = farmLevel(s), target = WAGON.target(fl), lines = [], pool = goods.slice();
+  const nGoods = Math.min(pool.length, rand(s) < 0.5 ? 1 : 2);
+  for (let i = 0; i < nGoods; i++) { const g = pool.splice(Math.floor(rand(s) * pool.length), 1)[0]; lines.push({item: g.id, n: Math.max(1, Math.min(12, Math.round(target / g.value)))}); }
+  const crops = s.crops.filter(id => cropById[id] && !cropById[id].orchard && ITEMS[id]);
+  if (crops.length) { const id = crops[Math.floor(rand(s) * crops.length)]; lines.push({item: id, n: Math.max(2, Math.min(30, Math.round(target / ITEMS[id].value)))}); }
+  const gold = isUnlocked(s, 'sys:gold') && rand(s) < WAGON.goldChance, worth = lines.reduce((n, l) => n + ITEMS[l.item].value * l.n, 0), [lo, hi] = WAGON.time;
+  const total = Math.round(lo + rand(s) * (hi - lo)), mul = gold ? WAGON.goldMul : 1, span = FARM_XP[Math.min(fl + 1, FARM_XP.length - 1)] - FARM_XP[fl];
+  let prize = null;
+  if (gold || rand(s) < WAGON.prize) {
+    const kinds = ['part']; if (isUnlocked(s, 'sys:prizes')) { const rare = CROPS.filter(c => c.rare && !s.crops.includes(c.id)); if (rare.length) kinds.push('seed'); kinds.push('decor'); }
+    const k = kinds[Math.floor(rand(s) * kinds.length)];
+    if (k === 'seed') prize = {kind: 'seed', id: CROPS.filter(c => c.rare && !s.crops.includes(c.id))[0].id};
+    else if (k === 'decor') prize = {kind: 'decor', id: WAGON_DECOR[Math.floor(rand(s) * WAGON_DECOR.length)]};
+    else prize = {kind: 'part', items: WAGON_PARTS[fl < 30 ? 0 : fl < 40 ? 1 : 2]};
+  }
+  return {id: s.nextId++, lines, coins: Math.round(worth * WAGON.pay * mul), xp: Math.round(span * WAGON.xp * (lines.length / 2.5) * mul), prize, left: total, total, gold};
+}
+export function wagonFill(s, all = false) {
+  const w = s.wagon; let made = 0;
+  while (w.c.length < WAGON.slots) { const c = newContract(s); if (!c) break; w.c.push(c); w.n++; made++; if (!all) break; }
+  if (made) ev(s, {type: 'wagon'});
+  return made;
+}
+function stepWagon(s, dt) {
+  const w = s.wagon; if (!wagonOf(s)) return;
+  for (let i = w.c.length - 1; i >= 0; i--) { w.c[i].left -= dt; if (w.c[i].left <= 0) { w.c.splice(i, 1); w.gap = Math.min(w.gap, WAGON.gap); ev(s, {type: 'wagon'}); } }
+  if (w.c.length >= WAGON.slots) return;
+  if (!w.n) { wagonFill(s, true); w.gap = WAGON.gap; return; }   // the first visit brings every contract at once
+  if ((w.gap -= dt) <= 0) { wagonFill(s); w.gap = WAGON.gap; }
+}
+// why a contract can't be delivered: null, 'wagon' (not built), 'gone', 'items' (a line is short)
+export function wagonProblem(s, cid) {
+  const c = s.wagon.c.find(c => c.id === cid);
+  if (!wagonOf(s)) return 'wagon';
+  if (!c) return 'gone';
+  return c.lines.some(l => (s.items[l.item] || 0) < l.n) ? 'items' : null;
+}
+export function deliverContract(s, cid) {
+  if (wagonProblem(s, cid)) return false;
+  const w = s.wagon, c = w.c.find(c => c.id === cid);
+  for (const l of c.lines) takeItem(s, l.item, l.n);
+  s.coins += c.coins; s.stats.earned += c.coins; s.stats.contracts = (s.stats.contracts || 0) + 1;
+  addXP(s, 'farming', c.xp, null);
+  const p = c.prize;
+  if (p) {
+    if (p.kind === 'part') for (const [i, n] of Object.entries(p.items)) { putItem(s, i, n); logItem(s, i, n); }
+    else if (p.kind === 'seed') { if (!s.crops.includes(p.id)) { s.crops.push(p.id); s.found['seed:' + p.id] = true; } }
+    else w.credit[p.id] = (w.credit[p.id] || 0) + 1;
+  }
+  w.c.splice(w.c.indexOf(c), 1); w.gap = Math.min(w.gap, WAGON.gap);
+  ev(s, {type: 'contract', id: c.id, coins: c.coins, xp: c.xp, prize: p, gold: c.gold}); return true;
+}
+
 // ---------- beehives ----------
 // What feeds a hive: every MATURE orchard plant (g = 1) with a plot cell within HIVE.reach of the hive gives its `nectar`; the best
 // one (highest tier) sets the honey type. Wild flowers and flower pots do not count. Bee flower crops (growing or ripe) add
@@ -1103,16 +1344,46 @@ function stepHives(s, dt) {
     const was = Math.floor(b.honey); b.honey = Math.min(HIVE.max, b.honey + hiveRate(s, b) * dt);
     if (Math.floor(b.honey) !== was) ev(s, {type: 'hive', id: b.id});
   }
+  for (const b of readyOf(s, 'quarry')) {   // quarries fill on the same timer system as hives (dev isolation name 'hives')
+    if (b.ore >= QUARRY.max) continue;
+    const was = Math.floor(b.ore); b.ore = Math.min(QUARRY.max, b.ore + dt / quarryTime(s, b));
+    if (Math.floor(b.ore) !== was) ev(s, {type: 'quarry', id: b.id});
+  }
 }
+// ---------- quarries (v1.24) ----------
+// A quarry (b.ore = loads waiting, b.lv = upgrade level 0-3) fills one load per QUARRY.time[lv] s (Strong arm and Prospector are for
+// rocks only). The farmer, or a pet on Mining, empties it: each load is QUARRY.stone stone and one roll of ORES by Mining level, with the
+// weight of every ore but stone multiplied by QUARRY.ore[lv].
+export const quarryTime = (s, b) => QUARRY.time[b.lv | 0];
+export const quarryUpProblem = (s, b) => !b || b.kind !== 'quarry' || b.build || b.rb ? 'busy' : (b.lv | 0) >= QUARRY.up.length ? 'max' : null;
+export const quarryUpCost = b => QUARRY.up[b.lv | 0] || null;
+export function upgradeQuarry(s, id) {
+  const b = s.buildings.find(o => o.id === id);
+  if (quarryUpProblem(s, b) || !pay(s, quarryUpCost(b))) return false;
+  b.lv = (b.lv | 0) + 1; ev(s, {type: 'quarry', id: b.id}); return true;
+}
+// the ore of one load, rolled now (the Quarry job and the tests use it)
+export const quarryOre = (s, b) => rollOre(s, QUARRY.ore[b.lv | 0]);
 
 // ---------- critters ----------
 // Critters flutter around while the game runs. They are never saved (a reload starts with a quiet sky). Each sits at
 // a spot, hops to a new one now and then, and flies off after a while. Click one with the bug net: the farmer goes.
 export const crittersOf = s => s._crit || (s._crit = []);
-const orchardPlots = s => plots(s).filter(t => t.crop && cropById[t.crop.id].orchard && t.crop.g >= 1);   // mature orchard plants (they feed hives, and bees come to them)
+// Critters show up near things, not on land types (v1.24): each CRITTERS row has near = [kinds, radius]. The things are trees, rocks,
+// bushes and wild flowers (any growth stage), crops, mature orchard plants and built fishponds, ponds, flower pots, lamps and hives.
+// Cached for 5 s: {kind: [[x, z], ...]}.
+function critSources(s) {
+  const c = s._cs; if (c && c.t <= s.time && s.time - c.t < 5) return c.m;
+  const m = {}, add = (k, x, z) => (m[k] || (m[k] = [])).push([x, z]);
+  for (const t of featTiles(s)) add(t.n.k, t.x, t.z);
+  for (const b of s.buildings) if (built(b) && ['fishpond', 'pond', 'fpot', 'lamp', 'hive'].includes(b.kind)) add(b.kind, b.x, b.z);
+  for (const t of plots(s)) if (t.crop) { if (!cropById[t.crop.id].orchard) add('crop', t.x, t.z); else if (t.crop.g >= 1) add('orchard', t.x, t.z); }
+  s._cs = {t: s.time, m}; return m;
+}
+const critSpots = (s, C) => { const m = critSources(s); return C.near[0].flatMap(k => m[k] || []); };
 // not on the island's rim: a critter there hangs over the edge (and is hard to reach with the net)
 const inland = (s, t) => tileAt(s, t.x - 1, t.z) && tileAt(s, t.x + 1, t.z) && tileAt(s, t.x, t.z - 1) && tileAt(s, t.x, t.z + 1);
-const critterOk = (s, C, t) => !!t && !blocked(t) && !t.b && C.lands.includes(landOf(s, t.x, t.z)) && !!inland(s, t);   // not inside a building's model
+const critterOk = (s, C, t) => !!t && !blocked(t) && !t.b && !!inland(s, t);   // not inside a building's model
 export function netCritter(s, id) {
   if (!toolUnlocked(s, 'net') || !crittersOf(s).some(c => c.id === id)) return false;
   s._net = id; return true;
@@ -1135,19 +1406,27 @@ function stepCritters(s, dt) {
   s._critT = (s._critT || 0) + dt;
   if (s._critT < CATCH.every || list.length >= CATCH.max + (hasPerk(s, 'catching', 1) ? 1 : 0)) return;
   s._critT = 0;
-  const lv = levelOf(s, 'catching'), owned = new Set(Object.values(s.lands));
-  const orch = orchardPlots(s);   // bees come by day to mature orchard plants (C.orchard)
-  const pool = CRITTER_ORDER.filter(k => { const C = CRITTERS[k]; return C.lvl <= lv && (C.when === 'night') === night && C.lands.some(l => owned.has(l)) && (!C.orchard || orch.length > 0); });
+  const lv = levelOf(s, 'catching');
+  const pool = CRITTER_ORDER.filter(k => { const C = CRITTERS[k]; return C.lvl <= lv && (C.when === 'night') === night && critSpots(s, C).length > 0; });   // a kind needs something it likes on the farm
   const fq = forced(s, 'critter');
   if (!pool.length && fq === undefined) return;
   spawnCritter(s, fq !== undefined ? fq : pickW(s, pool, k => CRITTERS[k].w));
 }
 // a critter of kind k appears on a random fitting cell (or on `at` = a cell {x, z}); null if it has no cell. Night critters leave by day.
-export function spawnCritter(s, k, at) {
+// Without `at` it picks a random thing the kind likes and a cell within its radius; `loose` (the dev tools) takes any fitting cell.
+export function spawnCritter(s, k, at, loose = false) {
   const C = CRITTERS[k], list = crittersOf(s);
-  const orch = C.orchard && !at ? orchardPlots(s) : null;   // a bee lands within 4 cells of a mature orchard plant
-  const cells = at ? [tileAt(s, at.x, at.z)].filter(t => critterOk(s, C, t)) : s.tiles.filter(t => critterOk(s, C, t) && (!orch || orch.some(p => Math.abs(t.x - p.x - 0.5) <= 4 && Math.abs(t.z - p.z - 0.5) <= 4))); if (!cells.length) return null;
-  const t = at ? cells[0] : cells[Math.floor(rand(s) * cells.length)];
+  let t = null;
+  if (at) { t = tileAt(s, at.x, at.z); if (!critterOk(s, C, t)) return null; }
+  else {
+    const spots = critSpots(s, C), r = C.near[1];
+    for (let i = 0; i < 16 && !t && spots.length; i++) {
+      const p = spots[Math.floor(rand(s) * spots.length)], u = tileAt(s, p[0] + Math.round((rand(s) * 2 - 1) * r), p[1] + Math.round((rand(s) * 2 - 1) * r));
+      if (critterOk(s, C, u)) t = u;
+    }
+    if (!t && loose) { const cells = s.tiles.filter(u => critterOk(s, C, u)); if (cells.length) t = cells[Math.floor(rand(s) * cells.length)]; }
+    if (!t) return null;
+  }
   s._cid = (s._cid | 0) + 1;
   list.push({id: s._cid, k, x: t.x + 0.2 + rand(s) * 0.6, z: t.z + 0.2 + rand(s) * 0.6, t: 0,
     life: CATCH.life[0] + rand(s) * (CATCH.life[1] - CATCH.life[0]), hop: CATCH.hop[0] + rand(s) * (CATCH.hop[1] - CATCH.hop[0])});
@@ -1194,7 +1473,7 @@ const ripe = t => t.crop && cropRipe(t.crop) && !t.res;
 // If you are broke and nothing grows, seeds are free so the farm can never stall.
 const broke = s => !plots(s).some(t => t.crop) && !s.agents.some(a => a.carry.length) && storedCount(s) === 0 && s.coins < Math.min(...s.crops.map(id => seedCost(s, cropById[id])));
 const canSeed = (s, c) => s.coins >= seedCost(s, c) || broke(s);
-const plantable = (s, t) => canReplant(s) && t.soil && t.sign && cropById[t.sign] && !t.crop && !t.res && landOk(s, cropById[t.sign], t) && canSeed(s, cropById[t.sign]);
+const plantable = (s, t) => canReplant(s) && t.soil && t.sign && cropById[t.sign] && !t.crop && !t.res && needMet(s, t, cropById[t.sign]) && canSeed(s, cropById[t.sign]);
 const choppable = t => t.n && t.n.k === 'tree' && t.n.mark && t.n.g >= 1 && !t.res;
 const minable = t => t.n && t.n.k === 'rock' && t.n.mark && t.n.g >= 1 && !t.res;
 const forageable = (s, t) => t.n && t.n.k === 'bush' && t.n.g >= 1 && !t.res && levelOf(s, 'foraging') >= BUSHES[t.n.v].lvl;
@@ -1248,10 +1527,11 @@ const JOBS = {
             t.lg = canReplant(s) ? cr.q | 0 : 0;   // lineage: only a Seed Shed replants, so only then the grade is kept
             if (t.fert > 0) t.fert--;
             if (a.kind === 'farmer') { a.held = c.id; act(a, 0.55, () => { a.held = null; }, 'lift'); }   // hold it up for a moment
-            s.coins += v.coins; s.food += v.food; s.stats.harvested += n; s.stats.earned += v.coins; logItem(s, c.id, n);
+            const pc = a.kind !== 'farmer' && masteryPerk(s, 'pets') ? Math.round(v.coins * (MASTERY.pets - 1)) : 0;   // 100-star mark: pet harvests pay 10% more
+            s.coins += v.coins + pc; s.food += v.food; s.stats.harvested += n; s.stats.earned += v.coins + pc; logItem(s, c.id, n);
             if (v.treats) logItem(s, 'treat', v.treats);
             const al = almanacOf(s, c.id); al.n += n; al.q = Math.max(al.q, cr.q | 0); s.stats.bestGrade = Math.max(s.stats.bestGrade || 0, cr.q | 0);
-            addXP(s, 'farming', v.xp, a);
+            addXP(s, 'farming', v.xp, a); masteryCheck(s, false, c.id);
             ev(s, {type: 'tile', x: t.x, z: t.z, what: 'pick'}); ev(s, {type: 'float', x: t.x + 1, z: t.z + 1, text: '+' + v.coins, color: '#ffd166'});
           }, 'pick');
           return true;
@@ -1287,7 +1567,7 @@ const JOBS = {
       t.res = a.id; go(a, t.x + 1, t.z + 1);
       act(a, 0.6 * (1 - 0.15 * s.tools.hoe), () => {
         t.res = null; t._need = null; const c = cropById[t.sign];
-        if (c && t.soil && !t.crop && landOk(s, c, t) && canSeed(s, c)) {
+        if (c && t.soil && !t.crop && needMet(s, t, c) && canSeed(s, c)) {
           s.coins = Math.max(0, s.coins - seedCost(s, c)); t.crop = newCrop(s, t, c, a); s.stats.planted = (s.stats.planted || 0) + 1; addXP(s, 'farming', 1, a); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'plant'});
         }
         this.left--;
@@ -1336,6 +1616,32 @@ const JOBS = {
         if (wax) gain(s, a, 'wax', wax, 'beekeeping', 0, at);
         s.stats.honey = (s.stats.honey || 0) + n; ev(s, {type: 'hive', id: b.id});
       }, 'pick');
+      return true;
+    }}),
+  },
+  // empty a quarry with a load or more: each load is stone plus one roll of the ore table (see quarries above)
+  quarry: {
+    cat: 'mining', find: s => readyOf(s, 'quarry').some(b => b.ore >= 1 && !b.res),
+    make: () => ({kind: 'quarry', quarry: null, phase: 0, next(a, s) {
+      if (this.phase === 2) return false;
+      if (this.phase === 1) { this.phase = 2; return deposit(s, a); }
+      const b = nearestB(a, readyOf(s, 'quarry').filter(b => b.ore >= 1 && !b.res && canReach(s, a, ...useCell(s, b, a))));
+      if (!b) return false;
+      b.res = a.id; this.quarry = b; this.phase = 1; goUse(s, a, b);
+      act(a, 1.2, () => {
+        if (b.res === a.id) b.res = null;
+        const n = Math.min(Math.floor(b.ore), Math.max(1, carryCap(a) - a.carry.length));
+        if (n <= 0 || !s.buildings.includes(b)) return;
+        b.ore -= n; const at = [b.x + 1, b.z + 1];
+        for (let i = 0; i < n; i++) {
+          const ore = ORES.find(o => o.id === quarryOre(s, b)) || ORES[0];
+          gain(s, a, 'stone', QUARRY.stone + (ore.id === 'stone' ? 1 : 0), 'mining', ore.xp, at);
+          if (ore.id !== 'stone') gain(s, a, ore.id, 1, 'mining', 0, at);
+          const bonus = badgeMods(s).mineBonus;   // the Anvil Badge: +1 item some of the time
+          if (bonus > 0 && rand(s) < bonus) gain(s, a, ore.id, 1, 'mining', 0, at);
+        }
+        s.stats.quarried = (s.stats.quarried || 0) + n; ev(s, {type: 'quarry', id: b.id});
+      }, 'work');
       return true;
     }}),
   },
@@ -1808,7 +2114,8 @@ function rollMutations(s, t, c) {
 export const almanacDone = (s, id) => !!s.almanac[id] && s.almanac[id].m.length >= MUTATION_ORDER.length;
 export function harvestValue(s, t) {
   const c = t.crop, C = cropById[c.id], q = clampQ(c.q), has = id => hasMut(c, id);
-  const items = PLOT_YIELD + (has('giant') ? GIANT_N : 0), am = almanacDone(s, c.id) ? MOOD.almanacMul : 1, gm = GRADES[q].coin * (has('golden') ? GOLDEN_MUL : 1) * am * (1 + SOIL.coin * soilOf(t)) * arcadeCoinMul(s), xm = GRADES[q].xp * (has('glowing') ? GLOW_XP : 1);
+  const stars = masteryStars(s, c.id);   // Plant Mastery: star 1 = +10% XP from this plant, star 2 = +10% coins
+  const items = PLOT_YIELD + (has('giant') ? GIANT_N : 0), am = almanacDone(s, c.id) ? MOOD.almanacMul : 1, gm = GRADES[q].coin * (has('golden') ? GOLDEN_MUL : 1) * am * (1 + SOIL.coin * soilOf(t)) * arcadeCoinMul(s) * (stars >= 2 ? 1 + MASTERY.coin : 1), xm = GRADES[q].xp * (has('glowing') ? GLOW_XP : 1) * (stars >= 1 ? 1 + MASTERY.xp : 1);
   return {items, coins: Math.round(C.sell * items * gm), xp: Math.round(C.xp * items * xm), food: has('hearty') ? HEARTY_FOOD : 0, treats: has('sweet') ? 1 : 0, coinMul: gm, xpMul: xm, almanacMul: am, soilMul: 1 + SOIL.coin * soilOf(t)};
 }
 // crop growth speed from the Farming perk and the badges (the one place the Sprout Badge's growMul applies)
@@ -1837,7 +2144,7 @@ export function step(s, dt) {
       continue;
     }
     if (c.g >= 1) continue;
-    if (c.wet > 0 || C.dry) {   // a Dry crop grows without water
+    if ((c.wet > 0 || C.dry) && needMet(s, t, C, true)) {   // a Dry crop grows without water; a shade or bloom crop waits for its condition
       const was = c.g; if (!C.dry) c.wet -= dt; c.g = Math.min(1, c.g + dt * grow * nightMul(s, C) * (t.fert > 0 ? USES.fertilizer.boost : 1) * (hasMut(c, 'quick') ? QUICK_GROW : 1) / C.grow);
       if (c.q > 0) rollMutations(s, t, c);
       if ((!C.dry && c.wet <= 0) || (was < 0.5 && c.g >= 0.5) || c.g >= 1) ev(s, {type: 'tile', x: t.x, z: t.z, what: 'grow'});
@@ -1859,6 +2166,7 @@ export function step(s, dt) {
     if (t && t.crop && t.crop.g < 1 && t.crop.wet <= 0 && !cropById[t.crop.id].orchard) { t.crop.wet = wetFor(t.crop, s); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'sprinkle'}); ev(s, {type: 'spray', id: b.id}); }
   }
   if (on('orders')) stepOrders(s, dt);
+  if (on('wagon')) stepWagon(s, dt);
   if (s.trip && on('trips')) { s.trip.t += dt; if (s.trip.t >= EXPEDITIONS[s.trip.to].time) landTrip(s); }
   if (on('eggs')) for (let i = s.eggs.length - 1; i >= 0; i--) {
     const e = s.eggs[i]; e.t += dt;
@@ -1914,8 +2222,8 @@ function arcEvents(s, list) {   // the coin prize is paid once, when the run end
 function firstWork(s, kind) {
   const fav = PETS[kind].fav;
   if (fav === 'fishing' && !readyOf(s, 'fishpond').length) return 'farming';
-  if (fav === 'mining' && !Object.values(s.lands).includes('stone')) return 'farming';
-  if (fav === 'foraging' && !Object.values(s.lands).includes('woods')) return 'farming';
+  if (fav === 'mining' && !readyOf(s, 'quarry').length && !s.tiles.some(t => t.n && t.n.k === 'rock')) return 'farming';
+  if (fav === 'foraging' && !s.tiles.some(t => t.n && (t.n.k === 'tree' || t.n.k === 'bush'))) return 'farming';
   return fav;
 }
 
@@ -1933,8 +2241,24 @@ export function serialize(s) {
 }
 export class SaveError extends Error { constructor(code, msg) { super(msg || code); this.code = code; } }
 
+const OLD_LANDS = {meadow: {soil: true}, woods: {soil: true}, stone: {soil: false}, flowers: {soil: true}};   // the land types before v1.24 (the old steps below read them)
 // MIGRATIONS[n] turns a version-n save into version n+1. Never edit a step once it has shipped: add a new one.
 export const MIGRATIONS = {
+  26(s) {
+    // v1.24 (one land type): every chunk is meadow; trees, rocks, bushes, flowers, plots and paths stay where they are, and what was
+    // stone land can be tilled now. An orchard plant on a plot keeps growing and its plot turns into grass under the plant (t.gr on its
+    // 4 cells). Bush cuttings are new: a farm keeps planting the kinds of bush it already has.
+    s.lands = {}; for (const k of s.chunks || []) s.lands[k] = 'meadow';
+    index(s);
+    const cuts = new Set();
+    for (const t of s.tiles || []) {
+      if (!t) continue;
+      if (t.n && t.n.k === 'bush' && BUSHES[t.n.v]) cuts.add(t.n.v);
+      if (t.soil && t.crop && cropById[t.crop.id] && cropById[t.crop.id].orchard) for (const c of plotCells(s, t.x, t.z)) if (c) c.gr = true;
+    }
+    s.cuts = [...cuts];
+    s.v = 27;
+  },
   16(s) {
     // v1.12: a pet has a priority list of works (a.works) instead of one job (a.work). The old job goes first and stays on;
     // the favourite follows, then the rest, all off. Day off: all off.
@@ -2019,6 +2343,15 @@ export const MIGRATIONS = {
     }
     s.v = 26;
   },
+  27(s) {
+    // v1.25 Mastery & Workshops: stars come from the Almanac's picked counts, so a farm that already picked plants gets its stars (and the
+    // 3-star XP lumps and star marks they earned) now, quietly. Workshops and the wagon start empty.
+    s.claimed = s.claimed && typeof s.claimed === 'object' ? s.claimed : {};
+    s.almanac = s.almanac && typeof s.almanac === 'object' ? s.almanac : {};
+    s.mastery = {seen: {}}; s.wagon = {c: [], gap: 0, n: 0, credit: {}};
+    masteryCheck(s, true);
+    s.v = 28;
+  },
   17(s) {
     // v1.13: the farmer has a work list too: catching, farming, hauling, foraging, mining, fishing, all on
     for (const a of s.agents || []) if (a.kind === 'farmer') a.works = makeFarmerWorks();
@@ -2068,7 +2401,7 @@ export const MIGRATIONS = {
     const busy = new Set();
     for (const b of arr(s.buildings)) { const d = b && BUILDINGS[b.kind]; if (d) for (let i = 0; i < num(b.fw, d.fw, 1); i++) for (let j = 0; j < num(b.fd, d.fd, 1); j++) busy.add(key(b.x + i, b.z + j)); }
     const lands = obj(s.lands), hoe = Math.max(0, 2 - Math.floor(num(obj(s.tools).hoe, 0, 0)));
-    const okLand = t => (LANDS[lands[key(...chunkOf(t.x, t.z))]] || LANDS.meadow).soil;
+    const okLand = t => (OLD_LANDS[lands[key(...chunkOf(t.x, t.z))]] || OLD_LANDS.meadow).soil;
     let back = 0; const seen = new Set();
     for (const t of tiles) {
       if (!t.soil || seen.has(key(t.x & ~1, t.z & ~1))) continue;
@@ -2124,7 +2457,7 @@ export const MIGRATIONS = {
     const soilAt = new Set(arr(s.tiles).filter(t => t && t.soil).map(t => Math.floor(t.x / N) + ',' + Math.floor(t.z / N)));
     const found = new Map();   // new chunk key -> {land name: overlapping cells}
     for (const [ox, oz] of old) {
-      const land = LANDS[oldLand[key(ox, oz)]] ? oldLand[key(ox, oz)] : 'meadow';
+      const land = OLD_LANDS[oldLand[key(ox, oz)]] ? oldLand[key(ox, oz)] : 'meadow';
       for (let nx = Math.floor(ox * O / N); nx <= Math.floor((ox * O + O - 1) / N); nx++) for (let nz = Math.floor(oz * O / N); nz <= Math.floor((oz * O + O - 1) / N); nz++) {
         const m = found.get(key(nx, nz)) || found.set(key(nx, nz), {}).get(key(nx, nz));
         m[land] = (m[land] || 0) + area(ox * O, ox * O + O, nx * N, nx * N + N) * area(oz * O, oz * O + O, nz * N, nz * N + N);
@@ -2133,7 +2466,7 @@ export const MIGRATIONS = {
     s.chunks = []; s.lands = {};
     for (const [k, m] of found) {
       let best = Object.keys(m).sort((a, b) => m[b] - m[a])[0];
-      if (!LANDS[best].soil && soilAt.has(k)) best = Object.keys(m).filter(l => LANDS[l].soil).sort((a, b) => m[b] - m[a])[0] || 'meadow';
+      if (!OLD_LANDS[best].soil && soilAt.has(k)) best = Object.keys(m).filter(l => OLD_LANDS[l].soil).sort((a, b) => m[b] - m[a])[0] || 'meadow';
       s.chunks.push(k); s.lands[k] = best;
     }
     s.v = 9;
@@ -2210,6 +2543,18 @@ function fixPlots(s, orphan) {
   }
   s._soil = null;
 }
+// An orchard plant on grass (v1.24) is a plot whose 4 cells carry t.gr: no dirt under it. Anything else with t.gr is repaired: a mark on
+// a cell that is not soil goes; a grass plot with no orchard plant on it goes back to plain grass.
+function fixGrassPlots(s) {
+  for (const t of s.tiles) if (t.gr && !t.soil) delete t.gr;
+  for (const a of plots(s)) {
+    const cells = plotCells(s, a.x, a.z); if (!cells.some(c => c && c.gr)) continue;
+    if (a.crop && cropById[a.crop.id].orchard) { for (const c of cells) c.gr = true; continue; }
+    for (const c of cells) if (c) { c.soil = false; delete c.gr; c.fert = 0; c.sl = 0; c.crop = null; c.sign = null; }
+  }
+  for (const t of s.tiles) if (!t.gr) delete t.gr;
+  s._soil = null;
+}
 const num = (v, d, min = -Infinity) => (typeof v === 'number' && isFinite(v) ? Math.max(min, v) : d);
 const obj = v => v && typeof v === 'object' && !Array.isArray(v) ? v : {};
 const arr = v => Array.isArray(v) ? v : [];
@@ -2223,12 +2568,14 @@ export function normalize(s) {
   s.tut = num(s.tut, 2); s.upgrades = obj(s.upgrades); s.eggsBought = obj(s.eggsBought);
   s.orphans = obj(s.orphans); s.events = [];
   s.almanac = obj(s.almanac);
-  s.arcade = normalizeArcade(s.arcade);   // arcade (v15): tickets, unlocks, Heat, codex and the saved run  for (const id of Object.keys(s.almanac)) { const a = obj(s.almanac[id]); if (!cropById[id]) { delete s.almanac[id]; continue; } s.almanac[id] = {n: num(a.n, 0, 0), q: Math.min(3, Math.floor(num(a.q, 0, 0))), m: arr(a.m).filter((k, i, l) => MUTATIONS[k] && l.indexOf(k) === i)}; }
+  s.arcade = normalizeArcade(s.arcade);   // arcade (v15): tickets, unlocks, Heat, codex and the saved run
+  for (const id of Object.keys(s.almanac)) { const a = obj(s.almanac[id]); if (!cropById[id]) { delete s.almanac[id]; continue; } s.almanac[id] = {n: num(a.n, 0, 0), q: Math.min(3, Math.floor(num(a.q, 0, 0))), m: arr(a.m).filter((k, i, l) => MUTATIONS[k] && l.indexOf(k) === i)}; }
   const orphan = (k, v) => (s.orphans[k] = s.orphans[k] || []).push(v);
   s.battle = normalizeBattleSave(s.battle, orphan);   // Sky Routes (v21): badges, Ribbons, Field Guide, Heat, the saved run
   s.stats = {harvested: 0, earned: 0, cooked: 0, caught: 0, planted: 0, sold: 0, ...obj(s.stats)};
   for (const k in s.stats) s.stats[k] = num(s.stats[k], 0, 0);
   s.crops = [...new Set(arr(s.crops).filter(id => cropById[id]).concat(CROPS.filter(c => c.unlock === 0 && !c.rare).map(c => c.id)))];
+  s.cuts = [...new Set(arr(s.cuts).filter(v => BUSHES[v]))];   // owned bush cuttings (v1.24)
   s.skills = obj(s.skills); for (const k of Object.keys(SKILLS)) s.skills[k] = {xp: num(obj(s.skills[k]).xp, 0, 0)};
   s.seenFL = Math.floor(num(s.seenFL, farmLevel(s), 1));   // the highest Farm level whose unlocks the player was shown
   s.items = obj(s.items); for (const k in s.items) { s.items[k] = Math.floor(num(s.items[k], 0, 0)); if (!s.items[k]) delete s.items[k]; }
@@ -2239,6 +2586,14 @@ export function normalize(s) {
   s.freeEggs = obj(s.freeEggs); for (const k in s.freeEggs) { s.freeEggs[k] = Math.floor(num(s.freeEggs[k], 0, 0)); if (!PETS[k] || !s.freeEggs[k]) delete s.freeEggs[k]; }
   s.sell = obj(s.sell); for (const k in s.sell) if (!ITEMS[k] || !s.sell[k]) delete s.sell[k];
   s.claimed = obj(s.claimed); for (const k in s.claimed) if (s.claimed[k]) s.claimed[k] = true; else delete s.claimed[k];
+  // Plant Mastery (stars already paid) and the market wagon (contracts, wait, prize credits)
+  s.mastery = obj(s.mastery); s.mastery.seen = obj(s.mastery.seen);
+  for (const k in s.mastery.seen) if (!cropById[k]) delete s.mastery.seen[k]; else s.mastery.seen[k] = Math.max(0, Math.min(3, Math.floor(num(s.mastery.seen[k], 0, 0))));
+  s.wagon = obj(s.wagon); s.wagon.gap = num(s.wagon.gap, 0, 0); s.wagon.n = Math.floor(num(s.wagon.n, 0, 0)); s.wagon.credit = obj(s.wagon.credit);
+  for (const k in s.wagon.credit) { const n = Math.floor(num(s.wagon.credit[k], 0, 0)); if (BUILDINGS[k] && n > 0) s.wagon.credit[k] = n; else delete s.wagon.credit[k]; }
+  s.wagon.c = arr(s.wagon.c).filter(c => c && Number.isFinite(c.id) && Number.isFinite(c.coins) && Number.isFinite(c.xp) && Number.isFinite(c.left) && arr(c.lines).length && arr(c.lines).every(l => l && ITEMS[l.item] && Number.isFinite(l.n) && l.n > 0)).slice(0, WAGON.slots)
+    .map(c => ({id: c.id, lines: c.lines.map(l => ({item: l.item, n: Math.floor(l.n)})), coins: Math.max(0, Math.round(c.coins)), xp: Math.max(0, Math.round(c.xp)), left: Math.max(1, c.left), total: Math.max(1, num(c.total, c.left, 1)), gold: !!c.gold,
+      prize: c.prize && ((c.prize.kind === 'part' && obj(c.prize.items) && Object.keys(obj(c.prize.items)).every(k => ITEMS[k])) || (c.prize.kind === 'seed' && cropById[c.prize.id]) || (c.prize.kind === 'decor' && BUILDINGS[c.prize.id])) ? c.prize : null}));
   s.chunks = arr(s.chunks).filter(k => typeof k === 'string' && /^-?\d+,-?\d+$/.test(k));
   if (!s.chunks.length) s.chunks = ['0,0'];
   s.lands = obj(s.lands);
@@ -2282,6 +2637,11 @@ export function normalize(s) {
       for (const k in obj(p.items)) if (ITEMS[k]) items[k] = Math.floor(num(p.items[k], 0, 0));
       b.build.paid = {coins: num(p.coins, 0, 0), food: num(p.food, 0, 0), items};
     }
+    if (d.workshop) {   // level, goods made, repeat, and the queue (its head is the recipe)
+      b.lv = Math.min(WS_MAX, Math.floor(num(b.lv, 1, 1))); b.made = Math.floor(num(b.made, 0, 0)); b.loop = b.loop !== false;
+      b.queue = arr(b.queue).filter(id => RECIPES[id] && RECIPES[id].ws && STATIONS[RECIPES[id].station] === b.kind && RECIPES[id].wl <= b.lv).slice(0, wsSlots(b.lv));
+      b.recipe = b.queue[0] || null;
+    }
     if (d.station) {
       if (b.recipe === undefined) b.recipe = DEFAULT_RECIPE[b.kind];
       if (b.recipe !== null && !(RECIPES[b.recipe] && STATIONS[RECIPES[b.recipe].station] === b.kind)) { orphan('recipes', {id: b.id, recipe: b.recipe}); b.recipe = DEFAULT_RECIPE[b.kind]; }
@@ -2297,10 +2657,13 @@ export function normalize(s) {
     if (t) { t.b = b.id; delete t.road; if (t.n) { orphan('features', {x: t.x, z: t.z, n: t.n}); t.n = null; } }
   }
   fixPlots(s, orphan);
+  fixGrassPlots(s);
   for (const b of s.buildings) if (b.kind === 'fishpond') b.farmer = b.farmer !== false; else delete b.farmer;
   s.notice = obj(s.notice); const dr = Math.floor(num(s.notice.dockRefund, 0, 0)); if (dr) s.notice.dockRefund = dr; else delete s.notice.dockRefund;   // one-time message for main.js
   for (const b of s.buildings) if (BUILDINGS[b.kind].station || b.kind === 'balloon') b.out = Array.isArray(b.out) ? b.out.filter(id => ITEMS[id]) : []; else delete b.out;
+  for (const b of s.buildings) { if (b.gift) b.gift = true; else delete b.gift; if (b.kind === 'msign') b.plant = cropById[b.plant] ? b.plant : null; }
   for (const b of s.buildings) if (BUILDINGS[b.kind].hive) b.honey = Math.min(HIVE.max, num(b.honey, 0, 0)); else delete b.honey;
+  for (const b of s.buildings) if (BUILDINGS[b.kind].quarry) { b.ore = Math.min(QUARRY.max, num(b.ore, 0, 0)); b.lv = Math.min(QUARRY.up.length, Math.floor(num(b.lv, 0, 0))); } else { delete b.ore; if (!isWorkshop(b)) delete b.lv; }
   if (!s.buildings.some(b => b.kind === 'house')) {   // a farm always has its house
     const spot = s.tiles.find(t => canPlace(s, 'house', t.x, t.z));
     if (spot) placeBuilding(s, 'house', spot.x, spot.z, true);

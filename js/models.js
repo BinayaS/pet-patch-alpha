@@ -56,6 +56,7 @@ const RAMP = {   // dark, shade, base, light, highlight: shadows lean purple, hi
   glassR: ['#3a6cb8', '#5c9ed4', '#8cc8f0', '#c0e8ff', '#f4fcff'], skep: ['#7e5418', '#a87a24', '#d4a43c', '#f2d46a', '#fff0a8'],
   teal: ['#0c3a48', '#14606a', '#1f8e8a', '#35c4b8', '#8cf0dc'], cred: ['#4a1020', '#8c1c24', '#c8302a', '#e85a48', '#ff9a80'],
   purple: ['#221048', '#42257a', '#6a3ca8', '#9468d0', '#c8a4f4'], gold: ['#6a4414', '#b4781c', '#e0a830', '#f8d050', '#fff0a0'],
+  plum: ['#2a1038', '#512058', '#7e3a80', '#a85ea8', '#d890d0'], orange: ['#5e2a10', '#a84a14', '#e0782a', '#f8a050', '#ffd090'],
   cream: ['#a88a78', '#d8bc9c', '#f4e4c4', '#fff4dc', '#ffffff'],
 };
 const TILES = {}, VARS = {};
@@ -249,6 +250,9 @@ def('plaster', 64, 64, c => {   // 16 px per unit: trowel swirls, speckle, hairl
 }, {variants: 2, grime: MUD, hi: true});
 def('roofR', 32, 96, c => shinglesHi(c, RAMP.roofR, {moss: true}), {local: true, variants: 2, hi: true});
 def('roofB', 32, 96, c => shinglesHi(c, RAMP.roofB, {moss: true}), {local: true, variants: 2, hi: true});
+def('roofP', 32, 96, c => shinglesHi(c, RAMP.plum, {moss: true}), {local: true, variants: 2, hi: true});
+def('roofO', 32, 96, c => shinglesHi(c, RAMP.orange, {}), {local: true, variants: 2, hi: true});
+for (const [n, Rm] of [['ridgeP', RAMP.plum], ['ridgeO', RAMP.orange]]) def(n, 16, 2, c => { const R = Rm; for (let x = 0; x < 16; x++) { const k = x % 4; c.px(x, 0, k === 0 ? R[4] : k === 3 ? R[1] : R[3]); c.px(x, 1, k === 3 ? R[0] : k === 0 ? R[3] : R[2]); } }, {local: true});
 def('ridge', 16, 2, c => { const R = RAMP.roofR; for (let x = 0; x < 16; x++) { const k = x % 4; c.px(x, 0, k === 0 ? R[4] : k === 3 ? R[1] : R[3]); c.px(x, 1, k === 3 ? R[0] : k === 0 ? R[3] : R[2]); } }, {local: true});
 def('ridgeB', 16, 2, c => { const R = RAMP.roofB; for (let x = 0; x < 16; x++) { const k = x % 4; c.px(x, 0, k === 0 ? R[4] : k === 3 ? R[1] : R[3]); c.px(x, 1, k === 3 ? R[0] : k === 0 ? R[3] : R[2]); } }, {local: true});
 def('straw', 32, 32, c => strawy(c, RAMP.straw));
@@ -364,6 +368,7 @@ def('dial', 7, 7, c => {
   c.px(3, 3, '#e0a830'); c.px(2, 3, R[2]); c.px(4, 3, R[4]);
 }, {local: true});
 def('sail', 8, 8, c => { c.fill('#f4e4c4'); for (let i = 0; i < 8; i++) { c.px(i, 0, '#a96a33'); c.px(0, i, '#a96a33'); c.px(i, 4, '#d8bc9c'); c.px(4, i, '#d8bc9c'); } c.px(2, 2, '#fff4dc'); c.px(6, 6, '#fff4dc'); });
+def('msBoard', 6, 6, c => { c.fill('#f4ecd8'); for (let i = 0; i < 6; i++) { c.px(i, 0, '#fff8e8'); c.px(0, i, '#fff8e8'); c.px(i, 5, '#d8c8a8'); c.px(5, i, '#d8c8a8'); } c.px(2, 2, '#ece0c4'); c.px(3, 3, '#ece0c4'); }, {local: true});   // mastery sign face: blank parchment
 
 // ---------- the atlas and the colour table ----------
 let ATLAS = null;
@@ -835,6 +840,81 @@ const MODELS = {
     k.box('dark', 3, 1, 7, 2, 2, 1);                                            // the way in
     k.anim.push(['honey', g => { g.box('honey', 2, 3, 7, 4, 1, 1); g.box('honey', 5, 2, 7, 1, 1, 1); }]);
   }},
+  // mid-game buildings (2x2 = 16 px each way; ids are the building ids the sim uses)
+  quarry: {h: 12, make(k) {   // a rock face with copper and iron flecks, a wooden hoist frame over the pit, a pick and an ore cart
+    k.box('gravel', 0, 0, 0, 16, 1, 16);
+    k.box('rock', 1, 1, 1, 14, 4, 5); k.box('rock', 2, 5, 1, 11, 3, 4); k.box('rock', 4, 8, 1, 6, 3, 3);   // the rock face, stepped
+    for (const [x, y, z, t] of [[3, 3, 6, 'oreCopper'], [9, 2, 6, 'oreCopper'], [12, 3, 6, 'oreCopper'], [6, 3, 6, 'oreIron'], [11, 2, 6, 'oreIron'], [5, 6, 5, 'oreCopper'], [9, 7, 5, 'oreIron'], [6, 9, 4, 'oreCopper']]) k.box(t, x, y, z, 1, 1, 1);
+    k.box('dirt', 2, 1, 7, 7, 1, 5);                                                          // the pit floor
+    k.box('beamH', 2, 1, 7, 1, 8, 1); k.box('beamH', 8, 1, 7, 1, 8, 1); k.box('beamH', 2, 9, 7, 7, 1, 1);   // hoist posts and crossbeam
+    k.box('rope', 5, 5, 7, 1, 4, 1); k.box('planksD', 4, 3, 7, 3, 2, 2);                       // rope and bucket
+    k.box('beamH', 13, 1, 6, 1, 5, 1); k.box('iron', 12, 6, 6, 3, 1, 1);                       // a pick leaning on the rock
+    k.box('planks', 10, 2, 9, 5, 3, 5); k.box('planksD', 10, 5, 9, 5, 1, 5);                    // the cart
+    k.box('rock', 11, 6, 10, 3, 1, 3); k.box('oreCopper', 11, 7, 11, 1, 1, 1); k.box('oreIron', 13, 7, 12, 1, 1, 1);
+    k.box('iron', 9, 0, 10, 1, 3, 3); k.box('iron', 15, 0, 10, 1, 3, 3); k.box('beamH', 12, 3, 14, 1, 1, 2);   // wheels and handle
+  }},
+  mill: {h: 16, make(k) {   // a stone base and plaster top under a brown plank roof, a big water wheel on the front that stands taller than the roof, flour sacks beside it
+    k.box('stone', 1, 0, 1, 12, 5, 9); k.box('plaster', 1, 5, 1, 12, 5, 9);
+    for (const [x, z] of [[1, 1], [12, 1], [1, 9], [12, 9]]) k.box('beam', x, 5, z, 1, 5, 1);
+    k.prismX('plaster', [[1, 10], [10, 10], [5, 14]], 2, 12);
+    k.roof('planksD', 'beamH', 0, 14, 0, 10, 10, 14);
+    k.box('door', 10, 0, 10, 3, 6, 1); k.box('trim', 9, 0, 10, 1, 7, 1); k.box('trim', 13, 0, 10, 1, 7, 1);
+    k.box('glass', 4, 6, 10, 3, 3, 1);
+    k.box('water', 0, 0, 10, 11, 1, 4);                                                          // the mill race under the wheel
+    for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; k.add('planks', new THREE.BoxGeometry(4 * S8, 1 * S8, 2 * S8).rotateZ(a + Math.PI / 2).translate((5 + Math.cos(a) * 5) * S8, (6.5 + Math.sin(a) * 5) * S8, 12 * S8)); }   // paddles
+    for (let i = 0; i < 4; i++) k.add('beamH', new THREE.BoxGeometry(10 * S8, 1 * S8, 1 * S8).rotateZ(i * Math.PI / 4).translate(5 * S8, 6.5 * S8, 12 * S8));   // spokes
+    k.box('iron', 4, 5, 11, 2, 3, 2); k.box('beamH', 5, 6, 10, 1, 1, 1);
+    k.box('burlap', 11, 0, 11, 4, 3, 3); k.box('burlap', 12, 3, 12, 2, 2, 2); k.box('rope', 12, 3, 12, 2, 1, 2);   // flour sacks
+    k.box('burlap', 11, 0, 14, 3, 3, 2); k.box('rope', 11, 3, 14, 3, 1, 2); k.box('white', 14, 0, 14, 2, 1, 2);
+  }},
+  jamhouse: {h: 18, make(k) {   // a plaster cottage under an orange roof with a striped awning; a table of jars and a copper pot of jam out in front
+    k.box('stone', 2, 0, 1, 10, 2, 8); k.box('plaster', 3, 2, 2, 8, 7, 6);
+    for (const [x, z] of [[2, 1], [11, 1], [2, 8], [11, 8]]) k.box('beam', x, 2, z, 1, 7, 1);
+    k.box('beam', 2, 9, 1, 10, 1, 8);
+    k.prismX('plaster', [[2, 10], [8, 10], [5, 14]], 3, 11);
+    k.roof('roofO', 'ridgeO', 1, 13, 0, 10, 10, 14);
+    k.box('stone', 9, 9, 2, 2, 8, 2); k.box('cobble', 8, 17, 1, 4, 1, 4);                           // chimney
+    k.box('door', 3, 2, 8, 4, 6, 1); k.box('trim', 7, 2, 8, 1, 7, 1); k.box('trim', 3, 8, 8, 4, 1, 1);
+    k.box('glass', 8, 5, 8, 3, 3, 1);
+    k.box('beamH', 2, 1, 10, 1, 7, 1); k.box('beamH', 11, 1, 10, 1, 7, 1); k.rbox('canvasR', 7, 8.5, 9.5, 10, 1, 4, 0.4);   // awning
+    k.box('planks', 2, 3, 12, 7, 1, 3); for (const [x, z] of [[2, 12], [8, 12], [2, 14], [8, 14]]) k.box('beamH', x, 0, z, 1, 3, 1);   // the jar table
+    for (const [x, z, t] of [[2, 12, 'pinR'], [4, 12, 'honey'], [6, 12, 'lime'], [3, 14, 'pink'], [6, 14, 'pinR']]) { k.box(t, x, 4, z, 2, 3, 2); k.box('gold', x, 7, z, 2, 1, 2); }   // jars with lids
+    k.cyl('stone', 13, 0, 13, 3.5, 3.5, 1); k.cyl('copperM', 13, 1, 13, 3, 2.5, 3); k.cyl('copperM', 13, 4, 13, 3.5, 3.3, 1); k.cyl('red', 13, 4.5, 13, 2.5, 2.5, 1);   // hearth and the copper pot of jam
+    k.box('beamH', 15, 5, 12, 1, 1, 4);                                                         // a spoon
+  }},
+  press: {h: 14, make(k) {   // a wooden screw press: a slatted tub under a screw and a bar, a juice bucket, a barrel and bottles
+    k.box('planksD', 2, 0, 3, 12, 2, 9);
+    k.cyl('planks', 8, 2, 7, 4.5, 4.5, 5); k.cyl('ironL', 8, 3, 7, 4.8, 4.8, 1); k.cyl('ironL', 8, 6, 7, 4.8, 4.8, 1);   // the tub and its hoops
+    k.cyl('red', 8, 7, 7, 3.5, 3.5, 1); k.cyl('planksD', 8, 8, 7, 3.8, 3.8, 1);                    // the fruit and the pressing plate
+    k.box('beamH', 1, 2, 6, 2, 12, 2); k.box('beamH', 13, 2, 6, 2, 12, 2); k.box('beamH', 1, 12, 6, 14, 2, 2);   // the frame
+    k.cyl('ironL', 8, 9, 7, 1, 1, 3); k.box('beamH', 3, 10, 7, 10, 1, 1); k.box('ironL', 7, 12, 7, 2, 1, 1);    // the screw and the bar
+    k.cyl('planks', 8, 0, 13, 2, 2, 3); k.cyl('stew', 8, 3, 13, 1.6, 1.6, 1);                      // juice bucket
+    k.cyl('planks', 3.5, 0, 12.5, 2.6, 2.6, 5); k.cyl('ironL', 3.5, 1, 12.5, 2.9, 2.9, 1); k.cyl('ironL', 3.5, 3, 12.5, 2.9, 2.9, 1);   // barrel
+    for (const [x, t] of [[10, 'pinR'], [13, 'honey']]) { k.box(t, x, 0, 12, 3, 3, 3); k.box('glass', x + 1, 3, 13, 1, 2, 1); k.box('dark', x + 1, 5, 13, 1, 1, 1); }   // bottles
+  }},
+  loom: {h: 14, make(k) {   // an open shed: a plum roof on four posts over the back half, no walls; the loom frame and three bright yarn baskets stand out in front
+    k.box('planks', 1, 0, 1, 14, 1, 14);
+    for (const [x, z] of [[1, 1], [14, 1], [1, 8], [14, 8]]) k.box('beamH', x, 1, z, 1, 10, 1);
+    k.prismX('planksRH', [[2, 11], [8, 11], [5, 13]], 2, 14);
+    k.roof('roofP', 'ridgeP', 0, 16, 0, 10, 11, 14);
+    k.box('beamH', 2, 9, 2, 12, 1, 1); for (const [x, t] of [[3, 'pinR'], [5, 'lime'], [7, 'pinB'], [9, 'gold'], [11, 'pink']]) k.box(t, x, 4, 2, 1, 5, 1);   // skeins hang from a rail under the roof
+    k.box('beamH', 4, 1, 10, 1, 10, 1); k.box('beamH', 11, 1, 10, 1, 10, 1); k.box('beamH', 4, 10, 10, 8, 1, 1); k.box('beamH', 4, 3, 10, 8, 1, 1);   // loom frame
+    k.box('rug', 5, 3, 10, 6, 2, 1); k.box('pinR', 5, 5, 10, 6, 1, 1); k.box('gold', 5, 6, 10, 6, 1, 1);   // woven cloth
+    k.box('cream', 5, 7, 10, 6, 3, 1); k.box('beamH', 4, 7, 11, 8, 1, 1); k.box('planksD', 6, 5, 11, 3, 1, 1);
+    k.box('planks', 5, 3, 13, 6, 1, 2); for (const [x, z] of [[5, 13], [10, 13]]) k.box('beamH', x, 1, z, 1, 2, 1);   // bench
+    for (const [x, t] of [[12, 'pinR'], [1, 'lime'], [13, 'pinB']]) { k.box('wicker', x, 1, x === 1 ? 11 : 12, 3, 2, 3); k.box(t, x, 3, x === 1 ? 11 : 12, 3, 2, 3); }   // baskets of bright yarn
+  }},
+  wagon: {h: 14, make(k) {   // a market wagon: striped canvas cover, produce crates, a drawbar, an awning on the front
+    k.box('planksRH', 2, 3, 5, 12, 3, 6);
+    for (const [x, z] of [[3, 11], [9, 11], [3, 4], [9, 4]]) { k.box('beamH', x + 1, 0, z, 4, 6, 1); k.box('beamH', x, 1, z, 6, 4, 1); k.box('iron', x + 2, 2, z, 2, 2, 1); }   // four wheels
+    k.prismX('canvasR', [[5, 6], [11, 6], [11, 8], [10, 10], [8, 11], [6, 10], [5, 8]], 2, 9);   // the cover
+    crateBox(k, 9, 6, 5, 5, 4, 5, true); crateBox(k, 10, 10, 6, 3, 3, 3, true);                   // crates of produce
+    k.box('beamH', 0, 2, 8, 3, 1, 1);                                                             // drawbar
+    k.box('beamH', 3, 0, 15, 1, 8, 1); k.box('beamH', 12, 0, 15, 1, 8, 1);                       // awning posts
+    k.rbox('canvasR', 7.5, 8, 13.5, 10, 1, 6, 0.33);                                              // the awning
+  }},
+  msign: {h: 11, make(k) { mastSign(k, 'planksD', 'planks'); }},
+  msign_gold: {h: 11, make(k) { mastSign(k, 'gold', 'gold'); }},
   // fence: a post, with rails toward the fences next to it (mask: 1 +x, 2 -x, 4 +z, 8 -z; none = rails along x)
   fence: {h: 7, make(k, m = 0) {
     k.box('beamH', 3, 0, 3, 2, 6, 2); k.box('beamH', 3, 6, 3, 2, 1, 2);
@@ -966,6 +1046,12 @@ const MODELS = {
     k.box('rock', 1, 0, 1, 6, 4, 6); k.box('rock', 2, 4, 2, 4, 2, 4); k.box('rock', 5, 0, 0, 3, 3, 3); k.box('rock', 3, 6, 3, 2, 1, 2);
   }},
 };
+function mastSign(k, frame, cap) {   // 1x1 mastery sign: a foot, a post, a framed board; the face is the 6 x 6 px 'msBoard' box the game puts a plant icon on
+  k.box('stone', 2, 0, 1, 4, 1, 3); k.box('beamH', 3, 1, 2, 2, 2, 1);
+  k.box(frame, 0, 3, 2, 8, 8, 1);                      // the board frame
+  k.box('msBoard', 1, 4, 3, 6, 6, 1);                  // BOARD FACE: blank flat square, front face at z = 4 px; the plant icon goes here
+  k.box(cap, 0, 11, 2, 8, 1, 2);                       // the cap
+}
 function octagon(cx, y, cz, r) {   // a flat 8-sided disc facing up, flat edges toward the axes (the sundial face)
   const pos = [], P = i => { const a = Math.PI / 8 + i * Math.PI / 4; return [(cx + Math.cos(a) * r) * S8, y * S8, (cz + Math.sin(a) * r) * S8]; };
   for (let i = 0; i < 8; i++) pos.push(cx * S8, y * S8, cz * S8, ...P(i + 1), ...P(i));
