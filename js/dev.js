@@ -263,8 +263,8 @@ export function startDev(pp) {
     // real buyChunk (so features and land types are what the generator picks). fill: ~30% of each chunk's plots tilled and planted
     // with random crops at random growth, plus a few buildings. Returns {chunks, tiles, plots, features}. For tools/claude_stress.cjs.
     stress(n, opts = {}) {
-      const st = s(), coins = st.coins, radius = S.CHUNK.radius;
-      dev.unlockAll(); st.coins = 1e18; S.CHUNK.radius = 1e9;
+      const st = s(), coins = st.coins;
+      dev.unlockAll(); st.coins = 1e18;
       try {
         let x = 0, z = 0, dx = 1, dz = 0, leg = 1, run = 0, turns = 0;
         for (let guard = 0; st.chunks.length < n && guard < n * 8 + 50; guard++) {
@@ -272,7 +272,7 @@ export function startDev(pp) {
           x += dx; z += dz;
           if (++run === leg) { run = 0; [dx, dz] = [-dz, dx]; if (++turns % 2 === 0) leg++; }
         }
-      } finally { S.CHUNK.radius = radius; }
+      } catch (e) { st.coins = coins; throw e; }
       if (opts.fill) {
         const ids = S.cropById ? Object.keys(S.cropById).filter(id => !S.cropById[id].orchard) : [];
         for (const id of ids) if (!st.crops.includes(id)) st.crops.push(id);

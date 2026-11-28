@@ -13,9 +13,14 @@ const BATTLE_CELL = {iron_shell: [0, 8], wind_chime: [1, 8], clover_pin: [2, 8],
 const GB = id => G(...BATTLE_CELL[id]);
 
 // Land comes in 10x10 chunks (8x8 before v1.6). You own chunk (0,0) at the start and buy chunks next to land you own
-// (4 directions). Price grows with the chunk's distance from the start (|cx| + |cz|); 234 = 150 x 100/64, so a cell
-// of land costs what it did with 8x8 chunks. Radius 3 = a 7x7 chunk map (70x70 cells, about the old 9x9 of 8x8).
-export const CHUNK = {size: 10, radius: 3, cost: dist => Math.round(234 * Math.pow(2.4, dist - 1))};
+// (4 directions), with no limit. The price depends on how many chunks you own (n, at least 1), not on where the chunk is:
+// 234 at n = 1 (150 x 100/64, so a cell costs what it did with 8x8 chunks), then +9.61% a chunk up to 49 chunks owned, so the
+// 48 chunks of the old 7x7 map still cost about 197,000 coins in all (196,770; it was 197,072). After that it rises in a straight
+// line (the price of the 48th chunk x n / 48, about +365 coins a chunk): 100 chunks cost 1.57 million in all, 300 chunks 16 million.
+export const CHUNK = {size: 10, price: n => { n = Math.max(1, Math.floor(n)); return Math.round(234 * Math.pow(1.0961, Math.min(n, 48) - 1) * Math.max(1, n / 48)); }};
+// A pet looks for work only in its zone: the chunks within PET_ZONE chunks (each way) of its home building. The farmer has no
+// zone. A farm that fits inside the zone (a small farm) plays as if there were no zones.
+export const PET_ZONE = 3;
 // Soil comes in plots: 2x2 cells on even coordinates, one crop each. A plot grows PLOT_YIELD of its crop per harvest
 // (coins, items and XP all count each one), so a field of plots keeps the pace of the old one-cell beds.
 export const HOE_COST = 4;   // coins to till one plot (2x2 grass cells) into soil; each hoe tier takes 2 off

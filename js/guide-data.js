@@ -377,10 +377,10 @@ E({id: 'critters-list', ch: 'critters', title: 'Critters', art: CRITTERS.butterf
 
 // ===== Land =====
 E({id: 'buy-land', ch: 'land', title: 'Buying land', art: LAND_ART, u: 'build:land', pics: [{plate: 'farm', cap: 'THE ISLAND GROWS'}],
-  body: g => ['Land comes in chunks of ' + CHUNK.size + ' by ' + CHUNK.size + ' cells. You can buy any chunk that touches land you own. The price grows with the chunk\'s distance from the start.',
+  body: g => ['Land comes in chunks of ' + CHUNK.size + ' by ' + CHUNK.size + ' cells. You can buy any chunk that touches land you own. Every chunk costs more than the one before it.',
     'All land is plain grass. What grows on a chunk is chosen when the world starts, so a chunk always looks the same. See [[finds]].',
-    'The island can grow to a ' + (CHUNK.radius * 2 + 1) + ' by ' + (CHUNK.radius * 2 + 1) + ' chunk map.',
-    {facts: [['Next ring costs', CHUNK.cost(1) + ', ' + CHUNK.cost(2) + ', ' + CHUNK.cost(3) + ' coins', ICON.coin], ['Chunk size', CHUNK.size + ' x ' + CHUNK.size + ' cells', LAND_ART]]}], see: ['finds', 'hoe']});
+    'The island has no edge: you can keep buying land as long as you can pay for it.',
+    {facts: [['Next chunks cost', CHUNK.price(1) + ', ' + CHUNK.price(2) + ', ' + CHUNK.price(3) + ' coins', ICON.coin], ['Chunk size', CHUNK.size + ' x ' + CHUNK.size + ' cells', LAND_ART]]}], see: ['finds', 'hoe']});
 E({id: 'finds', ch: 'land', title: 'What a chunk holds & finds', art: ITEMS.glowcap.art, u: 'build:land', pics: [{sp: [ITEMS.sapling.art, ITEMS.berry.art, ITEMS.stone.art, ORCHARD[0].art], cap: 'A NEW CHUNK COMES WITH THINGS ON IT'}],
   body: g => { const r = a => a[0] === a[1] ? String(a[0]) : a[0] + ' to ' + a[1], F = SCATTER.finds;
     return ['Every new chunk holds a few things already: ' + r(SCATTER.tree) + ' trees, ' + r(SCATTER.rock) + ' rocks, ' + r(SCATTER.bush) + ' bushes and ' + r(SCATTER.flower) + ' wild flowers. They never stand next to each other or a building, so you can always walk round them.',

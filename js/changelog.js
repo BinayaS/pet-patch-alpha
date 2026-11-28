@@ -1,6 +1,14 @@
 // What's new: one entry per released version, newest first. Written for players: plain short sentences.
 // To add a release, put a new entry on top (v, date, title, 2-6 items).
 export const CHANGELOG = [
+  {v: '1.28.0', date: '2026-11-28', title: 'Glow, chains and cosy nests', items: [
+    'Uncommon, rare and special crops now shine with a soft glow.',
+    'Seeds unlock one at a time: grow and pick the last seed to open the next one.',
+    'Pet tasks open in their own panel with the TASKS button.',
+    'Pets with a nest now sleep inside it, and ripe plants sway in the wind.',
+    'Your land can now keep growing, and saves are much smaller.',
+    'Station icons sit right above their building, and eggs sit in the middle of the nest.',
+  ]},
   {v: '1.27.1', date: '2026-11-28', title: 'Small fixes', items: [
     'Watering or growing a crop no longer flashes the soil.',
     'The NEXT goal button stays put when you click it, so it always opens the Journal.',

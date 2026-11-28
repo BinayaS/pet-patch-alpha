@@ -7,8 +7,8 @@
 <style>
 /* THE PIXEL RULE (UI): one UI pixel = 2 CSS px. Icons draw at 2 CSS px per art pixel, our Bramble fonts (art/font) at 16px
    (one font pixel = 2 CSS px), borders and outlines in 2px steps. Bramble = mixed-case text, Bramble Small = caps labels. */
-@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.27.1) format('woff2');font-display:block}
-@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.27.1) format('woff2');font-display:block}
+@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.28.0) format('woff2');font-display:block}
+@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.28.0) format('woff2');font-display:block}
 /* UI look (v1.4): the farm's own palette and shape language (Hades: UI drawn in the world's art) as a Stardew-style
    hotbar. Cream paper, wood edges, a dark brown outline, leaf green = can afford / done, soft red = can't. */
 :root{--u:2px;--hb:60px;
@@ -476,6 +476,21 @@ html.mq-narrow .kr .kb{width:96px}
 /* detail text blocks (the selected card, or a building / pet clicked in the world) */
 #info{position:absolute;left:14px;bottom:calc(var(--hb) + 16px);width:270px;max-height:round(down,calc(var(--H) * .6),2px);overflow:auto;padding:10px;display:none;z-index:3;--ax:-12px;--ay:0}
 #info .ix{position:absolute;right:6px;top:6px}
+/* the TASKS popover: opens to the right of the world panel (top aligned by js/main.js patchTasks); .cover = no room to the right, it covers the panel's area */
+#tasks{position:absolute;left:300px;top:0;width:270px;max-height:round(down,calc(var(--H) * .6),2px);overflow:auto;padding:10px;display:none;z-index:3;--ax:-12px;--ay:0}
+#tasks.on{display:block}
+#tasks .thead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 2px 10px;font:16px/24px var(--f-small);color:var(--head)}
+#tasks .works{margin:0 2px 2px}
+#tasks.cover{left:14px;top:auto;bottom:calc(var(--hb) + 16px);z-index:4}
+html.mq-narrow #tasks.cover{left:8px;width:calc(var(--W) - 16px);bottom:calc(var(--hb) + 12px);max-height:round(down,calc(var(--H) * .45),2px)}
+html.mq-land #tasks.cover{width:240px;bottom:calc(var(--hb) + 10px);max-height:calc(var(--H) - 90px)}
+html:has(#menu.open) #tasks{display:none}   /* the drawer needs the room beside the panel; the popover comes back when it closes */
+html.titled #tasks{visibility:hidden}
+.tsrow{display:flex;margin:2px 2px 6px}
+.tsrow .tsk{width:auto;margin:0;min-height:36px;padding:4px 12px;justify-content:flex-start;gap:8px}
+.tsrow .tsk.on{box-shadow:inset 0 -4px 0 var(--leaf),0 0 0 2px var(--leaf2)}
+html.mq-narrow .tsrow .tsk{min-height:44px}
+html.mq-narrow #tasks .xbtn::before{inset:-10px -6px -10px -10px}
 /* the small book that opens the Guide at this pane's entry (js/main.js guideFor) */
 .gbk{display:grid;place-items:center;width:28px;height:28px;padding:0;background:var(--cream2);box-shadow:inset 0 -4px 0 var(--cream3),inset 0 2px 0 #fff9,0 0 0 2px var(--wood);flex:none}
 .gbk:active{box-shadow:inset 0 2px 0 var(--cream3),0 0 0 2px var(--wood)}
@@ -865,6 +880,7 @@ applyUI();
   <div id="toolchip" class="pf"></div>
   <div id="wallet" class="panel"><div class="wrow"><span id="wCoins" title="Coins"></span><span id="wFood" title="Pet food"></span></div><button id="fl" title="Farm level: every skill level adds one"><span class="fb"><span class="ft"></span><span class="gbar"><i></i></span></span><span class="nx"></span></button></div>
   <div id="info" class="panel" aria-live="polite"></div>
+  <div id="tasks" class="panel" role="dialog" aria-label="Tasks"></div>
   <div id="menu" class="panel" role="dialog" aria-label="Farm menu">
     <div id="mhead"><b id="vlabel"></b><button class="xbtn" id="menuX" aria-label="Close menu">X</button></div>
     <div id="grid"></div><i id="gmore" aria-hidden="true"></i>
@@ -890,11 +906,11 @@ applyUI();
 <div id="err">The 3D library did not load. Reload the page to try again.</div>
 <script src="vendor/three.min.js"></script>
 <!-- the version tag on every game file: bump it on each release so browsers fetch fresh copies (sprites follow it too) -->
-<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.27.1", "./js/view.js": "./js/view.js?v=1.27.1", "./js/sim.js": "./js/sim.js?v=1.27.1",
-  "./js/data.js": "./js/data.js?v=1.27.1", "./js/models.js": "./js/models.js?v=1.27.1", "./js/goals.js": "./js/goals.js?v=1.27.1", "./js/dev.js": "./js/dev.js?v=1.27.1", "./js/audio.js": "./js/audio.js?v=1.27.1", "./js/font.js": "./js/font.js?v=1.27.1",
-  "./js/arcade.js": "./js/arcade.js?v=1.27.1", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.27.1", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.27.1", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.27.1", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.27.1", "./js/frame_clock.js": "./js/frame_clock.js?v=1.27.1",
-  "./js/battle.js": "./js/battle.js?v=1.27.1", "./js/battle-data.js": "./js/battle-data.js?v=1.27.1", "./js/battle-ui.js": "./js/battle-ui.js?v=1.27.1", "./js/arena.js": "./js/arena.js?v=1.27.1",
-  "./js/voyage.js": "./js/voyage.js?v=1.27.1", "./js/guide.js": "./js/guide.js?v=1.27.1", "./js/guide-data.js": "./js/guide-data.js?v=1.27.1", "./js/route-ui.js": "./js/route-ui.js?v=1.27.1", "./js/route.js": "./js/route.js?v=1.27.1", "./js/route-data.js": "./js/route-data.js?v=1.27.1", "./js/changelog.js": "./js/changelog.js?v=1.27.1"}}</script>
+<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.28.0", "./js/view.js": "./js/view.js?v=1.28.0", "./js/sim.js": "./js/sim.js?v=1.28.0",
+  "./js/data.js": "./js/data.js?v=1.28.0", "./js/models.js": "./js/models.js?v=1.28.0", "./js/goals.js": "./js/goals.js?v=1.28.0", "./js/dev.js": "./js/dev.js?v=1.28.0", "./js/audio.js": "./js/audio.js?v=1.28.0", "./js/font.js": "./js/font.js?v=1.28.0",
+  "./js/arcade.js": "./js/arcade.js?v=1.28.0", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.28.0", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.28.0", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.28.0", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.28.0", "./js/frame_clock.js": "./js/frame_clock.js?v=1.28.0",
+  "./js/battle.js": "./js/battle.js?v=1.28.0", "./js/battle-data.js": "./js/battle-data.js?v=1.28.0", "./js/battle-ui.js": "./js/battle-ui.js?v=1.28.0", "./js/arena.js": "./js/arena.js?v=1.28.0",
+  "./js/voyage.js": "./js/voyage.js?v=1.28.0", "./js/guide.js": "./js/guide.js?v=1.28.0", "./js/guide-data.js": "./js/guide-data.js?v=1.28.0", "./js/route-ui.js": "./js/route-ui.js?v=1.28.0", "./js/route.js": "./js/route.js?v=1.28.0", "./js/route-data.js": "./js/route-data.js?v=1.28.0", "./js/changelog.js": "./js/changelog.js?v=1.28.0"}}</script>
 <script type="module">import './js/main.js';</script>
 </body>
 </html>

@@ -955,7 +955,7 @@ export function createView(canvas) {
     for (const [cx, cz] of list) {
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(CS, CS), aaMat(new THREE.MeshBasicMaterial({map: saleGrass, transparent: true, opacity: 0.32, depthWrite: false})));
       mesh.rotation.x = -Math.PI / 2; mesh.position.set(cx * CS + CS / 2, -0.002, cz * CS + CS / 2); mesh.userData.chunk = [cx, cz]; mesh.userData.am = 'fade'; root.add(mesh);
-      const label = makeText(String(chunkCost(cx, cz).coins), '#ffe6a0', 'rgba(20,16,24,.8)'); label.position.set(cx * CS + CS / 2, 0.3, cz * CS + CS / 2); root.add(label);
+      const label = makeText(String(chunkCost(s).coins), '#ffe6a0', 'rgba(20,16,24,.8)'); label.position.set(cx * CS + CS / 2, 0.3, cz * CS + CS / 2); root.add(label);
       mesh.visible = label.visible = saleOn;
       saleV.push({mesh, label, cx, cz});
     }
@@ -1269,18 +1269,41 @@ export function createView(canvas) {
     const at = Math.floor(now / 110 + shift) % 3;
     for (let i = 0; i < 3; i++) { const m = an[name + (i || '')]; if (m) m.visible = on && i === at; }
   };
-  // Station icons, the out-box item, the honey jar and the work bar are pinned to the TOP of the model in screen space: the highest
-  // point of the model's top rectangle on screen (the far edge), then a stack going up from 2 art pixels above it (icon row, then the
+  // Station icons, the out-box item, the honey jar and the work bar are pinned above the model in screen space: on its centre line,
+  // raised to the highest point of the model on screen, then a stack going up from 2 art pixels above it (icon row, then the
   // out item or jar, then the bar). At any zoom they never cover the model.
-  const pinV = new THREE.Vector3(), pinS = [0, 0, 0, 0];
+  const pinV = new THREE.Vector3();
   const pinBoxes = [];   // each pinned stack's top on screen (art px, y up): pop-ups start above it
+  function modelBox(m) {   // a model's world height range and up to 64 vertices of its upper half (this three.js build has no Box3)
+    m.updateWorldMatrix(true, true);
+    const all = [], q = new THREE.Vector3(); let lo = 1e9, hi = -1e9;
+    m.traverse(o => {
+      const pa = o.isMesh && o.visible !== false && o.geometry && o.geometry.attributes.position; if (!pa) return;
+      for (let i = 0; i < pa.count; i++) { q.set(pa.getX(i), pa.getY(i), pa.getZ(i)).applyMatrix4(o.matrixWorld); all.push(q.x, q.y, q.z); lo = Math.min(lo, q.y); hi = Math.max(hi, q.y); }
+    });
+    const up = []; for (let i = 0; i < all.length; i += 3) if (all[i + 1] >= (lo + hi) / 2) up.push(i);
+    const k = Math.max(1, Math.ceil(up.length / 64)), pts = [];
+    for (let j = 0; j < up.length; j += k) pts.push(all[up[j]], all[up[j] + 1], all[up[j] + 2]);
+    let top = 0; for (let j = 1; j < up.length; j++) if (all[up[j] + 1] > all[up[top] + 1]) top = j;   // always keep the highest point
+    if (up.length) pts.push(all[up[top]], all[up[top] + 1], all[up[top] + 2]);
+    return {lo, hi, pts};
+  }
   function pinBuilding(v, b, h, now) {
     if (!(v.icons || v.jar || v.outSp || v.bar.visible)) return;
-    let top = -1e9, ax = 0, az = 0, n = 0;
-    for (let i = 0; i < 4; i++) { pinV.set(b.x + (i & 1) * b.fw, h, b.z + (i >> 1) * b.fd).project(camera); pinS[i] = pinV.y; if (pinV.y > top) top = pinV.y; }
-    for (let i = 0; i < 4; i++) if (pinS[i] > top - 1e-4) { ax += b.x + (i & 1) * b.fw; az += b.z + (i >> 1) * b.fd; n++; }
-    ax /= n; az /= n;
-    let y = 2;   // art px above the top point where the next thing's visible bottom goes
+    // the stack stands on the model's centre line (Binaya, 2026-11-28: "UI over 3d models are not in the right place"): anchored at
+    // the top centre, then raised in screen space to the highest corner of the top rectangle, so it never covers the model
+    // the model's own upper vertices (sampled once per model), not its footprint or table height: a round cauldron is narrower and lower
+    const bk = b.x + ',' + b.z + ',' + (b.r | 0);   // made again when the model changes or the building moves or turns
+    if (v.model && (v.bbM !== v.model || v.bbK !== bk)) { v.bbM = v.model; v.bbK = bk; v.bb = modelBox(v.model); }
+    const bb = v.model && v.bb && v.bb.pts.length ? v.bb : null;
+    const ax = b.x + b.fw / 2, az = b.z + b.fd / 2;
+    if (bb) h = bb.hi;
+    let top = -1e9;
+    if (bb) for (let i = 0; i < bb.pts.length; i += 3) { pinV.set(bb.pts[i], bb.pts[i + 1], bb.pts[i + 2]).project(camera); if (pinV.y > top) top = pinV.y; }
+    else for (let i = 0; i < 4; i++) { pinV.set(b.x + (i & 1) * b.fw, h, b.z + (i >> 1) * b.fd).project(camera); if (pinV.y > top) top = pinV.y; }
+    pinV.set(ax, h, az).project(camera); const u = SCR.px.value, cy = pinV.y;
+    const lift = Math.max(0, Math.round((top - cy) * 0.5 * SCR.size.value.y / u));   // art px from the centre up to the highest corner
+    let y = 2 + lift;   // art px above the anchor where the next thing's visible bottom goes
     const put = (sp, bob = 0) => { sp.position.set(ax, h, az); sp.material.userData.off.value.y = y - 2 + bob; };   // a sprite's art starts 2 px above its anchor (its padding)
     if (v.icons) { let any = false; for (const ic of v.icons) if (ic.visible) { put(ic); any = true; } if (any) y += 10; }
     const bob = Math.round(Math.sin(now / 500 + b.id));   // a whole art pixel up and down
@@ -1290,9 +1313,9 @@ export function createView(canvas) {
       for (const sp of [v.barBg, v.bar]) { sp.position.set(ax, h, az); sp.material.userData.off.value.y = y + 2; }   // 4 px frame, centred: its bottom is at y
       y += 4;
     }
-    pinV.set(ax, h, az).project(camera); const u = SCR.px.value, hw = Math.max(9, (v.icons ? v.icons.length * 5 : 0));
-    const cx = (pinV.x * 0.5 + 0.5) * SCR.size.value.x / u;
-    pinBoxes.push({x0: cx - hw, x1: cx + hw, y0: (pinV.y * 0.5 + 0.5) * SCR.size.value.y / u, y1: (pinV.y * 0.5 + 0.5) * SCR.size.value.y / u + y});
+    const hw = Math.max(9, (v.icons ? v.icons.length * 5 : 0));
+    const cx = (pinV.x * 0.5 + 0.5) * SCR.size.value.x / u, y0 = (cy * 0.5 + 0.5) * SCR.size.value.y / u;
+    pinBoxes.push({x0: cx - hw, x1: cx + hw, y0: y0 + lift, y1: y0 + y});
   }
   function dropBldView(v) {
     v.gone = true;
@@ -1593,10 +1616,12 @@ vec4 cropFx() {
     if (go) { col *= vec3(1.2, 1.0, 0.5); add += 0.35 * max(cfPop(sc, t * 0.9 + sd, 0.0, sd, 1.1, 2.0, 8.0), cfPop(sc, t * 0.9 + 0.5 + sd, 1.0, sd, 1.1, 2.0, 8.0)); float bd = mod(sc.x + sc.y - t * 6.0 + sd, 9.0); add += 0.15 * smoothstep(0.0, 0.7, bd) * smoothstep(1.9, 0.9, bd); }
     if (ha) { col *= vec3(0.9, 0.98, 1.1); float bd = mod(sc.y + t * 3.0 + sd, 8.0); col = mix(col, vec3(0.6, 0.85, 1.0), 0.4 * smoothstep(0.0, 0.8, bd) * smoothstep(2.8, 1.8, bd)); }
     if (he) { float b = fract(t / 1.3 + sd * 0.1); float p = smoothstep(0.0, 0.04, b) * smoothstep(0.17, 0.08, b) + 0.6 * smoothstep(0.2, 0.26, b) * smoothstep(0.38, 0.3, b); col = mix(col, vec3(1.0, 0.3, 0.28), 0.32 * p); }
-    if (gl) { float p = sin(t * 2.4 + sd) * 0.5 + 0.5; add += (0.08 + 0.15 * p) * (1.0 + cfNight); col = mix(col, vec3(0.6, 1.0, 0.75), 0.1 + 0.15 * p); }
+    if (gl) { float p = sin(t * 2.4 + sd) * 0.5 + 0.5; add += (0.03 + 0.07 * p) * (1.0 + cfNight); col = mix(col, vec3(0.6, 1.0, 0.75), 0.05 + 0.08 * p); }
     if (qu) { float cy = fract(t / 1.1 + sd * 0.07); float sy = cy / 0.85 * 12.0; add += 0.3 * smoothstep(1.3, 0.2, abs(sc.y - sy)) * smoothstep(0.85, 0.78, cy); }
     if (cfQ >= 2.0) { float per = cfQ > 2.5 ? 2.2 : 3.4, wd = cfQ > 2.5 ? 2.0 : 1.2; float ph = fract((t + sd * 0.3) / per); float pos = ph * (24.0 + wd * 2.0) - wd; float d = sc.x + (12.0 - sc.y) - 1.0; add += (cfQ > 2.5 ? 0.3 : 0.2) * smoothstep(wd, wd * 0.2, abs(d - pos)); }
-    if (cfQ > 0.5) { float cyc = t / 3.5 + sd, gp = cfPop(sc, cyc, 7.0, sd, 1.0, 2.0, 8.0); col = mix(col, vec3(1.0), 0.5 * gp * gp * smoothstep(0.55, 0.75, cfH(vec2(floor(cyc), sd)))); }   // a rare soft round glint in a new spot (some cycles only)
+    if (cfQ > 0.5) { float cyc = t / 3.5 + sd, st = floor(cyc), env = sin(fract(cyc) * 3.14159);   // a sparkle on one whole art texel, a new one each cycle (some cycles only); it swells and fades smoothly
+      vec2 gt = floor(vec2(cfH(vec2(7.0, st + sd)), cfH(vec2(st, 22.0 + sd))) * 8.0) + 2.0;
+      if (abs(g.x - gt.x) + abs(g.y - gt.y) < 0.5 && cfH(vec2(st, sd)) > 0.5) col = mix(col, vec3(1.0), 0.6 * env * env); }
     return vec4(min(col * (1.0 + min(add, 0.35)), 1.0), 1.0);   // brighten by at most 35%: dark pixels stay dark
   }
   // transparent texels: soft effects around the art. Their alpha comes from the smooth coverage, so they fade out round
@@ -1609,20 +1634,7 @@ vec4 cropFx() {
       sa = max(sa, env * env * min(star, 1.0)); }
     sa *= 1.0 - smoothstep(0.05, 0.4, cv0);   // not over the art or in its small gaps
     if (sa > 0.004) return vec4(mix(vec3(1.0, 0.45, 0.72), vec3(1.0, 0.85, 0.94), sa), sa); }
-  if (gi) { float ol = smoothstep(0.06, 0.32, near); if (ol > 0.02) return vec4(0.16, 0.1, 0.07, 0.8 * ol); }   // Giant: a thin soft dark outline
-  // Grade: a soft thin glow around the silhouette
-  float cv = smoothstep(0.0, 0.42, cv0);
-  if (cv > 0.01) {
-    float ga = cfQ > 2.5 ? 0.95 : (cfQ > 1.5 ? 0.8 : (cfQ > 0.5 ? 0.6 : 0.0));
-    if (cfQ > 0.5 && cfQ < 1.5) ga *= 0.3 + 0.7 * smoothstep(7.0, 3.0, vUv.y * 12.0);   // Uncommon: mostly on the ground side
-    ga *= cv * (cfQ > 1.5 ? 0.85 + 0.15 * sin(t * 2.5 + sd) : 1.0);
-    vec3 gc = cfCol;
-    if (cfQ > 2.5) gc = mix(gc, vec3(1.0, 0.97, 0.8), 0.5 * smoothstep(-0.15, 0.15, sin((vUv.x - vUv.y) * 30.0 - t * 4.0)) * smoothstep(0.6, 0.8, sin(t * 1.3 + sd)));   // Special: a glint runs round the edge
-    float wa = 0.0;
-    if (gl) { float p = sin(t * 2.4 + sd) * 0.5 + 0.5; wa = cv * (0.25 + 0.4 * p) * (1.0 + cfNight * 0.6); gc = mix(gc, vec3(0.55, 1.0, 0.75), wa / max(wa + ga, 0.001)); }
-    float al = min(max(ga, 0.0) + wa, 0.85);
-    if (al > 0.03) return vec4(gc, al);
-  }
+  // (the grade and Glowing halo is not drawn here: it is a separate additive glow sprite, see cropGlowApply)
   if (tw) {   // Twin: a soft pale ghost of the plant, two art px to the right, only where nothing of the art is to its right
     float ga = cfAs(vUv - vec2(2.0 * px.x, 0.0)) * (1.0 - smoothstep(0.0, 0.35, cfAs(vUv + vec2(px.x, 0.0)) + cfAs(vUv + vec2(2.0 * px.x, 0.0)) + near));
     if (ga > 0.03) return vec4(cfCs(vUv - vec2(2.0 * px.x, 0.0)) * vec3(0.8, 0.9, 1.0) + 0.14, 0.75 * ga); }
@@ -1642,8 +1654,59 @@ vec4 cropFx() {
     return m;
   }
   // choose plain or fx material for a crop sprite and feed it the crop's grade and mutations (a few uniform writes per crop per frame)
+  // The grade / Glowing halo is LIGHT, not paint: one extra additive sprite per such crop, a child of the crop sprite (so it moves, pops,
+  // sways, hides and goes away with it). Its texture is a glow map made once per art: 1 at the silhouette, falling smoothly to
+  // exactly 0 at GLOW_R art px away, and 0 on the art texels themselves, so the art stays crisp. The quad has 3 more art px of
+  // padding than the crop quad, so the falloff always ends inside it.
+  const GLOW_R = 3.5, GLOW_PAD = 3, GLOW_S = 4, GLOW_STR = [0, 0.42, 0.62, 0.85], GLOW_MUT = new THREE.Color(0.45, 1, 0.65);   // GLOW_S: glow texels per art px
+  const glowOf = new WeakMap(), glowC = new THREE.Color(), glowC2 = new THREE.Color();
+  function cropGlowTex(tx) {
+    let g = glowOf.get(tx); if (g) return g;
+    const src = tx.image, W = src.width, H = src.height, S = GLOW_S, P = GLOW_PAD, GW = (W + 2 * P) * S, GH = (H + 2 * P) * S;
+    const a = src.getContext('2d').getImageData(0, 0, W, H).data, ox = [], oy = [];
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (a[(y * W + x) * 4 + 3] > 127) { ox.push(x); oy.push(y); }
+    const cv = document.createElement('canvas'); cv.width = GW; cv.height = GH;
+    const cx = cv.getContext('2d'), im = cx.createImageData(GW, GH), d = im.data, n = ox.length;
+    for (let Y = 0; Y < GH; Y++) for (let X = 0; X < GW; X++) {
+      const px = (X + 0.5) / S - P, py = (Y + 0.5) / S - P; let m = GLOW_R * GLOW_R;   // squared distance to the nearest art texel (a square), capped at R
+      for (let k = 0; k < n; k++) {
+        const dx = Math.max(ox[k] - px, 0, px - ox[k] - 1), dy = Math.max(oy[k] - py, 0, py - oy[k] - 1), q = dx * dx + dy * dy;
+        if (q < m) m = q;
+      }
+      const o = (Y * GW + X) * 4; d[o] = d[o + 1] = d[o + 2] = 255;
+      if (m > 0 && m < GLOW_R * GLOW_R) { const e = 1 - Math.sqrt(m) / GLOW_R; d[o + 3] = Math.round(255 * e * e); }   // 0 on the art, 1 at its edge, 0 at R
+    }
+    cx.putImageData(im, 0, 0);
+    const t = new THREE.CanvasTexture(cv); t.magFilter = t.minFilter = 1006; t.generateMipmaps = false;   // 1006 = LinearFilter
+    g = {t, kx: (W + 2 * P) / W, ky: (H + 2 * P) / H, cy: (2 + P) / (H + 2 * P)}; glowOf.set(tx, g); return g;
+  }
+  function cropGlowMake(sp) {
+    const m = new THREE.SpriteMaterial({transparent: true, depthWrite: false, blending: THREE.AdditiveBlending}); m.fog = false; m.userData.sway = true;
+    m.onBeforeCompile = function (sh) {   // like the crop sprite, but its depth is lifted so the glow on the soil below the feet is not hidden by the ground
+      THREE.SpriteMaterial.prototype.onBeforeCompile.call(this, sh);
+      sh.vertexShader = sh.vertexShader.replace('max(rotatedPosition.y, 0.0) * spriteTilt', '(max(rotatedPosition.y, 0.0) + 0.5) * spriteTilt');
+    };
+    m.customProgramCacheKey = () => 'cropglowsway';
+    const g = new THREE.Sprite(m); g.visible = false; sp.add(g);
+    sp.addEventListener('removed', () => m.dispose());
+    return g;
+  }
+  // strength by grade (uncommon soft, rare stronger, special strongest and slowly pulsing) plus a green pulse for Glowing; a bit stronger at night
+  function cropGlowApply(sp, q, glowing, seed) {
+    const u = sp.userData, t = cropFxT.value;
+    const gs = GLOW_STR[q] * (q === 3 ? 0.9 + 0.1 * Math.sin(t * 1.7 + seed) : 1), ms = glowing ? 0.3 + 0.3 * (Math.sin(t * 2.4 + seed) * 0.5 + 0.5) : 0, tot = gs + ms;
+    let g = u.glow;
+    if (tot <= 0) { if (g) g.visible = false; return; }
+    if (!g) g = u.glow = cropGlowMake(sp);
+    const tx = sp.material.map; if (!tx) { g.visible = false; return; }
+    if (u.glowSrc !== tx) { u.glowSrc = tx; const gt = cropGlowTex(tx); g.material.map = gt.t; g.center.set(0.5, gt.cy); g.scale.set(gt.kx, gt.ky, 1); }
+    glowC.set(GRADES[q].col).multiplyScalar(gs); glowC2.copy(GLOW_MUT).multiplyScalar(ms);
+    g.material.color.copy(glowC).add(glowC2).multiplyScalar(1 / tot);
+    g.material.opacity = Math.min(1, tot * (1 + cropFxNight.value)); g.visible = true;
+  }
   function cropFxApply(sp, c, i) {
-    const u = sp.userData, ms = c.m || [], want = (c.q | 0) > 0 || ms.length > 0;
+    const u = sp.userData, ms = c.m || [], want = (c.q | 0) > 0 || ms.some(id => id !== 'giant');   // Giant is shown by its size alone
+    cropGlowApply(sp, Math.min(3, c.q | 0), ms.includes('glowing'), (i * 0.6180339) % 1 * 9);
     if (want) {
       if (!u.fxMat) u.fxMat = cropFxMat(sp.material, (i * 0.6180339) % 1 * 9);
       if (sp.material !== u.fxMat) { if (!u.plainMat) u.plainMat = sp.material; u.fxMat.map = u.plainMat.map; u.fxMat.opacity = u.plainMat.opacity; sp.material = u.fxMat; }
@@ -1687,14 +1750,11 @@ vec4 cropFx() {
         if (!sp) { sp = makeSprite(art, undefined, false, PX, true); root.add(sp); cropSp.set(i, sp); }
         swapArt(sp, art); cropFxApply(sp, c, i); show(sp, true, false);   // v1.3: a new stage pops (planting pops below)
         sp.position.set(cx, 0, cz);
-        // a new crop pops up out of the soil; grown ones lean smoothly in the shared wind (sprite shader), and ripe ones rustle now and then
-        // (rooted: they hop one art pixel, no turning or stretching)
+        // a new crop pops up out of the soil; every stage, ripe ones too, leans smoothly in the shared wind (sprite shader), rooted, never hops
         const pt = popT.get(i), k = pt === undefined ? 1 : Math.min(1, (now - pt) / 280);   // under 0.3 s, ends at exactly scale 1
         if (k >= 1 && pt !== undefined) popT.delete(i);
         const f = k < 1 ? 0.3 + 0.7 * k + 0.3 * Math.sin(k * Math.PI) : 1;
         sp.scale.set(sp.userData.w * f, sp.userData.h * f, 1);
-        const hr = ripe && !orch ? (now / 1000 + (i % 97) * 0.37) % 3.5 : 9;   // ripe: two hops of one art pixel in 0.25 s every 3.5 s (a whole-pixel hop, no turning)
-        sp.position.y = hr < 0.1 || (hr >= 0.15 && hr < 0.25) ? PX : 0;
       } else if (sp) show(sp, false);   // picked or cleared: shrinks away
       if (!c && t.sign) {
         const art = produceArt(cropById[t.sign]);
@@ -1736,13 +1796,22 @@ vec4 cropFx() {
   // one sprite per egg (keyed by the egg itself, so a hatch takes that egg's sprite away, not the last one's)
   const eggV = new Map(), NEST_Y = 2 * PX;   // a whole art pixel above the ground
   function syncEggs(s, now) {
-    const seen = new Set();
+    const seen = new Set(), per = new Map(), cnt = new Map();   // per nest: eggs drawn so far, eggs in all
+    for (const e of s.eggs) cnt.set(e.nest, (cnt.get(e.nest) || 0) + 1);
     for (const e of s.eggs) {
+      // the eggs of a nest sit in rows of 3 centred on the nest (Binaya, 2026-11-28: "Pet egg not in the center"). The saved
+      // e.x/e.z put a lone egg 0.45 to the left, so the view places them from the nest itself.
+      const nb = e.nest != null ? s.buildings.find(b => b.id === e.nest) : null;
+      let ex = e.x, ez = e.z;
+      if (nb) {
+        const all = cnt.get(e.nest), j = per.get(e.nest) || 0, row = Math.floor(j / 3), cols = Math.min(3, all - row * 3);
+        per.set(e.nest, j + 1); ex = nb.x + nb.fw / 2 + (j % 3 - (cols - 1) / 2) * 0.45; ez = nb.z + nb.fd / 2 + 0.1 + row * 0.2;
+      }
       seen.add(e); let sp = eggV.get(e);
       if (!sp) { sp = makeSprite(['items8', 8, 0, 0]); root.add(sp); eggV.set(e, sp); appear(sp); }
       swapArt(sp, ['items8', 8, EGG_COL[e.kind] ?? 0, e.t > HATCH_TIME * 0.6 ? 1 : 0]);   // cracks: pops
       const wob = e.t > HATCH_TIME * 0.6 ? Math.round(Math.sin(now / 60) * 1.2 * (e.t / HATCH_TIME)) * PX : 0;   // a whole art pixel left or right
-      sp.position.set(e.x + wob, NEST_Y, e.z);
+      sp.position.set(ex + wob, NEST_Y, ez);
     }
     for (const [e, sp] of eggV) if (!seen.has(e)) { eggV.delete(e); vanish(sp, () => unroot(sp)); }
   }

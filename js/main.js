@@ -27,7 +27,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.27.1';
+const VERSION = 'v1.28.0';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -61,6 +61,7 @@ const ls = {
   del(k) { try { localStorage.removeItem(k); } catch (e) {} },
 };
 const pref = {get(k, d) { return ls.get('bramble.pref.' + k) ?? d; }, set(k, v) { ls.set('bramble.pref.' + k, v); }};
+let tasksPop = pref.get('tasks', '') === '1';   // the TASKS popover beside the pet panel: open or closed, remembered across pets and visits
 // colour theme (Settings: light / dark / auto), a UI preference kept in localStorage like the volumes, not in the save
 const THEMES = ['light', 'dark', 'auto'];
 const theme = () => { const m = pref.get('theme', 'light'); return THEMES.includes(m) ? m : 'light'; };
@@ -580,7 +581,7 @@ function renderMenu() {
     menuKey = 'ledger'; renderLedger(); renderMenu.tab = tab; $('vlabel').textContent = 'Ledger'; updateTabs(); return;
   }
   if (tab === 'crops') {
-    const {m, soil} = plantedCounts();
+    const {m} = plantedCounts();
     const ALL = [...CROPS, ...ORCHARD], mOn = S.isUnlocked(s, 'sys:mastery');
     // the drawer's tabs: SEEDS (the 50 crops), ORCHARD (once bees open), TREES (sapling and bushes), TOOLS, ITEMS; an empty one is hidden
     const toolsOn = ['hoe', 'road', 'clear', 'axe', 'pick', 'flower', 'net'].some(t => S.toolUnlocked(s, t)), ups = Object.keys(USES).filter(id => S.isUnlocked(s, 'item:' + id));
@@ -607,7 +608,7 @@ function renderMenu() {
       const have = s.crops.includes(c.id), tr = `<span class="tr">${traitWord(c)}</span>`, why = have ? null : S.cropAvailable(s, c).reason;
       // a plant that cannot be bought yet shows only its silhouette: no name, reason or goal (Binaya, 2026-11-28: "Make locked plants not show any information. only an Silhouette.")
       if (why) { html += card({id: 'crop:' + c.id, icon: ico(produceArt(c), 32), name: '', state: 'locked sil'}); continue; }
-      html += card({id: 'crop:' + c.id, icon: ico(produceArt(c), 32), name: c.name.toUpperCase(), lvb: have && m[c.id] ? m[c.id] : '', bar: have ? (m[c.id] || 0) / soil : null, extra: (have && mOn ? `<span class="sts">${starsHtml(S.masteryStars(s, c.id))}</span>` : ''),
+      html += card({id: 'crop:' + c.id, icon: ico(produceArt(c), 32), name: c.name.toUpperCase(), lvb: have && m[c.id] ? m[c.id] : '', extra: (have && mOn ? `<span class="sts">${starsHtml(S.masteryStars(s, c.id))}</span>` : ''),
         sub: have ? tr + (c.seed ? priceSub({coins: S.seedCost(s, c)}) : 'FREE') : tr + `<span class="${S.canPay(s, {coins: c.unlock}) ? 'ok' : 'no'}">BUY ${coinI()}${fmt(c.unlock)}</span>`,
         act: tool === c.id, state: have ? '' : 'grey', title: have ? `${c.name}: plots planted now / share of your fields` : `${c.name}: unlock for ${c.unlock} coins`});
     }
@@ -1063,7 +1064,13 @@ function masteryRow(c, have) {
 }
 const RUI_BADGE = id => { const t = BADGES[id].text; return t + '.'; };
 const lootText = e => 'Brings back: ' + [...new Set(e.loot.map(([id]) => id.startsWith('seed:') ? 'rare seeds' : id.startsWith('egg:') ? PETS[id.slice(4)].name.toLowerCase() + ' eggs' : id === 'coins' ? 'coins' : ITEMS[id].name.toLowerCase()))].join(', ') + '.';
-function infoFor(id) {
+// the work-priority list of one pet or the farmer (ON/OFF, drag grips, sub-tasks): in the drawer's detail pane, and in the #tasks popover
+function worksHtml(a) {
+  const d = PETS[a.kind], away = a.mode === 'away';
+  const subHtml = e => e.subs.length < 2 ? '' : `<div class="wsubs">${e.subs.map(x => `<div class="srow${x.on ? '' : ' off'}" data-w="${e.w}" data-j="${x.j}" data-id="${a.id}"><span class="wgrip" ${away ? '' : 'tabindex="0" role="button"'} aria-label="Move ${SUB_LABELS[x.j]}">${ico(UI.grip2, 16, false)}</span>${bbtn(`data-stog="${x.j}" data-w="${e.w}" data-id="${a.id}"`, `<span>${x.on ? 'ON' : 'OFF'}</span>`, x.on, away)}<span class="wn">${SUB_LABELS[x.j].toUpperCase()}</span></div>`).join('')}</div>`;
+  return a.works.map((e, i) => `<div class="wrow${e.on ? '' : ' off'}${away ? ' away' : ''}" data-w="${e.w}" data-id="${a.id}"><div class="wtop"><span class="wgrip" ${away ? '' : 'tabindex="0" role="button"'} aria-label="Move ${WORK_LABELS[e.w]}">${ico(UI.grip, 16, false)}</span>${bbtn(`data-tog="${e.w}" data-id="${a.id}"`, `<span>${e.on ? 'ON' : 'OFF'}</span>`, e.on, away)}<span class="wn"><span class="wk">${i + 1}</span>${WORK_LABELS[e.w].toUpperCase()}${d && e.w === d.fav ? ' ' + ico(ICON.heart, 14) : ''}</span></div>${subHtml(e)}</div>`).join('');
+}
+function infoFor(id, split = false) {
   if (!id) return null;
   if (id.startsWith('tease:')) { const u = id.slice(6), a = unlockInfo(u); return [id, S.farmLevel(s)].join() + `|<div class="itext"><b>${ico(UI.lock, 20, false)}${a.name.toUpperCase()}</b>Opens at Farm level ${S.unlockLevel(u)} (you are ${S.farmLevel(s)}). All skill XP fills the Farm level bar.</div>`; }
   const [kind, v] = id.split(':');
@@ -1100,7 +1107,7 @@ function infoFor(id) {
     : v === 'road' ? `|<div class="itext"><b>${ico(PATH_ART, 24)}PATH</b>Packed earth over empty grass or stone, ${ROAD.cost} coins a cell. Everyone walks ${ROAD.speed}x as fast on paths and takes them when that's quicker, so paths between fields, storage and wells pay off. Plots stay clear of them. The Clear tool removes a path.</div>`
     : v === 'flower' ? `|<div class="itext"><b>${ico(FLOWER_ART, 24)}FLOWERS</b>Wild flowers for the grass, ${FLOWER_COST} coins a cell. They are pretty and pets walk over them. They do not grow on stone land or plots, and the hoe tills over them.</div>`
     : v === 'net' ? `|<div class="itext"><b>${ico(NET_ART, 24)}BUG NET</b>Critters flutter around your farm while the game runs. When one is netted, the farmer walks over and swings. Catches pay coins and go in the Log. Catching ${lv('catching')}: some critters need a higher level, and some only come out at night.</div>`
-    : v === 'land' ? `|<div class="itext"><b>${ico(LAND_ART, 24)}LAND</b>Your farm grows in ${CHUNK.size}×${CHUNK.size} chunks. The faded land next to yours is for sale, and land further out costs more.</div>`
+    : v === 'land' ? `|<div class="itext"><b>${ico(LAND_ART, 24)}LAND</b>Your farm grows in ${CHUNK.size}×${CHUNK.size} chunks. The faded land next to yours is for sale, and every new chunk costs more than the last.</div>`
     : `|<div class="itext"><b>${ico(ICON.sign, 24)}CLEAR</b>Takes the crop off a plot; an empty plot goes back to grass. Also clears paths, bushes, flowers, stumps and rubble. Trees and rocks cost ${CLEAR_COST.tree} coins and go for good: no wood or stone, and they do not grow back.</div>`);
   if (kind === 'build') {
     const d = BUILDINGS[v], n = S.buildingsOf(s, v).length;
@@ -1158,18 +1165,18 @@ function infoFor(id) {
     const d = PETS[a.kind], sc = d && S.trainCost(a.speedLv), cc = d && S.trainCost(a.carryLv);
     const tb = (stat, lvl, c, label) => bbtn(`data-train="${stat}" data-id="${a.id}"`, `<span>${label} ${lvl}/${TRAIN.max}</span><span class="c">${lvl < TRAIN.max ? costHtml(c) : 'MAX'}</span>`, false, lvl >= TRAIN.max || !S.canPay(s, c));
     const away = a.mode === 'away';
-    const subHtml = e => e.subs.length < 2 ? '' : `<div class="wsubs">${e.subs.map(x => `<div class="srow${x.on ? '' : ' off'}" data-w="${e.w}" data-j="${x.j}" data-id="${a.id}"><span class="wgrip" ${away ? '' : 'tabindex="0" role="button"'} aria-label="Move ${SUB_LABELS[x.j]}">${ico(UI.grip2, 16, false)}</span>${bbtn(`data-stog="${x.j}" data-w="${e.w}" data-id="${a.id}"`, `<span>${x.on ? 'ON' : 'OFF'}</span>`, x.on, away)}<span class="wn">${SUB_LABELS[x.j].toUpperCase()}</span></div>`).join('')}</div>`;
-    const jobs = a.works.map((e, i) => `<div class="wrow${e.on ? '' : ' off'}${away ? ' away' : ''}" data-w="${e.w}" data-id="${a.id}"><div class="wtop"><span class="wgrip" ${away ? '' : 'tabindex="0" role="button"'} aria-label="Move ${WORK_LABELS[e.w]}">${ico(UI.grip, 16, false)}</span>${bbtn(`data-tog="${e.w}" data-id="${a.id}"`, `<span>${e.on ? 'ON' : 'OFF'}</span>`, e.on, away)}<span class="wn"><span class="wk">${i + 1}</span>${WORK_LABELS[e.w].toUpperCase()}${d && e.w === d.fav ? ' ' + ico(ICON.heart, 14) : ''}</span></div>${subHtml(e)}</div>`).join('');
-    if (!d) return [id, statusOf(a), worksKey(a)].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}YOU</b>The farmer · ${statusOf(a)}</div>
-      <div class="works">${jobs}</div>`;
+    // the world panel (split) keeps the pet's own info and a TASKS button; the work list lives in the #tasks popover (patchTasks)
+    const jobs = split ? `<div class="tsrow"><button class="tbtn tsk${tasksPop ? ' on' : ''}" data-tasks="tog" aria-pressed="${tasksPop}">${ico(UI.page, 16, false)}<span>TASKS</span></button></div>` : `<div class="works">${worksHtml(a)}</div>`;
+    if (!d) return [id, statusOf(a), worksKey(a), split && tasksPop].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}YOU</b>The farmer · ${statusOf(a)}</div>
+      ${jobs}`;
     const [pl, pxp, pneed] = S.petLevelInfo(a);
     const moodOn = S.isUnlocked(s, 'sys:mood'), funOn = S.isUnlocked(s, 'sys:fun'), trOn = S.isUnlocked(s, 'sys:traits');
     const mv = moodOn ? (a._mv ?? S.moodValue(s, a)) : null, tier = mv == null ? '' : S.moodTier(mv), shown = (a.traits || []).filter(t => TRAITS[t] && !TRAITS[t].later);
     const bonus = moodOn ? S.petBonuses(s, a) : [];
     const pk = RUI.pet(s, a);
-    return [pk.key, id, relAsk === a.id, away, statusOf(a), moodOn ? 'm' : a.energy, a.speedLv, a.carryLv, a.baby, worksKey(a), S.canPay(s, sc), S.canPay(s, cc), pl, Math.floor(pxp), tier, funOn, trOn, shown.join('+'), S.arcadeXpBonus(s)].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}${a.name.toUpperCase()}</b>
+    return [pk.key, id, relAsk === a.id, away, statusOf(a), moodOn ? 'm' : a.energy, a.speedLv, a.carryLv, a.baby, worksKey(a), S.canPay(s, sc), S.canPay(s, cc), pl, Math.floor(pxp), tier, funOn, trOn, shown.join('+'), S.arcadeXpBonus(s), split && tasksPop].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}${a.name.toUpperCase()}</b>
       ${d.name}${a.baby ? ' (baby)' : ''} · FARM LV ${pl} · ${statusOf(a)}</div>
-      <div class="works">${jobs}</div>
+      ${jobs}
       ${moodOn ? petStatsHtml(a, funOn) : `<div class="irow"><span>${ico(ICON.heart, 18)}</span>${bar(Math.max(0, a.energy) / S.cyclesOf(a, s))}</div>`}
       ${bonus.map(b => `<div class="pb"><span>${b.text}</span><i>${b.src}</i></div>`).join('')}
       ${trOn ? shown.map(t => `<div class="pb tr"><b>${TRAITS[t].label.toUpperCase()}</b><span>${TRAITS[t].text}</span></div>`).join('') : ''}
@@ -1319,6 +1326,23 @@ function patchPanel(el, r, pre = '', post = '') {
   if (key === el._k) return; el._k = key;
   el.innerHTML = pre + say(r.slice(i + 1)) + post; if (el.id === 'info') showUI(el, true);
 }
+// the TASKS popover: the work list of the selected pet or farmer, beside the world panel (top aligned, to its right). Where there is no room to the
+// right (phones, narrow windows) it covers the panel's area instead; its own X and the TASKS button close it. Rebuilt only when its key changes.
+function patchTasks(a) {
+  const el = $('tasks'), inf = $('info');
+  if (!a || !tasksPop) { if (shownUI(el)) showUI(el, false); el._k = null; return; }
+  const key = [a.id, a.name, a.mode === 'away', worksKey(a)].join();
+  if (key !== el._k) {
+    el._k = key; const st = el.scrollTop;
+    el.innerHTML = say(`<div class="thead"><span>TASKS</span><button class="xbtn" data-tasks="x" aria-label="Close tasks">X</button></div><div class="works">${worksHtml(a)}</div>`);
+    el.scrollTop = st;
+  }
+  showUI(el, true);
+  const rc = document.documentElement.classList, cover = rc.contains('mq-narrow') || rc.contains('mq-land') || (inf.offsetParent ? inf.offsetParent.clientWidth : 9999) < inf.offsetLeft + 2 * inf.offsetWidth + 40;
+  el.classList.toggle('cover', cover);
+  if (cover) { el.style.top = ''; el.style.minHeight = inf.offsetHeight + 'px'; }
+  else { el.style.minHeight = ''; el.style.top = g2(Math.max(0, Math.min(inf.offsetTop, inf.offsetTop + inf.offsetHeight - el.offsetHeight))) + 'px'; }
+}
 // the action button under a selected card (the card click does the same; this one also works on a touch screen)
 function actionFor(id) {
   const [kind, ...rest] = id.split(':'), v = rest.join(':'), go = (label, cost, can = true, dis = false) => `<button class="tbtn go${can ? '' : ' no'}" data-do="${id}" ${dis ? 'disabled' : ''}><span>${label}</span><span class="c">${cost || ''}</span></button>`;
@@ -1341,9 +1365,10 @@ function renderInfo() {
   if (!s) return;
   // a building or pet clicked in the world: its panel sits above the hotbar, at the left
   if (selB) selP = null;
-  const w = selB ? infoFor('bld:' + selB) : selP ? infoFor('plot:' + selP) : (selected && !(menuOpen && tab === 'pets') ? infoFor('pet:' + selected) : null);
+  const w = selB ? infoFor('bld:' + selB) : selP ? infoFor('plot:' + selP) : (selected && !(menuOpen && tab === 'pets') ? infoFor('pet:' + selected, true) : null);
   const wLive = !!(wDrag && wDrag.live);
   if (!wLive) patchPanel($('info'), w, '<button class="xbtn ix" data-closeinfo="1" aria-label="Close">X</button>' + guideBtn(selB ? 'bld:' + selB : selP ? 'plot:' + selP : selected ? 'pet:' + selected : ''));   // never rebuilt under a dragged work card
+  if (!wLive) patchTasks(w && !selB && !selP && selected ? s.agents.find(a => a.id === selected) : null);
   syncRange();
   if (!menuOpen || wLive) return;
   // the drawer's detail pane: the hovered card, else the picked one, else the tool in hand
@@ -1699,6 +1724,7 @@ function panelClick(e) {
   const d = b.dataset, a = d.id && s.agents.find(a => a.id === +d.id);
   if (d.guide) { A.ui('click'); guideOpen(d.guide); }
   else if (d.closeinfo) { selB = null; selP = null; if (!(menuOpen && tab === 'pets')) selected = null; A.ui('click'); }
+  else if (d.tasks) { tasksPop = d.tasks === 'tog' ? !tasksPop : false; pref.set('tasks', tasksPop ? '1' : ''); A.ui('click'); }
   else if (d.soil) { const [x, z] = d.soil.split(',').map(Number), t = S.tileAt(s, x, z); if (t && S.buySoil(s, t)) { toast(`Soil level ${S.soilOf(t)}.`); A.ui('buy'); } else { toast('Not enough coins.'); A.ui('deny'); } }
   else if (d.do) { pickSlot(d.do, true); }
   else if (d.train) { if (a && S.train(s, a, d.train)) { toast(`${a.name} trained!`); A.ui('buy'); } else A.ui('deny'); }
@@ -1752,7 +1778,7 @@ function panelClick(e) {
   else return;
   save(); menuKey = ''; infoKey = ''; renderMenu(); renderInfo();
 }
-$('info').addEventListener('click', panelClick); $('detail').addEventListener('click', panelClick);
+$('info').addEventListener('click', panelClick); $('tasks').addEventListener('click', panelClick); $('detail').addEventListener('click', panelClick);
 // work cards: drag to reorder with pointer events. Touch drags from the grip only (the list still scrolls); the mouse drags from the grip
 // or the card body. A press that moves under 4 px stays a click. The panel is not rebuilt while wDrag is set (renderInfo skips it).
 const W_SLOP = 4, W_EDGE = 28, W_SCROLL = 10;
@@ -1803,7 +1829,7 @@ function wMove(e) {
   }
   e.preventDefault(); wLay(d);
 }
-for (const id of ['info', 'detail']) {
+for (const id of ['info', 'tasks', 'detail']) {
   const el = $(id);
   el.addEventListener('pointerdown', wDown);
   el.addEventListener('pointermove', wMove);
@@ -2063,7 +2089,7 @@ function tileInfo(tile, t) {
   if (!t) {
     const [cx, cz] = S.chunkOf(tile.x, tile.z);
     if (tool !== 'land' || !S.buyableChunks(s).some(c => c[0] === cx && c[1] === cz)) return '';
-    return `Land for sale: ${fmt(S.chunkCost(cx, cz).coins)} coins.`;
+    return `Land for sale: ${fmt(S.chunkCost(s).coins)} coins.`;
   }
   const bk = buildKind(tool), mb = movingB(tool);
   if (bk) { const g = snapTile(bk, t), why = S.placeProblem(s, bk, g.x, g.z, heldRot(tool)); return why ? placeText(bk, why) : `A free spot for the ${BUILDINGS[bk].label.toLowerCase()}`; }
@@ -2341,7 +2367,7 @@ function endPointer(e) {
         if (S.buyChunk(s, cx, cz)) {
           toast('New land! Till it with the hoe and plant.', 6000);
           view.redrawGround(s); view.landRise(s, cx, cz, A.fx); setTool(null); showUI(tip, false);
-        } else toast(`This land costs ${fmt(S.chunkCost(cx, cz).coins)} coins.`);
+        } else toast(`This land costs ${fmt(S.chunkCost(s).coins)} coins.`);
       }
     }
   }
@@ -2366,7 +2392,7 @@ addEventListener('keydown', e => {
   if (titled) { if (e.key === 'Escape' && !menuOpen && $('tCard').classList.contains('pick')) setPick(false); if (e.key !== 'Escape') return; }
   const k = e.key.toLowerCase(), act = keyMap.get(k);
   if (KEY_DIR[act]) { heldKeys.add(k); view.keys[KEY_DIR[act]] = true; e.preventDefault(); }
-  if (e.key === 'Escape') { if (tool) setTool(null); else if (selB || selP || (selected && !menuOpen)) { selB = null; selP = null; selected = null; infoKey = ''; renderInfo(); } else if (menuOpen) openMenu(false); }
+  if (e.key === 'Escape') { if (tool) setTool(null); else if (shownUI($('tasks'))) { tasksPop = false; pref.set('tasks', ''); infoKey = ''; renderInfo(); } else if (selB || selP || (selected && !menuOpen)) { selB = null; selP = null; selected = null; infoKey = ''; renderInfo(); } else if (menuOpen) openMenu(false); }
   if (act === 'menu') openMenu(!menuOpen);
   if (act === 'rotate') { if (ghostKind(tool)) rotateHeld(); else view.reset(); }
   if (act === 'zin') view.zoomBy(0.85);
