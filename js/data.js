@@ -120,9 +120,9 @@ export const BUILDINGS = {
            blurb: 'Plots within 4 cells grow better crops: +0.5 luck, and only here can a Special crop grow.'},
   hive:   {label: 'Beehive', art: D(0), fw: 1, fd: 1, cost: n => scaled(600, 1.6, n, {plank: 3}), time: () => 30, hive: true,
            blurb: 'Bees make honey, and sometimes wax, from the flowers nearby: wild flowers, flower pots and crops in bloom.'},
-  // decor: no work, just charm (see CHARM). Flat prices.
+  // decor: no work, just charm (see CHARM). Every decor costs coins and the materials it is made of (Binaya, 2026-11-28: one rule for all).
   fence:  {label: 'Fence', art: D(1), fw: 1, fd: 1, cost: n => scaled(12, 1.08, n, {plank: 1}), time: () => 4, decor: 1, blurb: 'A bit of fence.'},
-  fpot:   {label: 'Flower pot', art: D(3), fw: 1, fd: 1, cost: n => scaled(40, 1.5, n), time: () => 6, decor: 2, blurb: 'Pretty flowers in a pot. Bees like them too.'},
+  fpot:   {label: 'Flower pot', art: D(3), fw: 1, fd: 1, cost: n => scaled(40, 1.5, n, {stone: 1}), time: () => 6, decor: 2, blurb: 'Pretty flowers in a pot. Bees like them too.'},
   lamp:   {label: 'Lamp post', art: D(2), fw: 1, fd: 1, cost: n => scaled(60, 1.5, n, {copper: 1, plank: 1}), time: () => 8, decor: 3, blurb: 'Lights up the night.'},
   seat:   {label: 'Garden seat', art: D(4), fw: 1, fd: 1, cost: n => scaled(90, 1.5, n, {plank: 3}), time: () => 10, decor: 4, blurb: 'A place to sit and watch the farm.'},
   statue: {label: 'Statue', art: D(5), fw: 1, fd: 1, cost: n => scaled(900, 1.5, n, {stone: 10}), time: () => 20, decor: 8, blurb: 'A stone cat keeps watch.'},
@@ -135,14 +135,14 @@ export const BUILDINGS = {
   cab_hilo:  {label: 'High or Low', art: A(2), fw: 1, fd: 1, max: 1, cost: () => ({coins: 4000}), time: () => 30, arcade: true,
            blurb: 'Push your luck on higher or lower cards: 8 floors. Clear all 8 for more pet XP.'},
   // coin-only decor (money sinks); icons are placeholders until the art builder's cells land
-  gnome:    {label: 'Garden gnome', art: D(7), fw: 1, fd: 1, cost: n => scaled(250, 1.5, n), time: () => 5, decor: 3, blurb: 'A grumpy little fellow. The pets are scared of him and love him.'},
-  birdbath: {label: 'Bird bath', art: D(8), fw: 1, fd: 1, cost: n => scaled(600, 1.5, n), time: () => 8, decor: 5, blurb: 'Birds splash here all day.'},
-  sundial:  {label: 'Sundial', art: D(9), fw: 1, fd: 1, cost: n => scaled(1500, 1.5, n), time: () => 12, decor: 6, blurb: 'Tells the time, when the sun is out.'},
-  topiary:  {label: 'Topiary', art: D(10), fw: 1, fd: 1, cost: n => scaled(3000, 1.5, n), time: () => 15, decor: 8, blurb: 'A bush trimmed into a very fine shape.'},
-  arch:     {label: 'Rose arch', art: A(6), fw: 2, fd: 1, cost: n => scaled(6000, 1.5, n), time: () => 30, decor: 10, blurb: 'Roses climb over this arch. Walk under it and feel fancy.'},
-  fountain: {label: 'Fountain', art: A(3), fw: 2, fd: 2, cost: n => scaled(15000, 1.5, n), time: () => 45, decor: 16, blurb: 'Splashes all day. The whole farm hums happier.'},
-  windmill: {label: 'Windmill', art: A(4), fw: 2, fd: 2, cost: n => scaled(40000, 1.5, n), time: () => 60, decor: 24, blurb: 'Its sails turn for show. It grinds nothing, but it looks grand.'},
-  gazebo:   {label: 'Gazebo', art: A(5), fw: 2, fd: 2, max: 1, cost: () => ({coins: 100000}), time: () => 90, decor: 30, blurb: 'The finest spot on the farm for a cup of tea.'},
+  gnome:    {label: 'Garden gnome', art: D(7), fw: 1, fd: 1, cost: n => scaled(250, 1.5, n, {stone: 2}), time: () => 5, decor: 3, blurb: 'A grumpy little fellow. The pets are scared of him and love him.'},
+  birdbath: {label: 'Bird bath', art: D(8), fw: 1, fd: 1, cost: n => scaled(600, 1.5, n, {stone: 6}), time: () => 8, decor: 5, blurb: 'Birds splash here all day.'},
+  sundial:  {label: 'Sundial', art: D(9), fw: 1, fd: 1, cost: n => scaled(1500, 1.5, n, {stone: 6, copper: 2}), time: () => 12, decor: 6, blurb: 'Tells the time, when the sun is out.'},
+  topiary:  {label: 'Topiary', art: D(10), fw: 1, fd: 1, cost: n => scaled(3000, 1.5, n, {wood: 8, plank: 2}), time: () => 15, decor: 8, blurb: 'A bush trimmed into a very fine shape.'},
+  arch:     {label: 'Rose arch', art: A(6), fw: 2, fd: 1, cost: n => scaled(6000, 1.5, n, {plank: 8, iron: 2}), time: () => 30, decor: 10, blurb: 'Roses climb over this arch. Walk under it and feel fancy.'},
+  fountain: {label: 'Fountain', art: A(3), fw: 2, fd: 2, cost: n => scaled(15000, 1.5, n, {stone: 20, copper: 4}), time: () => 45, decor: 16, blurb: 'Splashes all day. The whole farm hums happier.'},
+  windmill: {label: 'Windmill', art: A(4), fw: 2, fd: 2, cost: n => scaled(40000, 1.5, n, {plank: 24, stone: 10, iron: 6}), time: () => 60, decor: 24, blurb: 'Its sails turn for show. It grinds nothing, but it looks grand.'},
+  gazebo:   {label: 'Gazebo', art: A(5), fw: 2, fd: 2, max: 1, cost: () => ({coins: 100000, items: {plank: 30, stone: 20, iron: 8}}), time: () => 90, decor: 30, blurb: 'The finest spot on the farm for a cup of tea.'},
 };
 export const BUILD_ORDER = ['crate', 'well', 'pot', 'kennel', 'playmat', 'shed', 'nest', 'bench', 'fishpond', 'board', 'cauldron', 'sprinkler', 'balloon', 'yard', 'greenhouse', 'hive', 'cab_drop', 'cab_reels', 'cab_hilo'];
 export const DECOR_ORDER = ['fence', 'fpot', 'lamp', 'seat', 'statue', 'pond', 'gnome', 'birdbath', 'sundial', 'topiary', 'arch', 'fountain', 'windmill', 'gazebo'];
