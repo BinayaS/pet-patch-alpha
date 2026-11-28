@@ -8,7 +8,7 @@
 export const ROUTES = {
   hollow: {
     n: 1, name: 'Mossy Hollow', types: ['leaf', 'bug'], badge: 'sprout',
-    wild: [4, 8], elite: [9, 10], keeper: {kind: 'mossback', level: 12},
+    wild: [4, 8], elite: [8, 9], keeper: {kind: 'mossback', level: 11},
     pool: [
       {kind: 'puffcap', w: [5, 3, 2]}, {kind: 'dustmouse', w: [5, 3, 2]}, {kind: 'acornut', w: [4, 3, 2]},
       {kind: 'dewdrop', w: [3, 3, 2]}, {kind: 'sprigling', w: [2, 3, 3]}, {kind: 'glimmoth', w: [2, 3, 3]},

@@ -7,8 +7,8 @@
 <style>
 /* THE PIXEL RULE (UI): one UI pixel = 2 CSS px. Icons draw at 2 CSS px per art pixel, our Bramble fonts (art/font) at 16px
    (one font pixel = 2 CSS px), borders and outlines in 2px steps. Bramble = mixed-case text, Bramble Small = caps labels. */
-@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.15.2) format('woff2');font-display:block}
-@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.15.2) format('woff2');font-display:block}
+@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.16.0) format('woff2');font-display:block}
+@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.16.0) format('woff2');font-display:block}
 /* UI look (v1.4): the farm's own palette and shape language (Hades: UI drawn in the world's art) as a Stardew-style
    hotbar. Cream paper, wood edges, a dark brown outline, leaf green = can afford / done, soft red = can't. */
 :root{--u:2px;--hb:72px;
@@ -710,9 +710,11 @@ applyUI();
 <div id="err">The 3D library did not load. Reload the page to try again.</div>
 <script src="vendor/three.min.js"></script>
 <!-- the version tag on every game file: bump it on each release so browsers fetch fresh copies (sprites follow it too) -->
-<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.15.2", "./js/view.js": "./js/view.js?v=1.15.2", "./js/sim.js": "./js/sim.js?v=1.15.2",
-  "./js/data.js": "./js/data.js?v=1.15.2", "./js/models.js": "./js/models.js?v=1.15.2", "./js/goals.js": "./js/goals.js?v=1.15.2", "./js/dev.js": "./js/dev.js?v=1.15.2", "./js/audio.js": "./js/audio.js?v=1.15.2", "./js/font.js": "./js/font.js?v=1.15.2",
-  "./js/arcade.js": "./js/arcade.js?v=1.15.2", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.15.2", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.15.2", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.15.2", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.15.2", "./js/frame_clock.js": "./js/frame_clock.js?v=1.15.2"}}</script>
+<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.16.0", "./js/view.js": "./js/view.js?v=1.16.0", "./js/sim.js": "./js/sim.js?v=1.16.0",
+  "./js/data.js": "./js/data.js?v=1.16.0", "./js/models.js": "./js/models.js?v=1.16.0", "./js/goals.js": "./js/goals.js?v=1.16.0", "./js/dev.js": "./js/dev.js?v=1.16.0", "./js/audio.js": "./js/audio.js?v=1.16.0", "./js/font.js": "./js/font.js?v=1.16.0",
+  "./js/arcade.js": "./js/arcade.js?v=1.16.0", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.16.0", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.16.0", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.16.0", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.16.0", "./js/frame_clock.js": "./js/frame_clock.js?v=1.16.0",
+  "./js/battle.js": "./js/battle.js?v=1.16.0", "./js/battle-data.js": "./js/battle-data.js?v=1.16.0", "./js/battle-ui.js": "./js/battle-ui.js?v=1.16.0", "./js/arena.js": "./js/arena.js?v=1.16.0",
+  "./js/voyage.js": "./js/voyage.js?v=1.16.0", "./js/route.js": "./js/route.js?v=1.16.0", "./js/route-data.js": "./js/route-data.js?v=1.16.0"}}</script>
 <script type="module">import './js/main.js';</script>
 </body>
 </html>

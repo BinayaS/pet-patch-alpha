@@ -21,7 +21,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.15.2';
+const VERSION = 'v1.16.0';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -1893,7 +1893,9 @@ function tick(dt, draw = true, frameDt = 0) {
   updateTutorial(); updateWallet(); updateGoal(); updateClock(); updateLevelUp(); updateTabs();
   handleEvents(); A.onEvents(s.events);
   if (arcUI.on && draw) arcUI.frame();
-  view.render(s, selected, draw, dt === undefined ? frameDt : Math.min(0.1, dt));
+  const vdt = dt === undefined ? frameDt : Math.min(0.1, dt), bt = window.__pp && window.__pp.bt;
+  if (bt && bt.on) bt.frame(vdt, draw);   // a battle (js/battle-ui.js, dev-only for now) is drawn INSTEAD of the farm: the farm draws nothing extra
+  else view.render(s, selected, draw, vdt);
 }
 // the view moves by the frame's own time (rAF timestamp snapped to the display refresh), so a pan glides evenly
 const frameClock = createFrameClock({maxDt: 0.1});

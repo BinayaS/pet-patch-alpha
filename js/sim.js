@@ -10,8 +10,10 @@ import {CHUNK, HOE_COST, BUILDINGS, CROPS, FISH, ITEMS, RECIPES, SKILLS, SKILL_O
   GRADES, LUCK, MUTATION, MUTATIONS, MUTATION_ORDER, GREENHOUSE, QUICK_GROW, HARDY_WET, TWIN_G, GIANT_N, HEARTY_FOOD, GOLDEN_MUL, GLOW_XP,
   STAT_ORDER, STATS, MOOD, PLAY, TRAITS, TRAIT_POOL, SOIL} from './data.js';
 import {CABS, CAB, ARCADE_BONUS, newArcade, normalizeArcade, playCost, startRun, act as arcAct, step as arcStep} from './arcade.js';
+import {PET_BATTLE, MOVES, HELD, movesAt} from './battle-data.js';
+import {mods as badgeMods, newBattleSave, normalizeBattleSave, validMoves} from './voyage.js';   // voyage.js also imports sim.js: only functions, used after both have loaded
 
-export const SAVE_VERSION = 20;
+export const SAVE_VERSION = 21;
 export const cropById = Object.fromEntries(CROPS.map(c => [c.id, c]));
 export const fishById = Object.fromEntries(FISH.map(f => [f.id, f]));
 const CS = CHUNK.size;
@@ -29,7 +31,7 @@ export function newGame(seed) {
     stats: {harvested: 0, earned: 0, cooked: 0, caught: 0}, orphans: {},
     tools: Object.fromEntries(TOOL_ORDER.map(t => [t, 0])), orders: [], orderT: 0, trip: null,
     found: {}, freeEggs: {}, log: {}, sell: {}, claimed: {}, seenFL: 1, almanac: {},
-    arcade: newArcade(),
+    arcade: newArcade(), battle: newBattleSave(),
   };
   addChunk(s, 0, 0, 'meadow');
   placeBuilding(s, 'house', 1, 1, true);
@@ -410,7 +412,7 @@ export function sellRefund(s, b) {
 export function sellProblem(s, b) {
   if (b.kind === 'house') return 'house';
   if (b.build) return null;
-  if (b.kind === 'balloon' && s.trip) return 'away';
+  if (b.kind === 'balloon' && (s.trip || (s.battle && s.battle.run))) return 'away';
   if (b.kind === 'nest' && homesTotal(s) - 1 < homesUsed(s)) return 'homes';   // every pet and egg needs a home
   return null;
 }
@@ -505,6 +507,7 @@ function makeAgent(s, kind, opts = {}) {
     steps: [], job: null, anim: 'stand', held: null,
   };
   if (!pet) a.works = makeFarmerWorks();
+  if (pet) { a.moves = PET_BATTLE[kind] ? movesAt(kind, 1) : []; a.hold = null; a.sore = 0; }   // battle (v21)
   if (pet) { a.works = makeWorks(kind, opts.work || 'farming'); a.st = {belly: MOOD.start, comfort: MOOD.start, fun: MOOD.start, social: MOOD.start}; a.traits = [rollTrait(s, [])]; }
   return a;
 }
@@ -640,6 +643,7 @@ function pay(s, c) {
   return true;
 }
 const ev = (s, e) => { if (s._evlog && s._evlog.length < 2000) s._evlog.push(e); if (s.events.length < 200) s.events.push(e); };
+export {ev as pushEvent, petXP, putItem};   // for voyage.js (Sky Route runs)
 
 // ---------- player actions ----------
 export const hoeCost = s => Math.max(0, HOE_COST - 2 * s.tools.hoe);
@@ -924,7 +928,7 @@ export const canCrew = a => a.kind !== 'farmer' && !a.baby && a.mode !== 'rest' 
 export function tripProblem(s, to, ids) {
   const e = EXPEDITIONS[to], bl = readyOf(s, 'balloon')[0];
   if (!e || !bl) return 'balloon';
-  if (s.trip) return 'away';
+  if (s.trip || (s.battle && s.battle.run)) return 'away';   // the balloon is out on a trip or a Sky Route run
   if (farmLevel(s) < e.fl) return 'level';
   const crew = ids.map(id => s.agents.find(a => a.id === id));
   if (!crew.length || crew.length > MAX_CREW || crew.some(a => !a || !canCrew(a)) || new Set(ids).size !== ids.length) return 'crew';
@@ -967,6 +971,23 @@ function landTrip(s) {
   s.stats.trips = (s.stats.trips || 0) + 1;
   s.trip = null;
   ev(s, {type: 'trip', back: true, to: tr.to, loot: got});
+}
+
+// Sky Route runs (voyage.js): the pets leave the island like a trip crew, and step off at the balloon when the run ends.
+export function sendAway(s, ids) {
+  for (const id of ids) {
+    const a = s.agents.find(a => a.id === id); if (!a) continue;
+    dropJob(s, a);
+    a.steps = []; a.job = null; a.mode = 'away'; a.anim = 'stand';
+  }
+}
+export function landPets(s, ids) {
+  const bl = readyOf(s, 'balloon')[0] || s.buildings.find(b => b.kind === 'house');
+  const [ux, uz] = useCell(s, bl);
+  for (const id of ids) {
+    const a = s.agents.find(a => a.id === id); if (!a || a.mode !== 'away') continue;
+    a.mode = 'idle'; a.x = Math.floor(ux) + 0.2 + rand(s) * 0.6; a.z = uz + (rand(s) - 0.5) * 0.3;
+  }
 }
 
 // ---------- one-time rewards (milestones, full log pages) ----------
@@ -1697,15 +1718,17 @@ export function harvestValue(s, t) {
   const items = PLOT_YIELD + (has('giant') ? GIANT_N : 0), am = almanacDone(s, c.id) ? MOOD.almanacMul : 1, gm = GRADES[q].coin * (has('golden') ? GOLDEN_MUL : 1) * am * (1 + SOIL.coin * soilOf(t)) * arcadeCoinMul(s), xm = GRADES[q].xp * (has('glowing') ? GLOW_XP : 1);
   return {items, coins: Math.round(C.sell * items * gm), xp: Math.round(C.xp * items * xm), food: has('hearty') ? HEARTY_FOOD : 0, treats: has('sweet') ? 1 : 0, coinMul: gm, xpMul: xm, almanacMul: am, soilMul: 1 + SOIL.coin * soilOf(t)};
 }
+// crop growth speed from the Farming perk and the badges (the one place the Sprout Badge's growMul applies)
+const growRate = s => (hasPerk(s, 'farming', 1) ? 1.15 : 1) * badgeMods(s).growMul;
 // seconds of watered growth still needed
 export function timeLeft(s, t) {
-  const c = t.crop, C = cropById[c.id], rate = (hasPerk(s, 'farming', 1) ? 1.15 : 1) * (t.fert > 0 ? USES.fertilizer.boost : 1) * (hasMut(c, 'quick') ? QUICK_GROW : 1);
+  const c = t.crop, C = cropById[c.id], rate = growRate(s) * (t.fert > 0 ? USES.fertilizer.boost : 1) * (hasMut(c, 'quick') ? QUICK_GROW : 1);
   return (1 - c.g) * C.grow / rate;
 }
 export function step(s, dt) {
   const on = sys => !s._iso || s._iso.has(sys);   // dev isolation: only the kept systems run
   if (on('time')) s.time += dt;
-  const grow = hasPerk(s, 'farming', 1) ? 1.15 : 1;
+  const grow = growRate(s);
   if (on('crops')) for (const t of plots(s)) {
     const c = t.crop; if (!c || c.g >= 1) continue;
     if (c.wet > 0) {
@@ -1827,6 +1850,13 @@ export const MIGRATIONS = {
     // v1.15: each work has an ordered list of sub-tasks (a.works[i].subs), all on, in the order the jobs ran before
     for (const a of s.agents || []) for (const e of a.works || []) if (e && !Array.isArray(e.subs)) e.subs = makeSubs(e.w);
     s.v = 20;
+  },
+  20(s) {
+    // v1.16: Sky Routes. s.battle holds badges, Ribbons, the Field Guide, Heat and the saved run; each pet knows 4 moves (the ones
+    // it would have learned at its level), holds nothing and is not sore
+    s.battle = newBattleSave();
+    for (const a of s.agents || []) if (a.kind !== 'farmer' && PET_BATTLE[a.kind]) { a.moves = movesAt(a.kind, petLevel(a)); a.hold = null; a.sore = 0; }
+    s.v = 21;
   },
   17(s) {
     // v1.13: the farmer has a work list too: catching, farming, hauling, foraging, mining, fishing, all on
@@ -2032,9 +2062,9 @@ export function normalize(s) {
   s.tut = num(s.tut, 2); s.upgrades = obj(s.upgrades); s.eggsBought = obj(s.eggsBought);
   s.orphans = obj(s.orphans); s.events = [];
   s.almanac = obj(s.almanac);
-  s.arcade = normalizeArcade(s.arcade);   // arcade (v15): tickets, unlocks, Heat, codex and the saved run
-  for (const id of Object.keys(s.almanac)) { const a = obj(s.almanac[id]); if (!cropById[id]) { delete s.almanac[id]; continue; } s.almanac[id] = {n: num(a.n, 0, 0), q: Math.min(3, Math.floor(num(a.q, 0, 0))), m: arr(a.m).filter((k, i, l) => MUTATIONS[k] && l.indexOf(k) === i)}; }
+  s.arcade = normalizeArcade(s.arcade);   // arcade (v15): tickets, unlocks, Heat, codex and the saved run  for (const id of Object.keys(s.almanac)) { const a = obj(s.almanac[id]); if (!cropById[id]) { delete s.almanac[id]; continue; } s.almanac[id] = {n: num(a.n, 0, 0), q: Math.min(3, Math.floor(num(a.q, 0, 0))), m: arr(a.m).filter((k, i, l) => MUTATIONS[k] && l.indexOf(k) === i)}; }
   const orphan = (k, v) => (s.orphans[k] = s.orphans[k] || []).push(v);
+  s.battle = normalizeBattleSave(s.battle, orphan);   // Sky Routes (v21): badges, Ribbons, Field Guide, Heat, the saved run
   s.stats = {harvested: 0, earned: 0, cooked: 0, caught: 0, planted: 0, sold: 0, ...obj(s.stats)};
   for (const k in s.stats) s.stats[k] = num(s.stats[k], 0, 0);
   s.crops = [...new Set(arr(s.crops).filter(id => cropById[id]).concat(CROPS.filter(c => c.unlock === 0 && !c.rare).map(c => c.id)))];
@@ -2130,6 +2160,7 @@ export function normalize(s) {
     orphan('agents', a); return false;
   });
   if (!s.agents.some(a => a.kind === 'farmer')) s.agents.unshift(makeAgent(s, 'farmer', {x: 2, z: 3}));
+  if (s.battle.run && !s.battle.run.ids.some(id => s.agents.some(a => a.id === id))) { orphan('runs', s.battle.run); s.battle.run = null; }   // every pet of the run is gone
   const tr = obj(s.trip);
   s.trip = s.trip && EXPEDITIONS[tr.to] ? {to: tr.to, t: num(tr.t, 0, 0), crew: arr(tr.crew).filter(id => s.agents.some(a => a.id === id && a.kind !== 'farmer'))} : (s.trip && orphan('trips', s.trip), null);
   if (s.trip && !s.trip.crew.length) s.trip = null;
@@ -2141,7 +2172,9 @@ export function normalize(s) {
       const tr = [];
       for (const t of arr(a.traits)) if (TRAITS[t] && !tr.includes(t) && tr.length < 2) tr.push(t);
       a.traits = tr.length ? tr : [TRAIT_POOL[Math.abs(a.id) % TRAIT_POOL.length]];
-    } else { delete a.st; delete a.traits; }
+      a.moves = PET_BATTLE[a.kind] ? (validMoves(a.kind, a.moves) ? a.moves.slice() : movesAt(a.kind, petLevel(a))) : [];   // battle (v21)
+      a.hold = typeof a.hold === 'string' && HELD[a.hold] ? a.hold : null; a.sore = num(a.sore, 0, 0);
+    } else { delete a.st; delete a.traits; delete a.moves; delete a.hold; delete a.sore; }
     a.carry = itemList(a.carry); a.steps = []; a.job = null; a.held = null; a.idleT = 0; a.lookT = 0;
     a.water = num(a.water, 0, 0); a.xp = num(a.xp, 0, 0);
     a.trips = num(a.trips, 0, 0); a.speedLv = num(a.speedLv, 0, 0); a.carryLv = num(a.carryLv, 0, 0); a.restT = num(a.restT, 0);
@@ -2155,7 +2188,7 @@ export function normalize(s) {
       else { for (const w of all) if (!seen.has(w)) l.push({w, on: false, subs: makeSubs(w)}); a.works = l; }
     }
     delete a.work;
-    const onTrip = s.trip && s.trip.crew.includes(a.id);
+    const onTrip = (s.trip && s.trip.crew.includes(a.id)) || (s.battle.run && s.battle.run.ids.includes(a.id));
     if (onTrip) a.mode = 'away';
     else if (!['idle', 'work', 'rest', 'hungry', 'tohome'].includes(a.mode)) a.mode = 'idle';
   }

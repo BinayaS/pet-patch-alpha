@@ -1,0 +1,114 @@
+/* Battle screen (Sky Routes phase 1), loaded by js/battle-ui.js when the first battle opens. The game's wood-and-cream pixel
+   panels (UI pixel = 2 CSS px, Bramble fonts at 16px, no new font names). Phones use the html.mq-narrow class, like the rest. */
+html.bt-on #wallet,html.bt-on #bottom,html.bt-on #menu,html.bt-on #info,html.bt-on #goal,html.bt-on #toolchip,html.bt-on #clock,html.bt-on #ver,
+html.bt-on #help,html.bt-on #lvl,html.bt-on #tut,html.bt-on #tip,html.bt-on #banner{visibility:hidden}
+.bt{position:fixed;inset:0;z-index:15;font:16px/20px var(--f-small);touch-action:manipulation;overflow:hidden}
+.bt [hidden]{display:none!important}
+.bt .px{image-rendering:pixelated}
+.bt button{font:inherit}
+.bt .gbar.mid i{background:var(--gold)}
+.bt .gbar.pp{height:6px;flex:1;box-shadow:inset 0 0 0 2px var(--wood2)}.bt .gbar.pp i{background:var(--gold);box-shadow:none}
+.bt b{font-weight:400}.bt em{font-style:normal}
+
+/* the turn strip: portraits of the next 8 turns, the current one raised and ringed in gold */
+.bt-top{position:absolute;left:0;right:0;top:12px;display:flex;justify-content:center;pointer-events:none}
+.bt-tl{padding:6px 8px;pointer-events:auto}
+.bt-slots{display:flex;gap:6px;align-items:center}
+.bt-ts{position:relative;flex:none;display:grid;place-items:center;width:40px;height:40px;background:var(--cream3);box-shadow:inset 0 0 0 2px var(--wood2)}
+.bt-ts.ally{box-shadow:inset 0 -4px 0 var(--leaf2),inset 0 0 0 2px var(--wood2)}
+.bt-ts.foe{box-shadow:inset 0 -4px 0 var(--berry),inset 0 0 0 2px var(--wood2)}
+.bt-ts.cur{margin-right:8px;background:var(--hov);box-shadow:inset 0 -4px 0 var(--leaf2),inset 0 0 0 2px var(--wood2),0 0 0 2px var(--gold),0 0 0 4px var(--line)}
+.bt-ts.cur.foe{box-shadow:inset 0 -4px 0 var(--berry),inset 0 0 0 2px var(--wood2),0 0 0 2px var(--gold),0 0 0 4px var(--line)}
+.bt-say{position:absolute;left:16px;top:16px;padding:4px 12px;white-space:nowrap;color:var(--head)}
+
+/* a plate: name, level, HP bar, (Pep for pets), type / status / stage icons, shield pips and weakness "?" for foes */
+.bt-plate{display:flex;flex-direction:column;gap:3px;min-width:0;padding:5px 8px 6px;text-align:left;color:var(--ink);background:var(--cream);cursor:default;
+  box-shadow:inset 0 0 0 2px var(--cream2),0 0 0 2px var(--wood),0 0 0 4px var(--line),0 6px 0 4px #0003}
+.bt-pt{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0}
+.bt-nm{font:16px/20px var(--f-body);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bt-lv{color:var(--soft);white-space:nowrap}
+.bt-hp,.bt-pp{display:flex;align-items:center;gap:6px}
+.bt-hp .gbar{flex:1}
+.bt-hv,.bt-pv2{white-space:nowrap;color:var(--soft)}
+.bt-pv2{min-width:16px}
+.bt-r1,.bt-r2,.bt-pv,.bt-r2 .wk{display:flex;align-items:center;flex-wrap:wrap;gap:2px 2px;min-height:16px}
+.bt-r2 .wk{margin-left:6px}
+.bt-r1:empty,.bt-r2:empty,.bt-pv:empty{display:none}
+.bt-r1 .sc{color:var(--soft);margin-right:3px}.bt-r1 .sc.up{color:var(--good)}.bt-r1 .sc.dn{color:var(--warn)}
+.bt-pv{gap:0 6px;min-height:20px}
+.bt-pv .d{color:var(--warn)}.bt-pv .h{color:var(--good)}.bt-pv .w{color:#a8731a}.bt-pv .r{color:var(--soft)}.bt-pv .k{color:#fff;background:var(--berry);padding:0 4px;box-shadow:0 0 0 2px var(--line)}
+.bt-plate.act{box-shadow:inset 0 0 0 2px var(--cream2),0 0 0 2px var(--wood),0 0 0 4px var(--gold),0 6px 0 4px #0003}
+.bt-plate.tg{box-shadow:inset 0 0 0 2px var(--berry),0 0 0 2px var(--wood),0 0 0 4px var(--line),0 6px 0 4px #0003}
+.bt-plate.bk{background:#fbefc2}
+.bk-tag{font:16px/14px var(--f-small);color:#fff;background:#c0392b;padding:2px 4px;margin:0 4px 2px 2px;box-shadow:0 0 0 2px #5a1a12}
+.bt-plate.ko{opacity:.55;filter:grayscale(.7)}
+.bt-plate.can{cursor:pointer;background:var(--hov);box-shadow:inset 0 0 0 2px var(--gold),0 0 0 2px var(--gold),0 0 0 4px var(--line),0 6px 0 4px #0003}
+.bt-plate.can:active{transform:translateY(2px)}
+.bt-foes{position:absolute;top:84px;right:20px;display:flex;gap:12px;align-items:flex-start}
+.bt-plate.foe{width:156px}
+
+/* the field layer: intent chips, hit zones, floating numbers (positions in % of the screen, set from the 3D camera) */
+.bt-field{position:absolute;inset:0;pointer-events:none}
+.bt-hit{position:absolute;pointer-events:none;background:none}
+.bt-hit.can{pointer-events:auto;cursor:pointer;outline:2px dashed var(--gold);outline-offset:2px}
+.bt-in{position:absolute;display:flex;align-items:center;gap:2px;padding:1px 6px 1px 2px;transform:translate(-50%,-100%);color:#fff;background:#3e2a1fdd;box-shadow:0 0 0 2px var(--line);text-shadow:2px 0 #000,-2px 0 #000,0 2px #000,0 -2px #000}
+.bt-float,.bt-spark{position:absolute;display:flex;align-items:center;gap:2px;white-space:nowrap;pointer-events:none;transform:translate(-50%,0)}
+.bt-float{font:16px/20px var(--f-body);color:#fff;text-shadow:2px 0 #000,-2px 0 #000,0 2px #000,0 -2px #000}
+.bt-float.weak{color:#ffd166}.bt-float.resist{color:#b8c0d0}.bt-float.heal{color:#9be36d}.bt-float.st{color:#ffe9a8}.bt-float.pepf{color:#ffd166}.bt-float.pip{color:#8fe8ff}.bt-float.brk{color:#ffd166}
+
+/* the command panel: the party at the left, the moves, items and rest at the right */
+.bt-cmd{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);width:min(960px,calc(100% - 28px));display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:16px;padding:12px}
+.bt-allies{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-content:start}
+.bt-act{position:relative;display:flex;flex-direction:column;gap:6px;min-width:0}
+.bt-who{font:16px/20px var(--f-small);color:var(--head);letter-spacing:1px;text-transform:uppercase;min-height:20px}
+.bt-moves{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.bt-mv{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:auto auto;column-gap:6px;align-items:center;min-height:52px;padding:4px 8px 8px;text-align:left;
+  background:var(--tc,var(--wood));color:#fff;text-shadow:0 2px 0 #0005;box-shadow:inset 0 -4px 0 #0004,inset 0 2px 0 #fff5,0 0 0 2px var(--line)}
+.bt-mv .mt{grid-row:1/3}
+.bt-mv .mn{font:16px/20px var(--f-body);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bt-mv .mc{display:flex;align-items:center;gap:1px}
+.bt-mv .mm{grid-column:2/4;font:16px/16px var(--f-small);opacity:.92;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bt-mv:hover{filter:brightness(1.1)}
+.bt-mv:active{transform:translateY(2px)}
+.bt-mv.arm{box-shadow:inset 0 -4px 0 #0004,inset 0 2px 0 #fff5,0 0 0 2px var(--line),0 0 0 4px var(--gold)}
+.bt-mv:disabled{filter:grayscale(.75);opacity:.6;cursor:default}
+.bt-mv:focus-visible,.bt-plate:focus-visible{outline:2px solid var(--gold);outline-offset:4px}
+.bt-row{display:flex;gap:8px}
+.bt-row .tbtn{flex:1;justify-content:center;margin-top:0;min-height:44px}
+.bt-row .tbtn span{justify-content:center}
+.bt.busy .bt-moves,.bt.busy .bt-row{opacity:.55;pointer-events:none}
+.bt-items{position:absolute;left:0;right:0;bottom:calc(100% + 10px);max-height:190px;overflow-y:auto;padding:6px 8px 8px;z-index:2}
+.bt-items .tbtn{min-height:44px;margin-top:6px}.bt-items .tbtn:first-child{margin-top:0}
+.bt-items .tbtn .c{display:flex;gap:8px;color:var(--soft)}.bt-items .tbtn .c b{color:var(--ink)}
+
+/* the result */
+.bt.done::before{content:'';position:absolute;inset:0;background:#0006}
+.bt-res{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(380px,calc(100% - 28px));padding:14px 16px 16px;text-align:center}
+.bt-res h2{margin:0 0 10px;font:32px/36px var(--f-body);letter-spacing:0}
+.bt-res h2.win{color:var(--good)}.bt-res h2.lose{color:var(--warn)}
+.bt-rr{display:flex;align-items:center;gap:8px;margin:5px 0;padding:4px 8px;background:var(--cream2);box-shadow:inset 0 0 0 2px var(--cream3);text-align:left}
+.bt-rr .n{font:16px/20px var(--f-body);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bt-rr .x{margin-left:auto;white-space:nowrap;color:var(--good)}
+.bt-rr.ko{opacity:.7}.bt-rr.loot .n{font:16px/20px var(--f-small)}
+.bt-res .tbtn{justify-content:center;min-height:48px;margin-top:12px}
+.bt-res .tbtn span{justify-content:center}
+.bt.done .bt-cmd,.bt.done .bt-foes{opacity:.5;pointer-events:none}
+
+/* phones (375 wide): the strip is smaller, foe plates share one row under it, the panel stacks: plates, then 2 x 2 moves, then items / rest */
+html.mq-narrow .bt-top{top:6px}
+html.mq-narrow .bt-tl{padding:4px 6px}
+html.mq-narrow .bt-slots{gap:3px}
+html.mq-narrow .bt-ts{width:36px;height:36px}
+html.mq-narrow .bt-ts.cur{margin-right:5px}
+html.mq-narrow .bt-say{left:50%;top:56px;transform:translateX(-50%);max-width:calc(100% - 16px);overflow:hidden;text-overflow:ellipsis}
+html.mq-narrow .bt-foes{left:8px;right:8px;top:92px;gap:8px}
+html.mq-narrow .bt-plate.foe{flex:1;width:auto}
+html.mq-narrow .bt-plate{padding:4px 6px 5px}
+html.mq-narrow .bt-cmd{grid-template-columns:minmax(0,1fr);gap:8px;bottom:8px;width:calc(100% - 16px);padding:8px}
+html.mq-narrow .bt-allies{gap:6px}
+html.mq-narrow .bt-mv{min-height:52px}
+html.mq-narrow .bt-row .tbtn{min-height:48px}
+html.mq-narrow .bt-who{display:none}
+html.mq-land .bt-cmd{grid-template-columns:minmax(0,1fr) minmax(0,1fr);bottom:6px;padding:6px;gap:8px}
+html.mq-land .bt-foes{top:70px;right:8px}
+html.mq-land .bt-plate.foe{width:128px}
+html.mq-narrow .bt-in.s1{margin-top:-30px}

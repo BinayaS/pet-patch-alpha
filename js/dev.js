@@ -113,6 +113,19 @@ export function startDev(pp) {
     milestone: ['{id}: pay a milestone (goal) reward through the real claim code (no toast, no event)', (o, st) => {
       const g = need(GOALS.find(g => g.id === o.id), 'goal ids: ' + GOALS.map(g => g.id).join(', ')); need(S.claim(st, 'g:' + g.id, g.reward), 'already paid'); return {reward: g.reward};
     }],
+    // the pet battle screen (js/battle-ui.js, dev-only in phase 1). The farm's pets fight (up to 3, level o.level, kind -> PET_BATTLE); opens async: await __pp.btReady
+    battle: ['{foes?: [creature kinds], level = 5, keeper = false, seed?, items?}: opens the battle screen with the farm\'s pets (pet level = o.level, assumed 5) against these creatures (keeper: Old Mossback alone, level 12). await __pp.btReady, then __pp.dev.battle()', (o, st) => {
+      const bt = pp.bt; if (bt && bt.on) bt.close();
+      const L = o.level || 5, kinds = ['frog', 'raccoon', 'hedgehog', 'snail', 'mole', 'beetle'];
+      let allies = st.agents.filter(a => a.kind !== 'farmer' && kinds.includes(a.kind)).slice(0, 3).map(a => ({id: a.id, kind: a.kind, level: L, name: a.name}));
+      for (let i = 0; allies.length < 3; i++) allies.push({id: 'd' + i, kind: kinds[i], level: L, name: kinds[i][0].toUpperCase() + kinds[i].slice(1)});   // no pets yet: stand-ins
+      const foes = o.keeper ? [{kind: 'mossback', level: 12}] : (o.foes || ['puffcap', 'thornet']).slice(0, 3).map(k => ({kind: k, level: L}));
+      const items = o.items || {balm: {name: 'Berry Balm', heal: 0.4, n: 2}, snack: {name: 'Trail Snack', pep: 4, n: 1}, sling: {name: 'Pebble Sling', dmg: 20, type: 'stone', n: 1}};
+      pp.btReady = import('./battle-ui.js').then(m => m.openBattle(pp.view.renderer, {allies, foes, seed: o.seed || 7, opts: {items}, onClose() { pp.bt = null; }}))
+        .then(c => { pp.bt = c; return c; });
+      pp.btReady.catch(e => console.error('battle:', e));
+      return {allies: allies.map(a => a.kind), foes: foes.map(f => f.kind)};
+    }],
     time: ['{part: ' + Object.keys(TIMES).join('|') + '}: jump forward to that part of the day (no event; night makes day critters leave)', o => dev.time(o.part)],
   };
 
@@ -202,6 +215,7 @@ export function startDev(pp) {
       dev.build(); redraw();
     },
     // ---- read ----
+    battle() { return pp.bt && pp.bt.on ? pp.bt.state() : null; },   // the live battle state (plain JSON, js/battle.js), or null
     state() {
       const st = s();
       return {day: Math.floor(st.time / DAY) + 1, dayPart: +((st.time % DAY) / DAY).toFixed(2), coins: st.coins, food: st.food, items: {...st.items},
@@ -235,6 +249,7 @@ export function startDev(pp) {
     'roll(name, value, times?) rolls()': 'queue the next outcome of a named random roll (null clears); rolls() lists the names: ' + Object.keys(S.ROLLS).join(', '),
     'isolate(on, keep?)': 'freeze every system except those in keep (' + S.SYSTEMS.join(', ') + ') so only your forced event shows; never saved; isolate(false) ends it',
     'events(clear?) expect(type, n?)': 'the sim events since the last call as JSON; expect throws if that event type did not happen (n times)',
+    'battle()': 'the live battle state (force("battle", {foes, level, keeper}) opens one; await __pp.btReady first; __pp.bt.info() / setSpeed(n) / close())',
     'fx(type,x,z,extra?) clock(sec|null)': 'draw one visual effect at a cell (float, hatch, hit...) / freeze the wind and cloud clocks at sec for repeatable shots',
   };
   pp.dev = dev;
