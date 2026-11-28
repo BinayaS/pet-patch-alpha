@@ -86,7 +86,7 @@ export const BUILDINGS = {
   fishpond: {label: 'Fishing pond', art: ['farmprops16', 16, 0, 3], fw: 2, fd: 2, max: 3, cost: n => ({coins: grow(150, 1.8)(n)}), time: grow(28, 1.25),
            blurb: 'A pond with a little jetty on grass. Workers fish here, one at a time.'},
   pot:    {label: 'Feed pot', art: ['farmprops16', 16, 3, 0], fw: 2, fd: 2, max: 3, cost: n => ({coins: grow(150, 2)(n)}), time: grow(30, 1.25), station: 'cooking',
-           blurb: 'Cooks pet food. Click it to choose its recipe; haulers bring the ingredients from storage.'},
+           blurb: 'Cooks pet food in a big iron pot. Haulers bring the ingredients from storage.'},
   kennel: {label: 'Pet beds', art: ['farmprops16', 16, 2, 1], fw: 2, fd: 2, max: 3, cost: n => ({coins: grow(120, 1.8)(n)}), time: grow(25, 1.25),
            blurb: 'Tired pets sleep and eat here. Without beds they nap at the house.'},
   playmat: {label: 'Play mat', art: ['farmprops16', 16, 2, 3], fw: 2, fd: 2, max: 3, cost: n => ({coins: grow(60, 1.6)(n)}), time: grow(20, 1.2),
@@ -96,11 +96,11 @@ export const BUILDINGS = {
   nest:   {label: 'Nest',     art: ['farmprops16', 16, 3, 1], fw: 2, fd: 2, max: 12, cost: n => ({coins: grow(50, 1.6)(n)}), time: grow(25, 1.1),
            blurb: 'A home for 1 pet. Eggs are laid here to hatch, and the pet then lives here. Every pet needs a home.'},
   bench:  {label: 'Workbench', art: G(1, 0), fw: 2, fd: 2, max: 2, cost: n => ({coins: grow(250, 1.9)(n)}), time: grow(30, 1.25), station: 'crafting',
-           blurb: 'Crafts planks and better tools. Click it to choose what it makes; haulers bring the materials.'},
+           blurb: 'Saws planks and shapes better tools. Haulers bring the materials from storage.'},
   board:  {label: 'Notice board', art: G(1, 7), fw: 2, fd: 2, max: 1, cost: () => ({coins: 250}), time: () => 25,
            blurb: 'Traders pin orders here. Deliver what they ask for and a hauler carries it over for a reward.'},
   cauldron: {label: 'Cauldron', art: G(1, 2), fw: 2, fd: 2, max: 2, cost: n => ({coins: grow(400, 1.9)(n), items: {stone: 6 + 4 * n}}), time: grow(35, 1.25), station: 'brewing',
-           blurb: 'Brews fertilizer and grow tonic from what you forage. Click it to choose the brew.'},
+           blurb: 'A bubbling pot that brews fertilizer and grow tonic from what you forage.'},
   sprinkler: {label: 'Sprinkler', art: G(1, 4), fw: 1, fd: 1, max: 12, cost: n => ({coins: grow(150, 1.2)(n), items: {plank: 2, copper: 2}}), time: () => 10, nearSoil: true,
            blurb: 'Goes on grass next to a plot. Waters every plot touching the 8 cells around it when it dries.'},
   balloon: {label: 'Sky balloon', art: G(5, 7), fw: 2, fd: 2, max: 1, cost: () => ({coins: 1500, items: {plank: 8}}), time: () => 60,
@@ -108,7 +108,7 @@ export const BUILDINGS = {
   yard:   {label: 'Training yard', art: G(3, 7), fw: 2, fd: 2, max: 1, cost: () => ({coins: 800, items: {plank: 4, stone: 4}}), time: () => 40,
            blurb: 'Pets with the Training job practise here and level up faster than by working.'},
   greenhouse: {label: 'Greenhouse', art: ['farmprops16', 16, 1, 3], fw: 2, fd: 2, max: 2, cost: n => ({coins: grow(900, 1.8)(n), items: {plank: 6 + 4 * n, stone: 4 + 2 * n}}), time: grow(45, 1.25), range: GREENHOUSE.range,
-           blurb: 'Plots within 4 cells grow better crops: +0.5 luck, and only here can a Special crop grow. Its range shows when you click it.'},
+           blurb: 'Plots within 4 cells grow better crops: +0.5 luck, and only here can a Special crop grow.'},
   hive:   {label: 'Beehive', art: D(0), fw: 1, fd: 1, max: 6, cost: n => ({coins: grow(600, 1.6)(n), items: {plank: 3}}), time: () => 30, hive: true,
            blurb: 'Bees make honey, and sometimes wax, from the flowers nearby: wild flowers, flower pots and crops in bloom.'},
   // decor: no work, just charm (see CHARM). Flat prices.
@@ -254,23 +254,23 @@ export const perkOn = (skill, lv, i) => lv >= PERKS[skill][i][0];
 // lasts wetFor * grow seconds (so ~2 waterings). lvl = Farming level needed before you can unlock it, unlock = coins to unlock, seed = coins to plant a plot.
 // sell, food and xp (Farming XP) are per crop picked; a plot gives PLOT_YIELD of them each harvest.
 export const CROPS = [
-  {id: 'turnip',   name: 'Redcap',    seed: 0, sell: 5, grow: 22, food: 1, unlock: 0,    lvl: 1,  xp: 3,  art: ['crops8', 8, 3, 0]},
-  {id: 'fern',     name: 'Curlfern',  seed: 4, sell: 7, grow: 30, food: 1, unlock: 0,    lvl: 1,  xp: 3,  art: ['crops8', 8, 3, 1]},
-  {id: 'sunbell',  name: 'Sunbell',   seed: 6, sell: 10, grow: 38, food: 1, unlock: 40,  lvl: 2,  xp: 4,  art: ['crops8', 8, 3, 2]},
-  {id: 'plum',     name: 'Plumcap',   seed: 12, sell: 20, grow: 50, food: 2, unlock: 500,  lvl: 4,  xp: 10, art: ['crops8', 8, 3, 3]},
-  {id: 'coral',    name: 'Coralroot', seed: 24, sell: 38, grow: 70, food: 3, unlock: 2500,  lvl: 7,  xp: 16, art: ['crops8', 8, 3, 4]},
-  {id: 'glowbud',  name: 'Glowbud',   seed: 50, sell: 80, grow: 100, food: 4, unlock: 8000, lvl: 10, xp: 19, art: ['crops8', 8, 3, 5]},
+  {id: 'turnip',   name: 'Redcap',    seed: 0, sell: 5, grow: 22, food: 1, unlock: 0,    lvl: 1,  xp: 3,  desc: 'A fast red mushroom that sprouts overnight in damp soil.', art: ['crops8', 8, 3, 0]},
+  {id: 'fern',     name: 'Curlfern',  seed: 4, sell: 7, grow: 30, food: 1, unlock: 0,    lvl: 1,  xp: 3,  desc: 'A fern with tight green curls that open as it ripens.', art: ['crops8', 8, 3, 1]},
+  {id: 'sunbell',  name: 'Sunbell',   seed: 6, sell: 10, grow: 38, food: 1, unlock: 40,  lvl: 2,  xp: 4,  desc: 'A yellow bell that turns its face to the sun all day.', art: ['crops8', 8, 3, 2]},
+  {id: 'plum',     name: 'Plumcap',   seed: 12, sell: 20, grow: 50, food: 2, unlock: 500,  lvl: 4,  xp: 10, desc: 'A plump purple mushroom, soft and sweet when ripe.', art: ['crops8', 8, 3, 3]},
+  {id: 'coral',    name: 'Coralroot', seed: 24, sell: 38, grow: 70, food: 3, unlock: 2500,  lvl: 7,  xp: 16, desc: 'A knotted pink root that snaps cleanly out of the soil.', art: ['crops8', 8, 3, 4]},
+  {id: 'glowbud',  name: 'Glowbud',   seed: 50, sell: 80, grow: 100, food: 4, unlock: 8000, lvl: 10, xp: 19, desc: 'A pale bud that glows softly once the sun goes down.', art: ['crops8', 8, 3, 5]},
   // rare: their seeds can't be bought, only found on expeditions (`rare`), then they plant like the others
-  {id: 'moonmelon', name: 'Moonmelon', seed: 60, sell: 120, grow: 110, food: 5, unlock: 0, lvl: 1, xp: 14, rare: true, art: ['crops8', 8, 3, 6]},
-  {id: 'skyplum',   name: 'Skyplum',   seed: 90, sell: 170, grow: 140, food: 6, unlock: 0, lvl: 1, xp: 20, rare: true, art: ['crops8', 8, 3, 7]},
+  {id: 'moonmelon', name: 'Moonmelon', seed: 60, sell: 120, grow: 110, food: 5, unlock: 0, lvl: 1, xp: 14, rare: true, desc: 'A round silver-green melon that ripens by moonlight.', art: ['crops8', 8, 3, 6]},
+  {id: 'skyplum',   name: 'Skyplum',   seed: 90, sell: 170, grow: 140, food: 6, unlock: 0, lvl: 1, xp: 20, rare: true, desc: 'A blue plum so light it seems to float on its vine.', art: ['crops8', 8, 3, 7]},
 ];
 // Sky fish. lvl = Fishing level needed, w = how common, value = coins when caught, xp = Fishing XP.
 export const FISH = [
-  {id: 'minnow',  name: 'Cloud minnow', lvl: 1,  w: 10, value: 6,  xp: 6,  food: 1, art: ['fish8', 8, 0, 0]},
-  {id: 'puffer',  name: 'Puff fish',    lvl: 3,  w: 7,  value: 12, xp: 10, food: 2, art: ['fish8', 8, 1, 0]},
-  {id: 'eel',     name: 'Sky eel',      lvl: 6,  w: 5,  value: 25, xp: 18, food: 3, art: ['fish8', 8, 2, 0]},
-  {id: 'sunray',  name: 'Sunray',       lvl: 10, w: 3,  value: 45, xp: 30, food: 4, art: ['fish8', 8, 3, 0]},
-  {id: 'koi',     name: 'Star koi',     lvl: 14, w: 1,  value: 90, xp: 55, food: 6, art: ['fish8', 8, 4, 0]},
+  {id: 'minnow',  name: 'Cloud minnow', lvl: 1,  w: 10, value: 6,  xp: 6,  food: 1, desc: 'A tiny silver fish that drifts along the clouds.', art: ['fish8', 8, 0, 0]},
+  {id: 'puffer',  name: 'Puff fish',    lvl: 3,  w: 7,  value: 12, xp: 10, food: 2, desc: 'A round fish that puffs up when startled.', art: ['fish8', 8, 1, 0]},
+  {id: 'eel',     name: 'Sky eel',      lvl: 6,  w: 5,  value: 25, xp: 18, food: 3, desc: 'A long, slick eel that rides the sky currents.', art: ['fish8', 8, 2, 0]},
+  {id: 'sunray',  name: 'Sunray',       lvl: 10, w: 3,  value: 45, xp: 30, food: 4, desc: 'A flat golden fish that glints like a low sun.', art: ['fish8', 8, 3, 0]},
+  {id: 'koi',     name: 'Star koi',     lvl: 14, w: 1,  value: 90, xp: 55, food: 6, desc: 'A deep blue koi with tiny stars on its scales.', art: ['fish8', 8, 4, 0]},
 ];
 export const FISHING = {cast: 7, castVar: 2, treasure: 0.06, treasureCoins: lv => 20 + lv * 6};
 // Station recipes. Every station (feed pot, workbench, cauldron) works the same way: haulers reserve the whole recipe
@@ -294,9 +294,9 @@ export const RECIPES = {
   candle:  {name: 'Candle', station: 'crafting', lvl: 3, needs: [{id: 'wax', n: 2}], time: 15, out: {items: {candle: 1}}, xp: 10,
             blurb: '2 wax into a candle. Candles sell well and traders ask for them.'},
   fert:    {name: 'Fertilizer', station: 'brewing', lvl: 1, needs: [{kind: 'crop', n: 1}, {id: 'herb', n: 1}], time: 20, out: {items: {fertilizer: 3}}, xp: 6,
-            blurb: 'A crop and a herb make 3 fertilizer. Use it on a plot (Tools tab): crops there grow 30% faster for 3 harvests.'},
+            blurb: 'A crop and a herb make 3 fertilizer. A fertilized plot grows crops 30% faster for 3 harvests.'},
   tonic:   {name: 'Grow tonic', station: 'brewing', lvl: 4, needs: [{id: 'berry', n: 1}, {kind: 'fungus', n: 1}, {id: 'herb', n: 1}], time: 30, out: {items: {tonic: 1}}, xp: 14,
-            blurb: 'Use it on a growing crop or a young tree (Tools tab): fully grown at once.'},
+            blurb: 'One dose fully grows a crop or a young tree at once.'},
 };
 // Tools: everyone uses them, so a better tier helps the farmer and every pet. Tier 0 (wood) is what you start with.
 // Made once at a workbench (recipe id `<tool><tier>`, e.g. axe1).
@@ -426,11 +426,33 @@ export const ITEMS = Object.fromEntries([
   ...GOODS.map(([id, name, kind, value, food, art]) => [id, {id, name, kind, value, food, art}]),
 ]);
 export const SELL_RATE = 0.5;   // stored items sell for half: you already got their full value when they were picked
-// Items you can use on the world from the Tools tab.
+// Items that act on the world from the Plant tab.
 export const USES = {
-  fertilizer: {name: 'Fertilizer', hint: 'CLICK A PLOT', about: 'Click a plot: its crops grow 30% faster for the next 3 harvests.', fert: 3, boost: 1.3},
-  tonic:      {name: 'Grow tonic', hint: 'CLICK A CROP OR YOUNG TREE', about: 'Click a growing crop or a young tree: it is fully grown at once.'},
-  sapling:    {name: 'Sapling', hint: 'CLICK GRASS', about: 'Click empty grass to plant a tree. Trees grow in 2.5 minutes; mark them with the axe to chop.'},
+  fertilizer: {name: 'Fertilizer', about: 'Dark, crumbly compost. A fertilized plot grows crops 30% faster for its next 3 harvests.', fert: 3, boost: 1.3},
+  tonic:      {name: 'Grow tonic', about: 'A bright green brew. One dose fully grows a crop or a young tree at once.'},
+  sapling:    {name: 'Sapling', about: 'A young tree in a ball of soil. It grows up in 2.5 minutes, and workers chop it once it is marked.'},
+};
+// One line about each stored thing: what it is. Crops and fish bring their own.
+export const ITEM_DESC = {
+  ...Object.fromEntries(CROPS.map(c => [c.id, c.desc])), ...Object.fromEntries(FISH.map(f => [f.id, f.desc])),
+  wood: 'Rough logs from the farm trees, still smelling of sap.',
+  plank: 'Smooth boards sawn at the Workbench. Buildings and better tools are made of them.',
+  berry: 'A small sweet berry from the bushes. Berry mash is made from it.',
+  herb: 'A bundle of green leaves with a sharp smell. Stews and brews take it.',
+  mushroom: 'A firm mushroom with a woody smell.',
+  glowcap: 'A rare mushroom that gives off a faint blue light.',
+  sapling: 'A young tree in a ball of soil, ready for the ground.',
+  stone: 'Grey stone broken out of rocks. Some buildings are made of it.',
+  copper: 'Orange-brown ore with a green crust. Better tools are made with it.',
+  iron: 'Heavy dark ore. Iron tools are made from it.',
+  gem: 'A cut stone that throws coloured light. Worth a lot.',
+  fossil: 'A curl of ancient shell set in stone.',
+  fertilizer: 'Dark, crumbly compost brewed from crops and herbs.',
+  tonic: 'A bright green brew that brings a plant to full size.',
+  treat: 'A small snack that perks a pet up at mealtime.',
+  honey: 'Golden honey, thick and slow, from the hives.',
+  wax: 'Pale wax from the combs. Candles are made from it.',
+  candle: 'A slim candle with a warm light. It sells well and traders ask for it.',
 };
 
 // ---------- task board ----------

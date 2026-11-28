@@ -7,8 +7,8 @@
 <style>
 /* THE PIXEL RULE (UI): one UI pixel = 2 CSS px. Icons draw at 2 CSS px per art pixel, our Bramble fonts (art/font) at 16px
    (one font pixel = 2 CSS px), borders and outlines in 2px steps. Bramble = mixed-case text, Bramble Small = caps labels. */
-@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.15.1) format('woff2');font-display:block}
-@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.15.1) format('woff2');font-display:block}
+@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.15.2) format('woff2');font-display:block}
+@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.15.2) format('woff2');font-display:block}
 /* UI look (v1.4): the farm's own palette and shape language (Hades: UI drawn in the world's art) as a Stardew-style
    hotbar. Cream paper, wood edges, a dark brown outline, leaf green = can afford / done, soft red = can't. */
 :root{--u:2px;--hb:72px;
@@ -123,8 +123,6 @@ html.mq-land #title{padding:8px}
 /* phones: no long-press callouts, text selection, pinch zoom or double-tap zoom on the game UI (pan-x pan-y lets panels scroll but never zoom the page) */
 body{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 html,body,button,#menu,#info,#help,#bottom,#lvl{touch-action:pan-x pan-y}
-#help .touch{display:none}
-@media (pointer:coarse){#help .touch{display:block}#help .mouse{display:none}}
 #toolchip.on{display:flex}#banner.on{display:flex}#goal.on{display:flex}#tip.on{display:block}#toast.on{display:block}#tut.on{display:block}#help.on{display:block}#info.on{display:block}#lvl.on{display:block}
 
 /* top-left status plate: coins, pet food (once pets are open), Farm level with its progress and what opens next */
@@ -662,21 +660,19 @@ applyUI();
 <div id="help" class="panel on">
     <button class="xbtn x" id="helpX" aria-label="Close help">X</button>
     <h2>HOW TO PLAY</h2>
-    <p>Pick the <b>Plant</b> tab on the bar at the bottom, choose a seed, then click a plot to plant it. Your farmer waters and picks your crops: coins right away, and the crops go into <b>Storage</b>.</p>
+    <p>Seeds live in the <b>Plant</b> tab on the bar at the bottom. Your farmer waters and picks the crops: coins right away, and the crops go into <b>Storage</b>.</p>
     <p>The <b>hoe</b> (Plant tab) tills grass into new plots. <b>Paths</b> make everyone walk faster. More tabs open as your Farm level grows: every skill level adds one.</p>
-    <p>Later you can build a <b>Feed pot</b> to cook pet food and a <b>Nest</b> to hatch pets, and much later a <b>Fishing pond</b>. Give each pet a job in the Pets tab. Buildings build themselves.</p>
-    <p>Mark trees with the <b>axe</b> and rocks with the <b>pickaxe</b>: workers chop and mine them. The <b>Workbench</b> and <b>Cauldron</b> turn what you find into planks, tools and brews. The <b>Notice board</b> has orders, and the <b>Sky balloon</b> takes pets on trips.</p>
+    <p>Later you can build a <b>Feed pot</b> to cook pet food and a <b>Nest</b> to hatch pets, and much later a <b>Fishing pond</b>. Each pet works the jobs set in the Pets tab. Buildings build themselves.</p>
+    <p>Workers chop the trees marked with the <b>axe</b> and mine the rocks marked with the <b>pickaxe</b>. The <b>Workbench</b> and <b>Cauldron</b> turn what you find into planks, tools and brews. The <b>Notice board</b> has orders, and the <b>Sky balloon</b> takes pets on trips.</p>
     <p>Plant <b>flowers</b> and build a <b>Beehive</b> for honey. Catch critters with the <b>bug net</b>; some only come out at night. <b>Decor</b> adds charm, so pets work longer between naps.</p>
     <p>The <b>Journal</b> shows what to try next. Milestones and full collection pages pay a reward.</p>
-    <p class="mouse">Drag to move around, right-drag to turn and tilt, scroll to zoom. RESET CAMERA is in Settings.</p>
-    <p class="touch">Drag one finger to move around. Pinch to zoom, twist two fingers to turn, slide two fingers up or down to tilt. Tap anything to see what it is. RESET CAMERA is in Settings.</p>
     <p>The farm only works while the game is open (a background tab counts).</p>
     <button class="tbtn go" id="helpOk"><span>GOT IT</span></button>
 </div>
 <div id="ver"></div>
 <div id="clock"></div>
 <div id="banner" class="pf" role="status"></div>
-<button id="goal" class="pf" title="What to try next (opens the Journal)"></button>
+<button id="goal" class="pf" title="The next goal in the Journal"></button>
 <input id="importFile" type="file" accept=".json,.txt,application/json" hidden>
 <div id="strip">
   <canvas id="view" aria-label="Your farm"></canvas>
@@ -714,9 +710,9 @@ applyUI();
 <div id="err">The 3D library did not load. Reload the page to try again.</div>
 <script src="vendor/three.min.js"></script>
 <!-- the version tag on every game file: bump it on each release so browsers fetch fresh copies (sprites follow it too) -->
-<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.15.1", "./js/view.js": "./js/view.js?v=1.15.1", "./js/sim.js": "./js/sim.js?v=1.15.1",
-  "./js/data.js": "./js/data.js?v=1.15.1", "./js/models.js": "./js/models.js?v=1.15.1", "./js/goals.js": "./js/goals.js?v=1.15.1", "./js/dev.js": "./js/dev.js?v=1.15.1", "./js/audio.js": "./js/audio.js?v=1.15.1", "./js/font.js": "./js/font.js?v=1.15.1",
-  "./js/arcade.js": "./js/arcade.js?v=1.15.1", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.15.1", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.15.1", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.15.1", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.15.1", "./js/frame_clock.js": "./js/frame_clock.js?v=1.15.1"}}</script>
+<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.15.2", "./js/view.js": "./js/view.js?v=1.15.2", "./js/sim.js": "./js/sim.js?v=1.15.2",
+  "./js/data.js": "./js/data.js?v=1.15.2", "./js/models.js": "./js/models.js?v=1.15.2", "./js/goals.js": "./js/goals.js?v=1.15.2", "./js/dev.js": "./js/dev.js?v=1.15.2", "./js/audio.js": "./js/audio.js?v=1.15.2", "./js/font.js": "./js/font.js?v=1.15.2",
+  "./js/arcade.js": "./js/arcade.js?v=1.15.2", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.15.2", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.15.2", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.15.2", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.15.2", "./js/frame_clock.js": "./js/frame_clock.js?v=1.15.2"}}</script>
 <script type="module">import './js/main.js';</script>
 </body>
 </html>
