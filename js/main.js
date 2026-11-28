@@ -27,7 +27,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.27.0';
+const VERSION = 'v1.27.1';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -590,7 +590,7 @@ function renderMenu() {
       .filter(t => t[2]).map(([id, label, , fresh]) => ({id, label, fresh}));
     const cur = dtabPick('crops', tabsVis);
     key = JSON.stringify([mOn && ALL.map(c => S.masteryStars(s, c.id)).join(''), tab, cur, tabsVis.map(t => t.id + t.fresh), tool, s.crops, m, lv('farming'), lv('beekeeping'), fl, selCard, ALL.map(c => S.canPay(s, {coins: c.unlock})), plantFilter, plantSort, Object.keys(s.cropsFound), s.cuts, s.items.sapling | 0, s.coins >= SAPLING_COST, Object.values(BUSHES).map(B => s.coins >= B.cut), ALL.map(c => S.cropAvailable(s, c).reason), s.coins >= S.hoeCost(s), s.coins >= ROAD.cost, s.coins >= FLOWER_COST, s.tools, Object.keys(USES).map(id => s.items[id] || 0), nk]);
-    if (key === menuKey) { patchGoals(); return; }
+    if (key === menuKey) return;
     html += dtabHtml('crops', tabsVis, cur);
     // the plants the player can plant or unlock now (rare seeds once found, land crops once that land is owned); a locked one only teases
     const inList = c => c.orchard ? S.isUnlocked(s, 'build:hive') : s.crops.includes(c.id) || !c.rare, cat = c => c.group;   // the orchard shows once bees open
@@ -602,13 +602,14 @@ function renderMenu() {
     } else if (cur === 'orchard') html += `<div class="cfil">${sortBtn}</div>`;
     const lvOf = c => c.orchard ? c.lvl + c.ord / 10 : c.tier ?? c.lvl, shown = c => plantFilter === 'all' || (plantFilter === 'new' ? !s.cropsFound[c.id] : cat(c) === plantFilter);
     const list = cur !== 'seeds' && cur !== 'orchard' ? [] : ALL.filter(c => !!c.orchard === (cur === 'orchard') && inList(c) && (cur === 'orchard' || shown(c))).sort((a, b) => plantSort === 'value' ? b.sell - a.sell || lvOf(a) - lvOf(b) : lvOf(a) - lvOf(b) || ALL.indexOf(a) - ALL.indexOf(b));
-    // every plant shows; one not bought yet is greyed, and one that cannot be bought now has a lock beside its reason (a harvest goal line starts with the lock)
+    // every plant shows; one not bought yet is greyed, one that cannot be bought now is only a silhouette
     for (const c of list) {
       const have = s.crops.includes(c.id), tr = `<span class="tr">${traitWord(c)}</span>`, why = have ? null : S.cropAvailable(s, c).reason;
-      const lk = `<span class="lk">${ico(UI.lock, 20, false)}`;
-      html += card({id: 'crop:' + c.id, icon: ico(produceArt(c), 32), name: c.name.toUpperCase(), lvb: have && m[c.id] ? m[c.id] : '', bar: have ? (m[c.id] || 0) / soil : null, extra: (why === 'harvest' ? goalSub(c, true) : '') + (have && mOn ? `<span class="sts">${starsHtml(S.masteryStars(s, c.id))}</span>` : ''),
-        sub: have ? tr + (c.seed ? priceSub({coins: S.seedCost(s, c)}) : 'FREE') : why === 'harvest' ? tr : why ? lk + lockText(c) + '</span>' : tr + `<span class="${S.canPay(s, {coins: c.unlock}) ? 'ok' : 'no'}">BUY ${coinI()}${fmt(c.unlock)}</span>`,
-        act: tool === c.id, state: have ? '' : 'grey', title: have ? `${c.name}: plots planted now / share of your fields` : why === 'harvest' ? `${c.name}: harvest the earlier plants first` : why ? `${c.name}: locked` : `${c.name}: unlock for ${c.unlock} coins`});
+      // a plant that cannot be bought yet shows only its silhouette: no name, reason or goal (Binaya, 2026-11-28: "Make locked plants not show any information. only an Silhouette.")
+      if (why) { html += card({id: 'crop:' + c.id, icon: ico(produceArt(c), 32), name: '', state: 'locked sil'}); continue; }
+      html += card({id: 'crop:' + c.id, icon: ico(produceArt(c), 32), name: c.name.toUpperCase(), lvb: have && m[c.id] ? m[c.id] : '', bar: have ? (m[c.id] || 0) / soil : null, extra: (have && mOn ? `<span class="sts">${starsHtml(S.masteryStars(s, c.id))}</span>` : ''),
+        sub: have ? tr + (c.seed ? priceSub({coins: S.seedCost(s, c)}) : 'FREE') : tr + `<span class="${S.canPay(s, {coins: c.unlock}) ? 'ok' : 'no'}">BUY ${coinI()}${fmt(c.unlock)}</span>`,
+        act: tool === c.id, state: have ? '' : 'grey', title: have ? `${c.name}: plots planted now / share of your fields` : `${c.name}: unlock for ${c.unlock} coins`});
     }
     if (cur === 'trees') {   // a sapling grows into a wild tree; a bush cutting is bought once, then each bush plants on grass
       html += card({id: 'tree:sapling', icon: itemIco('sapling', 32), name: 'SAPLING', lvb: s.items.sapling || '', sub: s.items.sapling ? 'x' + fmt(s.items.sapling) : priceSub({coins: SAPLING_COST}), act: tool === 'sapling', title: 'Grows into a tree on grass'});
@@ -788,17 +789,6 @@ const CWHERE = {shop: 'SEED SHOP', woods: 'MOSSY WOODS', flowers: 'FLOWER MEADOW
 const TRAIT_WORD = {orchard: 'NO WATER', classic: 'CLASSIC', fast: 'FAST', big: 'SLOW AND BIG', regrows: 'REGROWS', night: 'NIGHT BLOOM', thirsty: 'THIRSTY', dry: 'DRY', bee: 'BEE FLOWER', pet: 'PET TREAT'};
 // cards are narrow: a key plant says INGREDIENT there, and the info pane names the recipe (long)
 const traitWord = (c, long) => c.trait === 'lucky' ? 'LUCKY ' + MUTATIONS[c.arg].name.toUpperCase() : c.trait === 'key' ? (long ? 'INGREDIENT OF ' + RECIPES[c.arg].name.toUpperCase() : 'INGREDIENT') : TRAIT_WORD[c.trait];
-const lockText = c => { const r = S.cropAvailable(s, c).reason; return r === 'skill' ? 'BEEKEEPING ' + c.bk : r === 'level' ? (c.orchard ? 'FARM LV ' : 'FARMING ') + c.lvl : r === 'rare' ? 'EXPEDITIONS' : ''; };
-// harvest goals of a locked plant: one line each, "HARVEST 20 DEWPEA 12/20" with that plant's produce icon. Progress is patched in place (patchGoals).
-const goalText = g => `HARVEST ${g.n} ${S.cropById[g.id].name.toUpperCase()} ${g.have}/${g.n}`;
-const goalSub = (c, lock = false) => S.cropGoal(s, c).map(g => `<span class="gl ${g.done ? 'ok' : 'no'}" data-gl="${c.id}:${g.id}">${lock && !g.done ? ico(UI.lock, 20, false) : ico(produceArt(S.cropById[g.id]), 18)}<span>${goalText(g)}</span></span>`).join('');
-function patchGoals() {
-  for (const el of document.querySelectorAll('#grid [data-gl]')) {
-    const [cid, rid] = el.dataset.gl.split(':'), g = S.cropGoal(s, S.cropById[cid]).find(x => x.id === rid); if (!g) continue;
-    const t = el.lastElementChild, txt = goalText(g); if (t.textContent !== txt) t.textContent = txt;
-    el.classList.toggle('ok', g.done); el.classList.toggle('no', !g.done);
-  }
-}
 // volume sliders (Settings): patched in place, so a drag is never interrupted by a redraw
 function syncVol() {
   for (const v of document.querySelectorAll('.vol')) {
@@ -1084,6 +1074,7 @@ function infoFor(id) {
   }
   if (kind === 'crop' || ((kind === 'plant' || kind === 'mast') && s.cropsFound[v])) {
     const c = S.cropById[v], have = s.crops.includes(v), lvLock = S.cropLocked(s, c), gl = !have && !lvLock ? S.cropAvailable(s, c) : null;
+    if (kind === 'crop' && !have && S.cropAvailable(s, c).reason) return id + '|<div class="isil">' + ico(produceArt(c), 48) + '</div>';   // locked: only the silhouette
     if (c.orchard) {   // an orchard plant: grows, then fruits on a timer, never watered; its honey type is its own
       const bkLock = !!gl && gl.reason === 'skill';
       return [id, have, tool === v, S.canPay(s, {coins: c.unlock}), lvLock, bkLock, lv('beekeeping'), S.canReplant(s), S.masteryStars(s, v), S.pickedOf(s, v)].join() + `|<div class="itext"><b>${ico(produceArt(c), 24)}${c.name.toUpperCase()} · ORCHARD</b>${c.desc} Feeds hives when mature.${have ? '' : lvLock ? ` Opens at Farm level ${c.lvl}.` : bkLock ? ` Needs Beekeeping level ${c.bk} (you are ${lv('beekeeping')}).` : ` Seeds unlock for ${fmt(c.unlock)} coins.`}</div><div class="stl">
@@ -1608,10 +1599,7 @@ function pickSlot(id, sure) {
   if (kind === 'crop') {
     const c = S.cropById[v];
     if (s.crops.includes(v)) { setTool(tool === v ? null : v); A.ui('select'); }
-    else if (S.cropLocked(s, c)) { toast(c.orchard ? `${c.name} opens at Farm level ${c.lvl}.` : `${c.name} needs Farming level ${c.lvl}.`); A.ui('deny'); }
-    else if (S.cropAvailable(s, c).reason === 'skill') { toast(`${c.name} needs Beekeeping level ${c.bk}.`); A.ui('deny'); }
-    else if (S.cropAvailable(s, c).reason === 'rare') { toast(`${c.name} seeds come from expeditions.`); A.ui('deny'); }
-    else if (S.cropAvailable(s, c).reason === 'harvest') { toast(`Harvest more ${S.cropAvailable(s, c).goal.filter(g => !g.done).map(g => S.cropById[g.id].name).join(' and ')} first.`); A.ui('deny'); }
+    else if (S.cropAvailable(s, c).reason) A.ui('deny');   // locked: a silhouette that tells nothing
     else if (S.unlockCrop(s, v)) { toast(c.name + ' seeds unlocked.'); setTool(v); A.ui('buy'); }
     else { toast(`Unlocks for ${fmt(c.unlock)} coins.`); A.ui('deny'); }
     if (tool && s.tut < 2) openMenu(false);   // tutorial: get the menu out of the way of the field

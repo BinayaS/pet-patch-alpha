@@ -2153,37 +2153,8 @@ vec4 cropFx() {
   }
   const unroot = o => { root.remove(o); if (o.material) o.material.dispose(); };
 
-  // ground cells that change (tilled, back to grass, watered, dried out) crossfade: the old pixels lie on top and
-  // fade out. A window of cells round each changed cell is compared before and after the redraw (soil edges change too).
-  const SNAP = 5;
-  function groundSnap(x0, z0) {
-    const cv = document.createElement('canvas'); cv.width = cv.height = SNAP * 8; const g = cv.getContext('2d', {willReadFrequently: true});
-    for (let i = 0; i < SNAP; i++) for (let j = 0; j < SNAP; j++) {
-      const x = x0 + i, z = z0 + j, cx = Math.floor(x / CS), cz = Math.floor(z / CS), c = chunkV.get(cx + ',' + cz);
-      if (c) g.drawImage(c.g.canvas, (x - cx * CS) * 8, (z - cz * CS) * 8, 8, 8, i * 8, j * 8, 8, 8);
-    }
-    return cv;
-  }
-  function groundBefore(events) {
-    if (still()) return [];
-    const seen = new Set(), out = [];
-    for (const e of events) if (e.type === 'tile') {
-      const k = e.x + ',' + e.z; if (seen.has(k)) continue; seen.add(k);
-      const x0 = e.x - (SNAP >> 1), z0 = e.z - (SNAP >> 1); out.push({x0, z0, cv: groundSnap(x0, z0)});
-    }
-    return out;
-  }
-  function groundAfter(snaps) {
-    for (const {x0, z0, cv} of snaps) {
-      const a = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data, b = groundSnap(x0, z0).getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
-      let same = true; for (let i = 0; i < a.length && same; i++) same = a[i] === b[i];
-      if (same) continue;
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(SNAP, SNAP), aaMat(new THREE.MeshBasicMaterial({map: aa(new THREE.CanvasTexture(cv)), transparent: true, depthWrite: false,
-        polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4})));
-      m.rotation.x = -Math.PI / 2; m.position.set(x0 + SNAP / 2, 0.004, z0 + SNAP / 2); m.userData.am = 'xfade'; m.renderOrder = -1; root.add(m);
-      vanish(m, () => { root.remove(m); m.geometry.dispose(); m.material.map.dispose(); m.material.dispose(); });
-    }
-  }
+  // ground cells that change (tilled, back to grass, watered, dried out) change at once. The old crossfade laid an
+  // unlit copy of the old pixels on top, which flashed bright (Binaya, 2026-11-28: "Get rid of that flashing").
 
   // ---------- new land rises: a bought chunk's ground, cliffs and features rise from below in a wave ----------
   // The wave starts at the edge that touches land you already own and runs across the chunk. Everything moves by
@@ -2458,7 +2429,7 @@ vec4 cropFx() {
       curS = s; lim = bounds(s); landRefresh(s); updScreen();
       scene.fog.near = view.dist * HAZE.k0; scene.fog.far = view.dist * HAZE.k1;
       stepCam(dt); stepActive(s);   // the camera first: what is in view decides which chunks have views
-      const snaps = groundBefore(s.events); markEvents(s.events); sweep(); flushGround(); groundAfter(snaps); syncFeatures(s, now);
+      markEvents(s.events); sweep(); flushGround(); syncFeatures(s, now);
       s.events.length = 0; renderer.info.reset();
       syncSale(s); syncIsland(s); syncSky(s, now, dt); stepSale();
       spriteTilt.value = Math.tan(view.pitch * Math.PI / 180);      nightK = nightOn ? nightness(s.time) : 0; stepSky(nightK, now); stepWind(now); groundU.cloud.value = calmMQ.matches || !GQ().cloudShadow ? 0 : Math.max(0, 1 - nightK * 1.6);

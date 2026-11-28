@@ -1,6 +1,12 @@
 // What's new: one entry per released version, newest first. Written for players: plain short sentences.
 // To add a release, put a new entry on top (v, date, title, 2-6 items).
 export const CHANGELOG = [
+  {v: '1.27.1', date: '2026-11-28', title: 'Small fixes', items: [
+    'Watering or growing a crop no longer flashes the soil.',
+    'The NEXT goal button stays put when you click it, so it always opens the Journal.',
+    'Plants you cannot buy yet show only their silhouette.',
+    'The Plant panel tabs stay at the very top while the list scrolls.',
+  ]},
   {v: '1.27.0', date: '2026-11-28', title: 'The Battle Ring', items: [
     'Build the Battle Ring to start Sky Route battles. The balloon now does only trips.',
     'A trip and a Sky Route run can be out at the same time.',
