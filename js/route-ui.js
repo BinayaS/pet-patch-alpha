@@ -197,18 +197,19 @@ function build() {
 function open() {
   if (!root) build();
   const s = sv(); if (!s.battle.run) return;
-  U.on = true; root.hidden = false; document.documentElement.classList.add('rt-on');
+  U.on = true; root.hidden = false; document.documentElement.classList.add('rt-on'); C.A.setScene('route');
   if (s.battle.run.B) { render(); openFight(); return; }   // a fight was on (reload, or the map was closed mid-fight): it goes on
   afterAction();
 }
 function close() {
-  U.on = false; if (root) root.hidden = true; document.documentElement.classList.remove('rt-on'); chip();
+  U.on = false; if (root) root.hidden = true; document.documentElement.classList.remove('rt-on'); C.A.setScene('farm'); chip();
   C.refresh();
 }
 // the way back from the farm: a chip while a run exists and the map is closed
 function chip() {
   let c = document.getElementById('rtchip');
-  const on = !!(sv() && sv().battle.run) && !U.on;
+  const menu = document.getElementById('menu'), covered = !!menu && menu.classList.contains('open') && document.documentElement.classList.contains('mq-narrow');   // a phone's drawer fills the bottom: the chip waits
+  const on = !!(sv() && sv().battle.run) && !U.on && !covered;
   if (!on) { if (c) c.hidden = true; return; }
   if (!c) {
     c = document.createElement('button'); c.id = 'rtchip'; c.className = 'tbtn'; document.body.appendChild(c);
@@ -398,7 +399,7 @@ async function openFight() {
     const m = await import('./battle-ui.js'), pp = window.__pp;
     const items = () => { const out = {}; for (const b of run.R.bag) { const o = out[b.id] || (out[b.id] = {...RUN_ITEMS[b.id], n: 0}); o.n++; } return out; };
     const c = await m.openBattle(C.view.renderer, {battle: run.B, route: run.R.route, run: {act: a => V.act(s, a), foeTurn: () => V.foeTurn(s), items, finish: () => V.finishBattle(s)},
-      onClose() { if (pp) pp.bt = null; opening = false; if (U.on) { root.hidden = false; document.documentElement.classList.add('rt-on'); afterAction(); } C.save(); }});
+      onClose() { if (pp) pp.bt = null; opening = false; if (U.on) { C.A.setScene('route'); root.hidden = false; document.documentElement.classList.add('rt-on'); afterAction(); } C.save(); }});
     if (pp) pp.bt = c;
   } catch (e) { console.error('route battle:', e); opening = false; if (U.on) { root.hidden = false; document.documentElement.classList.add('rt-on'); } }
 }

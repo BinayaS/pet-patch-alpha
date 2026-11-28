@@ -7,6 +7,7 @@ import {CHUNK, HOE_COST, BUILDINGS, CROPS, FISH, ITEMS, RECIPES, SKILLS, SKILL_O
   FOOD_PRICE, UPGRADES, FISHING, SELL_RATE, LANDS, landAt, LAND_SPAWN, FEATURES, TREE_STAGE, TREE_YIELD, BUSHES, ORES,
   ROCK_STONE, TOOL_ORDER, TIERS, STATIONS, recipesFor, USES, ORDERS, EXPEDITIONS, MAX_CREW, PET_LV, HIT_TIME, CHARM, HIVE,
   CRITTERS, CRITTER_ORDER, CATCH, FLOWER_COST, ROAD, isNight, PLOT_YIELD, UNLOCKS, FARM_XP,
+  REGROW_G, NIGHT_GROW, DAY_GROW, BEE_PER, BEE_MAX, LUCKY_MUL,
   GRADES, LUCK, MUTATION, MUTATIONS, MUTATION_ORDER, GREENHOUSE, QUICK_GROW, HARDY_WET, TWIN_G, GIANT_N, HEARTY_FOOD, GOLDEN_MUL, GLOW_XP,
   STAT_ORDER, STATS, MOOD, PLAY, TRAITS, TRAIT_POOL, SOIL} from './data.js';
 import {CABS, CAB, ARCADE_BONUS, newArcade, normalizeArcade, playCost, startRun, act as arcAct, step as arcStep} from './arcade.js';
@@ -14,7 +15,7 @@ import {PET_BATTLE, MOVES, HELD, movesAt} from './battle-data.js';
 import {RIBBON_STALL} from './route-data.js';
 import {mods as badgeMods, newBattleSave, normalizeBattleSave, validMoves} from './voyage.js';   // voyage.js also imports sim.js: only functions, used after both have loaded
 
-export const SAVE_VERSION = 23;
+export const SAVE_VERSION = 24;
 export const cropById = Object.fromEntries(CROPS.map(c => [c.id, c]));
 export const fishById = Object.fromEntries(FISH.map(f => [f.id, f]));
 const CS = CHUNK.size;
@@ -31,7 +32,7 @@ export function newGame(seed) {
     skills: Object.fromEntries(Object.keys(SKILLS).map(k => [k, {xp: 0}])),
     stats: {harvested: 0, earned: 0, cooked: 0, caught: 0}, orphans: {},
     tools: Object.fromEntries(TOOL_ORDER.map(t => [t, 0])), orders: [], orderT: 0, trip: null,
-    found: {}, freeEggs: {}, log: {}, sell: {}, claimed: {}, seenFL: 1, almanac: {},
+    found: {}, cropsFound: {}, freeEggs: {}, log: {}, sell: {}, claimed: {}, seenFL: 1, almanac: {},
     arcade: newArcade(), battle: newBattleSave(),
   };
   addChunk(s, 0, 0, 'meadow');
@@ -696,7 +697,7 @@ export function paintTile(s, t, tool) {
     s._soil = null; ev(s, {type: 'tile', x: p.x, z: p.z, what: 'clear'}); return true;
   }
   // a seed in your hand plants the crop right away; with a Seed Shed the plot remembers it for the workers
-  const c = cropById[tool]; if (!c || !s.crops.includes(tool) || p.crop) return false;
+  const c = cropById[tool]; if (!c || !s.crops.includes(tool) || p.crop || !landOk(s, c, p)) return false;
   if (!canSeed(s, c)) return 'poor';
   s.coins = Math.max(0, s.coins - seedCost(s, c)); p.crop = newCrop(s, p, c); p.order = null; s.stats.planted = (s.stats.planted || 0) + 1;
   p.sign = canReplant(s) ? c.id : null;
@@ -753,8 +754,26 @@ export function buyUpgrade(s, id) {
   s.upgrades[id] = true; return true;
 }
 export const cropLocked = (s, c) => levelOf(s, 'farming') < c.lvl;
+// lifetime items picked of one crop (the Almanac's PICKED count; a Twin counts 2)
+export const pickedOf = (s, id) => (s.almanac[id] && s.almanac[id].n) || 0;
+// the harvest goal of a crop (data.js c.goal) with progress: [{id, n, have, done}], [] when it has none
+export const cropGoal = (s, c) => (c.goal || []).map(([id, n]) => { const have = pickedOf(s, id); return {id, n, have: Math.min(have, n), done: have >= n}; });
+// can the player have this crop now? {ok, reason}: reason is null, 'rare' (find the seed on an expedition), 'level' (Farming level),
+// 'land' (own a chunk of its land) or 'harvest' (pick enough of the earlier plants first; goal = cropGoal)
+export function cropAvailable(s, c) {
+  if (s.crops.includes(c.id)) return {ok: true, reason: null};
+  if (c.rare) return {ok: false, reason: 'rare'};
+  if (cropLocked(s, c)) return {ok: false, reason: 'level'};
+  if (c.land && !Object.values(s.lands).includes(c.land)) return {ok: false, reason: 'land'};
+  const goal = cropGoal(s, c); if (goal.some(g => !g.done)) return {ok: false, reason: 'harvest', goal};
+  return {ok: true, reason: null};
+}
+// land crops grow only on tilled soil of their land
+export const landOk = (s, c, t) => !c.land || landOf(s, t.x, t.z) === c.land;
+// how many different plants the player has ever picked (the Journal's PLANTS n/50)
+export const plantsFound = s => CROPS.filter(c => s.cropsFound[c.id]).length;
 export function unlockCrop(s, id) {
-  const c = cropById[id]; if (!c || c.rare || s.crops.includes(id) || cropLocked(s, c) || !pay(s, {coins: c.unlock})) return false;
+  const c = cropById[id]; if (!c || s.crops.includes(id) || !cropAvailable(s, c).ok || !pay(s, {coins: c.unlock})) return false;
   s.crops.push(id); return true;
 }
 // Sell spare pet food for coins (the bottom-bar convert button).
@@ -1058,17 +1077,22 @@ export function claim(s, key, reward) {
 export function hiveFlowers(s, b) {
   const c = (s._hf || (s._hf = new Map())).get(b.id);
   if (c && s.time - c.t < 5 && c.t <= s.time) return c.n;
-  let n = 0;
+  let n = 0; const plots4 = new Set();
   for (let dx = -HIVE.reach; dx <= HIVE.reach; dx++) for (let dz = -HIVE.reach; dz <= HIVE.reach; dz++) {
     const t = tileAt(s, b.x + dx, b.z + dz); if (!t) continue;
     if (t.n && t.n.k === 'flower' && t.n.g >= 1) n++;
-    else if (t.soil) { const p = plotAt(s, t.x, t.z); if (p && p.crop && p.crop.g >= 0.5) n += 0.5; }
+    else if (t.soil) {
+      const p = plotAt(s, t.x, t.z); if (p && p.crop && p.crop.g >= 0.5) n += 0.5;
+      if (p && p.crop && cropById[p.crop.id].bee) plots4.add(p);   // a growing or ripe bee flower
+    }
     else if (t.b && t.b !== b.id) { const o = buildingAt(s, t.x, t.z); if (o && o.kind === 'fpot' && ready(o)) n++; }
   }
-  s._hf.set(b.id, {n, t: s.time}); return n;
+  s._hf.set(b.id, {n, t: s.time, bee: Math.min(BEE_MAX, BEE_PER * plots4.size)}); return n;
 }
+// Bee flowers: each growing or ripe bee-flower plot within reach adds 10% to the hive's speed, up to +40%
+export const hiveBee = (s, b) => { hiveFlowers(s, b); return s._hf.get(b.id).bee; };
 // jars per second for a hive
-export const hiveRate = (s, b) => (HIVE.base + HIVE.per * Math.min(HIVE.flowers, hiveFlowers(s, b))) / HIVE.jar * (hasPerk(s, 'beekeeping', 0) ? 1.25 : 1);
+export const hiveRate = (s, b) => (HIVE.base + HIVE.per * Math.min(HIVE.flowers, hiveFlowers(s, b))) / HIVE.jar * (hasPerk(s, 'beekeeping', 0) ? 1.25 : 1) * (1 + hiveBee(s, b));
 function stepHives(s, dt) {
   for (const b of readyOf(s, 'hive')) {
     if (b.honey >= HIVE.max) continue;
@@ -1156,12 +1180,12 @@ function nearPlot(s, a, list, kind) {
   }
   return best;
 }
-const dry = t => t.crop && t.crop.g < 1 && t.crop.wet <= 0 && !t.res;
+const dry = t => t.crop && t.crop.g < 1 && t.crop.wet <= 0 && !t.res && !cropById[t.crop.id].dry;   // a Dry crop never needs water
 const ripe = t => t.crop && t.crop.g >= 1 && !t.res;
 // If you are broke and nothing grows, seeds are free so the farm can never stall.
 const broke = s => !plots(s).some(t => t.crop) && !s.agents.some(a => a.carry.length) && storedCount(s) === 0 && s.coins < Math.min(...s.crops.map(id => seedCost(s, cropById[id])));
 const canSeed = (s, c) => s.coins >= seedCost(s, c) || broke(s);
-const plantable = (s, t) => canReplant(s) && t.soil && t.sign && cropById[t.sign] && !t.crop && !t.res && canSeed(s, cropById[t.sign]);
+const plantable = (s, t) => canReplant(s) && t.soil && t.sign && cropById[t.sign] && !t.crop && !t.res && landOk(s, cropById[t.sign], t) && canSeed(s, cropById[t.sign]);
 const choppable = t => t.n && t.n.k === 'tree' && t.n.mark && t.n.g >= 1 && !t.res;
 const minable = t => t.n && t.n.k === 'rock' && t.n.mark && t.n.g >= 1 && !t.res;
 const forageable = (s, t) => t.n && t.n.k === 'bush' && t.n.g >= 1 && !t.res && levelOf(s, 'foraging') >= BUSHES[t.n.v].lvl;
@@ -1206,7 +1230,9 @@ const JOBS = {
             const cr = t.crop; t.crop = null;
             for (let i = 0; i < n; i++) a.carry.push(c.id);
             for (let i = 0; i < v.treats; i++) a.carry.push('treat');
-            if (hasMut(cr, 'twin') && !cr.tw) t.crop = {id: cr.id, g: TWIN_G, wet: 0, q: cr.q | 0, m: cr.m.slice(), r: 1, tw: 1};   // Twin: regrows once
+            s.cropsFound[c.id] = true;
+            if (c.regrow && (cr.hv | 0) < c.regrow - 1) t.crop = {id: cr.id, g: REGROW_G, wet: 0, q: cr.q | 0, m: cr.m.slice(), r: cr.r | 3, tw: 0, hv: (cr.hv | 0) + 1};   // Regrows: the crop stays at 60% for 3 harvests in all
+            else if (hasMut(cr, 'twin') && !cr.tw) t.crop ={id: cr.id, g: TWIN_G, wet: 0, q: cr.q | 0, m: cr.m.slice(), r: 1, tw: 1};   // Twin: regrows once
             a._last = c.id;
             t.sign = t.crop || canReplant(s) ? c.id : null;   // Seed Shed: the plot keeps its crop for the planters
             t.lg = canReplant(s) ? cr.q | 0 : 0;   // lineage: only a Seed Shed replants, so only then the grade is kept
@@ -1251,7 +1277,7 @@ const JOBS = {
       t.res = a.id; go(a, t.x + 1, t.z + 1);
       act(a, 0.6 * (1 - 0.15 * s.tools.hoe), () => {
         t.res = null; t._need = null; const c = cropById[t.sign];
-        if (c && t.soil && !t.crop && canSeed(s, c)) {
+        if (c && t.soil && !t.crop && landOk(s, c, t) && canSeed(s, c)) {
           s.coins = Math.max(0, s.coins - seedCost(s, c)); t.crop = newCrop(s, t, c, a); s.stats.planted = (s.stats.planted || 0) + 1; addXP(s, 'farming', 1, a); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'plant'});
         }
         this.left--;
@@ -1747,7 +1773,7 @@ function rollGrade(s, t, a) {
 }
 const newCrop = (s, t, c, a) => ({id: c.id, g: 0, wet: 0, q: rollGrade(s, t, a), m: [], r: 0});
 // how long a watering lasts; the Ripple Badge's wetMul applies here (s is optional: the dev tools call it with the crop only)
-export const wetFor = (c, s) => cropById[c.id].grow * WET_FOR * (hasMut(c, 'hardy') ? HARDY_WET : 1) * (s ? badgeMods(s).wetMul : 1);
+export const wetFor = (c, s) => cropById[c.id].grow * WET_FOR * (cropById[c.id].wetMul ?? 1) *(hasMut(c, 'hardy') ? HARDY_WET : 1) * (s ? badgeMods(s).wetMul : 1);
 // the 25% / 50% / 75% rolls: each checkpoint once, each empty slot rolls once
 function rollMutations(s, t, c) {
   if (!isUnlocked(s, 'sys:mutations')) return;
@@ -1756,9 +1782,10 @@ function rollMutations(s, t, c) {
     c.r |= 1 << i;
     for (let slot = c.m.length; slot < c.q; slot++) {
       const fq = forced(s, 'mutation');
-      if (fq === 'none' || (fq === undefined && rand(s) >= (c.wet > 0 ? MUTATION.wet : MUTATION.dry))) continue;
+      if (fq === 'none' || (fq === undefined && rand(s) >= (c.wet > 0 || cropById[c.id].dry ? MUTATION.wet : MUTATION.dry))) continue;
       const left = MUTATION_ORDER.filter(id => !c.m.includes(id)); if (fq !== undefined && !left.includes(fq)) continue;
-      const m = fq !== undefined ? fq : pickW(s, left, id => MUTATIONS[id].w);
+      const lucky = cropById[c.id].trait === 'lucky' ? cropById[c.id].arg : null;   // Lucky: that mutation is x3 as likely when one is picked
+      const m = fq !== undefined ? fq : pickW(s, left, id => MUTATIONS[id].w * (id === lucky ? LUCKY_MUL : 1));
       c.m.push(m); const al = almanacOf(s, c.id); if (!al.m.includes(m)) al.m.push(m);
       s.stats.mutated = (s.stats.mutated || 0) + 1;
       ev(s, {type: 'float', x: t.x + 1, z: t.z + 1, text: MUTATIONS[m].name + '!', color: GRADES[c.q].col}); ev(s, {type: 'mutation', x: t.x, z: t.z, id: m});
@@ -1775,9 +1802,11 @@ export function harvestValue(s, t) {
 }
 // crop growth speed from the Farming perk and the badges (the one place the Sprout Badge's growMul applies)
 const growRate = s => (hasPerk(s, 'farming', 1) ? 1.15 : 1) * badgeMods(s).growMul;
+// Night bloom crops grow x2 at night and x0.6 by day
+const nightMul = (s, C) => C.night ? (isNight(s.time) ? NIGHT_GROW : DAY_GROW) : 1;
 // seconds of watered growth still needed
 export function timeLeft(s, t) {
-  const c = t.crop, C = cropById[c.id], rate = growRate(s) * (t.fert > 0 ? USES.fertilizer.boost : 1) * (hasMut(c, 'quick') ? QUICK_GROW : 1);
+  const c = t.crop, C = cropById[c.id], rate = growRate(s) * nightMul(s, C) *(t.fert > 0 ? USES.fertilizer.boost : 1) * (hasMut(c, 'quick') ? QUICK_GROW : 1);
   return (1 - c.g) * C.grow / rate;
 }
 export function step(s, dt) {
@@ -1787,10 +1816,11 @@ export function step(s, dt) {
   const grow = growRate(s);
   if (on('crops')) for (const t of plots(s)) {
     const c = t.crop; if (!c || c.g >= 1) continue;
-    if (c.wet > 0) {
-      const was = c.g; c.wet -= dt; c.g = Math.min(1, c.g + dt * grow * (t.fert > 0 ? USES.fertilizer.boost : 1) * (hasMut(c, 'quick') ? QUICK_GROW : 1) / cropById[c.id].grow);
+    const C = cropById[c.id];
+    if (c.wet > 0 || C.dry) {   // a Dry crop grows without water
+      const was = c.g; if (!C.dry) c.wet -= dt; c.g = Math.min(1, c.g + dt * grow * nightMul(s, C) * (t.fert > 0 ? USES.fertilizer.boost : 1) * (hasMut(c, 'quick') ? QUICK_GROW : 1) / C.grow);
       if (c.q > 0) rollMutations(s, t, c);
-      if (c.wet <= 0 || (was < 0.5 && c.g >= 0.5) || c.g >= 1) ev(s, {type: 'tile', x: t.x, z: t.z, what: 'grow'});
+      if ((!C.dry && c.wet <= 0) || (was < 0.5 && c.g >= 0.5) || c.g >= 1) ev(s, {type: 'tile', x: t.x, z: t.z, what: 'grow'});
     }
   }
   if (on('features')) for (const t of featTiles(s)) growFeature(s, t, dt);
@@ -1923,6 +1953,13 @@ export const MIGRATIONS = {
     // v1.18: Heat is kept per route ({routeId: level}); it was one number that nothing ever raised
     if (s.battle && typeof s.battle === 'object') s.battle.heat = {};
     s.v = 23;
+  },
+  23(s) {
+    // v1.20: s.cropsFound = the plants the player has picked (the Journal's PLANTS n/50). The best signal an old save has: the
+    // Almanac count of crops picked, else the item log (every item the farm ever got), else a crop in storage.
+    s.cropsFound = {};
+    for (const c of CROPS) if (((s.almanac || {})[c.id] || {}).n > 0 || (s.log || {})[c.id] > 0 || (s.items || {})[c.id] > 0) s.cropsFound[c.id] = true;
+    s.v = 24;
   },
   17(s) {
     // v1.13: the farmer has a work list too: catching, farming, hauling, foraging, mining, fishing, all on
@@ -2140,6 +2177,7 @@ export function normalize(s) {
   s.tools = obj(s.tools); for (const k of TOOL_ORDER) s.tools[k] = Math.min(TIERS.length - 1, Math.floor(num(s.tools[k], 0, 0)));
   s.log = obj(s.log); for (const k in s.log) { s.log[k] = Math.floor(num(s.log[k], 0, 0)); if (!s.log[k]) delete s.log[k]; }
   s.found = obj(s.found); for (const k in s.found) s.found[k] = !!s.found[k];
+  s.cropsFound = obj(s.cropsFound); for (const k in s.cropsFound) if (!cropById[k] || !s.cropsFound[k]) delete s.cropsFound[k]; else s.cropsFound[k] = true;
   s.freeEggs = obj(s.freeEggs); for (const k in s.freeEggs) { s.freeEggs[k] = Math.floor(num(s.freeEggs[k], 0, 0)); if (!PETS[k] || !s.freeEggs[k]) delete s.freeEggs[k]; }
   s.sell = obj(s.sell); for (const k in s.sell) if (!ITEMS[k] || !s.sell[k]) delete s.sell[k];
   s.claimed = obj(s.claimed); for (const k in s.claimed) if (s.claimed[k]) s.claimed[k] = true; else delete s.claimed[k];
@@ -2166,7 +2204,7 @@ export function normalize(s) {
     if (t.crop && (!t.soil || !cropById[t.crop.id])) { orphan('crops', {x: t.x, z: t.z, crop: t.crop}); t.crop = null; }
     if (t.crop) {
       t.crop.g = num(t.crop.g, 0, 0); t.crop.wet = num(t.crop.wet, 0); t.crop.q = Math.min(3, Math.floor(num(t.crop.q, 0, 0))); t.crop.r = num(t.crop.r, 0, 0) & 7;
-      const m = arr(t.crop.m).filter((id, i, l) => MUTATIONS[id] && l.indexOf(id) === i); t.crop.m = m.slice(0, t.crop.q); t.crop.tw = t.crop.tw ? 1 : 0;
+      const m = arr(t.crop.m).filter((id, i, l) => MUTATIONS[id] && l.indexOf(id) === i); t.crop.m = m.slice(0, t.crop.q); t.crop.tw = t.crop.tw ? 1 : 0; t.crop.hv = Math.min(2, Math.floor(num(t.crop.hv, 0, 0)));
     }
     t.lg = Math.min(3, Math.floor(num(t.lg, 0, 0)));
     if (t.sign && !cropById[t.sign]) t.sign = null;

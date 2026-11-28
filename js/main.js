@@ -25,7 +25,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.19.3';
+const VERSION = 'v1.20.0';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -43,7 +43,7 @@ let wDrag = null, wSwallow = false;   // the work card being dragged (see wDown)
 let relAsk = null;  // the pet id whose RELEASE question is open
 let selB = null, selCard = null;   // the building clicked in the world (info panel), and the card picked in the drawer (detail pane)
 let tripTo = 'grove', tripCrew = new Set();          // the balloon panel's picks (not saved)
-let petView = 'cards', petSort = {col: 'name', dir: 1};   // Pets tab: cards or the SHEET table (the view is remembered, set once pref is ready)
+let petView = 'cards', petSort = {col: 'name', dir: 1}, taskPick = null, taskOpen = null;   // Pets tab: cards, the SHEET table or the TASKS list (the view is remembered, set once pref is ready); taskPick: the agent whose work picker is open; taskOpen: the one row whose chips are open on a phone
 let markOn = true;                                  // axe / pick drag: the first cell decides mark or unmark
 const QTY = [1, 10, 100];
 
@@ -113,7 +113,7 @@ async function prepareSlot() {
     else if (!rec && !have && e && e.at && !(curId === 1 && ls.get(OLD))) lostSlot = true;
   } catch (err) { idbFail(err); if (!ls.get(KEY) && e && e.at) lostSlot = true; }
 }
-petView = pref.get('petview', 'cards') === 'sheet' ? 'sheet' : 'cards';
+petView = ['sheet', 'tasks'].includes(pref.get('petview', 'cards')) ? pref.get('petview', 'cards') : 'cards';
 function load() {
   const cur = ls.get(KEY), old = !cur && curId === 1 && ls.get(OLD), bak = ls.get(BAK);
   for (const [src, txt] of [[KEY, cur], [OLD, old], [BAK, bak]]) {
@@ -438,10 +438,10 @@ function updateTabs() {
   }
 }
 // one card of the drawer: icon, name, price or state. sub = price / state html; lvb = a small count at the right edge
-function card({id, icon, name, sub = '', bar = null, state = '', act = false, lvb = '', title = ''}) {
+function card({id, icon, name, sub = '', bar = null, state = '', act = false, lvb = '', title = '', extra = ''}) {
   const u = id.startsWith('tease:') ? null : id;
   return `<button class="card${state ? ' ' + state : ''}${selCard === id ? ' sel' : ''}${act ? ' act' : ''}" data-slot="${id}" title="${title}">
-    <span class="ic">${icon}</span><span class="nm">${name}</span>${lvb !== '' ? `<i class="lvb">${lvb}</i>` : ''}${bar === null ? '' : `<span class="cbar"><i style="width:${Math.round(Math.min(1, Math.max(0, bar)) * 100)}%"></i></span>`}<span class="sub">${sub}</span>${u && newCard.has(u) ? '<i class="new">NEW</i>' : ''}</button>`;
+    <span class="ic">${icon}</span><span class="nm">${name}</span>${lvb !== '' ? `<i class="lvb">${lvb}</i>` : ''}${bar === null ? '' : `<span class="cbar"><i style="width:${Math.round(Math.min(1, Math.max(0, bar)) * 100)}%"></i></span>`}<span class="sub">${sub}</span>${extra}${u && newCard.has(u) ? '<i class="new">NEW</i>' : ''}</button>`;
 }
 let newCard = new Set();   // slot ids that show a NEW badge in the open tab (filled by renderMenu from newSet)
 const priceSub = (c, can = S.canPay(s, c)) => `<span class="${can ? 'ok' : 'no'}">${costHtml(c)}</span>`;
@@ -453,7 +453,7 @@ function renderMenu() {
   if (!menuOpen || !s) return;
   const pets = s.agents.filter(a => a.kind !== 'farmer'), fl = S.farmLevel(s), nk = [...newSet].join();
   let key, html = '';
-  $('menu').dataset.tab = tab; $('menu').classList.toggle('tbl', tab === 'pets' && petView === 'sheet' && pets.length > 0);   // the sheet needs a wider drawer
+  $('menu').dataset.tab = tab; $('menu').classList.toggle('tbl', tab === 'pets' && petView !== 'cards' && pets.length > 0); $('menu').classList.toggle('tsk', tab === 'pets' && petView === 'tasks' && pets.length > 0);   // the sheet needs a wider drawer
   $('menu').classList.toggle('nofood', !(S.isUnlocked(s, 'tab:pets') || s.food >= 1));
   newCard = new Set([...newSet].map(id => { const [k, v] = id.split(':'); return k === 'tool' ? (v === 'path' ? 'tool:road' : 'tool:' + v) : k === 'item' ? 'use:' + v : k === 'build' && v === 'land' ? 'tool:land' : id; }));
   if (tab === 'ledger') {   // patched in place, never redrawn (see renderLedger)
@@ -461,19 +461,28 @@ function renderMenu() {
   }
   if (tab === 'crops') {
     const {m, soil} = plantedCounts();
-    key = JSON.stringify([tab, tool, s.crops, m, lv('farming'), fl, selCard, CROPS.map(c => S.canPay(s, {coins: c.unlock})), s.coins >= S.hoeCost(s), s.coins >= ROAD.cost, s.coins >= FLOWER_COST, s.tools, Object.keys(USES).map(id => s.items[id] || 0), nk]);
-    if (key === menuKey) return;
+    key = JSON.stringify([tab, tool, s.crops, m, lv('farming'), fl, selCard, CROPS.map(c => S.canPay(s, {coins: c.unlock})), plantFilter, plantSort, Object.keys(s.cropsFound), Object.values(s.lands), CROPS.map(c => S.cropAvailable(s, c).reason), s.coins >= S.hoeCost(s), s.coins >= ROAD.cost, s.coins >= FLOWER_COST, s.tools, Object.keys(USES).map(id => s.items[id] || 0), nk]);
+    if (key === menuKey) { patchGoals(); return; }
     html += hd('SEEDS');
+    // the plants the player can plant or unlock now (rare seeds once found, land crops once that land is owned); a locked one only teases
+    const inList = c => s.crops.includes(c.id) || (!c.rare && ['harvest', null].includes(S.cropAvailable(s, c).reason)), cat = c => c.group;
+    const tabsOn = ['shop', 'woods', 'flowers', 'rare'].filter(g => CROPS.some(c => cat(c) === g && (inList(c) || s.cropsFound[c.id])));
+    if (plantFilter !== 'all' && plantFilter !== 'new' && !tabsOn.includes(plantFilter)) plantFilter = 'all';
+    html += `<div class="cfil">${[['all', 'ALL'], ['new', 'NEW'], ...tabsOn.map(g => [g, g.toUpperCase()])].map(([v, n]) => `<button class="sb${plantFilter === v ? ' on' : ''}" data-act="cfilter" data-v="${v}">${n}</button>`).join('')}<button class="sb" data-act="csort">SORT: ${plantSort.toUpperCase()}</button></div>`;
+    const lvOf = c => c.tier ?? c.lvl, shown = c => plantFilter === 'all' || (plantFilter === 'new' ? !s.cropsFound[c.id] : cat(c) === plantFilter);
+    const list = CROPS.filter(c => inList(c) && shown(c)).sort((a, b) => plantSort === 'value' ? b.sell - a.sell || lvOf(a) - lvOf(b) : lvOf(a) - lvOf(b) || CROPS.indexOf(a) - CROPS.indexOf(b));
     let next = null;
-    for (const c of CROPS) {
-      const have = s.crops.includes(c.id);
-      if (c.rare && !have) continue;   // rare seeds only show once found
-      if (!have && S.cropLocked(s, c)) { if (!next || c.lvl < next.lvl) next = c; continue; }
-      html += card({id: 'crop:' + c.id, icon: ico(produceArt(c), 32), name: c.name.toUpperCase(), lvb: have && m[c.id] ? m[c.id] : '', bar: have ? (m[c.id] || 0) / soil : null,
-        sub: have ? (c.seed ? priceSub({coins: S.seedCost(s, c)}) : 'FREE') : `<span class="${S.canPay(s, {coins: c.unlock}) ? 'ok' : 'no'}">BUY ${coinI()}${fmt(c.unlock)}</span>`,
-        act: tool === c.id, state: have ? '' : 'dim', title: have ? `${c.name}: plots planted now / share of your fields` : `${c.name}: unlock for ${c.unlock} coins`});
+    for (const c of CROPS) if (!s.crops.includes(c.id) && !c.rare && shown(c) && S.cropAvailable(s, c).reason === 'level' && (!next || c.lvl < next.lvl)) next = c;
+    for (const c of list) {
+      const have = s.crops.includes(c.id), tr = `<span class="tr">${traitWord(c)}</span>`;
+      if (!have && S.cropLocked(s, c)) continue;
+      const hv = !have && S.cropAvailable(s, c).reason === 'harvest';   // level and land are fine; the harvest goal is not met yet
+      html += card({id: 'crop:' + c.id, icon: ico(produceArt(c), 32), name: c.name.toUpperCase(), lvb: have && m[c.id] ? m[c.id] : '', bar: have ? (m[c.id] || 0) / soil : null, extra: hv ? goalSub(c) : '',
+        sub: tr + (have ? (c.seed ? priceSub({coins: S.seedCost(s, c)}) : 'FREE') : hv ? '' : `<span class="${S.canPay(s, {coins: c.unlock}) ? 'ok' : 'no'}">BUY ${coinI()}${fmt(c.unlock)}</span>`),
+        act: tool === c.id, state: have ? '' : 'dim', title: have ? `${c.name}: plots planted now / share of your fields` : hv ? `${c.name}: harvest the earlier plants first` : `${c.name}: unlock for ${c.unlock} coins`});
     }
-    if (next) html += card({id: 'crop:' + next.id, icon: ico(produceArt(next), 32), name: next.name.toUpperCase(), state: 'tease', sub: `<span class="lk">${ico(UI.lock, 20, false)}FARMING ${next.lvl}</span>`});
+    if (next) html += card({id: 'crop:' + next.id, icon: ico(produceArt(next), 32), name: next.name.toUpperCase(), state: 'tease', sub: `<span class="lk">${ico(UI.lock, 20, false)}${lockText(next)}</span>`});
+    if (!list.length && !next) html += `<div class="note">No plants here yet.</div>`;
     html += hd('TOOLS');
     const T = (t, id, icon, name, sub, title) => { if (S.toolUnlocked(s, t)) html += card({id, icon, name, sub, act: tool === t, title}); };
     T('hoe', 'tool:hoe', ico(hoeArt(), 32), 'HOE', priceSub({coins: S.hoeCost(s)}), 'Tills grass into plots');
@@ -513,7 +522,8 @@ function renderMenu() {
     const nests = S.builtOf(s, 'nest').length, kinds =Object.keys(PETS).filter(k => S.isUnlocked(s, 'egg:' + k));
     const homeFull = nests > 0 && S.homesFree(s) <= 0;
     key = JSON.stringify([tab, selCard, nests, S.homesUsed(s), fl, kinds.map(k => [S.eggCost(s, k), S.canPay(s, S.eggCost(s, k)), S.eggLocked(s, k)]), s.eggs.length,
-      pets.map(a => [a.name, a.baby, a.energy, a.speedLv, a.carryLv, a.mode, worksKey(a), S.petLevel(a)]), farmer ? [farmer.mode, worksKey(farmer)] : 0, nk, petView, petView === 'sheet' ? [petSort, petRows(s, petSort).map(a => a.id)] : 0]);
+      petView === 'tasks' ? [taskPick, taskOpen, pets.map(taskStruct), farmer ? taskStruct(farmer) : 0] :   // the TASKS list patches energy, status and switches in place, so only its shape is in the key
+      [pets.map(a => [a.name, a.baby, a.energy, a.speedLv, a.carryLv, a.mode, worksKey(a), S.petLevel(a)]), farmer ? [farmer.mode, worksKey(farmer)] : 0], nk, petView, petView === 'sheet' ? [petSort, petRows(s, petSort).map(a => a.id)] : 0]);
     if (key === menuKey) return;
     let eggs = hd(`${ico(['items8', 8, 0, 0], 20)} EGGS`, nests ? `<span class="rw">HOMES ${S.homesUsed(s)}/${nests}</span>` : '<span class="rw">BUILD A NEST FIRST</span>');
     if (homeFull) eggs += `<div class="note">Every pet needs a home, and every Nest is taken.</div>`;
@@ -523,8 +533,9 @@ function renderMenu() {
         sub: locked ? (PETS[k].badge ? 'NEEDS BADGE' : 'NOT FOUND') : free ? '<span class="ok">FREE</span>' : priceSub(c), title: locked ? (PETS[k].badge ? `${PETS[k].name}: needs the ${BADGES[PETS[k].badge].name}` : `${PETS[k].name}: not found yet`) : `${PETS[k].name} egg`});
     }
     const tz = teaserId(id => id.startsWith('egg:')); if (tz) eggs += teaserCard(tz);
-    let mine = hd(`${ico(ICON.heart, 20)} PETS ${pets.length}`, pets.length ? `<span class="pv"><button class="sb${petView === 'cards' ? ' on' : ''}" data-act="pview" data-v="cards">CARDS</button><button class="sb${petView === 'sheet' ? ' on' : ''}" data-act="pview" data-v="sheet">SHEET</button></span>` : '');
-    if (farmer && (petView === 'cards' || !pets.length)) mine += card({id: 'farmer:' + farmer.id, icon: ico(FARMER.art, 32), name: 'YOU', sub: workLabel(farmer).toUpperCase(), title: 'You, the farmer'});
+    let mine = hd(`${ico(ICON.heart, 20)} PETS ${pets.length}`, pets.length ? `<span class="pv"><button class="sb${petView === 'cards' ? ' on' : ''}" data-act="pview" data-v="cards">CARDS</button><button class="sb${petView === 'sheet' ? ' on' : ''}" data-act="pview" data-v="sheet">SHEET</button><button class="sb${petView === 'tasks' ? ' on' : ''}" data-act="pview" data-v="tasks">TASKS</button></span>` : '');
+    if (petView === 'tasks' && pets.length) mine += taskListHtml(s, farmer, pets);
+    else if (farmer && (petView === 'cards' || !pets.length)) mine += card({id: 'farmer:' + farmer.id, icon: ico(FARMER.art, 32), name: 'YOU', sub: workLabel(farmer).toUpperCase(), title: 'You, the farmer'});
     if (!pets.length) mine += `<div class="note">No pets yet. Pets live in Nests and take on the work the farm needs.</div>`;
     else if (petView === 'sheet') mine += petTableHtml(s, petSort);
     else for (const a of pets) {
@@ -558,7 +569,7 @@ function renderMenu() {
   } else if (tab === 'log') {
     const done = GOALS.map(g => goalDone(s, g)), nDone = done.filter(Boolean).length, next = nextGoals(s, 3);
     const jr = RUI.journal(s, openPage);
-    key = JSON.stringify([tab, done, s.log, selCard, s.claimed, showDone, openPage, fl, nk, jr.key]);
+    key = JSON.stringify([tab, done, s.log, selCard, s.claimed, showDone, openPage, fl, nk, jr.key, s.cropsFound]);
     if (key === menuKey) return;
     const goalRow = (g, i, tag) => `<button class="card goalrow${done[GOALS.indexOf(g)] ? ' got' : ''}" data-gotab="${tabOpen(g.tab) ? g.tab : ''}"><b>${tag}</b><span>${g.text}</span><span class="rw">${rewardHtml(g.reward)}</span></button>`;
     html = hd(`${ico(UI.page, 20, false)} NEXT UP`, `<span class="rw">${nDone}/${GOALS.length} DONE</span>`);
@@ -575,9 +586,17 @@ function renderMenu() {
       if (openPage === p.id) for (const id of p.ids) { const e = logEntry(id);
         html += card({id: 'log:' + id, icon: s.log[id] ? ico(e.art, 32) : ico(UI.lock, 20, false), name: s.log[id] ? e.name.toUpperCase() : '???', lvb: s.log[id] ? fmt(s.log[id]) : '', state: s.log[id] ? '' : 'dim', title: s.log[id] ? e.name : 'Not found yet'}); }
     }
+    // PLANTS n/50: every plant in roster order; the ones not picked yet are a dark shape with a ?
+    const nFound = S.plantsFound(s);
+    html += `<button class="hd" data-slot="page:plants" title="Every plant you have picked"><span>${openPage === 'plants' ? '- ' : '+ '}PLANTS ${nFound}/${CROPS.length}</span>${bar(nFound / CROPS.length)}</button>`;
+    if (openPage === 'plants') for (const c of CROPS) {
+      const got = !!s.cropsFound[c.id];
+      html += card({id: 'plant:' + c.id, icon: ico(produceArt(c), 32) + (got ? '' : '<i class="qm">?</i>'), name: got ? c.name.toUpperCase() : '???', state: got ? '' : 'locked',
+        sub: got ? `<span class="tr">${traitWord(c)}</span><span class="tr">${CWHERE[c.group]}</span><span>${coinI()}${fmt(c.sell)}</span>` : '', title: got ? `${c.name}: ${c.desc}` : 'Not picked yet'});
+    }
     html += jr.html;   // Sky Routes: Badges and Field Guide
   } else {
-    key = JSON.stringify([tab, s.stats, Math.floor((Date.now() - lastSaved) / 10000), readOnly, nightLook, cinePref, dayPart(), uiZ(), pref.get('ui', '1'), theme()]);
+    key = JSON.stringify([tab, s.stats, Math.floor((Date.now() - lastSaved) / 10000), readOnly, nightLook, cinePref, dayPart(), uiZ(), pref.get('ui', '1'), theme(), gfxPref(), view ? view.gfx.tier : '']);
     if (key === menuKey) return;
     html = `<div class="set"><button class="sb" data-act="title">TITLE MENU</button><button class="sb" data-act="cam">RESET CAMERA</button><button class="sb" data-act="help">HOW TO PLAY</button></div>
       <div class="set"><span>SOUND</span>${[['master', 'MASTER'], ['music', 'MUSIC'], ['sfx', 'EFFECTS']].map(([k, n]) => `<div class="vol" data-vol="${k}"><span>${n}</span><div class="vtrack" role="slider" aria-label="${n} volume" aria-valuemin="0" aria-valuemax="100"><i></i><u></u></div><b></b></div>`).join('')}</div>
@@ -585,6 +604,7 @@ function renderMenu() {
         <p>${readOnly ? 'Not saving (see the message at the top).' : lastSaved ? 'Saved ' + secs((Date.now() - lastSaved) / 1000) + ' ago. ' : ''}Saves stay in this browser; export one to keep a copy or move it.</p></div>
       <div class="set"><button class="sb" data-act="ui">UI SIZE: ${Math.round((window.uiSize || 1) * 100)}%</button><p>The size of buttons, panels and text. ${UI_SIZES.filter(uiFits).length < UI_SIZES.length ? 'Sizes that would not fit this screen are skipped.' : ''}</p></div>
       <div class="set"><button class="sb" data-act="theme">THEME: ${theme().toUpperCase()}</button><button class="sb${nightLook ? ' on' : ''}" data-act="night">NIGHT LOOK: ${nightLook ? 'ON' : 'OFF'}</button><p>${dayPart()}. A day is ${DAY / 60} minutes of play; some critters only come out at night. Turning the look off keeps the clock.</p></div>
+      <div class="set"><button class="sb" data-act="gfx">GRAPHICS: ${gfxPref().toUpperCase()}</button><p>${gfxPref() === 'auto' ? 'Auto picks the look for this device and lowers it if the game runs slowly. Now: ' + (view ? view.gfx.tier : 'high').toUpperCase() + '.' : 'Low draws the least and saves power. High draws everything.'}</p></div>
       <div class="set"><button class="sb${cinePref ? ' on' : ''}" data-act="cine">CINEMATIC CAMERA: ${cinePref ? 'ON' : 'OFF'}</button><p>When you rest, the camera drifts slowly around your farm.</p></div>
       <div class="set"><p>Crops picked: ${fmt(s.stats.harvested)} · fish caught: ${fmt(s.stats.caught)} · trees chopped: ${fmt(s.stats.chopped || 0)} · rocks mined: ${fmt(s.stats.mined || 0)} · orders: ${fmt(s.stats.orders || 0)} · trips: ${fmt(s.stats.trips || 0)} · honey: ${fmt(s.stats.honey || 0)} · critters caught: ${fmt(s.stats.critters || 0)} · flowers planted: ${fmt(s.stats.flowers || 0)} · coins earned: ${fmt(s.stats.earned)} · food cooked: ${fmt(s.stats.cooked)} · ${VERSION}</p></div>`;
   }
@@ -600,6 +620,22 @@ function renderMenu() {
   updateTabs();
 }
 let openPage = null;   // Journal: the collection page whose cards are showing
+let plantFilter = 'all', plantSort = 'level';   // the seed drawer: group tab and sort
+const CWHERE = {shop: 'SEED SHOP', woods: 'MOSSY WOODS', flowers: 'FLOWER MEADOW', rare: 'EXPEDITIONS'};
+const TRAIT_WORD = {classic: 'CLASSIC', fast: 'FAST', big: 'SLOW AND BIG', regrows: 'REGROWS', night: 'NIGHT BLOOM', thirsty: 'THIRSTY', dry: 'DRY', bee: 'BEE FLOWER', pet: 'PET TREAT'};
+// cards are narrow: a key plant says INGREDIENT there, and the info pane names the recipe (long)
+const traitWord = (c, long) => c.trait === 'lucky' ? 'LUCKY ' + MUTATIONS[c.arg].name.toUpperCase() : c.trait === 'key' ? (long ? 'INGREDIENT OF ' + RECIPES[c.arg].name.toUpperCase() : 'INGREDIENT') : TRAIT_WORD[c.trait];
+const lockText = c => { const r = S.cropAvailable(s, c).reason; return r === 'level' ? 'FARMING ' + c.lvl : r === 'land' ? 'NEEDS ' + LANDS[c.land].label : r === 'rare' ? 'EXPEDITIONS' : ''; };
+// harvest goals of a locked plant: one line each, "HARVEST 20 DEWPEA 12/20" with that plant's produce icon. Progress is patched in place (patchGoals).
+const goalText = g => `HARVEST ${g.n} ${S.cropById[g.id].name.toUpperCase()} ${g.have}/${g.n}`;
+const goalSub = c => S.cropGoal(s, c).map(g => `<span class="gl ${g.done ? 'ok' : 'no'}" data-gl="${c.id}:${g.id}">${ico(produceArt(S.cropById[g.id]), 18)}<span>${goalText(g)}</span></span>`).join('');
+function patchGoals() {
+  for (const el of document.querySelectorAll('#grid [data-gl]')) {
+    const [cid, rid] = el.dataset.gl.split(':'), g = S.cropGoal(s, S.cropById[cid]).find(x => x.id === rid); if (!g) continue;
+    const t = el.lastElementChild, txt = goalText(g); if (t.textContent !== txt) t.textContent = txt;
+    el.classList.toggle('ok', g.done); el.classList.toggle('no', !g.done);
+  }
+}
 // volume sliders (Settings): patched in place, so a drag is never interrupted by a redraw
 function syncVol() {
   for (const v of document.querySelectorAll('.vol')) {
@@ -641,6 +677,9 @@ function dayPart() {
   return `Day ${d}, ${n >= 1 ? 'night' : n > 0 ? (p < 0.75 ? 'evening' : 'dawn') : p < 0.29 ? 'morning' : 'afternoon'}`;
 }
 let nightLook = pref.get('night', '1') !== '0';
+// graphics tier: bramble.gfx = auto | low | medium | high (per device, not in the farm save); bramble.gfx.auto = the tier Auto stepped down to; ?gfx=low|medium|high forces one for tests
+const GFX_PICKS = ['auto', 'low', 'medium', 'high'], gfxQuery = new URLSearchParams(location.search).get('gfx');
+const gfxPref = () => { const v = ls.get('bramble.gfx'); return GFX_PICKS.includes(v) ? v : 'auto'; };
 let cinePref = pref.get('cine', '0') === '1', cineForce = false;   // cineForce: a test turned the orbit on (test pages never orbit by themselves)
 // UI size: index.html's applyUI() zooms the page by uiZ (the 3D view is zoomed back). Screen points (mouse, projected
 // world points, getBoundingClientRect) are real px: divide by uiZ before using them as CSS positions.
@@ -828,10 +867,10 @@ function infoFor(id) {
   if (!id) return null;
   if (id.startsWith('tease:')) { const u = id.slice(6), a = unlockInfo(u); return [id, S.farmLevel(s)].join() + `|<div class="itext"><b>${ico(UI.lock, 20, false)}${a.name.toUpperCase()}</b>Opens at Farm level ${S.unlockLevel(u)} (you are ${S.farmLevel(s)}). All skill XP fills the Farm level bar.</div>`; }
   const [kind, v] = id.split(':');
-  if (kind === 'crop') {
-    const c = S.cropById[v], have = s.crops.includes(v), lvLock = S.cropLocked(s, c);
-    const top = `<div class="itext"><b>${ico(produceArt(c), 24)}${c.name.toUpperCase()}</b>${c.desc}${have ? '' : lvLock ? ` Needs Farming level ${c.lvl} (you are ${lv('farming')}).` : ` Seeds unlock for ${fmt(c.unlock)} coins.`}</div>`;
-    return [id, have, tool === v, S.canPay(s, {coins: c.unlock}), lvLock, S.canReplant(s)].join() + '|' + top + `<div class="stl">
+  if (kind === 'crop' || (kind === 'plant' && s.cropsFound[v])) {
+    const c = S.cropById[v], have = s.crops.includes(v), lvLock = S.cropLocked(s, c), gl = !have && !lvLock ? S.cropAvailable(s, c) : null, gLock = !!gl && gl.reason === 'harvest';
+    const top = `<div class="itext"><b>${ico(produceArt(c), 24)}${c.name.toUpperCase()} · ${traitWord(c, true)}</b>${c.desc}${c.land ? ` Grows only in the ${LANDS[c.land].name.toLowerCase()}.` : ''}${have ? '' : lvLock ? ` Needs Farming level ${c.lvl} (you are ${lv('farming')}).` : gLock ? ' Harvest ' + gl.goal.map(g => `${g.n} ${S.cropById[g.id].name}`).join(' and ') + ' first.' : ` Seeds unlock for ${fmt(c.unlock)} coins.`}</div>`;
+    return [id, have, tool === v, S.canPay(s, {coins: c.unlock}), lvLock, gLock && gl.goal.map(g => g.have).join('/'), S.canReplant(s)].join() + '|' + top + `<div class="stl">
       <span>${ico(UI.clock, 18, false)}GROWS IN</span><b>${clock(c.grow)}</b><span>${ico(ICON.drop, 18)}WATERINGS</span><b>x${Math.ceil(1 / WET_FOR)}</b>
       <span>${ico(ICON.seeds, 18)}SEED COST</span><b>${S.seedCost(s, c) || 'FREE'}</b><span>${ico(produceArt(c), 18)}PICK GIVES</span><b>x${PLOT_YIELD}</b>
       ${have && !S.canReplant(s) ? `<span>${ico(ICON.sign, 18)}REPLANTING</span><b>SEED SHED</b>` : ''}<span>${coinI()}SELLS FOR</span><b>${c.sell} each</b><span>${ico(UI.star, 18, false)}FARMING XP</span><b>${c.xp}</b><span>${foodI()}PET FOOD</span><b>${c.food}</b></div>`;
@@ -1057,7 +1096,7 @@ function patchPanel(el, r, pre = '', post = '') {
 // the action button under a selected card (the card click does the same; this one also works on a touch screen)
 function actionFor(id) {
   const [kind, ...rest] = id.split(':'), v = rest.join(':'), go = (label, cost, can = true, dis = false) => `<button class="tbtn go${can ? '' : ' no'}" data-do="${id}" ${dis ? 'disabled' : ''}><span>${label}</span><span class="c">${cost || ''}</span></button>`;
-  if (kind === 'crop') { const c = S.cropById[v]; if (s.crops.includes(v)) return go(tool === v ? 'PUT AWAY' : 'USE THIS SEED'); if (S.cropLocked(s, c)) return ''; return go('UNLOCK SEEDS', costHtml({coins: c.unlock}), S.canPay(s, {coins: c.unlock})); }
+  if (kind === 'crop') { const c = S.cropById[v]; if (s.crops.includes(v)) return go(tool === v ? 'PUT AWAY' : 'USE THIS SEED'); if (S.cropLocked(s, c) || S.cropAvailable(s, c).reason === 'harvest') return ''; return go('UNLOCK SEEDS', costHtml({coins: c.unlock}), S.canPay(s, {coins: c.unlock})); }
   if (kind === 'item') { const n = s.items[v] || 0; return ITEMS[v] ? `<div class="jobs">${bbtn(`data-sell="${v}" data-n="1"`, `<span>SELL 1</span><span class="c">${coinI()}${S.sellPrice(v)}</span>`, false, !n)}${bbtn(`data-sell="${v}" data-n="all"`, `<span>SELL ALL</span><span class="c">${coinI()}${fmt(S.sellPrice(v) * n)}</span>`, false, !n)}</div>` : ''; }
   if (kind === 'tool' || kind === 'use') return go((kind === 'tool' ? tool === v : tool === 'use:' + v) ? 'PUT AWAY' : 'USE');
   if (kind === 'build') { const d = BUILDINGS[v], max = S.atBuildMax(s, v), c = S.buildCost(s, v); return go(tool === 'build:' + v ? 'PUT AWAY' : 'PLACE IT', max ? 'MAX' : costHtml(c), S.canPay(s, c), max); }
@@ -1220,6 +1259,54 @@ function syncPetTable() {
     }
   }
 }
+// ---------- Pets tab TASKS view: every pet's work and sub-tasks in one list (the same sim calls as the pet panel) ----------
+// Rendered once per shape (taskStruct); syncPetTasks patches energy, status, switches and counts in place, so a button is never rebuilt under the cursor.
+const taskStruct = a => [a.id, a.name, a.baby, a.mode === 'away', a.works.map(e => e.w + (e.on ? '+' : '-') + e.subs.map(x => x.j).join('.')).join()];
+function pickWork(a, w) {   // the work becomes the top enabled one (on, first in the list); the others keep their place as fall-backs. DAY OFF turns every work off.
+  if (a.mode === 'away') return;
+  if (w === 'off') { for (const e of a.works.filter(e => e.on)) S.toggleWork(s, a.id, e.w, false); toast(`${a.name}: day off.`); return; }
+  const e = a.works.find(e => e.w === w); if (!e) return;
+  if (!e.on) S.toggleWork(s, a.id, w, true);
+  S.orderWorks(s, a.id, w, 0); toast(`${a.name}: ${WORK_LABELS[w].toLowerCase()} first.`);
+}
+function taskSummary() {
+  const n = new Map(), add = k => n.set(k, (n.get(k) || 0) + 1);
+  for (const a of s.agents) if (a.kind !== 'farmer') add(a.mode === 'away' ? 'AWAY' : a.mode === 'rest' || a.mode === 'tohome' ? 'RESTING' : S.workNow(a) ? WORK_LABELS[S.workNow(a)].toUpperCase() : 'DAY OFF');
+  return [...n].map(([k, v]) => `<span class="tc"><b>${v}</b>${k}</span>`).join('');
+}
+function taskRowHtml(a) {
+  const away = a.mode === 'away', me = a.kind === 'farmer', id = (me ? 'farmer:' : 'pet:') + a.id, main = a.works.find(e => e.on);
+  const opts = taskPick === a.id ? `<div class="topt">${a.works.map(e => `<button class="tbtn${e === main ? ' on' : ''}" data-act="tpick" data-id="${a.id}" data-w="${e.w}">${WORK_LABELS[e.w].toUpperCase()}</button>`).join('')}<button class="tbtn${main ? '' : ' on'}" data-act="tpick" data-id="${a.id}" data-w="off">DAY OFF</button></div>` : '';
+  const groups = a.works.filter(e => e.on && e.subs.length > 1).map(e => `<div class="tgrp"><span class="tgl">${WORK_LABELS[e.w].toUpperCase()}</span>${e.subs.map(x =>
+    `<button class="tchip${x.on ? ' on' : ''}" data-act="tsub" data-id="${a.id}" data-w="${e.w}" data-j="${x.j}" aria-pressed="${x.on}" ${away ? 'disabled' : ''}>${SUB_LABELS[x.j].toUpperCase()}</button>`).join('')}</div>`).join('');
+  const then = a.works.filter(e => e.on && e !== main && e.subs.length < 2).map(e => WORK_LABELS[e.w].toUpperCase());
+  const l2 = groups + (then.length ? `<div class="tgrp"><span class="tgl">THEN</span><span class="tth">${then.join(', ')}</span></div>` : '');
+  return `<div class="trow${selCard === id ? ' sel' : ''}${taskOpen === a.id ? ' open' : ''}" data-pid="${a.id}"><div class="tl1">
+    <button class="tname" data-slot="${id}" title="${me ? 'You, the farmer' : a.name}">${ico(petArt(a), 32)}<span>${me ? 'YOU' : a.name.toUpperCase()}</span>${me ? '' : `<b data-tlv>LV ${S.petLevel(a)}</b>`}</button>
+    ${me ? '<span class="ten"></span>' : `<div class="ten">${bar(Math.max(0, a.energy) / S.cyclesOf(a, s))}</div>`}
+    <button class="tbtn twk${taskPick === a.id ? ' on' : ''}" data-act="topen" data-id="${a.id}" ${away ? 'disabled' : ''} aria-label="Change work"><span data-twk>${workLabel(a).toUpperCase()}</span></button>
+    <span class="tst" data-tst>${statusOf(a)}</span>${l2 ? `<button class="tbtn tmore${taskOpen === a.id ? ' on' : ''}" data-act="tmore" data-id="${a.id}" aria-expanded="${taskOpen === a.id}">TASKS</button>` : ''}</div>${opts}${l2 ? `<div class="tl2">${l2}</div>` : ''}</div>`;
+}
+function taskListHtml(s, farmer, pets) {
+  return `<div class="tasks"><div class="tsum">${taskSummary()}</div>${[...(farmer ? [farmer] : []), ...pets].map(taskRowHtml).join('')}</div>`;
+}
+function syncPetTasks() {
+  const root = s && menuOpen && tab === 'pets' && petView === 'tasks' ? $('grid').querySelector('.tasks') : null; if (!root) return;
+  const put = (el, t) => { if (el && el.textContent !== t) el.textContent = t; };
+  const sum = root.querySelector('.tsum'), h = taskSummary(); if (sum._k !== h) { sum._k = h; sum.innerHTML = h; }
+  for (const row of root.querySelectorAll('.trow')) {
+    const a = s.agents.find(x => x.id === +row.dataset.pid); if (!a) continue;
+    if (a.kind !== 'farmer') {
+      put(row.querySelector('[data-tlv]'), 'LV ' + S.petLevel(a));
+      const f = row.querySelector('.ten .gbar i'), w = Math.round(100 * Math.max(0, Math.min(1, a.energy / S.cyclesOf(a, s)))) + '%'; if (f && f.style.width !== w) f.style.width = w;
+    }
+    put(row.querySelector('[data-twk]'), workLabel(a).toUpperCase()); put(row.querySelector('[data-tst]'), statusOf(a));
+    for (const c of row.querySelectorAll('.tchip')) {
+      const e = a.works.find(e => e.w === c.dataset.w), x = e && e.subs.find(x => x.j === c.dataset.j), on = !!(x && x.on);
+      if (c.classList.contains('on') !== on) { c.classList.toggle('on', on); c.setAttribute('aria-pressed', on); }
+    }
+  }
+}
 const worksKey = a => S.workNow(a) + ':' + a.works.map(e => e.w + (e.on ? '+' : '-') + e.subs.map(x => x.j[0] + (x.on ? '+' : '-')).join('')).join();
 const workLabel = a => a.mode === 'away' ? 'Away' : S.workNow(a) ? WORK_LABELS[S.workNow(a)] : 'Day off';
 function statusOf(a) {
@@ -1245,7 +1332,7 @@ $('menu').addEventListener('pointerleave', () => { hover = null; renderInfo(); }
 // one card was picked. Spending cards (eggs, upgrades, new seeds) need a second click or the button in the detail pane.
 function pickSlot(id, sure) {
   const [kind, ...rest] = id.split(':'), v = rest.join(':');   // log ids can hold a colon ('c:moth')
-  const spend = kind === 'egg' || kind === 'up' || (kind === 'crop' && !s.crops.includes(v) && !S.cropLocked(s, S.cropById[v]));
+  const spend = kind === 'egg' || kind === 'up' || (kind === 'crop' && !s.crops.includes(v) && !S.cropLocked(s, S.cropById[v]) && S.cropAvailable(s, S.cropById[v]).reason !== 'harvest');
   const again = selCard === id; selCard = id;
   if (kind === 'goals') { showDone = !showDone; A.ui('click'); return; }
   if (kind === 'page') { openPage = openPage === v ? null : v; A.ui('click'); return; }
@@ -1256,6 +1343,7 @@ function pickSlot(id, sure) {
     const c = S.cropById[v];
     if (s.crops.includes(v)) { setTool(tool === v ? null : v); A.ui('select'); }
     else if (S.cropLocked(s, c)) { toast(`${c.name} needs Farming level ${c.lvl}.`); A.ui('deny'); }
+    else if (S.cropAvailable(s, c).reason === 'harvest') { toast(`Harvest more ${S.cropAvailable(s, c).goal.filter(g => !g.done).map(g => S.cropById[g.id].name).join(' and ')} first.`); A.ui('deny'); }
     else if (S.unlockCrop(s, v)) { toast(c.name + ' seeds unlocked.'); setTool(v); A.ui('buy'); }
     else { toast(`Unlocks for ${fmt(c.unlock)} coins.`); A.ui('deny'); }
     if (tool && s.tut < 2) openMenu(false);   // tutorial: get the menu out of the way of the field
@@ -1293,9 +1381,15 @@ $('menu').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || b.disabled || e.target.closest('#detail') || b.id === 'menuX') return;
   if (b.dataset.gotab !== undefined) { A.ui('click'); if (b.dataset.gotab) openMenu(true, b.dataset.gotab); return; }
   if (b.dataset.slot) pickSlot(b.dataset.slot, false);
-  else if (b.dataset.act === 'pview') { petView = b.dataset.v === 'sheet' ? 'sheet' : 'cards'; pref.set('petview', petView); A.ui('click');
+  else if (b.dataset.act === 'topen') { const id = +b.dataset.id; taskPick = taskPick === id ? null : id; A.ui('click'); }
+  else if (b.dataset.act === 'tmore') { const id = +b.dataset.id; taskOpen = taskOpen === id ? null : id; A.ui('click'); }
+  else if (b.dataset.act === 'tpick') { taskPick = null; const a = s.agents.find(a => a.id === +b.dataset.id); if (a) pickWork(a, b.dataset.w); A.ui('click'); }
+  else if (b.dataset.act === 'tsub') { const a = s.agents.find(a => a.id === +b.dataset.id); if (a) S.toggleSub(s, a.id, b.dataset.w, b.dataset.j); A.ui('click'); }
+  else if (b.dataset.act === 'pview') { petView = ['sheet', 'tasks'].includes(b.dataset.v) ? b.dataset.v : 'cards'; taskPick = null; pref.set('petview', petView); A.ui('click');
     if (petView === 'sheet') queueMicrotask(() => { const g = $('grid'), t = g.querySelector('.ptab'); if (t) g.scrollTop += t.getBoundingClientRect().top - g.getBoundingClientRect().top - 44; }); }   // after the redraw: bring the table into view
   else if (b.dataset.act === 'psort') { const c = b.dataset.col; petSort = petSort.col === c ? {col: c, dir: -petSort.dir} : {col: c, dir: PCOLS.find(x => x.id === c).text ? 1 : -1}; A.ui('click'); }
+  else if (b.dataset.act === 'cfilter') { plantFilter = b.dataset.v; A.ui('click'); }
+  else if (b.dataset.act === 'csort') { plantSort = plantSort === 'level' ? 'value' : 'level'; A.ui('click'); }
   else if (b.dataset.act === 'title') { save(); A.ui('click'); showTitle(); }
   else if (b.dataset.act === 'cam') { view.reset(); A.ui('click'); }
   else if (b.dataset.act === 'help') { showUI($('help'), true); pref.set('help', '1'); A.ui('click'); }
@@ -1305,6 +1399,7 @@ $('menu').addEventListener('click', e => {
   }
   else if (b.dataset.act === 'theme') { pref.set('theme', THEMES[(THEMES.indexOf(theme()) + 1) % THEMES.length]); window.applyTheme(); A.ui('click'); }
   else if (b.dataset.act === 'cine') { cinePref = !cinePref; pref.set('cine', cinePref ? '1' : '0'); A.ui('click'); }
+  else if (b.dataset.act === 'gfx') { const L = GFX_PICKS, n = L[(L.indexOf(gfxPref()) + 1) % L.length]; ls.set('bramble.gfx', n); ls.del('bramble.gfx.auto'); view.setGfx(n, 'high'); gfxMon.reset(); A.ui('click'); }   // a new pick forgets what Auto stepped down to
   else if (b.dataset.act === 'night') { nightLook = !nightLook; pref.set('night', nightLook ? '1' : '0'); view.setNight(nightLook); A.ui('click'); }
   else if (b.dataset.act === 'export') exportSave();
   else if (b.dataset.act === 'import') $('importFile').click();
@@ -1670,7 +1765,9 @@ function featText(t) {
 }
 let warned = '';
 const warnOnce = msg => { if (warned !== msg) { warned = msg; toast(msg); } };
+let placedRun = null;   // buildings placed in this press, for one combined toast
 function paintAt(e) {
+  if (!tool) return;
   const {tile} = view.pick(e.clientX, e.clientY); if (!tile) return;
   const t = S.tileAt(s, tile.x, tile.z), bk = buildKind(tool);
   // the hoe, seeds, clear, fertilizer and tonic act on a whole plot: once per plot in a drag, like one cell before
@@ -1685,11 +1782,18 @@ function paintAt(e) {
     else { A.ui('deny'); toast(!t ? 'This land is not bought yet.' : placeText(mb.kind, why) + '.'); }
     return;
   }
-  if (bk) {
-    if (painted.size > 1) return;
-    const d = BUILDINGS[bk], why = S.placeProblem(s, bk, tile.x, tile.z);
-    if (!why && S.placeBuilding(s, bk, tile.x, tile.z)) { toast(`${d.label} placed. It builds itself in ${secs(s.buildings.at(-1).build ? s.buildings.at(-1).build.need : 0)}.`); A.ui('place'); setTool(null); }
-    else { A.ui('deny'); toast(!t ? 'This land is not bought yet.' : !S.canPay(s, S.buildCost(s, bk)) ? missing(S.buildCost(s, bk)) : placeText(bk, why) + '.'); }
+  if (bk) {   // the tool stays in hand while another one can be built; a drag places 1x1 buildings on each new free tile
+    const d = BUILDINGS[bk], small = d.fw === 1 && d.fd === 1;
+    if (painted.size > 1 && !small) return;
+    const why = S.placeProblem(s, bk, tile.x, tile.z);
+    if (!why && S.placeBuilding(s, bk, tile.x, tile.z)) {
+      placedRun = placedRun && placedRun.bk === bk ? placedRun : {bk, n: 0}; placedRun.n++;
+      A.ui('place');
+      const max = S.atBuildMax(s, bk), cost = S.buildCost(s, bk), poor = !S.canPay(s, cost);
+      const done = placedRun.n === 1 ? `${d.label} placed. It builds itself in ${secs(s.buildings.at(-1).build ? s.buildings.at(-1).build.need : 0)}.` : `${placedRun.n} ${d.label}s placed.`;
+      if (max || poor) { setTool(null); toast(done + ' ' + (max ? `${d.max} is the most you can build.` : missing(cost))); }
+      else { toast(done); updateChip(); renderMenu(); }
+    } else if (painted.size === 1) { A.ui('deny'); toast(!t ? 'This land is not bought yet.' : !S.canPay(s, S.buildCost(s, bk)) ? missing(S.buildCost(s, bk)) : placeText(bk, why) + '.'); }
     return;
   }
   if (tool === 'net') {
@@ -1758,7 +1862,7 @@ cv.addEventListener('pointerdown', e => {
   const {agent, building} = view.pick(e.clientX, e.clientY);
   const mode = e.button === 2 ? 'orbit' : (e.button === 1 || e.shiftKey || !tool || tool === 'land') ? 'pan' : 'paint';
   drag = {x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, far: 0, mode, agent, building, touch, wait: touch && mode === 'paint'};
-  painted = new Set(); warned = ''; hideTip();
+  painted = new Set(); placedRun = null; warned = ''; hideTip();
   cv.classList.toggle('drag', mode !== 'paint');
   if (mode === 'pan') view.startDrag();
   if (mode === 'paint') { if (drag.wait) aimAt(e); else { minimizeSeed(); paintAt(e); } }
@@ -2026,10 +2130,39 @@ function tick(dt, draw = true, frameDt = 0) {
 }
 // the view moves by the frame's own time (rAF timestamp snapped to the display refresh), so a pan glides evenly
 const frameClock = createFrameClock({maxDt: 0.1});
-function frame(t) { tick(undefined, true, frameClock.tick(t)); requestAnimationFrame(frame); }
+// The fps cap (whole display refreshes per drawn frame: Low 30, Medium 60, High the display) and Auto's step-down watch. A hidden tab draws nothing;
+// a farm paused by another tab redraws once a second. Time that a skipped frame did not simulate is added to the next drawn frame, so motion stays even.
+let capAcc = 0, pausedDrawT = -1e9;
+const gfxMon = {   // Auto: when the median gap between drawn frames is over 1.5 targets for 3 windows of 2 s in a row, drop one tier (never back up)
+  from: 0, t0: 0, last: 0, gaps: [], bad: 0,
+  reset() { this.from = 0; this.t0 = 0; this.last = 0; this.gaps.length = 0; this.bad = 0; },
+  drew(t, n, rf) {
+    const gap = t - this.last; this.last = t;
+    if (!this.from) this.from = t;
+    const busy = document.hidden || !active || arcUI.on || (RUI && RUI.on) || (window.__pp && window.__pp.bt && window.__pp.bt.on);   // only the farm's own frames count
+    if (busy || t - this.from < 4000 || gap > 500) { this.gaps.length = 0; this.t0 = 0; return; }   // not the farm, shaders still settling, or a stall (a dialog, a focus change)
+    if (!this.t0) { this.t0 = t; return; }
+    this.gaps.push(gap / (n * rf * 1000));
+    if (t - this.t0 < 2000) return;
+    const g = this.gaps.sort((a, b) => a - b), med = g[g.length >> 1]; g.length = 0; this.t0 = t;
+    this.bad = med > 1.5 ? this.bad + 1 : 0;
+    if (this.bad >= 3 && view.gfx.pref === 'auto') { const to = view.stepDown(); this.reset(); if (to) { ls.set('bramble.gfx.auto', to); menuKey = ''; } }
+  },
+};
+document.addEventListener('visibilitychange', () => gfxMon.reset());
+function frame(t) {
+  const dt = frameClock.tick(t), cap = view.gfxCap, rf = frameClock.refresh, n = cap ? Math.max(1, Math.round(1 / (rf * cap))) : 1;
+  capAcc += dt;
+  if (capAcc >= (n - 0.5) * rf && !document.hidden) {
+    const d = capAcc; capAcc = 0;
+    const live = active || t - pausedDrawT >= 1000; if (!active && live) pausedDrawT = t;
+    tick(undefined, live, d); gfxMon.drew(t, n, rf);
+  }
+  requestAnimationFrame(frame);
+}
 // test mode: the timers the real game runs with setInterval, on the virtual clock
 let goalT = 0, uiT = 0;
-function refreshUI() { if (RUI) RUI.chip(); renderMenu(); renderInfo(); updateChip(); syncSell(); syncPetStats(); syncPetTable(); gridMore(); }
+function refreshUI() { if (RUI) RUI.chip(); renderMenu(); renderInfo(); updateChip(); syncSell(); syncPetStats(); syncPetTable(); syncPetTasks(); gridMore(); }
 function testTimers(dt, last) {
   if ((goalT += dt) >= 1) { goalT = 0; payGoals(); }
   if ((uiT += dt) >= 0.2 || last) { uiT = 0; refreshUI(); }
@@ -2046,6 +2179,7 @@ Promise.all([loadSheets([...SHEETS, 'battleui8', 'battle16', 'battle32']), docum
   if (!agentPage && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});   // ask the browser not to clear the saved farms
   if (s.notice && s.notice.dockRefund) { const n = s.notice.dockRefund; delete s.notice.dockRefund; toast(`Docks are now Fishing ponds: your ${n} coins for the docks were refunded.`, 7000, 3); save(true); }   // pri 3: shown first, milestones wait their turn
   view = createView(cv);
+  { const q = GFX_PICKS.includes(gfxQuery) && gfxQuery !== 'auto' ? gfxQuery : null, c = ls.get('bramble.gfx.auto'); view.setGfx(q || (TEST && gfxPref() === 'auto' ? 'high' : gfxPref()), q || TEST ? 'high' : c || 'high'); }   // tests draw the same on every machine: High unless ?gfx= says otherwise
   for (const ev of ['pointerdown', 'keydown', 'wheel']) addEventListener(ev, () => view.cineTouch(), {capture: true, passive: true});   // any input (the farm, a panel, a key, the wheel) pauses the cinematic orbit and restarts its wait
   addEventListener('resize', onResize); new ResizeObserver(onResize).observe(cv);
   onResize(); view.redrawGround(s, true);

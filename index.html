@@ -7,8 +7,8 @@
 <style>
 /* THE PIXEL RULE (UI): one UI pixel = 2 CSS px. Icons draw at 2 CSS px per art pixel, our Bramble fonts (art/font) at 16px
    (one font pixel = 2 CSS px), borders and outlines in 2px steps. Bramble = mixed-case text, Bramble Small = caps labels. */
-@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.19.3) format('woff2');font-display:block}
-@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.19.3) format('woff2');font-display:block}
+@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.20.0) format('woff2');font-display:block}
+@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.20.0) format('woff2');font-display:block}
 /* UI look (v1.4): the farm's own palette and shape language (Hades: UI drawn in the world's art) as a Stardew-style
    hotbar. Cream paper, wood edges, a dark brown outline, leaf green = can afford / done, soft red = can't. */
 :root{--u:2px;--hb:60px;
@@ -396,6 +396,7 @@ html.mq-narrow .lg-row:not(.lg-head) .c-grow,html.mq-narrow .lg-row:not(.lg-head
 .card .cbar i{display:block;height:100%;background:var(--leaf)}
 .card .sub{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:0 4px;min-height:20px;white-space:nowrap;color:var(--soft)}
 .cp{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.cp+.cp{margin-left:4px}
+.card .gl{grid-column:1/-1;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:4px;text-align:left;font:16px/16px var(--f-small)}.card .gl>span{white-space:normal;padding-top:1px}   /* a plant's harvest goal under its name: that plant's icon, then HARVEST n NAME have/n on as many lines as it needs (icon and text keep 4 px apart) */
 .ok{color:var(--good)}.no{color:var(--berry)}
 .card.sel{background:var(--sel);box-shadow:inset 0 -4px 0 var(--cream3),0 0 0 2px var(--line),0 0 0 4px var(--gold)}
 .card.act{background:var(--on);box-shadow:inset 0 -4px 0 var(--leaf),inset 0 2px 0 #fff9,0 0 0 2px var(--leaf2)}
@@ -537,6 +538,13 @@ html.mq-narrow .dact .jobs{grid-template-columns:1fr 1fr}
 .pb b{font:16px/16px var(--f-small);font-weight:400;color:var(--head)}
 .pb.tr{background:#fff5d8}.pb.dim{background:var(--cream3);color:var(--soft)}
 /* Pets tab: CARDS | SHEET toggle and the sheet table (one button per row, columns sized by --tc) */
+.cfil{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px;padding:2px 2px 6px}   /* seed drawer: group tabs and the sort button (gaps of 8px: the 2px rings never touch) */
+.cfil .sb{padding:2px 8px;font:16px/16px var(--f-small)}
+.cfil .sb.on{background:var(--on);box-shadow:inset 0 -4px 0 var(--leaf),0 0 0 2px var(--leaf2)}
+.cfil .sb[data-act="csort"]{margin-left:auto}
+html.mq-narrow .cfil .sb{min-height:32px}
+.card .tr{color:var(--head);white-space:normal}   /* a plant's trait word / where it grows, in Bramble Small */
+.card .ic .qm{position:absolute;inset:0;display:grid;place-items:center;font:normal 16px/16px var(--f-body);color:var(--paper);text-shadow:2px 2px 0 #0008;pointer-events:none}
 .pv{margin-left:auto}.pv .sb{padding:2px 8px}
 .pv .sb.on{background:var(--on);box-shadow:inset 0 -4px 0 var(--leaf),0 0 0 2px var(--leaf2)}
 .ptab{grid-column:1/-1;overflow-x:auto;padding:2px 2px 8px;scrollbar-width:auto;scrollbar-color:auto}
@@ -564,6 +572,50 @@ html.mq-narrow .dact .jobs{grid-template-columns:1fr 1fr}
 .pr>.pc{background:linear-gradient(90deg,#7fc060 var(--v),#cdb88a 0) bottom/100% 4px no-repeat}
 .phr>:first-child,.pr>:first-child{position:sticky;left:0;z-index:1}
 .pr>:first-child{background:var(--cream2)}.pr:hover>:first-child{background:var(--hov)}.pr.sel>:first-child{background:var(--sel)}
+/* Pets tab TASKS view: one compact row per agent. Line 1: name, energy, work, status. Line 2: the sub-task switches inline. Phones fold line 2 behind a TASKS toggle (one row open). Whole UI pixels. */
+html:not(.mq-narrow):not(.mq-land) #menu.tsk[data-tab="pets"]{height:max(250px,min(round(down,calc(var(--H) * .66),2px),560px))}
+.tasks{grid-column:1/-1;display:flex;flex-direction:column;gap:6px;padding:2px 2px 8px;font:16px/16px var(--f-small)}
+.tsum{display:flex;flex-wrap:wrap;gap:4px 16px;padding:4px 8px;background:var(--cream3);box-shadow:inset 0 0 0 2px var(--wood2);color:var(--ink)}
+.tsum:empty{display:none}
+.tc{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.tc b{font:16px/16px var(--f-body);font-weight:400;color:var(--head)}
+.trow{display:flex;flex-direction:column;gap:2px;padding:2px 8px;background:var(--cream2);box-shadow:inset 0 -2px 0 var(--cream3),0 0 0 2px var(--wood);color:var(--ink)}
+.trow.sel{background:var(--sel);box-shadow:inset 0 0 0 2px var(--gold),0 0 0 2px var(--wood)}
+.tl1{display:flex;align-items:center;gap:8px}
+.tl1>.tbtn{width:auto}
+.tname{flex:0 0 184px;min-width:0;display:flex;align-items:center;gap:8px;padding:2px 8px 2px 2px;text-align:left;background:transparent;color:var(--ink);font:16px/16px var(--f-body)}
+.tname:hover{background:var(--hov)}
+.tname:focus-visible,.twk:focus-visible,.tchip:focus-visible,.tmore:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.tname>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tname>b{margin-left:auto;font:16px/16px var(--f-small);font-weight:400;color:var(--head);white-space:nowrap}
+.ten{flex:0 0 88px}
+.ten .gbar{width:100%}
+.twk{flex:0 0 144px;display:flex;align-items:center;justify-content:center;padding:4px 8px;font:16px/16px var(--f-small);white-space:nowrap}
+.twk>span{overflow:hidden;text-overflow:ellipsis}
+.tst{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--soft)}
+.tmore{display:none}
+.tl2{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;padding-left:4px}
+.topt,.tgrp{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.topt .tbtn{flex:0 0 auto;width:auto;padding:4px 10px;font:16px/16px var(--f-small)}
+.tgl{flex:none;color:var(--head)}
+.tth{color:var(--soft)}
+.tchip{padding:2px 8px;font:16px/16px var(--f-small);background:var(--cream3);color:var(--soft);box-shadow:inset 0 -2px 0 var(--cream2),0 0 0 2px var(--wood2)}
+.tchip.on{background:var(--on);color:var(--ink);box-shadow:inset 0 -2px 0 var(--leaf),0 0 0 2px var(--leaf2)}
+.tgrp{gap:8px}
+.tchip:hover:not(:disabled){background:var(--hov)}
+.tchip:active:not(:disabled){transform:translateY(2px)}
+.tchip:disabled{opacity:.55}
+html.mq-narrow #menu.tsk{max-height:max(300px,round(down,calc(var(--H) * .66),2px))}
+html.mq-narrow #menu.tsk:not(.picked) #detail{display:none}
+html.mq-narrow .tchip,html.mq-narrow .twk,html.mq-narrow .topt .tbtn,html.mq-narrow .tname,html.mq-narrow .tmore{min-height:44px}
+html.mq-narrow .tname{flex:1 1 0;min-width:96px}
+html.mq-narrow .ten,html.mq-narrow .tst{display:none}
+html.mq-narrow .twk{flex:0 0 auto;min-width:104px}
+html.mq-narrow .tmore{display:flex;align-items:center;justify-content:center;flex:0 0 76px;padding:4px 8px;font:16px/16px var(--f-small)}
+html.mq-narrow .tl2{display:none;flex-direction:column;align-items:flex-start;gap:8px}
+html.mq-narrow .trow.open .tl2{display:flex}
+html.mq-narrow .tgrp{gap:8px}
+html.mq-narrow .tgl{flex:0 0 100%}
 
 #banner{position:fixed;z-index:9;left:50%;top:10px;width:max-content;display:none;align-items:center;gap:10px;max-width:calc(100% - 24px);background:var(--berry);color:#fff;padding:6px 10px;font:16px/24px var(--f-body);--ay:-8px;box-shadow:0 0 0 2px var(--line)}
 #banner .sb{flex:none;padding:4px 10px;font:16px/16px var(--f-small);white-space:nowrap}
@@ -779,11 +831,11 @@ applyUI();
 <div id="err">The 3D library did not load. Reload the page to try again.</div>
 <script src="vendor/three.min.js"></script>
 <!-- the version tag on every game file: bump it on each release so browsers fetch fresh copies (sprites follow it too) -->
-<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.19.3", "./js/view.js": "./js/view.js?v=1.19.3", "./js/sim.js": "./js/sim.js?v=1.19.3",
-  "./js/data.js": "./js/data.js?v=1.19.3", "./js/models.js": "./js/models.js?v=1.19.3", "./js/goals.js": "./js/goals.js?v=1.19.3", "./js/dev.js": "./js/dev.js?v=1.19.3", "./js/audio.js": "./js/audio.js?v=1.19.3", "./js/font.js": "./js/font.js?v=1.19.3",
-  "./js/arcade.js": "./js/arcade.js?v=1.19.3", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.19.3", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.19.3", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.19.3", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.19.3", "./js/frame_clock.js": "./js/frame_clock.js?v=1.19.3",
-  "./js/battle.js": "./js/battle.js?v=1.19.3", "./js/battle-data.js": "./js/battle-data.js?v=1.19.3", "./js/battle-ui.js": "./js/battle-ui.js?v=1.19.3", "./js/arena.js": "./js/arena.js?v=1.19.3",
-  "./js/voyage.js": "./js/voyage.js?v=1.19.3", "./js/route-ui.js": "./js/route-ui.js?v=1.19.3", "./js/route.js": "./js/route.js?v=1.19.3", "./js/route-data.js": "./js/route-data.js?v=1.19.3"}}</script>
+<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.20.0", "./js/view.js": "./js/view.js?v=1.20.0", "./js/sim.js": "./js/sim.js?v=1.20.0",
+  "./js/data.js": "./js/data.js?v=1.20.0", "./js/models.js": "./js/models.js?v=1.20.0", "./js/goals.js": "./js/goals.js?v=1.20.0", "./js/dev.js": "./js/dev.js?v=1.20.0", "./js/audio.js": "./js/audio.js?v=1.20.0", "./js/font.js": "./js/font.js?v=1.20.0",
+  "./js/arcade.js": "./js/arcade.js?v=1.20.0", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.20.0", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.20.0", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.20.0", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.20.0", "./js/frame_clock.js": "./js/frame_clock.js?v=1.20.0",
+  "./js/battle.js": "./js/battle.js?v=1.20.0", "./js/battle-data.js": "./js/battle-data.js?v=1.20.0", "./js/battle-ui.js": "./js/battle-ui.js?v=1.20.0", "./js/arena.js": "./js/arena.js?v=1.20.0",
+  "./js/voyage.js": "./js/voyage.js?v=1.20.0", "./js/route-ui.js": "./js/route-ui.js?v=1.20.0", "./js/route.js": "./js/route.js?v=1.20.0", "./js/route-data.js": "./js/route-data.js?v=1.20.0"}}</script>
 <script type="module">import './js/main.js';</script>
 </body>
 </html>

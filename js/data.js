@@ -3,7 +3,7 @@ import {onPhase4} from './route-data.js';
 import {HELD, TYPES} from './battle-data.js';   // pure data: the held items a pet can carry into a Sky Route battle
 
 // Sprite cells: [sheet, cell size, col, row]. One sprite pixel = one ground texel (a tile is 8 px).
-export const SHEETS = ['farmer8', 'pets8', 'crops8', 'items8', 'farmenv8', 'farmprops16', 'farmdeco8', 'fish8', 'goods8', 'wild8', 'deco8', 'arcade16'];
+export const SHEETS = ['farmer8', 'pets8', 'crops8', 'crops8t', 'items8', 'farmenv8', 'farmprops16', 'farmdeco8', 'fish8', 'goods8', 'wild8', 'deco8', 'arcade16'];
 const G = (c, r) => ['goods8', 8, c, r], W = (c, r) => ['wild8', 8, c, r], D = c => ['deco8', 8, c, 0], A = c => ['arcade16', 16, c, 0];
 // goods8 rows 8-10: battle gear icons (art/goods8/gen_battle.py): [col, row] per item id
 const BATTLE_CELL = {iron_shell: [0, 8], wind_chime: [1, 8], clover_pin: [2, 8], fossil_charm: [3, 8], brew_heal: [4, 8], brew_pep: [5, 8], brew_cure: [6, 8],
@@ -262,6 +262,12 @@ export const perkOn = (skill, lv, i) => lv >= PERKS[skill][i][0];
 // Crops. grow = seconds of watered time to ripen (a quarter longer since v1.3: a plot gives 2 crops); a watering
 // lasts wetFor * grow seconds (so ~2 waterings). lvl = Farming level needed before you can unlock it, unlock = coins to unlock, seed = coins to plant a plot.
 // sell, food and xp (Farming XP) are per crop picked; a plot gives PLOT_YIELD of them each harvest.
+const CROP_LABELS = {   // the first 8 keep their numbers; these labels change no behaviour (Redcap's 'fast' is a label only)
+  turnip: {group: 'shop', family: 'cap', trait: 'fast', arg: null}, fern: {group: 'shop', family: 'fern', trait: 'classic', arg: null},
+  sunbell: {group: 'shop', family: 'bell', trait: 'classic', arg: null}, plum: {group: 'shop', family: 'cap', trait: 'classic', arg: null},
+  coral: {group: 'shop', family: 'root', trait: 'classic', arg: null}, glowbud: {group: 'shop', family: 'bud', trait: 'classic', arg: null},
+  moonmelon: {group: 'rare', family: 'gourd', trait: 'classic', arg: null}, skyplum: {group: 'rare', family: 'vine', trait: 'classic', arg: null},
+};
 export const CROPS = [
   {id: 'turnip',   name: 'Redcap',    seed: 0, sell: 5, grow: 22, food: 1, unlock: 0,    lvl: 1,  xp: 3,  desc: 'A fast red mushroom that sprouts overnight in damp soil.', art: ['crops8', 8, 3, 0]},
   {id: 'fern',     name: 'Curlfern',  seed: 4, sell: 7, grow: 30, food: 1, unlock: 0,    lvl: 1,  xp: 3,  desc: 'A fern with tight green curls that open as it ripens.', art: ['crops8', 8, 3, 1]},
@@ -272,7 +278,97 @@ export const CROPS = [
   // rare: their seeds can't be bought, only found on expeditions (`rare`), then they plant like the others
   {id: 'moonmelon', name: 'Moonmelon', seed: 60, sell: 120, grow: 110, food: 5, unlock: 0, lvl: 1, xp: 14, rare: true, desc: 'A round silver-green melon that ripens by moonlight.', art: ['crops8', 8, 3, 6]},
   {id: 'skyplum',   name: 'Skyplum',   seed: 90, sell: 170, grow: 140, food: 6, unlock: 0, lvl: 1, xp: 20, rare: true, desc: 'A blue plum so light it seems to float on its vine.', art: ['crops8', 8, 3, 7]},
-];
+].map(c => ({...c, ...CROP_LABELS[c.id]}));
+// ---- the 42 plants of the beta roster (plan: claude_PLANTS_PLAN.md), all numbers from ONE generator ----
+// group: shop | woods | flowers | rare. family = the art shape. trait: classic, fast, big, regrows, night, thirsty, dry, bee, pet, key, lucky.
+// arg: the mutation id for lucky, the recipe id for key. land: land crops grow only on tilled soil of that land (and show once you own some).
+// Net coins per second of one plot (PLOT_YIELD crops sold minus the seed, over the grow time) follows one curve of the level L:
+// 0.25 at lvl 1 to 1.1 at lvl 10 (the old 6 shop crops sit on it), then x1.07 per level. Grow time 30 s at lvl 1, 100 s at lvl 10, 240 s at lvl 44.
+// The seed costs 30% of a harvest's gross. Then the trait multiplies: gm = grow time, cm = coins per second (cm is kept on the row as `tm`).
+// Rare crops use `tier` as their L. Unlock coins grow x1.5 per level up to lvl 10 (8000 there), x1.22 after.
+export const netPerSec = L => L <= 10 ? 0.25 * 4.4 ** ((L - 1) / 9) : 1.1 * 1.07 ** (L - 10);
+export const baseGrow = L => Math.round(L <= 10 ? 30 + (L - 1) * 70 / 9 : 100 + (L - 10) * 140 / 34);
+const TRAIT_NUMS = {fast: {gm: 0.5, cm: 0.85}, big: {gm: 2.5, cm: 1.2}, thirsty: {cm: 1.25, wetMul: 0.5}, dry: {cm: 0.85}, regrows: {cm: 0.7 / 1.5}, pet: {cm: 0.8, foodMul: 2}};
+export const REGROW_HARVESTS = 3, REGROW_G = 0.6, NIGHT_GROW = 2, DAY_GROW = 0.6, BEE_PER = 0.1, BEE_MAX = 0.4, LUCKY_MUL = 3;
+const round2 = x => { const p = 10 ** (Math.max(2, Math.ceil(Math.log10(x + 1))) - 2); return Math.round(x / p) * p; };
+function cropRow({id, name, group, family, trait, arg = null, lvl = 1, tier, land = null, desc, row}) {
+  const L = tier ?? lvl, T = TRAIT_NUMS[trait] || {}, cm = T.cm ?? 1, rare = group === 'rare';
+  const grow = Math.max(trait === 'fast' ? 15 : 1, Math.round(baseGrow(L) * (T.gm ?? 1)));
+  const gross = netPerSec(L) * cm * grow / 0.7;
+  const food = Math.round(L <= 10 ? 1 + 3 * (L - 1) / 9 : 4 + (L - 10) * 0.15) * (T.foodMul ?? 1);
+  const c = {id, name, group, family, trait, arg, seed: Math.round(gross * 0.3), sell: Math.max(1, Math.round(gross / PLOT_YIELD)), grow, food,
+    unlock: rare ? 0 : round2(8000 * (L <= 10 ? 1.5 : 1.22) ** (L - 10)), lvl: rare ? 1 : lvl, xp: Math.round(L <= 10 ? 3 + (L - 1) * 1.8 : 19 + (L - 10) * 0.6),
+    tm: cm, desc, art: ['crops8', 8, 3, row]};
+  if (rare) c.rare = true; if (rare) c.tier = L; if (land) c.land = land;
+  if (T.wetMul) c.wetMul = T.wetMul; if (trait === 'dry') c.dry = true; if (trait === 'regrows') c.regrow = REGROW_HARVESTS;
+  if (trait === 'night') c.night = true; if (trait === 'bee') c.bee = true;
+  return c;
+}
+const ROSTER = [
+  {id: 'dewpea', name: 'Dewpea', group: 'shop', family: 'vine', trait: 'fast', lvl: 3, desc: 'Pale pods with dew-blue tips that fill out in a few seconds.'},
+  {id: 'clover', name: 'Honeyclover', group: 'shop', family: 'bell', trait: 'bee', lvl: 5, desc: 'White-pink clover heads with a honey centre that bees cannot resist.'},
+  {id: 'puffcorn', name: 'Puffcorn', group: 'shop', family: 'stalk', trait: 'regrows', lvl: 6, desc: 'A cream cob that puffs up white, and grows back after you pick it.'},
+  {id: 'mossbean', name: 'Mossbean', group: 'shop', family: 'vine', trait: 'pet', lvl: 8, desc: 'Soft mossy beans on a brown stem. Pets gobble them up.'},
+  {id: 'inkcap', name: 'Inkcap', group: 'shop', family: 'cap', trait: 'night', lvl: 9, desc: 'A tall grey-violet cap with an ink-black rim that grows best in the dark.'},
+  {id: 'pebblepot', name: 'Pebble potato', group: 'shop', family: 'root', trait: 'dry', lvl: 11, desc: 'A dusty grey-tan tuber that never asks for a drink.'},
+  {id: 'fizzberry', name: 'Fizzberry', group: 'shop', family: 'vine', trait: 'thirsty', lvl: 12, desc: 'Bright cyan berries that fizz on the tongue and drink water fast.'},
+  {id: 'lanternfig', name: 'Lantern fig', group: 'shop', family: 'bud', trait: 'lucky', arg: 'golden', lvl: 13, desc: 'An orange papery pod that glows like a lantern and often turns golden.'},
+  {id: 'butterleek', name: 'Butterleek', group: 'shop', family: 'stalk', trait: 'key', arg: 'leeksoup', lvl: 15, desc: 'A pale yellow leek with soft green flags. The cook needs it for Leek soup.'},
+  {id: 'snowcap', name: 'Snowcap', group: 'shop', family: 'cap', trait: 'big', lvl: 16, desc: 'A wide white cap with ice-blue gills, slow to grow and worth the wait.'},
+  {id: 'spiralgourd', name: 'Spiral gourd', group: 'shop', family: 'gourd', trait: 'regrows', lvl: 17, desc: 'A green gourd with a cream spiral that keeps on giving.'},
+  {id: 'bramblerose', name: 'Bramble rose', group: 'shop', family: 'bell', trait: 'bee', lvl: 19, desc: 'A deep red bloom on a thorny stem, loved by every bee.'},
+  {id: 'thistlecorn', name: 'Thistlecorn', group: 'shop', family: 'stalk', trait: 'fast', lvl: 20, desc: 'A grain stem topped with purple thistle tufts, quick to ripen.'},
+  {id: 'starbean', name: 'Starbean', group: 'shop', family: 'vine', trait: 'night', lvl: 21, desc: 'Navy pods full of yellow star seeds that swell under the night sky.'},
+  {id: 'emberroot', name: 'Emberroot', group: 'shop', family: 'root', trait: 'key', arg: 'embertonic', lvl: 23, desc: 'A glowing orange-red root that stays warm. The cauldron needs it for Ember tonic.'},
+  {id: 'velvetcap', name: 'Velvetcap', group: 'shop', family: 'cap', trait: 'pet', lvl: 24, desc: 'A soft brown-gold cap that pets love to nibble.'},
+  {id: 'rainlily', name: 'Rain lily', group: 'shop', family: 'bell', trait: 'thirsty', lvl: 25, desc: 'A pale blue lily cup that empties almost as fast as you fill it.'},
+  {id: 'sandmelon', name: 'Sand melon', group: 'shop', family: 'gourd', trait: 'dry', lvl: 27, desc: 'A sandy yellow melon with faint stripes that grows without any water.'},
+  {id: 'luckleaf', name: 'Luckleaf', group: 'shop', family: 'fern', trait: 'lucky', arg: 'twin', lvl: 28, desc: 'Four-lobed emerald leaves that like to come up in pairs.'},
+  {id: 'moonradish', name: 'Moon radish', group: 'shop', family: 'root', trait: 'night', lvl: 30, desc: 'A silver-white radish with a lilac top that fattens by moonlight.'},
+  {id: 'crystalfern', name: 'Crystal fern', group: 'shop', family: 'fern', trait: 'big', lvl: 31, desc: 'Glassy teal fronds with white glints, slow to grow and valuable.'},
+  {id: 'candystalk', name: 'Candystalk', group: 'shop', family: 'stalk', trait: 'key', arg: 'sugardrops', lvl: 33, desc: 'A pink and white striped cane. Sugar drops are made from it.'},
+  {id: 'firebell', name: 'Firebell', group: 'shop', family: 'bell', trait: 'fast', lvl: 34, desc: 'A red-orange pepper bell that ripens in a flash.'},
+  {id: 'cloudpuff', name: 'Cloudpuff', group: 'shop', family: 'bud', trait: 'regrows', lvl: 36, desc: 'A white cotton puff on a grey stem that grows back after picking.'},
+  {id: 'goldgourd', name: 'Gold gourd', group: 'shop', family: 'gourd', trait: 'lucky', arg: 'golden', lvl: 38, desc: 'A warm gold gourd with a green crown that is often golden inside.'},
+  {id: 'thunderbloom', name: 'Thunderbloom', group: 'shop', family: 'bud', trait: 'thirsty', lvl: 40, desc: 'A violet bud with a yellow zigzag that crackles when it is dry.'},
+  {id: 'frostberry', name: 'Frostberry', group: 'shop', family: 'vine', trait: 'pet', lvl: 42, desc: 'Frosted pale-blue berry clusters that every pet begs for.'},
+  {id: 'kingcap', name: 'Kingcap', group: 'shop', family: 'cap', trait: 'big', lvl: 44, desc: 'A huge crimson cap with a gold crown ring, the pride of the patch.'},
+  {id: 'shadeshroom', name: 'Shadeshroom', group: 'woods', family: 'cap', trait: 'night', lvl: 10, land: 'woods', desc: 'A dark teal cap with glowing green spots from the mossy woods.'},
+  {id: 'mossmelon', name: 'Moss melon', group: 'woods', family: 'gourd', trait: 'thirsty', lvl: 14, land: 'woods', desc: 'A furry moss-green melon that soaks up every drop.'},
+  {id: 'owlfern', name: 'Owlfern', group: 'woods', family: 'fern', trait: 'regrows', lvl: 18, land: 'woods', desc: 'Brown-green fronds with owl-eye spots that unfurl again and again.'},
+  {id: 'truffleroot', name: 'Truffle root', group: 'woods', family: 'root', trait: 'big', lvl: 22, land: 'woods', desc: 'A knobbly dark tuber that takes a long time and sells high.'},
+  {id: 'rainbowbell', name: 'Rainbow bell', group: 'flowers', family: 'bell', trait: 'bee', lvl: 24, land: 'flowers', desc: 'A bell with banded pastel petals that the bees follow.'},
+  {id: 'petalpea', name: 'Petal pea', group: 'flowers', family: 'vine', trait: 'fast', lvl: 29, land: 'flowers', desc: 'Pink sweet-pea flowers and pods that come up fast.'},
+  {id: 'sunwheel', name: 'Sunwheel', group: 'flowers', family: 'stalk', trait: 'big', lvl: 35, land: 'flowers', desc: 'A tall sunflower with gold petals that turns slowly with the day.'},
+  {id: 'nectarbud', name: 'Nectar bud', group: 'flowers', family: 'bud', trait: 'lucky', arg: 'sweet', lvl: 41, land: 'flowers', desc: 'A peach bud dripping with nectar that often makes sweet treats.'},
+  {id: 'wyrmfruit', name: 'Wyrmfruit', group: 'rare', family: 'gourd', trait: 'big', tier: 30, desc: 'A magenta scaly fruit with green tips, warm like a sleeping dragon.'},
+  {id: 'phoenixbell', name: 'Phoenix bell', group: 'rare', family: 'bell', trait: 'lucky', arg: 'golden', tier: 34, desc: 'A flame-gold bell with red edges that rings with embers.'},
+  {id: 'prismcorn', name: 'Prism corn', group: 'rare', family: 'stalk', trait: 'regrows', tier: 26, desc: 'A cob of rainbow kernels that grows back after it is picked.'},
+  {id: 'auroracap', name: 'Aurora cap', group: 'rare', family: 'cap', trait: 'night', tier: 22, desc: 'A cap that glows from green to violet like the northern sky.'},
+  {id: 'gemroot', name: 'Gem root', group: 'rare', family: 'root', trait: 'dry', tier: 40, desc: 'A root with blue crystal facets that needs no water at all.'},
+  {id: 'wispbloom', name: 'Wispbloom', group: 'rare', family: 'bud', trait: 'pet', tier: 46, desc: 'A pale ghost-blue bud with a wisp tail that pets chase.'},
+].map((r, i) => cropRow({...r, row: 8 + i}));
+CROPS.push(...ROSTER);
+// Harvest goals (Binaya, 2026-11-28: "mid game plants require you to have farmed a number of other plants, like Rusty's
+// Retirement"): a shop or land plant of Farming level 12 or more also needs lifetime harvests (the Almanac's PICKED count)
+// of earlier plants, one plant below level 30 and two from level 30. Early plants, the classic 8 and rare seeds have none.
+// c.goal = [[plantId, count], ...]. Never a rare or land plant as a requirement. Changing a row only moves a gate.
+export const goalCount = L => {
+  const P = [[12, 20], [20, 60], [30, 150], [44, 300]], i = Math.max(1, P.findIndex(p => p[0] >= L)), [a, b] = [P[i - 1], P[i] || P[P.length - 1]];
+  const n = a[1] + (b[1] - a[1]) * Math.min(1, Math.max(0, (L - a[0]) / (b[0] - a[0])));
+  return n < 100 ? Math.round(n / 5) * 5 : Math.round(n / 10) * 10;
+};
+export const GOAL_PLANTS = {
+  fizzberry: ['dewpea'], lanternfig: ['glowbud'], mossmelon: ['mossbean'], butterleek: ['puffcorn'], snowcap: ['inkcap'],
+  spiralgourd: ['puffcorn'], owlfern: ['fern'], bramblerose: ['clover'], thistlecorn: ['butterleek'], starbean: ['fizzberry'],
+  truffleroot: ['coral'], emberroot: ['pebblepot'], velvetcap: ['snowcap'], rainbowbell: ['bramblerose'], rainlily: ['clover'],
+  sandmelon: ['spiralgourd'], luckleaf: ['fern'], petalpea: ['starbean'],
+  moonradish: ['emberroot', 'pebblepot'], crystalfern: ['luckleaf', 'fern'], candystalk: ['thistlecorn', 'butterleek'],
+  firebell: ['rainlily', 'bramblerose'], sunwheel: ['thistlecorn', 'puffcorn'], cloudpuff: ['lanternfig', 'glowbud'],
+  goldgourd: ['sandmelon', 'spiralgourd'], thunderbloom: ['cloudpuff', 'lanternfig'], nectarbud: ['cloudpuff', 'glowbud'],
+  frostberry: ['starbean', 'fizzberry'], kingcap: ['velvetcap', 'snowcap'],
+};
+for (const c of CROPS) if (GOAL_PLANTS[c.id]) c.goal = GOAL_PLANTS[c.id].map(id => [id, goalCount(c.lvl)]);
 // Sky fish. lvl = Fishing level needed, w = how common, value = coins when caught, xp = Fishing XP.
 export const FISH = [
   {id: 'minnow',  name: 'Cloud minnow', lvl: 1,  w: 10, value: 6,  xp: 6,  food: 1, desc: 'A tiny silver fish that drifts along the clouds.', art: ['fish8', 8, 0, 0]},
@@ -332,6 +428,13 @@ export const RECIPES = {
                  blurb: 'A trail meal for a Sky Route run: every pet gains 1 more Pep each turn.'},
   mushroom_soup: {name: 'Mushroom soup', station: 'cooking', lvl: 5, needs: [{kind: 'fungus', n: 2}, {id: 'herb', n: 1}], time: 30, out: {items: {mushroom_soup: 1}}, xp: 20,
                  blurb: 'A trail meal for a Sky Route run: a status lasts 1 turn less.'},
+  // key plants (trait 'key'): a recipe that needs the plant by name
+  leeksoup:     {name: 'Leek soup', station: 'cooking', lvl: 6, needs: [{id: 'butterleek', n: 2}, {kind: 'fish', n: 1}], time: 30, out: {food: 6}, xp: 26,
+                 blurb: '2 butterleeks and a fish. Food = 1.5 x their food values + 6.'},
+  sugardrops:   {name: 'Sugar drops', station: 'cooking', lvl: 8, needs: [{id: 'candystalk', n: 2}, {id: 'honey', n: 1}], time: 30, out: {food: 8}, xp: 32,
+                 blurb: '2 candystalks and honey. Food = 1.5 x their food values + 8.'},
+  embertonic:   {name: 'Ember tonic', station: 'brewing', lvl: 7, needs: [{id: 'emberroot', n: 1}, {id: 'glowcap', n: 1}], time: 35, out: {items: {embertonic: 1}}, xp: 24,
+                 blurb: 'Thrown in a Sky Route fight: Fire damage to every foe, stronger than the Ember Flask, and it may Burn.'},
 };
 // one charm per battle type: wax and an item that fits the type (design section 9.1)
 const CHARM_ITEM = {leaf: {id: 'sapling', n: 1}, water: {kind: 'fish', n: 1}, fire: {id: 'copper', n: 2}, ground: {id: 'stone', n: 3}, stone: {id: 'iron', n: 1},
@@ -390,7 +493,9 @@ export const MUTATIONS = {
 export const MUTATION_ORDER = Object.keys(MUTATIONS);
 export const QUICK_GROW = 1.3, HARDY_WET = 2, TWIN_G = 0.4, GIANT_N = 1, HEARTY_FOOD = 2, GOLDEN_MUL = 2, GLOW_XP = 2;
 // crops8 columns: 0 sprout, 1 young, 2 grown, 3 ripe, 4 produce (icon)
-export const cropStage = (c, col) => ['crops8', 8, col, c.art[3]];
+// Tall plants (TALL_CROPS, art/lib/tall.py): young, grown and ripe come from crops8t.png, cells 8 px wide x 16 px tall (same row as in crops8).
+export const TALL_CROPS = new Set(['puffcorn', 'thistlecorn', 'butterleek', 'candystalk', 'sunwheel', 'prismcorn', 'bramblerose', 'kingcap', 'inkcap', 'thunderbloom']);
+export const cropStage = (c, col) => [TALL_CROPS.has(c.id) && col >= 1 && col <= 3 ? 'crops8t' : 'crops8', 8, col, c.art[3]];
 export const produceArt = c => cropStage(c, 4);
 // items8: row 0 eggs, row 1 hatching eggs (same order), row 2 icons
 export const EGG_COL = {frog: 0, raccoon: 1, hedgehog: 2, snail: 3, mole: 4, beetle: 5, sparrow: 6, salamander: 7};
@@ -471,7 +576,8 @@ const GOODS = [
   // Sky Route gear (v1.17). Icons: goods8 rows 8-10 (BATTLE_CELL).
   // brews and trail meals (the run effects live in route-data.js BREW_ITEMS / MEALS)
   ['brew_heal', 'Heal Draught', 'brew', 30, 0, GB('brew_heal')], ['brew_pep', 'Pep Tonic', 'brew', 30, 0, GB('brew_pep')], ['brew_cure', 'Cure Salve', 'brew', 28, 0, GB('brew_cure')],
-  ['brew_flask', 'Ember Flask', 'brew', 45, 0, GB('brew_flask')], ['brew_revive', 'Revive Brew', 'brew', 70, 0, GB('brew_revive')],
+  ['brew_flask', 'Ember Flask', 'brew', 45, 0, GB('brew_flask')], ['embertonic', 'Ember tonic', 'brew', 80, 0, GB('brew_flask')],   // embertonic: the run effect still needs a BREW_ITEMS entry in route-data.js; it borrows the flask icon
+['brew_revive', 'Revive Brew', 'brew', 70, 0, GB('brew_revive')],
   ['fish_pie', 'Fish pie', 'meal', 50, 0, GB('fish_pie')], ['plum_tart', 'Plum tart', 'meal', 50, 0, GB('plum_tart')], ['mushroom_soup', 'Mushroom soup', 'meal', 50, 0, GB('mushroom_soup')],
   // held items: the ids are the HELD table of battle-data.js (a held crop is the crop item itself)
   ...Object.entries(HELD).filter(([id]) => !['plum', 'berry'].includes(id)).map(([id, h]) => [id, h.name, 'gear', h.charm ? 70 : 90, 0, BATTLE_CELL[id] ? GB(id) : G(h.charm ? 3 : 4, 1)]),
@@ -514,6 +620,7 @@ export const ITEM_DESC = {
   brew_cure: 'A waxy herb salve that soothes burns, stings and sleepy spells.',
   brew_flask: 'A copper flask of glowing syrup. It bursts in a fiery splash when thrown.',
   brew_revive: 'A rare brew of glowcap and skyplum. It gets a fallen pet back on its paws.',
+  embertonic: 'A hot orange brew of emberroot and glowcap. It bursts into a fierce fire when thrown.',
   fish_pie: 'A crusty pie full of fish and vegetables. A hearty start for a long trail.',
   plum_tart: 'A sticky tart of plumcaps and honey. Pets feel bouncy after a bite.',
   mushroom_soup: 'A thick, earthy soup. It keeps a pet steady against nasty spells.',
@@ -535,9 +642,9 @@ export const ORDERS = {slots: 3, every: 60, pay: 1.8, xp: 0.6, bonus: 0.2, n: fl
 // Each pet rolls `rolls` times, +1 every 5 pet levels.
 export const EXPEDITIONS = {
   grove:  {name: 'Drifting grove', fl: 19, time: 180, food: 4, rolls: 3, loot: [['wood', 6, [3, 6]], ['sapling', 3, [1, 2]], ['berry', 5, [2, 5]],
-           ['herb', 4, [1, 3]], ['glowcap', 1, [1, 1]], ['seed:moonmelon', 0.8, [1, 1]], ['egg:beetle', 0.6, [1, 1]], ['coins', 4, [30, 80]]]},
+           ['herb', 4, [1, 3]], ['glowcap', 1, [1, 1]], ['seed:moonmelon', 0.8, [1, 1]], ['seed:auroracap', 0.5, [1, 1]], ['seed:prismcorn', 0.5, [1, 1]], ['seed:wyrmfruit', 0.4, [1, 1]], ['egg:beetle', 0.6, [1, 1]], ['coins', 4, [30, 80]]]},
   quarry: {name: 'Old quarry', fl: 21, time: 360, food: 6, rolls: 3, loot: [['stone', 5, [3, 6]], ['copper', 5, [2, 4]], ['iron', 4, [1, 3]],
-           ['gem', 1.5, [1, 1]], ['fossil', 1.5, [1, 1]], ['seed:skyplum', 0.8, [1, 1]], ['egg:mole', 0.8, [1, 1]], ['coins', 3, [60, 140]]]},
+           ['gem', 1.5, [1, 1]], ['fossil', 1.5, [1, 1]], ['seed:skyplum', 0.8, [1, 1]], ['seed:phoenixbell', 0.5, [1, 1]], ['seed:gemroot', 0.4, [1, 1]], ['seed:wispbloom', 0.3, [1, 1]], ['egg:mole', 0.8, [1, 1]], ['coins', 3, [60, 140]]]},
 };
 export const EXPEDITION_ORDER = ['grove', 'quarry'];
 export const MAX_CREW = 3;

@@ -144,6 +144,7 @@ export const BREW_ITEMS = {
   brew_revive: {id: 'brew_revive', name: 'Revive Brew', heal: 0, pep: 0, revive: 0.5, cure: false, dmg: 0, type: null, status: null},
   brew_cure: {id: 'brew_cure', name: 'Cure Salve', heal: 0, pep: 0, revive: 0, cure: true, dmg: 0, type: null, status: null},
   brew_flask: {id: 'brew_flask', name: 'Ember Flask', heal: 0, pep: 0, revive: 0, cure: false, dmg: 12, type: 'fire', status: 'burn', chance: 30},
+  embertonic: {id: 'embertonic', name: 'Ember tonic', heal: 0, pep: 0, revive: 0, cure: false, dmg: 18, type: 'fire', status: 'burn', chance: 45},
 };
 // ---------- trail meals (design 9.3): one meal item is eaten when the run starts and works for the whole run ----------
 // mod keys: hpMul (max HP x), pepGain (extra Pep at the start of every ally turn), statusLess (a status on an ally lasts this many turns less)

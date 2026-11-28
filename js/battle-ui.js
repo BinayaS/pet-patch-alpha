@@ -15,6 +15,7 @@ import * as E from './battle.js';
 import {MOVES, STATUS, TYPES, eff as typeEff, isWeak, weaknesses} from './battle-data.js';
 import {createArena, ready as sheetsReady, ROW, sheetOf} from './arena.js';
 import {cellCanvas, iconCanvas, UI_PX} from './view.js';
+import * as A from './audio.js';
 
 const damp = (k, dt) => 1 - Math.exp(-k * dt);
 // battleui8.png cell order (art/battleui8/NOTES.md)
@@ -92,7 +93,7 @@ export async function openBattle(renderer, cfg) {
   arena = createArena(renderer);
   build(); syncAll();
   arena.open(B, cfg.route || (run && run.route) || null);
-  document.documentElement.classList.add('bt-on');
+  document.documentElement.classList.add('bt-on'); A.setScene('battle');
   keyH = e => { if (e.key === 'Escape') clearSel(); else if (/^[1-4]$/.test(e.key) && phase === 'player' && !over) { const b = root.querySelector(`.bt-mv[data-i="${+e.key - 1}"]:not([disabled]):not([hidden])`); if (b) b.click(); } };
   addEventListener('keydown', keyH);
   ctl = {get on() { return !!B; }, frame, state: () => B, close: closeBattle, setSpeed(n) { speed = Math.max(0.25, +n || 1); },
@@ -103,7 +104,7 @@ export async function openBattle(renderer, cfg) {
 export function closeBattle() {
   if (!B) return;
   removeEventListener('keydown', keyH); arena.close(); if (root) root.remove();
-  document.documentElement.classList.remove('bt-on');
+  document.documentElement.classList.remove('bt-on'); A.setScene('farm');   // the route map (onClose) asks for its own scene again
   B = null; run = null; arena = null; root = null; D = new Map(); P = new Map(); Hit = new Map(); Tag = new Map(); q = []; beat = null;
   const f = onClose; onClose = null; if (f) f();
 }
@@ -217,6 +218,7 @@ function apply(ev) {
       const mv = MOVES[ev.move], a = d(ev.from), cost = mv.pep + (a.status && a.status.id === 'daze' ? STATUS.daze.pep : 0);
       a.pep = Math.max(0, a.pep - cost); a.intent = null;
       say(a.name + ' · ' + mv.name);
+      A.fx('pp_bt_whoosh', mv.power > 0 ? 1 : 0.6);
       if (mv.power > 0) arena.lunge(ev.from, ev.targets[0], mv.kind === 'strike' ? 1.4 : 0.5); else arena.bounce(ev.from);
       break;
     }
@@ -224,26 +226,26 @@ function apply(ev) {
     case 'hit': {
       const t = d(ev.to); t.hp = ev.hp; t.pips = Math.max(0, t.pips - (ev.pips || 0));
       if (ev.weakRevealed && !t.revealed.includes(ev.weakRevealed)) t.revealed.push(ev.weakRevealed);
-      arena.hurt(ev.to, ev.from);
+      arena.hurt(ev.to, ev.from); A.fx(ev.eff > 1.1 ? 'pp_bt_hit_super' : ev.eff < 0.9 ? 'pp_bt_hit_weak' : 'pp_bt_hit');
       fl(ev.to, '-' + ev.dmg + (ev.eff > 1.1 ? '!' : ''), ev.eff > 1.1 ? 'weak' : ev.eff < 0.9 ? 'resist' : 'dmg');
       if (ev.pips) fl(ev.to, icon(IC.pipE) + '-' + ev.pips, 'pip');
       break;
     }
-    case 'miss': fl(ev.to, 'Miss', 'st'); break;
-    case 'heal': { const t = d(ev.id); t.hp = ev.hp; fl(ev.id, '+' + ev.amt, 'heal'); break; }
+    case 'miss': fl(ev.to, 'Miss', 'st'); A.fx('pp_bt_miss'); break;
+    case 'heal': { const t = d(ev.id); t.hp = ev.hp; fl(ev.id, '+' + ev.amt, 'heal'); A.fx('pp_bt_heal'); break; }
     case 'pep': { d(ev.id).pep = ev.pep; fl(ev.id, icon(IC.pep) + '+' + ev.amt, 'pepf'); break; }
     case 'stage': { d(ev.id).st[ev.stat] = ev.now; fl(ev.id, icon(ev.n > 0 ? IC.buff : IC.debuff) + STAT_NAME[ev.stat], ev.n > 0 ? 'heal' : 'st'); break; }
     case 'ward': { d(ev.id).ward = {pct: ev.pct, turns: ev.turns}; fl(ev.id, icon(IC.guard) + 'Ward', 'st'); break; }
     case 'status': {
       const t = d(ev.id);
-      if (ev.blocked) { fl(ev.id, 'Blocked', 'st'); break; }
+      if (ev.blocked) { fl(ev.id, 'Blocked', 'st'); A.ui('deny'); break; }
       if (ev.ended) { t.status = null; break; }
-      t.status = {id: ev.status, turns: ev.turns}; fl(ev.id, icon(IC.st[ev.status]) + STATUS[ev.status].name, 'st'); break;
+      t.status = {id: ev.status, turns: ev.turns}; A.fx('pp_bt_status'); fl(ev.id, icon(IC.st[ev.status]) + STATUS[ev.status].name, 'st'); break;
     }
-    case 'statusTick': { const t = d(ev.id); t.hp = ev.hp; arena.hurt(ev.id, null); fl(ev.id, icon(IC.st[ev.status]) + '-' + ev.dmg, 'dmg'); break; }
-    case 'ko': { const t = d(ev.id); t.hp = 0; t.status = null; t.intent = null; t.broken = false; arena.ko(ev.id); break; }
-    case 'revive': { const t = d(ev.id); t.hp = ev.hp; arena.revive(ev.id); fl(ev.id, 'Revived', 'heal'); break; }
-    case 'break': { const t = d(ev.id); t.broken = true; t.intent = null; burst(ev.id); break; }
+    case 'statusTick': { const t = d(ev.id); t.hp = ev.hp; arena.hurt(ev.id, null); A.fx('pp_bt_hit_weak', 0.7); fl(ev.id, icon(IC.st[ev.status]) + '-' + ev.dmg, 'dmg'); break; }
+    case 'ko': { const t = d(ev.id); t.hp = 0; t.status = null; t.intent = null; t.broken = false; arena.ko(ev.id); A.fx('pp_bt_ko'); break; }
+    case 'revive': { const t = d(ev.id); t.hp = ev.hp; arena.revive(ev.id); A.fx('pp_bt_revive'); fl(ev.id, 'Revived', 'heal'); break; }
+    case 'break': { const t = d(ev.id); t.broken = true; t.intent = null; burst(ev.id); A.fx('pp_bt_break'); break; }
     case 'shieldRegrow': { const t = d(ev.id); t.pips = ev.pips; t.broken = false; break; }
     case 'heat': {
       const t = d(ev.id); t.heat = ev.heat; t.heatMax = ev.max;
@@ -364,7 +366,8 @@ function arm(kind, id) {
   else { const def = itemsOf()[id]; t = def.target || (def.dmg ? 'foes' : 'ally'); dead = !!def.revive; }
   clearSel(true);
   const ids = validFor(a, t, dead);
-  if (!ids.length) return;
+  if (!ids.length) { A.ui('deny'); return; }
+  A.ui('select');
   sel = {kind, id, t, ids, multi: t === 'foes' || t === 'allies' || t === 'self'};
   for (const tid of ids) { const p = P.get(tid); p.el.classList.add('can'); Hit.get(tid).el.classList.add('can'); p.pv.innerHTML = previewHtml(a, tid); }
   root.querySelectorAll('.bt-mv').forEach(b => setCls(b, 'arm', kind === 'move' && b.dataset.m === id));
@@ -406,9 +409,9 @@ function commit(target) {
   const action = sel.kind === 'move' ? {move: sel.id, target} : {item: sel.id, target}, kind = sel.kind, id = sel.id;
   clearSel();
   const ev = run ? run.act(action) : E.act(B, action);
-  if (ev.length === 1 && ev[0].type === 'error') { console.warn('battle: action refused', ev[0].why); refreshAll(); return; }
+  if (ev.length === 1 && ev[0].type === 'error') { console.warn('battle: action refused', ev[0].why); A.ui('deny'); refreshAll(); return; }
   if (kind === 'item' && !run) { const d = B.opts.items[id]; if (d && d.n != null) d.n--; }
-  phase = 'play'; $('.bt-items').hidden = true; enqueue(ev); refreshCmd();
+  A.ui('click'); phase = 'play'; $('.bt-items').hidden = true; enqueue(ev); refreshCmd();
 }
 function openItems() {
   const box = $('.bt-items');
@@ -424,7 +427,7 @@ function openItems() {
 function onClick(e) {
   if (!B || over && !e.target.closest('[data-a="close"]')) return;
   const t = e.target;
-  const close = t.closest('[data-a="close"]'); if (close) { closeBattle(); return; }
+  const close = t.closest('[data-a="close"]'); if (close) { A.ui('click'); closeBattle(); return; }
   if (phase !== 'player') return;
   const mvb = t.closest('.bt-mv');
   if (mvb && !mvb.disabled) {
@@ -434,8 +437,8 @@ function onClick(e) {
   }
   const it = t.closest('.bt-itm'); if (it && !it.disabled) { arm('item', it.dataset.item); return; }
   const act = t.closest('[data-a]');
-  if (act && act.dataset.a === 'items') { openItems(); return; }
-  if (act && act.dataset.a === 'rest') { clearSel(); const ev = run ? run.act({skip: true}) : E.act(B, {skip: true}); phase = 'play'; $('.bt-items').hidden = true; enqueue(ev); refreshCmd(); return; }
+  if (act && act.dataset.a === 'items') { A.ui('open'); openItems(); return; }
+  if (act && act.dataset.a === 'rest') { A.ui('click'); clearSel(); const ev = run ? run.act({skip: true}) : E.act(B, {skip: true}); phase = 'play'; $('.bt-items').hidden = true; enqueue(ev); refreshCmd(); return; }
   const tg = t.closest('.bt-plate, .bt-hit');
   if (tg && sel && sel.ids.includes(tg.dataset.id)) commit(tg.dataset.id);
 }
@@ -443,7 +446,8 @@ function onClick(e) {
 // ---- the result ----
 function showResult() {
   over = true; phase = 'end';
-  const win = E.result(B) === 'win', xp = E.xpFor(B), loot = E.loot(B), res = $('.bt-res'), fin = run ? run.finish() : null;
+  const win = E.result(B) === 'win'; A.battleEnd(); A.fx(win ? 'pp_bt_win' : 'pp_bt_lose');
+  const xp = E.xpFor(B), loot = E.loot(B), res = $('.bt-res'), fin = run ? run.finish() : null;
   const acorns = fin && fin.won ? fin.acorns : fin ? 0 : loot.acorns;
   const extra = fin && fin.won ? (fin.ribbons ? `<div class="bt-rr loot"><span class="n">RIBBONS</span><span class="x">+${fin.ribbons}</span></div>` : '') + (fin.scroll ? '<div class="bt-rr loot"><span class="n">MOVE SCROLL</span><span class="x">+1</span></div>' : '') : '';
   res.innerHTML = `<h2 class="${win ? 'win' : 'lose'}">${win ? 'VICTORY' : 'DEFEAT'}</h2>`

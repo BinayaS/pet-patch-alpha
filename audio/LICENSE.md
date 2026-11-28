@@ -14,5 +14,8 @@ All sound effects were edited with Sound Forge (`tools/sound-forge/edits/pp_*.mj
 
 - pp_arc_*.ogg (tick, land, whir, clunk, ding, goal, stamp, boss, flip, slide, clink, crack, boom; 13 sounds, some with 2-3 variants): the arcade cabinet sounds, fully synthesised in Sound Forge (tools/sound-forge/sfx/pp_arc_*.mjs, with its measured instruments). No recordings, no downloads. Made 2026-11-27.
 
+- pp_bt_*.ogg (whoosh, hit, hit_super, hit_weak, miss, ko, heal, status, break, revive, win, lose; 12 sounds, 17 files): the pet battle sounds, fully synthesised in Sound Forge (tools/sound-forge/sfx/pp_bt_*.mjs, with its measured CC0-based instruments). No recordings, no downloads. Mono, loudness -14 to -23 LUFS. Made 2026-11-28.
+
 ## music/
 - sunny-rows, morning-patch, sky-daydream, lazy-afternoon, night-lullaby: instrumentals made locally with YuE2 (--instrumental, no vocals; individuals may use and sell the music, companies need a licence) for this game, 2026-11-27. They replaced the Stable Audio 3 Medium tracks after Audiobox ranking (see claude_music_ranking.md). Converted to Ogg Opus (48 kbps, about -16 LUFS) with 2.5 s fade-in and 3 s fade-out; sky-daydream and lazy-afternoon were cut to 150 s.
+- battle.ogg: made locally with YuE2 (instrumental, loop), 2026-11-28, Binaya's own; YuE2 output licence CC BY-NC 4.0 with individual permission. A 30.4 s seamless loop (the end is cross-faded into the start), about -14 LUFS, played as a looping buffer during battles (audio.js, level 0.8).

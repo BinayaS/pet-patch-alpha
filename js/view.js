@@ -151,14 +151,16 @@ function outlined(src, out, glow) {
   ox.drawImage(lc, 0, 0); ox.drawImage(src, 0, 0); return oc;
 }
 // One cell -> canvas at `up` px per sprite px, pad 2 sprite px, optional outline.
+const TALL_SHEETS = {crops8t: 16};   // sheets whose cells are `cell` wide and this many px tall (tall plants)
+const cellH = (sheet, cell) => TALL_SHEETS[sheet] || cell;
 const frameCache = new Map();
 export function cellCanvas(sheet, cell, col, row, flip = false, up = 1, outline = true, out = 1, glow = true) {
   const key = [sheet, cell, col, row, flip, up, outline, out, glow].join('|'); if (frameCache.has(key)) return frameCache.get(key);
-  const pad = 2, n = cell * up, Wd = n + pad * 2 * up;
-  const big = document.createElement('canvas'); big.width = big.height = Wd; const bx = big.getContext('2d', {willReadFrequently: true});
+  const pad = 2, n = cell * up, Wd = n + pad * 2 * up, ch = cellH(sheet, cell), nh = ch * up, Ht = nh + pad * 2 * up;
+  const big = document.createElement('canvas'); big.width = Wd; big.height = Ht; const bx = big.getContext('2d', {willReadFrequently: true});
   bx.imageSmoothingEnabled = false;
   if (flip) { bx.translate(Wd, 0); bx.scale(-1, 1); }
-  bx.drawImage(imgs[sheet], col * cell, row * cell, cell, cell, pad * up, pad * up, n, n); bx.setTransform(1, 0, 0, 1, 0, 0);
+  bx.drawImage(imgs[sheet], col * cell, row * ch, cell, ch, pad * up, pad * up, n, nh); bx.setTransform(1, 0, 0, 1, 0, 0);
   const res = outline ? outlined(big, out, glow ? 0.4 * up : 0) : big;
   frameCache.set(key, res); return res;
 }
@@ -213,11 +215,39 @@ const WARM = [255, 196, 110], FIRE = [255, 140, 60], FLY = [200, 250, 110], TAIL
 const damp = (k, dt) => 1 - Math.exp(-k * dt);   // frame-rate independent easing factor
 const calmMQ = matchMedia('(prefers-reduced-motion: reduce)');   // no world animations for players who asked for less motion
 
+// ---------- graphics tiers (Settings: GRAPHICS Auto / Low / Medium / High; main.js stores the pick in localStorage bramble.gfx) ----------
+// prCap: the most device pixels per CSS pixel the canvas draws (the canvas is shown at its CSS size, so a lower ratio is upscaled by a whole number, nearest).
+// light: 'flat' = one tinted multiply (no lamp light map), 'half' = light map at half size, 'full' = light map at the screen size.
+// cloudStride: every Nth sky cloud is drawn; puffs: puffs per cloud (shader loop); trails: wind trail slots of 6; parts: particle cap;
+// stars: star redraws per second (0 = every drawn frame); cap: fps cap (0 = the display refresh). The cap itself is applied in main.js frame().
+export const GFX_TIERS = ['low', 'medium', 'high'];
+const GFX = {
+  low:    {prCap: 1,   light: 'flat', cloudShadow: false, cloudStride: 4, puffs: 4, trails: 0, parts: 40,       stars: 10, cap: 30},
+  medium: {prCap: 1.5, light: 'half', cloudShadow: true,  cloudStride: 2, puffs: 9, trails: 3, parts: 120,      stars: 30, cap: 60},
+  high:   {prCap: 2,   light: 'full', cloudShadow: true,  cloudStride: 1, puffs: 9, trails: 6, parts: Infinity, stars: 0,  cap: 0},
+};
+function detectTier(gl) {   // Auto's first guess: a software renderer is Low; a phone or 4 cores or fewer is Medium; the rest High
+  let r = '';
+  try { const x = gl.getExtension('WEBGL_debug_renderer_info'); r = String(gl.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); } catch (e) { /* unknown renderer: judge by the device */ }
+  if (/swiftshader|llvmpipe|software|basic render/i.test(r)) return 'low';
+  if (matchMedia('(pointer: coarse)').matches || (navigator.hardwareConcurrency || 8) <= 4) return 'medium';
+  return 'high';
+}
+// the canvas pixel ratio for a cap: the device ratio when it is under the cap, else the device ratio over a whole number (an exact upscale), never under 1
+function gfxRatio(cap, dpr) {
+  if (cap >= 2) return Math.min(2, dpr);
+  if (dpr <= cap) return dpr;
+  let k = Math.ceil(dpr / cap - 1e-6); while (k > 1 && dpr / k < 1) k--;
+  return dpr / k;
+}
+
 export function createView(canvas) {
   if (!imgs.status8) imgs.status8 = pixCanvas(STATUS_ROWS, STATUS_PAL);
   const renderer = new THREE.WebGLRenderer({canvas, antialias: false, alpha: true});   // see-through: the page's CSS gradient is the sky
   renderer.setClearColor(0x000000, 0); renderer.localClippingEnabled = true;   // sites rise out of the ground
-  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));   // resize() sets the tier's ratio
+  let gfxPref = 'auto', gfxTier = 'high', gfxCeil = 'high'; const gfxDetected = detectTier(renderer.getContext());
+  const GQ = () => GFX[gfxTier];
   renderer.info.autoReset = false;   // render() resets it once per frame, so info.render.calls is the whole frame (all passes)
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(24, 1, 0.5, 600);
@@ -635,7 +665,7 @@ export function createView(canvas) {
   })();
   root.add(trailMesh);
   function stepWind(now) {   // the shared wind clock, and the trails' area and night dimming; reduced motion: no sway, no trails
-    const calm = calmMQ.matches; WIND.time.value = now / 1000; WIND.k.value = calm ? 0 : 1; trailMesh.visible = !calm;
+    const calm = calmMQ.matches; WIND.time.value = now / 1000; WIND.k.value = calm ? 0 : 1; trailMesh.visible = !calm && GQ().trails > 0;
     // A streak starts in a 20 x 20 patch around the view (the patch moves in 10-unit steps). Each slot keeps the patch it started in
     // (uOrg) until its next streak begins, so a streak never slides with the camera and never jumps when the view crosses a step.
     // The shader's cycle number is worked out here the same way; a slot is invisible (alpha 0) when its cycle changes.
@@ -890,14 +920,15 @@ export function createView(canvas) {
   // One cloud per mesh (not a screen-wide layer), so only the clouds themselves cost pixels to draw. A cloud is a shader effect,
   // so it is smooth at screen resolution (not art pixels): a soft-edged union of puffs round an ellipse (so it reads as a cloud
   // from the side and from straight above), a lit warm top and a cool shaded belly, a little wobble on the edge.
-  const CLOUD_FRAG = `uniform vec3 uColor; uniform float uOp, uSeed; varying vec2 vUv;
+  const CLOUD_FRAG = `uniform vec3 uColor; uniform float uOp, uSeed, uPuffs; varying vec2 vUv;
     float ch(float n) { return fract(sin(n * 127.1 + uSeed * 17.3) * 43758.5); }
     void main() {
       vec2 p = (vUv - 0.5) * vec2(2.5, 1.0);   // 1 = the cloud's height; the quad is 2.5 high-units wide
       p += 0.025 * vec2(sin(p.y * 9.0 + uSeed), sin(p.x * 7.0 + uSeed * 2.0));   // lumpy edge
       float m = 1.0 - length(p / vec2(0.78, 0.27));   // the body: an ellipse
       for (int k = 0; k < 9; k++) {
-        float fk = float(k), a = fk / 9.0 * 6.2832 + ch(fk) * 0.5, r = 0.16 + ch(fk + 20.0) * 0.1;
+        if (float(k) >= uPuffs) break;   // the tier's puff count (9 = the full cloud)
+        float fk = float(k), a = fk / uPuffs * 6.2832 + ch(fk) * 0.5, r = 0.16 + ch(fk + 20.0) * 0.1;
         m = max(m, 1.0 - length(p - vec2(cos(a) * 0.75, sin(a) * 0.24)) / r);
       }
       float al = smoothstep(0.0, 0.16, m);
@@ -908,11 +939,11 @@ export function createView(canvas) {
     }`;
   const CLOUD_VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
   const CLOUD_R = 46;   // clouds drift in a square this far around the farm and wrap around
-  const clouds = [];
+  const clouds = [], cloudPuffs = {value: 9};   // one shared puff-count uniform for every cloud
   // [height, count, opacity, speed, size, haze]: a near layer just under the island, a big one below it, a far soft one. Their colour follows the sky.
   for (const [y, n, op, speed, sc, haze] of [[-5.5, 6, 0.95, 0.7, 0.7, 1], [-9.5, 9, 0.9, 0.5, 1, 0.97], [-17, 8, 0.6, 0.3, 1.6, 0.92]]) {
     for (let i = 0; i < n; i++) {
-      const w = Math.round((9 + Math.random() * 7) * sc), uni = {uColor: {value: new THREE.Color(1, 1, 1)}, uOp: {value: op}, uSeed: {value: (11 + i * 13 + (-y | 0)) % 97}};
+      const w = Math.round((9 + Math.random() * 7) * sc), uni = {uColor: {value: new THREE.Color(1, 1, 1)}, uOp: {value: op}, uPuffs: cloudPuffs, uSeed: {value: (11 + i * 13 + (-y | 0)) % 97}};
       const mat = new THREE.ShaderMaterial({uniforms: uni, vertexShader: CLOUD_VERT, fragmentShader: CLOUD_FRAG, transparent: true, depthWrite: false});
       mat.color = uni.uColor.value;   // stepSky tints it
       const m = new THREE.Mesh(new THREE.PlaneGeometry(w, w * 0.4), mat);
@@ -948,6 +979,7 @@ export function createView(canvas) {
     }
     islets.forEach((g, i) => { const [x, y, z] = g.userData.base || [0, -50, 0]; g.position.set(x, y + Math.sin(now / 1700 + i * 2) * 0.18, z); });
     for (const c of clouds) {
+      if (!c.visible) continue;
       const d = c.userData; d.u += d.speed * dt; if (d.u > CLOUD_R) d.u -= 2 * CLOUD_R;
       c.position.set((x0 + x1) / 2 + d.u, c.position.y, (z0 + z1) / 2 + d.v);
     }
@@ -1023,8 +1055,8 @@ export function createView(canvas) {
     const u = sp.userData, c = col ?? art[2], key = art.join() + c + flip;
     if (u.key === key) return; u.key = key;
     sp.material.map = tex(art, c, flip); sp.material.needsUpdate = true;
-    const w = (art[1] + 4) * (u.px === UI ? 1 : u.px || PX);   // a screen sprite's scale is its size in art pixels
-    sp.center.set(0.5, 2 / (art[1] + 4)); sp.scale.set(w, w, 1); u.w = w;
+    const w = (art[1] + 4) * (u.px === UI ? 1 : u.px || PX), ch = cellH(art[0], art[1]), hh = (ch + 4) * (u.px === UI ? 1 : u.px || PX);   // a screen sprite's scale is its size in art pixels
+    sp.center.set(0.5, 2 / (ch + 4)); sp.scale.set(w, hh, 1); u.w = w; u.h = hh;
   }
   const spriteTop = art => art[1] * PX;   // top edge of the cell above the feet
   const shadowGeo = new THREE.PlaneGeometry(1, 1);   // shared by every shadow (never disposed)
@@ -1386,7 +1418,7 @@ vec4 cropFx() {
         const pt = popT.get(i), k = pt === undefined ? 1 : Math.min(1, (now - pt) / 280);   // under 0.3 s, ends at exactly scale 1
         if (k >= 1 && pt !== undefined) popT.delete(i);
         const f = k < 1 ? 0.3 + 0.7 * k + 0.3 * Math.sin(k * Math.PI) : 1;
-        sp.scale.set(sp.userData.w * f, sp.userData.w * f, 1);
+        sp.scale.set(sp.userData.w * f, sp.userData.h * f, 1);
         const hr = ripe ? (now / 1000 + (i % 97) * 0.37) % 3.5 : 9;   // ripe: two hops of one art pixel in 0.25 s every 3.5 s (a whole-pixel hop, no turning)
         sp.position.y = hr < 0.1 || (hr >= 0.15 && hr < 0.25) ? PX : 0;
       } else if (sp) show(sp, false);   // picked or cleared: shrinks away
@@ -1657,7 +1689,7 @@ vec4 cropFx() {
         m.setRGB(skyMix(CLOUDC.day, CLOUDC.night, CLOUDC.dusk, nn, w, 0) / 255 * hz, skyMix(CLOUDC.day, CLOUDC.night, CLOUDC.dusk, nn, w, 1) / 255 * hz, skyMix(CLOUDC.day, CLOUDC.night, CLOUDC.dusk, nn, w, 2) / 255 * Math.min(1, hz + 0.04));
       }
     }
-    if (n > 0.3 && now !== starT) { starT = now; drawStars(now); }   // every drawn frame (about 170 two-pixel rects): the twinkle is continuous
+    if (n > 0.3 && now !== starT && now - starT >= (GQ().stars ? 1000 / GQ().stars : 0)) { starT = now; drawStars(now); }   // High: every drawn frame (about 170 two-pixel rects), so the twinkle is continuous; Low and Medium redraw 10 and 30 times a second
   }
 
   // ---------- day and night ----------
@@ -1665,10 +1697,13 @@ vec4 cropFx() {
   // into a screen-sized texture. Light can only brighten what is there, so the see-through sky stays dark. Then the
   // firefly glows are added on top (layer 2), then the pixel text (layer 1).
   // nightK: 0 by day, 1 at night (0 always when the player turned the look off).
-  let nightK = 0, nightOn = true, lightRT = null;
+  let nightK = 0, nightOn = true, lightRT = null, lightKey = '';
   const tintScene = new THREE.Scene(), tintCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const tintMat = new THREE.MeshBasicMaterial({color: 0xffffff, blending: THREE.MultiplyBlending, transparent: true, depthTest: false, depthWrite: false});
   tintScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), tintMat));
+  // Low: the simple night look, one multiply by the sky tint (no light map, no lamp pass)
+  const flatScene = new THREE.Scene(), flatMat = new THREE.MeshBasicMaterial({color: 0xffffff, blending: THREE.MultiplyBlending, transparent: true, depthTest: false, depthWrite: false});
+  flatScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), flatMat));
   const NIGHT = new THREE.Color(0.5, 0.55, 0.84), DUSK = new THREE.Color(1, 0.8, 0.66), WHITE = new THREE.Color(1, 1, 1), tmpC = new THREE.Color();
   const sky = new THREE.Color(), bufSize = new THREE.Vector2();
   function tintFor(n) {
@@ -1679,15 +1714,21 @@ vec4 cropFx() {
   function drawNight() {
     tintFor(nightK); renderer.getDrawingBufferSize(bufSize);
     if (!bufSize.x || !bufSize.y) return;   // hidden canvas: nothing to light
-    if (!lightRT || lightRT.width !== bufSize.x || lightRT.height !== bufSize.y) {
-      if (lightRT) lightRT.dispose();
-      lightRT = new THREE.WebGLRenderTarget(bufSize.x, bufSize.y, {minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false});
-      tintMat.map = lightRT.texture; tintMat.needsUpdate = true;
+    const L = GQ().light;
+    if (L === 'flat') { flatMat.color.copy(sky); renderer.render(flatScene, tintCam); }
+    else {
+      const k = L === 'half' ? 0.5 : 1, w = Math.max(1, Math.round(bufSize.x * k)), h = Math.max(1, Math.round(bufSize.y * k)), key = w + 'x' + h + L;
+      if (!lightRT || lightKey !== key) {   // the smooth glows may be magnified (linear) at half size; at full size it is 1:1 (nearest)
+        if (lightRT) lightRT.dispose(); lightKey = key;
+        const f = L === 'half' ? THREE.LinearFilter : THREE.NearestFilter;
+        lightRT = new THREE.WebGLRenderTarget(w, h, {minFilter: f, magFilter: f, depthBuffer: false});
+        tintMat.map = lightRT.texture; tintMat.needsUpdate = true;
+      }
+      renderer.setRenderTarget(lightRT); renderer.setClearColor(sky, 1); renderer.clear();
+      camera.layers.set(3); renderer.render(scene, camera);
+      renderer.setRenderTarget(null); renderer.setClearColor(0x000000, 0);
+      renderer.render(tintScene, tintCam);
     }
-    renderer.setRenderTarget(lightRT); renderer.setClearColor(sky, 1); renderer.clear();
-    camera.layers.set(3); renderer.render(scene, camera);
-    renderer.setRenderTarget(null); renderer.setClearColor(0x000000, 0);
-    renderer.render(tintScene, tintCam);
     camera.layers.set(2); renderer.render(scene, camera);
   }
 
@@ -1725,13 +1766,16 @@ vec4 cropFx() {
   }
 
   // ---------- particles: little pixel squares for planting, watering, harvesting and footsteps ----------
-  const parts = [], partPool = [];
+  const parts = [], partPool = [], partMat = new Map(), fadePool = [];
+  // Materials are shared by colour while a particle is solid; only the short fade at the end borrows a material of its own (opacity differs per particle).
+  const matFor = hex => { let m = partMat.get(hex); if (!m) partMat.set(hex, m = new THREE.SpriteMaterial({color: hex, transparent: true, depthWrite: false})); return m; };
   function burst(x, y, z, colors, n, {up = 1.6, spread = 0.9, life = 0.6, grav = 6} = {}) {   // one art pixel each
+    n = Math.min(n, Math.max(0, GQ().parts - parts.length));   // the tier's particle cap
     for (let i = 0; i < n; i++) {
-      const sp = partPool.pop() || new THREE.Sprite(new THREE.SpriteMaterial({transparent: true, depthWrite: false}));
-      sp.material.color.set(colors[i % colors.length]); sp.material.opacity = 1; sp.scale.set(PX, PX, 1); sp.position.set(x, y, z);
+      const sp = partPool.pop() || new THREE.Sprite();
+      sp.material = matFor(colors[i % colors.length]); sp.scale.set(PX, PX, 1); sp.position.set(x, y, z);
       const a = Math.random() * Math.PI * 2, r = (0.3 + Math.random() * 0.7) * spread;
-      root.add(sp); parts.push({sp, vx: Math.cos(a) * r, vz: Math.sin(a) * r, vy: up * (0.5 + Math.random() * 0.7), t: 0, life: life * (0.7 + Math.random() * 0.6), grav});
+      root.add(sp); parts.push({sp, vx: Math.cos(a) * r, vz: Math.sin(a) * r, vy: up * (0.5 + Math.random() * 0.7), t: 0, life: life * (0.7 + Math.random() * 0.6), grav, solid: sp.material, fm: null});
     }
   }
   function stepParts(dt) {
@@ -1739,8 +1783,9 @@ vec4 cropFx() {
       const p = parts[i]; p.t += dt; p.vy -= p.grav * dt;
       p.sp.position.x += p.vx * dt; p.sp.position.z += p.vz * dt; p.sp.position.y = Math.max(0.03, p.sp.position.y + p.vy * dt);
       if (p.sp.position.y <= 0.03) { p.vx *= 0.8; p.vz *= 0.8; }
-      p.sp.material.opacity = Math.min(1, 2.5 * (1 - p.t / p.life));
-      if (p.t >= p.life) { root.remove(p.sp); partPool.push(p.sp); parts.splice(i, 1); }
+      const op = Math.min(1, 2.5 * (1 - p.t / p.life));
+      if (op < 1 && p.t < p.life) { if (!p.fm) { p.fm = fadePool.pop() || new THREE.SpriteMaterial({transparent: true, depthWrite: false}); p.fm.color.copy(p.solid.color); p.sp.material = p.fm; } p.fm.opacity = op; }
+      if (p.t >= p.life) { if (p.fm) fadePool.push(p.fm); root.remove(p.sp); partPool.push(p.sp); parts.splice(i, 1); }
     }
   }
   function stepFloats(dt) {
@@ -1782,14 +1827,14 @@ vec4 cropFx() {
   }
   function settle(o, a) {   // back to the resting values
     anims.delete(o);
-    if (a.mode !== 'fade' && a.mode !== 'xfade') { const w = o.userData.w; o.scale.set(w || a.sx, w || a.sy, a.sz); }
+    if (a.mode !== 'fade' && a.mode !== 'xfade') { const w = o.userData.w, h = o.userData.h || w; o.scale.set(w || a.sx, h || a.sy, a.sz); }
     if (a.m) { a.m.opacity = a.op; a.m.transparent = a.tr; }
   }
   function stepAnims(now) {
     for (const [o, a] of anims) {
       const c = CURVE[a.mode][a.kind === 'out' ? 1 : 0], sm = a.mode === 'fade' || a.mode === 'xfade' || a.mode === 'flat', i = sm ? Math.floor((now - a.t0) / (STEP * (a.mode === 'xfade' ? 1.6 : 1))) : Math.floor((now - a.t0) / STEP);
       if (i >= c.length || calmMQ.matches) { settle(o, a); if (a.kind === 'out') o.visible = false; if (a.done) a.done(); continue; }
-      const m = a.mode, w = o.userData.w, sx = w || a.sx, sy = w || a.sy;
+      const m = a.mode, w = o.userData.w, sx = w || a.sx, sy = o.userData.h || w || a.sy;
       let f = c[i];
       if (m === 'fade' || m === 'xfade' || m === 'flat') {   // smooth things (rings, soft shadows, lines, ground pixels, glows) ease continuously every frame
         const p = (now - a.t0) / (STEP * c.length * (m === 'xfade' ? 1.6 : 1)), e = p * p * (3 - 2 * p);
@@ -1935,6 +1980,12 @@ vec4 cropFx() {
 
   // ---------- camera ----------
   let started = false, farCam = false;
+  // How far the camera may zoom out grows with the owned land (Binaya, 2026-11-28): ZOOM.base frames one chunk plus a margin,
+  // each extra chunk of the land's longer side adds ZOOM.step, and ZOOM.cap is the one hard limit. Narrow screens get the same factor
+  // as HOME. cam.dist is clamped at once, view.dist follows it smoothly, so a bigger or smaller limit never jumps the picture.
+  let narrowK = 1;
+  const ZOOM = {base: 36, step: 9, cap: 100};
+  const maxDist = () => Math.min(ZOOM.cap, (ZOOM.base + ZOOM.step * (Math.max(lim[2] - lim[0], lim[3] - lim[1]) / CS - 1)) * narrowK);
   // the readable layer's scale: one UI pixel = window.uiPxDev device pixels, as drawing-buffer pixels (the buffer may be a lower ratio than the screen); read every frame (the UI size can change)
   function updScreen() {
     const dpr = window.devicePixelRatio || 1, pr = renderer.getPixelRatio(), dev = window.uiPxDev || Math.max(1, Math.round(2 * dpr));
@@ -1943,13 +1994,17 @@ vec4 cropFx() {
   }
   function resize() {
     const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return;
+    const dpr = window.devicePixelRatio || 1, pr = gfxRatio(GQ().prCap, dpr);
+    if (pr !== renderer.getPixelRatio()) renderer.setPixelRatio(pr);
+    canvas.style.imageRendering = pr < dpr - 1e-3 ? 'pixelated' : '';   // a lower ratio is shown magnified by a whole number: square pixels, no blur
     renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); updScreen();
-    HOME.dist = Math.min(60, 26 / Math.min(1, camera.aspect * 1.2));   // narrow screens start further back
+    narrowK = 1 / Math.min(1, camera.aspect * 1.2);
+    HOME.dist = Math.min(60, 26 * narrowK, maxDist());   // narrow screens start further back
     if (!started) { cam.dist = view.dist = HOME.dist; started = true; }
   }
   const clampCam = () => {
     cam.x = Math.max(lim[0] - 2, Math.min(lim[2] + 2, cam.x)); cam.z = Math.max(lim[1] - 2, Math.min(lim[3] + 2, cam.z));
-    cam.pitch = Math.max(25, Math.min(85, cam.pitch)); cam.dist = Math.max(6, Math.min(70, cam.dist));
+    cam.pitch = Math.max(25, Math.min(85, cam.pitch)); cam.dist = Math.max(6, Math.min(maxDist(), cam.dist));
   };
   // world units per screen px at the point the camera looks at
   const perPx = () => 2 * view.dist * Math.tan(camera.fov * Math.PI / 360) / canvas.clientHeight;
@@ -1970,7 +2025,7 @@ vec4 cropFx() {
     if (cine.ret > 0) cine.ret -= dt;
     if (cine.mode === 'title' && cine.enter) {   // aim at the middle of the owned land, a little further back so the menu can sit over it
       cine.enter = false;
-      cam.x = (lim[0] + lim[2]) / 2; cam.z = (lim[1] + lim[3]) / 2; cam.pitch = 52; cam.dist = Math.min(70, HOME.dist * 1.15); vel.x = vel.z = 0;
+      cam.x = (lim[0] + lim[2]) / 2; cam.z = (lim[1] + lim[3]) / 2; cam.pitch = 52; cam.dist = Math.min(maxDist(), HOME.dist * 1.15); vel.x = vel.z = 0;
       if (!warm) { view.x = cam.x; view.z = cam.z; view.pitch = cam.pitch; view.dist = cam.dist; }
     }
     cine.k = active ? cine.k + (1 - cine.k) * damp(1.2, dt) : 0;   // eases in; stops at once on input
@@ -2029,14 +2084,24 @@ vec4 cropFx() {
     const w6 = makeSprite(['crops8', 8, 3, 0]), w7 = new THREE.Sprite(new THREE.SpriteMaterial({transparent: true, depthWrite: false})), w8 = makeGlow(1, WARM, 0, 0, 0, 2), w9 = makeGlow(1, WARM, 0, 0, 0, 3);
     root.add(w3, w4, w5, w6, w7); updScreen(); const rangeWas = rangeMesh.visible; rangeMesh.visible = true;   // (the range overlay's program too)
     const rt0 = new THREE.WebGLRenderTarget(4, 4, {depthBuffer: false}); tintMat.map = rt0.texture;
-    renderer.compile(scene, camera); renderer.compile(tintScene, tintCam); tintMat.map = null; rt0.dispose(); rangeMesh.visible = rangeWas;
+    renderer.compile(scene, camera); renderer.compile(tintScene, tintCam); renderer.compile(flatScene, tintCam); tintMat.map = null; rt0.dispose(); rangeMesh.visible = rangeWas;
     // The warm-up sprites leave the scene but their materials are NOT disposed: disposing a material releases its program (three frees a
     // program when its last material goes), which would throw the warm-up away. They stay referenced here for the whole session.
     warmKeep = [w, w2, w3, w4, w5, w6, w7, w8, w9]; root.remove(...warmKeep);
   }
+  function applyGfx() {   // every tier switch lives here or in a GQ() read: pixel ratio (resize), light pass (drawNight), clouds, trails, particles (burst), stars (stepSky), cloud shadow (render)
+    gfxTier = gfxPref === 'auto' ? (GFX_TIERS.indexOf(gfxCeil) < GFX_TIERS.indexOf(gfxDetected) ? gfxCeil : gfxDetected) : gfxPref;
+    const G = GQ(); cloudPuffs.value = G.puffs;
+    clouds.forEach((c, i) => { c.visible = i % G.cloudStride === 0; });
+    trailMesh.geometry.setDrawRange(0, G.trails * TR_S * 6);
+    while (parts.length > G.parts) { const p = parts.pop(); if (p.fm) fadePool.push(p.fm); root.remove(p.sp); partPool.push(p.sp); }
+    if (lightRT) { lightRT.dispose(); lightRT = null; lightKey = ''; }
+    resize();
+  }
+  applyGfx();
   let vt = performance.now(), groundT = 0, clockLock = null;   // view time (ms): advances by the frame dt the loop gives, never by the wall clock
   return {
-    cam, camera, scene, renderer, resize, pick, clampCam, keys,
+    cam, camera, scene, renderer, resize, pick, clampCam, keys, maxDist,
     setCursor(t, ok, w = 1, d = 1) {
       cursor.visible = !!t; if (!t) return;
       cursor.scale.set(w, d, 1); cursor.position.set(t.x + w / 2, 0.02, t.z + d / 2); cursor.material.color.set(ok ? 0xffffff : 0xff6b6b);
@@ -2075,6 +2140,11 @@ vec4 cropFx() {
     reset() { cine.idle = 0; Object.assign(cam, HOME); if (cine.t > 0) cam.yaw = Math.round(view.yaw / 360) * 360; },   // nearest whole turn, so the orbit never spins back
     setClock(sec) { clockLock = sec == null ? null : sec * 1000; if (clockLock !== null) vt = clockLock; },   // dev: freeze the view clock (wind, clouds, sway) at sec; null = run again
     focus(x, z) { cine.idle = 0; cam.x = x; cam.z = z; clampCam(); },
+    // graphics tier: setGfx('auto' | 'low' | 'medium' | 'high', autoCeil) (autoCeil = the tier Auto stepped down to earlier); stepDown() lowers Auto by one tier
+    setGfx(p, ceil) { gfxPref = p === 'low' || p === 'medium' || p === 'high' ? p : 'auto'; if (ceil !== undefined) gfxCeil = GFX[ceil] ? ceil : 'high'; applyGfx(); },
+    stepDown() { if (gfxPref !== 'auto') return null; const i = GFX_TIERS.indexOf(gfxTier); if (i <= 0) return null; gfxCeil = gfxTier = GFX_TIERS[i - 1]; applyGfx(); return gfxTier; },
+    get gfxCap() { return GQ().cap; },
+    get gfx() { const G = GQ(); return {pref: gfxPref, tier: gfxTier, detected: gfxDetected, cap: G.cap, light: G.light, pixelRatio: renderer.getPixelRatio(), parts: G.parts, clouds: clouds.filter(c => c.visible).length, trails: G.trails}; },
     setNight(on) { nightOn = on; }, get night() { return nightK; }, get drawCalls() { return renderer.info.render.calls; },
     // where a critter is drawn right now (its sprite glides between the spots the model gives)
     // the readable markers placed last frame, in css px of the canvas (dev: for crops and checks)
@@ -2094,7 +2164,7 @@ vec4 cropFx() {
       s.events.length = 0; renderer.info.reset(); updScreen();
       lim = bounds(s); curS = s;
       syncSale(s); syncIsland(s); syncSky(s, now, dt); stepCam(dt); stepSale();
-      spriteTilt.value = Math.tan(view.pitch * Math.PI / 180);      nightK = nightOn ? nightness(s.time) : 0; stepSky(nightK, now); stepWind(now); groundU.cloud.value = calmMQ.matches ? 0 : Math.max(0, 1 - nightK * 1.6);
+      spriteTilt.value = Math.tan(view.pitch * Math.PI / 180);      nightK = nightOn ? nightness(s.time) : 0; stepSky(nightK, now); stepWind(now); groundU.cloud.value = calmMQ.matches || !GQ().cloudShadow ? 0 : Math.max(0, 1 - nightK * 1.6);
       syncTiles(s, now); syncBuildings(s, now, dt); syncEggs(s, now); syncAgents(s, now, selected); syncCritters(s, now, dt); stepMarks(now); declutter(); stepFloats(dt); stepParts(dt); stepAnims(now); stepLand(dt); warm = true;
       if (!draw) return;   // test mode steps many frames and draws only the last
       renderer.autoClear = false; renderer.clear();
