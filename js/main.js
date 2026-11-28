@@ -4,7 +4,7 @@
 import {SHEETS, CROPS, FISH, PETS, TRAIN, ICON, produceArt, EGG_COL, BUILDINGS, BUILD_ORDER, UPGRADES, FOOD_PRICE, WET_FOR,
   MAX_GAP, ITEMS, SKILLS, SKILL_ORDER, PERKS, RECIPES, WORKS, WORK_LABELS, SUB_LABELS, FARMER, LANDS, TOOLS, TOOL_ORDER, TIERS, toolArt, USES, ITEM_DESC, EXPEDITIONS,
   EXPEDITION_ORDER, MAX_CREW, PET_LV, recipesFor, ORES, BUSHES, FEATURES, CRITTERS, CRITTER_ORDER, DECOR_ORDER, CHARM, HIVE, FLOWER_COST,
-  NET_ART, FLOWER_ART, DAY, nightness, isNight, ROAD, PLOT_YIELD, CHUNK, UNLOCKS, GRADES, MUTATIONS, MUTATION_ORDER, GREENHOUSE, SOIL, MOOD, STATS, STAT_ORDER, TRAITS} from './data.js';
+  NET_ART, FLOWER_ART, DAY, nightness, isNight, ROAD, PLOT_YIELD, CHUNK, UNLOCKS, GRADES, MUTATIONS, MUTATION_ORDER, GREENHOUSE, SOIL, MOOD, STATS, STAT_ORDER, TRAITS, REGROW_G} from './data.js';
 import {GOALS, LOG_PAGES, logEntry, checkGoals, goalDone, pageDone, nextGoals} from './goals.js';
 import * as S from './sim.js';
 import * as A from './audio.js';
@@ -25,7 +25,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.21.0';
+const VERSION = 'v1.22.0';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -467,24 +467,21 @@ function renderMenu() {
     if (key === menuKey) { patchGoals(); return; }
     html += hd('SEEDS');
     // the plants the player can plant or unlock now (rare seeds once found, land crops once that land is owned); a locked one only teases
-    const inList = c => s.crops.includes(c.id) || (!c.rare && ['harvest', null].includes(S.cropAvailable(s, c).reason)), cat = c => c.group;
+    const inList = c => s.crops.includes(c.id) || !c.rare, cat = c => c.group;
     const tabsOn = ['shop', 'woods', 'flowers', 'rare'].filter(g => CROPS.some(c => cat(c) === g && (inList(c) || s.cropsFound[c.id])));
     if (plantFilter !== 'all' && plantFilter !== 'new' && !tabsOn.includes(plantFilter)) plantFilter = 'all';
     html += `<div class="cfil">${[['all', 'ALL'], ['new', 'NEW'], ...tabsOn.map(g => [g, g.toUpperCase()])].map(([v, n]) => `<button class="sb${plantFilter === v ? ' on' : ''}" data-act="cfilter" data-v="${v}">${n}</button>`).join('')}<button class="sb" data-act="csort">SORT: ${plantSort.toUpperCase()}</button></div>`;
     const lvOf = c => c.tier ?? c.lvl, shown = c => plantFilter === 'all' || (plantFilter === 'new' ? !s.cropsFound[c.id] : cat(c) === plantFilter);
     const list = CROPS.filter(c => inList(c) && shown(c)).sort((a, b) => plantSort === 'value' ? b.sell - a.sell || lvOf(a) - lvOf(b) : lvOf(a) - lvOf(b) || CROPS.indexOf(a) - CROPS.indexOf(b));
-    let next = null;
-    for (const c of CROPS) if (!s.crops.includes(c.id) && !c.rare && shown(c) && S.cropAvailable(s, c).reason === 'level' && (!next || c.lvl < next.lvl)) next = c;
+    // every plant shows; one not bought yet is greyed, and one that cannot be bought now has a lock beside its reason (a harvest goal line starts with the lock)
     for (const c of list) {
-      const have = s.crops.includes(c.id), tr = `<span class="tr">${traitWord(c)}</span>`;
-      if (!have && S.cropLocked(s, c)) continue;
-      const hv = !have && S.cropAvailable(s, c).reason === 'harvest';   // level and land are fine; the harvest goal is not met yet
-      html += card({id: 'crop:' + c.id, icon: ico(produceArt(c), 32), name: c.name.toUpperCase(), lvb: have && m[c.id] ? m[c.id] : '', bar: have ? (m[c.id] || 0) / soil : null, extra: hv ? goalSub(c) : '',
-        sub: tr + (have ? (c.seed ? priceSub({coins: S.seedCost(s, c)}) : 'FREE') : hv ? '' : `<span class="${S.canPay(s, {coins: c.unlock}) ? 'ok' : 'no'}">BUY ${coinI()}${fmt(c.unlock)}</span>`),
-        act: tool === c.id, state: have ? '' : 'dim', title: have ? `${c.name}: plots planted now / share of your fields` : hv ? `${c.name}: harvest the earlier plants first` : `${c.name}: unlock for ${c.unlock} coins`});
+      const have = s.crops.includes(c.id), tr = `<span class="tr">${traitWord(c)}</span>`, why = have ? null : S.cropAvailable(s, c).reason;
+      const lk = `<span class="lk">${ico(UI.lock, 20, false)}`;
+      html += card({id: 'crop:' + c.id, icon: ico(produceArt(c), 32), name: c.name.toUpperCase(), lvb: have && m[c.id] ? m[c.id] : '', bar: have ? (m[c.id] || 0) / soil : null, extra: why === 'harvest' ? goalSub(c, true) : '',
+        sub: have ? tr + (c.seed ? priceSub({coins: S.seedCost(s, c)}) : 'FREE') : why === 'harvest' ? tr : why ? lk + lockText(c) + '</span>' : tr + `<span class="${S.canPay(s, {coins: c.unlock}) ? 'ok' : 'no'}">BUY ${coinI()}${fmt(c.unlock)}</span>`,
+        act: tool === c.id, state: have ? '' : 'grey', title: have ? `${c.name}: plots planted now / share of your fields` : why === 'harvest' ? `${c.name}: harvest the earlier plants first` : why ? `${c.name}: locked` : `${c.name}: unlock for ${c.unlock} coins`});
     }
-    if (next) html += card({id: 'crop:' + next.id, icon: ico(produceArt(next), 32), name: next.name.toUpperCase(), state: 'tease', sub: `<span class="lk">${ico(UI.lock, 20, false)}${lockText(next)}</span>`});
-    if (!list.length && !next) html += `<div class="note">No plants here yet.</div>`;
+    if (!list.length) html += `<div class="note">No plants here yet.</div>`;
     html += hd('TOOLS');
     const T = (t, id, icon, name, sub, title) => { if (S.toolUnlocked(s, t)) html += card({id, icon, name, sub, act: tool === t, title}); };
     T('hoe', 'tool:hoe', ico(hoeArt(), 32), 'HOE', priceSub({coins: S.hoeCost(s)}), 'Tills grass into plots');
@@ -630,7 +627,7 @@ const traitWord = (c, long) => c.trait === 'lucky' ? 'LUCKY ' + MUTATIONS[c.arg]
 const lockText = c => { const r = S.cropAvailable(s, c).reason; return r === 'level' ? 'FARMING ' + c.lvl : r === 'land' ? 'NEEDS ' + LANDS[c.land].label : r === 'rare' ? 'EXPEDITIONS' : ''; };
 // harvest goals of a locked plant: one line each, "HARVEST 20 DEWPEA 12/20" with that plant's produce icon. Progress is patched in place (patchGoals).
 const goalText = g => `HARVEST ${g.n} ${S.cropById[g.id].name.toUpperCase()} ${g.have}/${g.n}`;
-const goalSub = c => S.cropGoal(s, c).map(g => `<span class="gl ${g.done ? 'ok' : 'no'}" data-gl="${c.id}:${g.id}">${ico(produceArt(S.cropById[g.id]), 18)}<span>${goalText(g)}</span></span>`).join('');
+const goalSub = (c, lock = false) => S.cropGoal(s, c).map(g => `<span class="gl ${g.done ? 'ok' : 'no'}" data-gl="${c.id}:${g.id}">${lock && !g.done ? ico(UI.lock, 20, false) : ico(produceArt(S.cropById[g.id]), 18)}<span>${goalText(g)}</span></span>`).join('');
 function patchGoals() {
   for (const el of document.querySelectorAll('#grid [data-gl]')) {
     const [cid, rid] = el.dataset.gl.split(':'), g = S.cropGoal(s, S.cropById[cid]).find(x => x.id === rid); if (!g) continue;
@@ -870,12 +867,13 @@ function infoFor(id) {
   if (id.startsWith('tease:')) { const u = id.slice(6), a = unlockInfo(u); return [id, S.farmLevel(s)].join() + `|<div class="itext"><b>${ico(UI.lock, 20, false)}${a.name.toUpperCase()}</b>Opens at Farm level ${S.unlockLevel(u)} (you are ${S.farmLevel(s)}). All skill XP fills the Farm level bar.</div>`; }
   const [kind, v] = id.split(':');
   if (kind === 'crop' || (kind === 'plant' && s.cropsFound[v])) {
-    const c = S.cropById[v], have = s.crops.includes(v), lvLock = S.cropLocked(s, c), gl = !have && !lvLock ? S.cropAvailable(s, c) : null, gLock = !!gl && gl.reason === 'harvest';
-    const top = `<div class="itext"><b>${ico(produceArt(c), 24)}${c.name.toUpperCase()} · ${traitWord(c, true)}</b>${c.desc}${c.land ? ` Grows only in the ${LANDS[c.land].name.toLowerCase()}.` : ''}${have ? '' : lvLock ? ` Needs Farming level ${c.lvl} (you are ${lv('farming')}).` : gLock ? ' Harvest ' + gl.goal.map(g => `${g.n} ${S.cropById[g.id].name}`).join(' and ') + ' first.' : ` Seeds unlock for ${fmt(c.unlock)} coins.`}</div>`;
+    const c = S.cropById[v], have = s.crops.includes(v), lvLock = S.cropLocked(s, c), gl = !have && !lvLock ? S.cropAvailable(s, c) : null, gLock = !!gl && gl.reason === 'harvest', landLock = !!gl && gl.reason === 'land';
+    const n = c.regrow || 1, cyc = c.grow * (1 + (n - 1) * (1 - REGROW_G)), cpm = Math.round((c.sell * PLOT_YIELD * n - (S.seedCost(s, c) || 0)) / cyc * 60);   // a plot's coins a minute: n harvests (a regrower regrows from 60%) minus one seed
+    const top = `<div class="itext"><b>${ico(produceArt(c), 24)}${c.name.toUpperCase()} · ${traitWord(c, true)}</b>${c.desc}${c.land ? ` Grows only in the ${LANDS[c.land].name.toLowerCase()}.` : ''}${have ? '' : lvLock ? ` Needs Farming level ${c.lvl} (you are ${lv('farming')}).` : gLock ? ' Harvest ' + gl.goal.map(g => `${g.n} ${S.cropById[g.id].name}`).join(' and ') + ' first.' : landLock ? ` Needs the ${LANDS[c.land].name.toLowerCase()} land.` : gl && gl.reason === 'rare' ? ' Found on expeditions.' : ` Seeds unlock for ${fmt(c.unlock)} coins.`}</div>`;
     return [id, have, tool === v, S.canPay(s, {coins: c.unlock}), lvLock, gLock && gl.goal.map(g => g.have).join('/'), S.canReplant(s)].join() + '|' + top + `<div class="stl">
       <span>${ico(UI.clock, 18, false)}GROWS IN</span><b>${clock(c.grow)}</b><span>${ico(ICON.drop, 18)}WATERINGS</span><b>x${Math.ceil(1 / WET_FOR)}</b>
       <span>${ico(ICON.seeds, 18)}SEED COST</span><b>${S.seedCost(s, c) || 'FREE'}</b><span>${ico(produceArt(c), 18)}PICK GIVES</span><b>x${PLOT_YIELD}</b>
-      ${have && !S.canReplant(s) ? `<span>${ico(ICON.sign, 18)}REPLANTING</span><b>SEED SHED</b>` : ''}<span>${coinI()}SELLS FOR</span><b>${c.sell} each</b><span>${ico(UI.star, 18, false)}FARMING XP</span><b>${c.xp}</b><span>${foodI()}PET FOOD</span><b>${c.food}</b></div>`;
+      ${have && !S.canReplant(s) ? `<span>${ico(ICON.sign, 18)}REPLANTING</span><b>SEED SHED</b>` : ''}<span>${coinI()}SELLS FOR</span><b>${c.sell} each</b><span>${ico(UI.star, 18, false)}FARMING XP</span><b>${c.xp}</b><span>${foodI()}PET FOOD</span><b>${c.food}</b><span>${coinI()}PLOT EARNS</span><b>${cpm}/MIN</b></div>`;
   }
   if (kind === 'tool' && (v === 'axe' || v === 'pick')) {
     const t = v === 'axe' ? 'axe' : 'pick', f = v === 'axe' ? 'trees' : 'rocks';
@@ -1098,7 +1096,7 @@ function patchPanel(el, r, pre = '', post = '') {
 // the action button under a selected card (the card click does the same; this one also works on a touch screen)
 function actionFor(id) {
   const [kind, ...rest] = id.split(':'), v = rest.join(':'), go = (label, cost, can = true, dis = false) => `<button class="tbtn go${can ? '' : ' no'}" data-do="${id}" ${dis ? 'disabled' : ''}><span>${label}</span><span class="c">${cost || ''}</span></button>`;
-  if (kind === 'crop') { const c = S.cropById[v]; if (s.crops.includes(v)) return go(tool === v ? 'PUT AWAY' : 'USE THIS SEED'); if (S.cropLocked(s, c) || S.cropAvailable(s, c).reason === 'harvest') return ''; return go('UNLOCK SEEDS', costHtml({coins: c.unlock}), S.canPay(s, {coins: c.unlock})); }
+  if (kind === 'crop') { const c = S.cropById[v]; if (s.crops.includes(v)) return go(tool === v ? 'PUT AWAY' : 'USE THIS SEED'); if (S.cropAvailable(s, c).reason) return ''; return go('UNLOCK SEEDS', costHtml({coins: c.unlock}), S.canPay(s, {coins: c.unlock})); }
   if (kind === 'item') { const n = s.items[v] || 0; return ITEMS[v] ? `<div class="jobs">${bbtn(`data-sell="${v}" data-n="1"`, `<span>SELL 1</span><span class="c">${coinI()}${S.sellPrice(v)}</span>`, false, !n)}${bbtn(`data-sell="${v}" data-n="all"`, `<span>SELL ALL</span><span class="c">${coinI()}${fmt(S.sellPrice(v) * n)}</span>`, false, !n)}</div>` : ''; }
   if (kind === 'tool' || kind === 'use') return go((kind === 'tool' ? tool === v : tool === 'use:' + v) ? 'PUT AWAY' : 'USE');
   if (kind === 'build') { const d = BUILDINGS[v], max = S.atBuildMax(s, v), c = S.buildCost(s, v); return go(tool === 'build:' + v ? 'PUT AWAY' : 'PLACE IT', max ? 'MAX' : costHtml(c), S.canPay(s, c), max); }
@@ -1334,7 +1332,7 @@ $('menu').addEventListener('pointerleave', () => { hover = null; renderInfo(); }
 // one card was picked. Spending cards (eggs, upgrades, new seeds) need a second click or the button in the detail pane.
 function pickSlot(id, sure) {
   const [kind, ...rest] = id.split(':'), v = rest.join(':');   // log ids can hold a colon ('c:moth')
-  const spend = kind === 'egg' || kind === 'up' || (kind === 'crop' && !s.crops.includes(v) && !S.cropLocked(s, S.cropById[v]) && S.cropAvailable(s, S.cropById[v]).reason !== 'harvest');
+  const spend = kind === 'egg' || kind === 'up' || (kind === 'crop' && !s.crops.includes(v) && S.cropAvailable(s, S.cropById[v]).reason === null);
   const again = selCard === id; selCard = id;
   if (kind === 'goals') { showDone = !showDone; A.ui('click'); return; }
   if (kind === 'page') { openPage = openPage === v ? null : v; A.ui('click'); return; }
@@ -1345,6 +1343,8 @@ function pickSlot(id, sure) {
     const c = S.cropById[v];
     if (s.crops.includes(v)) { setTool(tool === v ? null : v); A.ui('select'); }
     else if (S.cropLocked(s, c)) { toast(`${c.name} needs Farming level ${c.lvl}.`); A.ui('deny'); }
+    else if (S.cropAvailable(s, c).reason === 'land') { toast(`${c.name} needs the ${LANDS[c.land].name.toLowerCase()}.`); A.ui('deny'); }
+    else if (S.cropAvailable(s, c).reason === 'rare') { toast(`${c.name} seeds come from expeditions.`); A.ui('deny'); }
     else if (S.cropAvailable(s, c).reason === 'harvest') { toast(`Harvest more ${S.cropAvailable(s, c).goal.filter(g => !g.done).map(g => S.cropById[g.id].name).join(' and ')} first.`); A.ui('deny'); }
     else if (S.unlockCrop(s, v)) { toast(c.name + ' seeds unlocked.'); setTool(v); A.ui('buy'); }
     else { toast(`Unlocks for ${fmt(c.unlock)} coins.`); A.ui('deny'); }
@@ -1683,7 +1683,10 @@ function updateLevelUp() {
   lvlShown = fl;
   for (const [, ids] of rows) for (const id of ids) newSet.add(id);
   tabsKey = ''; menuKey = '';
-  el.innerHTML = `<div class="lh">FARM LEVEL ${fl}!</div><div class="ll">${rows.map(([L, ids]) => `<div class="lr"><b>LV ${L}</b>${ids.map(id => { const u = unlockInfo(id); return `<span class="lu">${ico(u.art, 36)}${u.name.toUpperCase()}</span>`; }).join('')}</div>`).join('')}</div><button class="tbtn go" id="lvlOk"><span>OK</span></button>`;
+  const where = id => { if (id.startsWith('tab:')) return 'NEW TAB'; const tb = TABS.find(x => x.id === tabOfId(id)); return tb ? 'IN ' + tb.label.toUpperCase() : ''; };   // where the player finds it
+  const tile = id => { const u = unlockInfo(id); return `<div class="lu"><span class="ic">${ico(u.art, 36)}</span><span><b>${u.name.toUpperCase()}</b><i>${where(id)}</i></span></div>`; };
+  el.innerHTML = `<div class="lk0">LEVEL UP</div><div class="lh">${ico(UI.star, 20)}<span>FARM LEVEL ${fl}</span>${ico(UI.star, 20)}</div>` +
+    `<div class="ll">${rows.map(([L, ids]) => (rows.length > 1 ? `<div class="lv">LV ${L}</div>` : '') + ids.map(tile).join('')).join('')}</div><button class="tbtn go" id="lvlOk"><span>OK</span></button>`;
   showUI(el, true, true); A.ui('levelup');
 }
 $('lvl').addEventListener('click', e => { if (!e.target.closest('#lvlOk')) return; A.ui('click'); s.seenFL = S.farmLevel(s); lvlShown = 0; save(); showUI($('lvl'), false); });

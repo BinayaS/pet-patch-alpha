@@ -7,8 +7,8 @@
 <style>
 /* THE PIXEL RULE (UI): one UI pixel = 2 CSS px. Icons draw at 2 CSS px per art pixel, our Bramble fonts (art/font) at 16px
    (one font pixel = 2 CSS px), borders and outlines in 2px steps. Bramble = mixed-case text, Bramble Small = caps labels. */
-@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.21.0) format('woff2');font-display:block}
-@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.21.0) format('woff2');font-display:block}
+@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.22.0) format('woff2');font-display:block}
+@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.22.0) format('woff2');font-display:block}
 /* UI look (v1.4): the farm's own palette and shape language (Hades: UI drawn in the world's art) as a Stardew-style
    hotbar. Cream paper, wood edges, a dark brown outline, leaf green = can afford / done, soft red = can't. */
 :root{--u:2px;--hb:60px;
@@ -402,6 +402,8 @@ html.mq-narrow .lg-row:not(.lg-head) .c-grow,html.mq-narrow .lg-row:not(.lg-head
 .card.act{background:var(--on);box-shadow:inset 0 -4px 0 var(--leaf),inset 0 2px 0 #fff9,0 0 0 2px var(--leaf2)}
 .card.act.sel{box-shadow:inset 0 -4px 0 var(--leaf),0 0 0 2px var(--line),0 0 0 4px var(--gold)}
 .card.dim .ic img{opacity:.6}.card.dim .nm{color:var(--soft)}
+.card.grey .ic img{filter:grayscale(1);opacity:.55;image-rendering:pixelated}.card.grey .nm{color:var(--soft)}   /* a plant not bought yet: grey, crisp */
+.card.grey .lk{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
 .card.locked .ic img,.card.tease .ic img{filter:brightness(0) opacity(.28)}
 .card.tease{background:var(--cream2);box-shadow:inset 0 0 0 2px var(--cream3),0 0 0 2px var(--cream3);opacity:.85}
 .card.tease .nm,.card.tease .sub{color:var(--soft)}
@@ -461,7 +463,8 @@ button.hd:hover{background:var(--hov)}
 #menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) .card:not(.goalrow){display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:auto auto;column-gap:6px;row-gap:4px;align-content:start;align-items:center;justify-items:start;text-align:left;min-height:0;padding:6px 6px 12px}   /* align-content:start, and .sub is at least 20px: centring leftover space or an icon beside a 21px block gave half UI pixels */
 #menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) .card:not(.goalrow) .ic{grid-row:1/3;width:auto;height:auto;min-width:32px;min-height:32px;padding:2px}   /* 32px for 8x8 art, 40px for 16x16 (buildings) */
 #menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) .card:not(.goalrow) :is(.nm,.sub){grid-column:2;max-height:none;white-space:nowrap}
-#menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) .card:not(.goalrow) .nm{grid-column:2/4}   /* the name uses the full width; the count sits under it at the right, beside the price */
+#menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) .card:not(.goalrow) .nm{grid-column:2/4}
+#menu[data-tab="crops"] .card:not(.goalrow) .nm{white-space:normal;overflow-wrap:anywhere}   /* long plant names (PEBBLE POTATO) wrap to a second line, never cut */   /* the name uses the full width; the count sits under it at the right, beside the price */
 #menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) .card:not(.goalrow) .cbar{position:absolute;left:6px;right:6px;bottom:4px;width:auto;height:4px;box-shadow:none}
 #menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) .card:not(.goalrow) .sub{justify-content:flex-start;white-space:normal}   /* a long state (SOLD ON PICK) wraps rather than run into the count */
 /* the detail pane never sets the drawer height (a hovered seed's facts made the drawer grow, the cards jumped up under the mouse and the click
@@ -629,12 +632,15 @@ html.mq-narrow .tgl{flex:0 0 100%}
 #toast{position:fixed;left:16px;top:122px;background:var(--dark);color:var(--paper);padding:8px 14px;display:none;max-width:min(340px,calc(100% - 32px));z-index:6;--ax:-16px;--ay:0;box-shadow:0 0 0 2px var(--wood);cursor:pointer}
 /* the Farm level card: centred, never pauses the game */
 #lvl{--lw:min(420px,calc(var(--W) - 24px));position:fixed;z-index:7;left:calc((var(--W) - var(--lw)) / 2);top:44%;translate:0 -50%;width:var(--lw);padding:12px 14px 14px;text-align:center;display:none}
-#lvl .lh{font:16px/16px var(--f-small);color:var(--warn);letter-spacing:2px;margin-bottom:8px}
-#lvl .ll{max-height:round(down,calc(var(--H) * .45),2px);overflow-y:auto;text-align:left;display:flex;flex-direction:column;gap:6px;padding:0 4px 4px}
-#lvl .lr{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font:16px/16px var(--f-small)}
-#lvl .lr>b{font-weight:400;color:var(--head);min-width:50px}
-#lvl .lu{display:inline-flex;align-items:center;gap:4px;background:var(--cream2);padding:4px 8px 4px 4px;box-shadow:inset 0 0 0 2px var(--cream3)}
-#lvl .tbtn{width:auto;margin:10px auto 0;padding:6px 28px;justify-content:center}
+#lvl .lk0{font:16px/16px var(--f-small);color:var(--warn);letter-spacing:2px}
+#lvl .lh{display:flex;justify-content:center;align-items:center;gap:8px;font:32px/32px var(--f-body);color:var(--head);margin:4px 0 12px}
+#lvl.a-in .lh>span{animation:lPop .3s cubic-bezier(.3,1.6,.5,1)}@keyframes lPop{from{scale:.6}}   /* juice: ends at scale 1 */
+#lvl .ll{max-height:round(down,calc(var(--H) * .55),2px);overflow-y:auto;text-align:left;display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;padding:2px 4px 4px}
+#lvl .lv{grid-column:1/-1;font:16px/16px var(--f-small);color:var(--head);padding:4px 2px;box-shadow:0 2px 0 var(--cream3)}
+#lvl .lu{display:flex;align-items:center;gap:8px;background:var(--cream2);padding:4px 8px 6px 4px;box-shadow:inset 0 -4px 0 var(--cream3),0 0 0 2px var(--wood);font:16px/16px var(--f-small)}
+#lvl .lu .ic{flex:none;width:44px;height:44px;display:grid;place-items:center;background:var(--cream3);box-shadow:inset 0 0 0 2px #0002}
+#lvl .lu b{display:block;font-weight:400;color:var(--ink)}#lvl .lu i{display:block;font-style:normal;color:var(--soft);margin-top:4px}
+#lvl .tbtn{width:auto;margin:12px auto 0;padding:6px 32px;justify-content:center}
 /* tutorial: a bobbing yellow pixel arrow; its tip sits on the point (left, top) */
 #tut{position:fixed;z-index:8;pointer-events:none;display:none;width:0;height:0}
 #tut .in{position:absolute;left:0;bottom:0;display:flex;flex-direction:column;align-items:center;animation:bob .9s step-end infinite}   /* main.js updateTutorial sets left = -half its width in whole px */
@@ -719,7 +725,7 @@ html.mq-land #info{width:240px;bottom:calc(var(--hb) + 10px);max-height:calc(var
 .a-in{animation:aIn .2s cubic-bezier(.2,.8,.3,1)}.a-out{animation:aOut .15s cubic-bezier(.5,0,.8,.4) forwards;pointer-events:none}
 @keyframes aIn{from{opacity:0;translate:var(--ax,0) var(--ay,8px)}}@keyframes aOut{to{opacity:0;translate:var(--ax,0) var(--ay,8px)}}
 #lvl.a-in{animation:lIn .25s cubic-bezier(.2,.8,.3,1)}#lvl.a-out{animation:lOut .15s ease-in forwards}
-@keyframes lIn{from{opacity:0;translate:-50% calc(-50% + 14px)}}@keyframes lOut{to{opacity:0;translate:-50% calc(-50% + 14px)}}
+@keyframes lIn{from{opacity:0;translate:0 calc(-50% + 14px)}}@keyframes lOut{to{opacity:0;translate:0 calc(-50% + 14px)}}
 #menu.open{animation:menuIn .22s cubic-bezier(.2,.8,.3,1)}#menu.closing{animation:menuOut .16s cubic-bezier(.5,0,.8,.4) forwards;pointer-events:none}
 @keyframes menuIn{from{transform:translateY(40px);opacity:0}}@keyframes menuOut{to{transform:translateY(40px);opacity:0}}
 @media (prefers-reduced-motion:reduce){.a-in,.a-out,#menu.open,#menu.closing{animation-duration:1ms}}
@@ -831,11 +837,11 @@ applyUI();
 <div id="err">The 3D library did not load. Reload the page to try again.</div>
 <script src="vendor/three.min.js"></script>
 <!-- the version tag on every game file: bump it on each release so browsers fetch fresh copies (sprites follow it too) -->
-<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.21.0", "./js/view.js": "./js/view.js?v=1.21.0", "./js/sim.js": "./js/sim.js?v=1.21.0",
-  "./js/data.js": "./js/data.js?v=1.21.0", "./js/models.js": "./js/models.js?v=1.21.0", "./js/goals.js": "./js/goals.js?v=1.21.0", "./js/dev.js": "./js/dev.js?v=1.21.0", "./js/audio.js": "./js/audio.js?v=1.21.0", "./js/font.js": "./js/font.js?v=1.21.0",
-  "./js/arcade.js": "./js/arcade.js?v=1.21.0", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.21.0", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.21.0", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.21.0", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.21.0", "./js/frame_clock.js": "./js/frame_clock.js?v=1.21.0",
-  "./js/battle.js": "./js/battle.js?v=1.21.0", "./js/battle-data.js": "./js/battle-data.js?v=1.21.0", "./js/battle-ui.js": "./js/battle-ui.js?v=1.21.0", "./js/arena.js": "./js/arena.js?v=1.21.0",
-  "./js/voyage.js": "./js/voyage.js?v=1.21.0", "./js/route-ui.js": "./js/route-ui.js?v=1.21.0", "./js/route.js": "./js/route.js?v=1.21.0", "./js/route-data.js": "./js/route-data.js?v=1.21.0"}}</script>
+<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.22.0", "./js/view.js": "./js/view.js?v=1.22.0", "./js/sim.js": "./js/sim.js?v=1.22.0",
+  "./js/data.js": "./js/data.js?v=1.22.0", "./js/models.js": "./js/models.js?v=1.22.0", "./js/goals.js": "./js/goals.js?v=1.22.0", "./js/dev.js": "./js/dev.js?v=1.22.0", "./js/audio.js": "./js/audio.js?v=1.22.0", "./js/font.js": "./js/font.js?v=1.22.0",
+  "./js/arcade.js": "./js/arcade.js?v=1.22.0", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.22.0", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.22.0", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.22.0", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.22.0", "./js/frame_clock.js": "./js/frame_clock.js?v=1.22.0",
+  "./js/battle.js": "./js/battle.js?v=1.22.0", "./js/battle-data.js": "./js/battle-data.js?v=1.22.0", "./js/battle-ui.js": "./js/battle-ui.js?v=1.22.0", "./js/arena.js": "./js/arena.js?v=1.22.0",
+  "./js/voyage.js": "./js/voyage.js?v=1.22.0", "./js/route-ui.js": "./js/route-ui.js?v=1.22.0", "./js/route.js": "./js/route.js?v=1.22.0", "./js/route-data.js": "./js/route-data.js?v=1.22.0"}}</script>
 <script type="module">import './js/main.js';</script>
 </body>
 </html>

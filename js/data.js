@@ -283,21 +283,28 @@ export const CROPS = [
 // group: shop | woods | flowers | rare. family = the art shape. trait: classic, fast, big, regrows, night, thirsty, dry, bee, pet, key, lucky.
 // arg: the mutation id for lucky, the recipe id for key. land: land crops grow only on tilled soil of that land (and show once you own some).
 // Net coins per second of one plot (PLOT_YIELD crops sold minus the seed, over the grow time) follows one curve of the level L:
-// 0.25 at lvl 1 to 1.1 at lvl 10 (the old 6 shop crops sit on it), then x1.07 per level. Grow time 30 s at lvl 1, 100 s at lvl 10, 240 s at lvl 44.
+// 0.45 at lvl 1 (Redcap) to 1.1 at lvl 10 (Glowbud), then x1.09 per level. Grow time 30 s at lvl 1, 100 s at lvl 10, 240 s at lvl 44.
 // The seed costs 30% of a harvest's gross. Then the trait multiplies: gm = grow time, cm = coins per second (cm is kept on the row as `tm`).
+// No trait cuts coins (Binaya, 2026-11-28: "no incentive to get the later crops"); big and thirsty pay 10% more, Regrows is set so its
+// whole planting (3 picks) nets about 1.1x. A later non-rare crop always nets at least 1.06x the best of every lower level (see the pass below).
 // Rare crops use `tier` as their L. Unlock coins grow x1.5 per level up to lvl 10 (8000 there), x1.22 after.
-export const netPerSec = L => L <= 10 ? 0.25 * 4.4 ** ((L - 1) / 9) : 1.1 * 1.07 ** (L - 10);
+export const netPerSec = L => L <= 10 ? 0.45 * (1.1 / 0.45) ** ((L - 1) / 9) : 1.1 * 1.09 ** (L - 10);
+// Farming XP per second of one plot: 0.2727 at lvl 1 (Redcap) to 0.38 at lvl 10 (Glowbud), then +2% per level. Fast crops get 1.5x.
+export const xpPerSec = L => XP_SCALE * (L <= 10 ? 0.2727 * (0.38 / 0.2727) ** ((L - 1) / 9) : 0.38 * 1.02 ** (L - 10));
+const XP_SCALE = 0.75;   // pace.mjs: 1.0 made Farm level 44 come 27% sooner (0.92: 32%, the bot is noisy); 0.75 keeps levels 10-44 within 18% of before
 export const baseGrow = L => Math.round(L <= 10 ? 30 + (L - 1) * 70 / 9 : 100 + (L - 10) * 140 / 34);
-const TRAIT_NUMS = {fast: {gm: 0.5, cm: 0.85}, big: {gm: 2.5, cm: 1.2}, thirsty: {cm: 1.25, wetMul: 0.5}, dry: {cm: 0.85}, regrows: {cm: 0.7 / 1.5}, pet: {cm: 0.8, foodMul: 2}};
+const TRAIT_NUMS = {fast: {gm: 0.5}, big: {gm: 2.5, cm: 1.1}, thirsty: {cm: 1.1, wetMul: 0.5}, regrows: {cm: 0.7 * 1.1 / 1.5}, pet: {foodMul: 2}};   // regrows cm: 3 picks + 2 regrow waits of 40% = 1.8 grow, seed 30%: net = 2.7 G / (1.8 grow) with G = cm gross
 export const REGROW_HARVESTS = 3, REGROW_G = 0.6, NIGHT_GROW = 2, DAY_GROW = 0.6, BEE_PER = 0.1, BEE_MAX = 0.4, LUCKY_MUL = 3;
 const round2 = x => { const p = 10 ** (Math.max(2, Math.ceil(Math.log10(x + 1))) - 2); return Math.round(x / p) * p; };
+// xp per crop picked from the XP rate: a plot gives PLOT_YIELD crops per pick; Regrows picks 3 times in 1.8 grow times. Halves only.
+const xpFor = (L, grow, trait) => Math.max(0.5, Math.round(xpPerSec(L) * (trait === 'fast' ? 1.5 : 1) * grow * (trait === 'regrows' ? 1.8 / 3 : 1) / PLOT_YIELD * 2) / 2);
 function cropRow({id, name, group, family, trait, arg = null, lvl = 1, tier, land = null, desc, row}) {
   const L = tier ?? lvl, T = TRAIT_NUMS[trait] || {}, cm = T.cm ?? 1, rare = group === 'rare';
   const grow = Math.max(trait === 'fast' ? 15 : 1, Math.round(baseGrow(L) * (T.gm ?? 1)));
   const gross = netPerSec(L) * cm * grow / 0.7;
   const food = Math.round(L <= 10 ? 1 + 3 * (L - 1) / 9 : 4 + (L - 10) * 0.15) * (T.foodMul ?? 1);
   const c = {id, name, group, family, trait, arg, seed: Math.round(gross * 0.3), sell: Math.max(1, Math.round(gross / PLOT_YIELD)), grow, food,
-    unlock: rare ? 0 : round2(8000 * (L <= 10 ? 1.5 : 1.22) ** (L - 10)), lvl: rare ? 1 : lvl, xp: Math.round(L <= 10 ? 3 + (L - 1) * 1.8 : 19 + (L - 10) * 0.6),
+    unlock: rare ? 0 : round2(8000 * (L <= 10 ? 1.5 : 1.22) ** (L - 10)), lvl: rare ? 1 : lvl, xp: xpFor(L, grow, trait),
     tm: cm, desc, art: ['crops8', 8, 3, row]};
   if (rare) c.rare = true; if (rare) c.tier = L; if (land) c.land = land;
   if (T.wetMul) c.wetMul = T.wetMul; if (trait === 'dry') c.dry = true; if (trait === 'regrows') c.regrow = REGROW_HARVESTS;
@@ -349,6 +356,24 @@ const ROSTER = [
   {id: 'wispbloom', name: 'Wispbloom', group: 'rare', family: 'bud', trait: 'pet', tier: 46, desc: 'A pale ghost-blue bud with a wisp tail that pets chase.'},
 ].map((r, i) => cropRow({...r, row: 8 + i}));
 CROPS.push(...ROSTER);
+// Classic crops (the first 6; Redcap, Curlfern, Moonmelon and Skyplum stay as they were): Sunbell, Plumcap and Coralroot are retuned to the curve
+// (sell only); every classic but Redcap takes its XP from the rate.
+for (const [id, sell] of [['sunbell', 12], ['plum', 21], ['coral', 41]]) CROPS.find(c => c.id === id).sell = sell;
+for (const id of ['fern', 'sunbell', 'plum', 'coral', 'glowbud']) { const c = CROPS.find(x => x.id === id); c.xp = xpFor(c.lvl, c.grow, null); }
+// Guarantee: each non-rare crop nets at least 1.06x the best net of every lower level; if not, raise its gross (seed and sell together;
+// a classic keeps its seed and only its sell rises) until it does. Same-level crops may tie.
+export const cropNet = c => c.regrow ? (c.sell * PLOT_YIELD * c.regrow - c.seed) / (c.grow * (1 + 0.4 * (c.regrow - 1))) : (c.sell * PLOT_YIELD - c.seed) / c.grow;
+{
+  const list = CROPS.filter(c => !c.rare).sort((a, b) => a.lvl - b.lvl); let best = 0, levelBest = 0, lastL = 0;
+  for (const c of list) {
+    if (c.lvl !== lastL) { best = Math.max(best, levelBest); levelBest = 0; lastL = c.lvl; }
+    if (best) {
+      const gross0 = c.sell * PLOT_YIELD; let k = 1;
+      while (cropNet(c) < 1.06 * best) { if (c.tm === undefined) c.sell++; else { k += 0.01; c.sell = Math.max(1, Math.round(gross0 * k / PLOT_YIELD)); c.seed = Math.round(gross0 * k * 0.3); } }
+    }
+    levelBest = Math.max(levelBest, cropNet(c));
+  }
+}
 // Harvest goals (Binaya, 2026-11-28: "mid game plants require you to have farmed a number of other plants, like Rusty's
 // Retirement"): a shop or land plant of Farming level 12 or more also needs lifetime harvests (the Almanac's PICKED count)
 // of earlier plants, one plant below level 30 and two from level 30. Early plants, the classic 8 and rare seeds have none.
