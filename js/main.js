@@ -25,7 +25,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.18.3';
+const VERSION = 'v1.18.4';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -528,7 +528,7 @@ function renderMenu() {
     }
     html += jr.html;   // Sky Routes: Badges and Field Guide
   } else {
-    key = JSON.stringify([tab, s.stats, Math.floor((Date.now() - lastSaved) / 10000), readOnly, nightLook, dayPart(), uiZ(), pref.get('ui', '1'), theme()]);
+    key = JSON.stringify([tab, s.stats, Math.floor((Date.now() - lastSaved) / 10000), readOnly, nightLook, cinePref, dayPart(), uiZ(), pref.get('ui', '1'), theme()]);
     if (key === menuKey) return;
     html = `<div class="set"><button class="sb" data-act="title">TITLE MENU</button><button class="sb" data-act="cam">RESET CAMERA</button><button class="sb" data-act="help">HOW TO PLAY</button></div>
       <div class="set"><span>SOUND</span>${[['master', 'MASTER'], ['music', 'MUSIC'], ['sfx', 'EFFECTS']].map(([k, n]) => `<div class="vol" data-vol="${k}"><span>${n}</span><div class="vtrack" role="slider" aria-label="${n} volume" aria-valuemin="0" aria-valuemax="100"><i></i><u></u></div><b></b></div>`).join('')}</div>
@@ -536,6 +536,7 @@ function renderMenu() {
         <p>${readOnly ? 'Not saving (see the message at the top).' : lastSaved ? 'Saved ' + secs((Date.now() - lastSaved) / 1000) + ' ago. ' : ''}Saves stay in this browser; export one to keep a copy or move it.</p></div>
       <div class="set"><button class="sb" data-act="ui">UI SIZE: ${Math.round(uiZ() * 100)}%</button><p>The size of buttons, panels and text. ${UI_SIZES.filter(uiFits).length < UI_SIZES.length ? 'Sizes that would not fit this screen are skipped.' : ''}</p></div>
       <div class="set"><button class="sb" data-act="theme">THEME: ${theme().toUpperCase()}</button><button class="sb${nightLook ? ' on' : ''}" data-act="night">NIGHT LOOK: ${nightLook ? 'ON' : 'OFF'}</button><p>${dayPart()}. A day is ${DAY / 60} minutes of play; some critters only come out at night. Turning the look off keeps the clock.</p></div>
+      <div class="set"><button class="sb${cinePref ? ' on' : ''}" data-act="cine">CINEMATIC CAMERA: ${cinePref ? 'ON' : 'OFF'}</button><p>When you rest, the camera drifts slowly around your farm.</p></div>
       <div class="set"><p>Crops picked: ${fmt(s.stats.harvested)} · fish caught: ${fmt(s.stats.caught)} · trees chopped: ${fmt(s.stats.chopped || 0)} · rocks mined: ${fmt(s.stats.mined || 0)} · orders: ${fmt(s.stats.orders || 0)} · trips: ${fmt(s.stats.trips || 0)} · honey: ${fmt(s.stats.honey || 0)} · critters caught: ${fmt(s.stats.critters || 0)} · flowers planted: ${fmt(s.stats.flowers || 0)} · coins earned: ${fmt(s.stats.earned)} · food cooked: ${fmt(s.stats.cooked)} · ${VERSION}</p></div>`;
   }
   menuKey = key;
@@ -591,6 +592,7 @@ function dayPart() {
   return `Day ${d}, ${n >= 1 ? 'night' : n > 0 ? (p < 0.75 ? 'evening' : 'dawn') : p < 0.29 ? 'morning' : 'afternoon'}`;
 }
 let nightLook = pref.get('night', '1') !== '0';
+let cinePref = pref.get('cine', '0') === '1', cineForce = false;   // cineForce: a test turned the orbit on (test pages never orbit by themselves)
 // UI size: index.html's applyUI() zooms the page by uiZ (the 3D view is zoomed back). Screen points (mouse, projected
 // world points, getBoundingClientRect) are real px: divide by uiZ before using them as CSS positions.
 const UI_SIZES = [0.5, 0.75, 1, 1.5, 2];   // below 100% (Binaya, 2026-11-27): 50% keeps whole pixels on a 1x screen, 75% does not
@@ -1228,6 +1230,7 @@ $('menu').addEventListener('click', e => {
     window.uiWant = next; pref.set('ui', String(next)); onResize(); A.ui('click');   // uiWant: still works if storage is blocked
   }
   else if (b.dataset.act === 'theme') { pref.set('theme', THEMES[(THEMES.indexOf(theme()) + 1) % THEMES.length]); window.applyTheme(); A.ui('click'); }
+  else if (b.dataset.act === 'cine') { cinePref = !cinePref; pref.set('cine', cinePref ? '1' : '0'); A.ui('click'); }
   else if (b.dataset.act === 'night') { nightLook = !nightLook; pref.set('night', nightLook ? '1' : '0'); view.setNight(nightLook); A.ui('click'); }
   else if (b.dataset.act === 'export') exportSave();
   else if (b.dataset.act === 'import') $('importFile').click();
@@ -1915,7 +1918,7 @@ function tick(dt, draw = true, frameDt = 0) {
   if (arcUI.on && draw) arcUI.frame();
   const vdt = dt === undefined ? frameDt : Math.min(0.1, dt), bt = window.__pp && window.__pp.bt;
   if (bt && bt.on) bt.frame(vdt, draw);   // a battle (js/battle-ui.js, dev-only for now) is drawn INSTEAD of the farm: the farm draws nothing extra
-  else view.render(s, selected, draw && !(RUI && RUI.on), vdt);   // the Sky Route map covers the farm: nothing is drawn under it
+  else { view.setCine(TEST && !cineForce ? null : titled ? 'title' : cinePref ? 'play' : null); view.render(s, selected, draw && !(RUI && RUI.on), vdt); }   // the Sky Route map covers the farm: nothing is drawn under it
 }
 // the view moves by the frame's own time (rAF timestamp snapped to the display refresh), so a pan glides evenly
 const frameClock = createFrameClock({maxDt: 0.1});
@@ -1939,12 +1942,15 @@ Promise.all([loadSheets([...SHEETS, 'battleui8', 'battle16', 'battle32']), docum
   if (!agentPage && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});   // ask the browser not to clear the saved farms
   if (s.notice && s.notice.dockRefund) { const n = s.notice.dockRefund; delete s.notice.dockRefund; toast(`Docks are now Fishing ponds: your ${n} coins for the docks were refunded.`, 7000, 3); save(true); }   // pri 3: shown first, milestones wait their turn
   view = createView(cv);
+  cv.addEventListener('pointerdown', () => view.cineTouch(), true);   // a drag, tap, pinch or tool use on the farm pauses the cinematic orbit
   addEventListener('resize', onResize); new ResizeObserver(onResize).observe(cv);
   onResize(); view.redrawGround(s, true);
   buildTabs(); setTool(null); openMenu(false);
   // sound starts on the first click, tap or key (browsers block it before); ?mute never starts it, so tests stay silent
   if (!new URLSearchParams(location.search).has('mute')) { const go = () => { removeEventListener('pointerdown', go, true); removeEventListener('keydown', go, true); A.init(); }; addEventListener('pointerdown', go, true); addEventListener('keydown', go, true); }
   window.__pp = {get s() { return s; }, view, rt: RUI, V, openMenu, setTool, save, S, selB(id) { selB = id; infoKey = ''; renderInfo(); }, selA(id) { selected = id; selB = null; selP = null; infoKey = ''; renderInfo(); },
+    cine(on) { cineForce = !!on; cinePref = !!on; return {title: titled, pref: cinePref}; },   // dev: switch the cinematic orbit on (also lets it run in a ?test page)
+    get titled() { return titled; }, beginPlay,
     replace(txt) { saveBlocked = true; ls.set(KEY, txt); location.reload(); }};   // dev: load another save
   // agent dev API (js/dev.js, no UI): only with ?dev in the address, never for players
   if (new URLSearchParams(location.search).has('dev')) import('./dev.js').then(m => m.startDev(window.__pp)).catch(e => console.warn('dev tools:', e));

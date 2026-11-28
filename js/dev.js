@@ -141,6 +141,7 @@ export function startDev(pp) {
     cam(...names) { for (const n of names.length ? names : ['home']) { if (!ANGLES[n]) throw new Error('angles: ' + Object.keys(ANGLES)); ANGLES[n](); } view.clampCam(); },
     camSet(o) { Object.assign(cam, o); view.clampCam(); return {...cam}; },
     focus(x, z) { view.focus(x, z); },
+    cine(on) { return pp.cine(on !== false); },   // cinematic orbit on/off (title menu and, once play starts, the Settings option); test pages orbit only after this
     ui(on) { document.body.classList.toggle('dev-noui', !on); },
     grid(on) { view.showGrid(!!on); },
     menu(tab) { pp.openMenu(!!tab, tab || undefined); },
@@ -240,7 +241,7 @@ export function startDev(pp) {
   const DOC = {
     'cam(...names)': 'camera angles, applied in order: ' + Object.keys(ANGLES).join(', ') + ' (e.g. cam("top","near"))',
     'camSet({x,z,yaw,pitch,dist})': 'set the camera exactly (pitch 25-85, dist 6-70)',
-    'focus(x,z)': 'move the camera to a cell', 'ui(on)': 'show/hide the HUD (for clean screenshots)', 'grid(on)': 'grid lines',
+    'focus(x,z)': 'move the camera to a cell', 'cine(on)': 'slow cinematic orbit on/off (title menu and in play; test pages orbit only after cine(true), on stepped time)', 'ui(on)': 'show/hide the HUD (for clean screenshots)', 'grid(on)': 'grid lines',
     'menu(tab)': 'open the menu on a tab (crops, storage, skills, eggs, pets, farm, settings); no tab closes it',
     'time(part)': 'jump forward to ' + Object.keys(TIMES).join(', '), 'run(seconds)': 'run the sim that many seconds now',
     'speed(n)': 'keep the game running n times as fast (1 = normal)',

@@ -1817,19 +1817,41 @@ vec4 cropFx() {
     cam.x += wx; cam.z += wz; clampCam(); return [wx, wz];
   }
   const keys = {};
+  // Cinematic orbit (title menu, and the Settings option in play). The yaw target (cam.yaw) advances at a steady rate while
+  // k (0..1, eased in) says how much of it applies; the slow pitch / zoom sine is a pure offset on the drawn view, weighted by ko.
+  // Time comes only from the frame dt. Any camera input sets idle = 0; in play the orbit resumes after IDLE_S seconds.
+  const CINE = {rate: 360 / 105, idleS: 20};   // degrees per second (one turn in 105 s)
+  const cine = {mode: null, idle: 0, k: 0, ko: 0, t: 0, enter: false, ret: 0};
+  function stepCine(dt) {
+    const calm = calmMQ.matches, active = !!cine.mode && (cine.mode === 'title' || cine.idle >= CINE.idleS);
+    cine.idle += dt;
+    if (cine.ret > 0) cine.ret -= dt;
+    if (cine.mode === 'title' && cine.enter) {   // aim at the middle of the owned land, a little further back so the menu can sit over it
+      cine.enter = false;
+      cam.x = (lim[0] + lim[2]) / 2; cam.z = (lim[1] + lim[3]) / 2; cam.pitch = 52; cam.dist = Math.min(70, HOME.dist * 1.15); vel.x = vel.z = 0;
+      if (!warm) { view.x = cam.x; view.z = cam.z; view.pitch = cam.pitch; view.dist = cam.dist; }
+    }
+    cine.k = active ? cine.k + (1 - cine.k) * damp(1.2, dt) : 0;   // eases in; stops at once on input
+    cine.ko += ((active ? 1 : 0) - cine.ko) * damp(active ? 1 : 3, dt);
+    if (active) { cine.t += dt; cam.yaw += CINE.rate * (calm ? 0.5 : 1) * cine.k * dt; }
+  }
   function stepCam(dt) {
+    stepCine(dt);
     // held keys move smoothly, and a pan keeps gliding a moment after you let go
     let fx = 0, fz = 0;
     if (keys.w || keys.arrowup) fz -= 1; if (keys.s || keys.arrowdown) fz += 1; if (keys.a || keys.arrowleft) fx -= 1; if (keys.d || keys.arrowright) fx += 1;
+    if (fx || fz) cine.idle = 0;
     if (fx || fz) { const y = cam.yaw * Math.PI / 180, m = 0.45 * cam.dist * dt; cam.x += (fx * Math.cos(y) + fz * Math.sin(y)) * m; cam.z += (-fx * Math.sin(y) + fz * Math.cos(y)) * m; }
     if (!dragging) { cam.x += vel.x * dt; cam.z += vel.z * dt; const f = Math.exp(-5 * dt); vel.x *= f; vel.z *= f; }
     clampCam();
-    const a = damp(14, dt), r = damp(10, dt);
+    const slow = cine.ret > 0, a = damp(slow ? 5 : 14, dt), r = damp(slow ? 4.5 : 10, dt);   // slow: the glide back to the play view after the title
     view.x += (cam.x - view.x) * a; view.z += (cam.z - view.z) * a;
     view.yaw += (cam.yaw - view.yaw) * r; view.pitch += (cam.pitch - view.pitch) * r;
     view.dist *= Math.pow(cam.dist / view.dist, r);
-    const y = view.yaw * Math.PI / 180, p = view.pitch * Math.PI / 180;
-    camera.position.set(view.x + Math.sin(y) * Math.cos(p) * view.dist, Math.sin(p) * view.dist, view.z + Math.cos(y) * Math.cos(p) * view.dist);
+    const calm = calmMQ.matches, sw = calm ? 0 : cine.ko;   // the filmed sway: pitch and zoom drift on slow, unequal periods
+    const dPitch = sw * 3 * Math.sin(cine.t * 2 * Math.PI / 37), dDist = Math.exp(sw * 0.05 * Math.sin(cine.t * 2 * Math.PI / 53 + 1));
+    const y = view.yaw * Math.PI / 180, p = (view.pitch + dPitch) * Math.PI / 180, dd = view.dist * dDist;
+    camera.position.set(view.x + Math.sin(y) * Math.cos(p) * dd, Math.sin(p) * dd, view.z + Math.cos(y) * Math.cos(p) * dd);
     camera.lookAt(view.x, 0, view.z); camera.updateMatrixWorld();   // so camUp / camRight (read by the sprite syncs) are this frame's, not last frame's
   }
   let dragging = false, lastPan = [0, 0, 0];
@@ -1884,14 +1906,23 @@ vec4 cropFx() {
     // world point -> css px on the page
     project(x, y, z) { const v = new THREE.Vector3(x, y, z).project(camera), r = canvas.getBoundingClientRect(); return {x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height, ok: v.z < 1}; },
     // drags, in css px
-    pan(dx, dy) { const [wx, wz] = panBy(dx, dy), now = performance.now(), t = Math.max(8, now - lastPan[2]) / 1000; lastPan = [wx / t, wz / t, now]; },   // frame-pacing-ok: input speed, real time
-    startDrag() { dragging = true; vel.x = vel.z = 0; lastPan = [0, 0, performance.now()]; },   // frame-pacing-ok: input speed, real time
+    // cinematic orbit: mode 'title' | 'play' | null (main.js decides each frame); touch() = the player did something with the camera or a tool
+    setCine(m) {
+      m = m || null; if (m === cine.mode) return; const was = cine.mode; cine.mode = m;
+      if (m === 'title') cine.enter = true;
+      else if (was === 'title') { Object.assign(cam, HOME, {yaw: Math.round(view.yaw / 360) * 360}); vel.x = vel.z = 0; cine.ret = 1.2; cine.idle = 0; }   // glide back to the play view
+      else if (m === 'play') cine.idle = CINE.idleS;
+    },
+    cineTouch() { cine.idle = 0; },
+    get cine() { return {mode: cine.mode, idle: cine.idle, k: cine.k, ko: cine.ko}; },
+    pan(dx, dy) { cine.idle = 0; const [wx, wz] = panBy(dx, dy), now = performance.now(), t = Math.max(8, now - lastPan[2]) / 1000; lastPan = [wx / t, wz / t, now]; },   // frame-pacing-ok: input speed, real time
+    startDrag() { cine.idle = 0; dragging = true; vel.x = vel.z = 0; lastPan = [0, 0, performance.now()]; },   // frame-pacing-ok: input speed, real time
     endDrag() { dragging = false; if (performance.now() - lastPan[2] < 80) { vel.x = lastPan[0] * 0.6; vel.z = lastPan[1] * 0.6; } },   // frame-pacing-ok: input speed, real time
-    orbit(dx, dy) { cam.yaw -= dx * 0.35; cam.pitch += dy * 0.25; clampCam(); },
-    zoomBy(f) { cam.dist *= f; clampCam(); },
-    reset() { Object.assign(cam, HOME); },
+    orbit(dx, dy) { cine.idle = 0; cam.yaw -= dx * 0.35; cam.pitch += dy * 0.25; clampCam(); },
+    zoomBy(f) { cine.idle = 0; cam.dist *= f; clampCam(); },
+    reset() { cine.idle = 0; Object.assign(cam, HOME); if (cine.t > 0) cam.yaw = Math.round(view.yaw / 360) * 360; },   // nearest whole turn, so the orbit never spins back
     setClock(sec) { clockLock = sec == null ? null : sec * 1000; if (clockLock !== null) vt = clockLock; },   // dev: freeze the view clock (wind, clouds, sway) at sec; null = run again
-    focus(x, z) { cam.x = x; cam.z = z; clampCam(); },
+    focus(x, z) { cine.idle = 0; cam.x = x; cam.z = z; clampCam(); },
     setNight(on) { nightOn = on; }, get night() { return nightK; }, get drawCalls() { return renderer.info.render.calls; },
     // where a critter is drawn right now (its sprite glides between the spots the model gives)
     critterAt(id) { const v = critV.get(id); return v ? {x: v.x, z: v.z} : null; },
