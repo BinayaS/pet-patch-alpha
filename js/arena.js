@@ -18,8 +18,12 @@ const hash = (x, z) => (Math.imul(x + 9001, 73856093) ^ Math.imul(z + 7001, 1934
 
 // sprite rows: battle16 rows 0-5 are our pets, 6-15 the Route 1 creatures; battle32 row 0 is the Keeper
 export const ROW = {frog: 0, raccoon: 1, hedgehog: 2, snail: 3, mole: 4, beetle: 5, puffcap: 6, thornet: 7, pebblit: 8, dustmouse: 9,
-  glimmoth: 10, sprigling: 11, snapvine: 12, dewdrop: 13, acornut: 14, crowlet: 15, mossback: 0};
-export const sheetOf = (kind, boss) => boss || kind === 'mossback' ? ['battle32', 32] : ['battle16', 16];
+  glimmoth: 10, sprigling: 11, snapvine: 12, dewdrop: 13, acornut: 14, crowlet: 15,
+  shellbit: 16, puddlefin: 17, barnaclump: 18, geodette: 19, kelpkin: 20, pufferpod: 21, skipstone: 22, coralcap: 23,
+  emberling: 24, cinderhog: 25, ashworm: 26, kilnbat: 27, magmite: 28, dunebug: 29, scorchroot: 30, flintkit: 31, sparrow: 32, salamander: 33,
+  mossback: 0, tideclam: 1, kilngolem: 2};   // the last three are battle32 rows (the Keepers)
+const KEEPERS = ['mossback', 'tideclam', 'kilngolem'];
+export const sheetOf = (kind, boss) => boss || KEEPERS.includes(kind) ? ['battle32', 32] : ['battle16', 16];
 export const FRAME = {idleA: 0, idleB: 1, attack: 2, hurt: 3, ko: 4};
 
 let sheetsP = null;
@@ -60,14 +64,14 @@ export function createArena(renderer) {
     return c;
   }
   // a worn patch of path under every battle spot (3 x 2 cells, ragged edge): where each one stands
-  function paths(c, spots) {
-    const g = c.getContext('2d'), PATH = ['#70583c', '#8c7150', '#9c8060', '#aa8f68'];
+  function paths(c, spots, pal) {
+    const g = c.getContext('2d'), PATH = pal || ['#70583c', '#8c7150', '#9c8060', '#aa8f68'];
     for (const [sx, sz] of spots) {
       const cx = (sx + W / 2) * 8, cz = (sz + D / 2) * 8;
       for (let y = -12; y <= 12; y++) for (let x = -20; x <= 20; x++) {
         const d = (x * x) / 400 + (y * y) / 144; if (d > 1) continue;
         const px = Math.round(cx + x), pz = Math.round(cz + y), h = hash(px, pz);
-        if (d > 0.7 && h % 3 === 0) continue;   // grass bites in at the edge
+        if (d > 0.7 && h % 3 === 0) continue;   // the ground bites in at the edge
         g.fillStyle = d > 0.85 ? PATH[0] : PATH[1 + (h >>> 4) % 3]; g.fillRect(px, pz, 1, 1);
       }
     }
@@ -76,6 +80,64 @@ export function createArena(renderer) {
     const c = canvas(32, 32), g = c.getContext('2d'); g.imageSmoothingEnabled = false;
     for (let z = 0; z < 4; z++) for (let x = 0; x < 4; x++) tile(g, 4 + hash(x + 3, z + 5) % 4, x * 8, z * 8);
     return c;
+  }
+  // ---- islet looks by route id (hollow = the grass look above). Textures are pixel art at 8 px per cell like the grass; the lava glow is a shader ----
+  const fillPx = (g, c, x, y, w = 1, h = 1) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
+  const noisy = (g, base, alts, hs) => {   // every pixel a base colour with a few lighter / darker specks
+    for (let z = 0; z < D * 8; z++) for (let x = 0; x < W * 8; x++) { const h = hash(x + hs, z); fillPx(g, h % 9 === 0 ? alts[(h >>> 5) % alts.length] : base, x, z); }
+  };
+  function sandTexture() {   // pale dry sand, wet darker sand along the rim, shallow pools, shells and pebbles
+    const c = canvas(W * 8, D * 8), g = c.getContext('2d'); noisy(g, '#e6d8a8', ['#efe3b8', '#d9c995', '#f3ead0'], 11);
+    for (let z = 0; z < D * 8; z++) for (let x = 0; x < W * 8; x++) {   // the wet rim: 1-2 cells in, ragged
+      const e = Math.min(x, z, W * 8 - 1 - x, D * 8 - 1 - z), h = hash(x, z + 77);
+      if (e < 6 || (e < 12 && h % 3 === 0)) fillPx(g, e < 3 ? '#a8925c' : h % 2 ? '#c2ab74' : '#b9a26a', x, z);
+    }
+    for (const [cx, cz, w, d] of [[2, 2, 3, 2], [11, 3, 2, 2], [4, 8, 2, 2], [12, 8, 3, 2], [8, 1, 2, 1]]) {   // shallow water: a wet rim, blue inside, lighter ripples
+      fillPx(g, '#b9a26a', cx * 8 - 2, cz * 8 - 2, w * 8 + 4, d * 8 + 4); fillPx(g, '#8c7a50', cx * 8 - 1, cz * 8 - 1, w * 8 + 2, d * 8 + 2);
+      for (let z = 0; z < d * 8; z++) for (let x = 0; x < w * 8; x++) { const h = hash(x + cx * 8, z + cz * 8); fillPx(g, h % 11 === 0 ? '#bfe6f2' : z < 2 ? '#5aa6c8' : '#6fbbd8', cx * 8 + x, cz * 8 + z); }
+    }
+    for (let i = 0; i < 26; i++) {   // shells (white / pink, 3 x 2) and pebbles (grey, 2 x 1)
+      const h = hash(i, 5), x = 8 + h % (W * 8 - 16), z = 8 + (h >>> 8) % (D * 8 - 16), shell = i % 3 !== 0;
+      if (shell) { fillPx(g, i % 2 ? '#fbf3e6' : '#f2b9b0', x, z, 3, 2); fillPx(g, '#b98a78', x, z + 2, 3, 1); } else { fillPx(g, '#8a8f98', x, z, 2, 1); fillPx(g, '#6c7078', x, z + 1, 2, 1); }
+    }
+    return c;
+  }
+  function ashTexture() {   // dark ash-grey rock; the cracks are drawn by the glow shader on top
+    const c = canvas(W * 8, D * 8), g = c.getContext('2d'); noisy(g, '#3c3a41', ['#47444c', '#322f36', '#54505a'], 23);
+    for (let z = 0; z < D * 8; z++) for (let x = 0; x < W * 8; x++) { const e = Math.min(x, z, W * 8 - 1 - x, D * 8 - 1 - z); if (e < 4) fillPx(g, e < 2 ? '#1f1d24' : '#2a272e', x, z); }
+    return c;
+  }
+  function sideTexture(base, alts, lines) {   // 32 x 32 px, repeats at 8 px per cell
+    const c = canvas(32, 32), g = c.getContext('2d');
+    for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) { const h = hash(x, z + 301); fillPx(g, h % 7 === 0 ? alts[(h >>> 4) % alts.length] : base, x, z); }
+    for (const y of lines) fillPx(g, alts[0], 0, y, 32, 1);
+    return c;
+  }
+  const LOOKS = {
+    tidepool: {top: sandTexture, side: () => sideTexture('#b39b62', ['#9d8650', '#c4ad78'], [7, 20]), sky: ['#7cc4ea', '#b8e2ee', '#f3eed8'], paths: ['#a8925c', '#bfa874', '#c9b482', '#d3c08f']},
+    ember: {top: ashTexture, side: () => sideTexture('#2b2930', ['#1e1c22', '#3a3740'], [9, 22]), sky: ['#4a3446', '#a85a48', '#e8a468'], paths: ['#2a272e', '#34313a', '#3c3a41', '#47444c'], lava: true},
+  };
+  // the glow of the lava cracks: Voronoi cell edges, kept in patches, pulsing smoothly; additive, screen resolution (not stepped to the art grid)
+  const LAVA_VS = 'varying vec2 vP; void main() { vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
+  const LAVA_FS = `varying vec2 vP; uniform float uT; uniform vec2 uHalf;
+    vec2 h2(vec2 p) { p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3))); return fract(sin(p) * 43758.5453); }
+    float h1(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+    float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h1(i), h1(i + vec2(1.0, 0.0)), f.x), mix(h1(i + vec2(0.0, 1.0)), h1(i + vec2(1.0, 1.0)), f.x), f.y); }
+    void main() {
+      vec2 p = vP * 0.62 + vec2(3.0, 7.0), ip = floor(p), fp = fract(p); float d1 = 9.0, d2 = 9.0;
+      for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 g = vec2(float(i), float(j)); vec2 o = h2(ip + g); o = 0.5 + 0.42 * sin(uT * 0.25 + 6.2831 * o); float d = length(g + o - fp); if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d; }
+      float edge = d2 - d1, w = fwidth(edge) + 0.0001;
+      float line = 1.0 - smoothstep(0.010, 0.036 + w, edge), core = 1.0 - smoothstep(0.0, 0.010 + w, edge);
+      float keep = smoothstep(0.58, 0.72, vn(vP * 0.42 + 5.0));
+      float pulse = 0.72 + 0.28 * sin(uT * 1.4 + vn(vP * 0.6) * 9.0);
+      vec2 q = abs(vP) / uHalf; float rim = 1.0 - smoothstep(0.82, 0.97, max(q.x, q.y));
+      vec3 col = mix(vec3(0.95, 0.28, 0.04), vec3(1.0, 0.78, 0.32), core) * (line * 0.9) * keep * pulse * rim;
+      gl_FragColor = vec4(col, 1.0);
+    }`;
+  function addLava() {
+    const u = {uT: {value: 0}, uHalf: {value: new THREE.Vector2(W / 2, D / 2)}};
+    const m = track(new THREE.ShaderMaterial({uniforms: u, vertexShader: LAVA_VS, fragmentShader: LAVA_FS, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false}), mats);
+    const mesh = new THREE.Mesh(geo(new THREE.PlaneGeometry(W, D)), m); mesh.rotation.x = -Math.PI / 2; mesh.position.y = 0.02; mesh.renderOrder = 1; root.add(mesh); T.lava = u;
   }
   const mat = o => track(new THREE.MeshBasicMaterial(o), mats);
   const geo = g => track(g, geos);
@@ -107,9 +169,9 @@ export function createArena(renderer) {
     return g;
   }
 
-  function sky() {   // a smooth vertical gradient behind everything (shader-free, drawn with the background)
+  function sky(st = ['#6fb6ea', '#a9d8f2', '#e6f3ee']) {   // a smooth vertical gradient behind everything (shader-free, drawn with the background)
     const c = canvas(2, 128), g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 128);
-    gr.addColorStop(0, '#6fb6ea'); gr.addColorStop(0.55, '#a9d8f2'); gr.addColorStop(1, '#e6f3ee'); g.fillStyle = gr; g.fillRect(0, 0, 2, 128);
+    gr.addColorStop(0, st[0]); gr.addColorStop(0.55, st[1]); gr.addColorStop(1, st[2]); g.fillStyle = gr; g.fillRect(0, 0, 2, 128);
     const t = track(new THREE.CanvasTexture(c), texs); return t;
   }
   let shadowT = null;
@@ -127,18 +189,19 @@ export function createArena(renderer) {
   }
 
   // ---- open / close ----
-  function open(B) {
+  function open(B, route) {
     close();
     renderer.getSize(size); T.phone = isPhone(size.x / (size.y || 1));
     const SL = T.phone ? SLOTS_P : SLOTS, BS = T.phone ? BOSS_P : BOSS;
-    const grassC = grassTexture(), spots = [...SL.ally, ...SL.foe, BS]; paths(grassC, spots);
-    const grass = nearest(new THREE.CanvasTexture(grassC)), dirt = nearest(new THREE.CanvasTexture(dirtTexture())); dirt.wrapS = dirt.wrapT = THREE.RepeatWrapping;
-    T.sky = scene.background = sky();
+    const look = LOOKS[route] || null, spots = [...SL.ally, ...SL.foe, BS], grassC = look ? look.top() : grassTexture(); paths(grassC, spots, look && look.paths);
+    const grass = nearest(new THREE.CanvasTexture(grassC)), dirt = nearest(new THREE.CanvasTexture(look ? look.side() : dirtTexture())); dirt.wrapS = dirt.wrapT = THREE.RepeatWrapping;
+    T.sky = scene.background = sky(look ? look.sky : undefined); T.lava = null;
     addIslet(0, 0, 0, W, D, grass, dirt, 1, [[1.1, 0], [0.9, 0.9], [0.8, 2.0], [0.7, 3.4], [0.6, 4.8]]);
     // two small far islets (Sky Routes), hazy: the same grass and dirt, dimmed
     for (const [x, y, z, w, d] of [[-12, -2.5, -9, 6, 4], [13, -4, -12, 7, 4]]) addIslet(x, y, z, w, d, grass, dirt, 0.82, [[0.9, 0], [0.8, 0.8], [0.7, 1.8]]);
     // trees and rocks from the farm's own models, round the back and the sides of the islet (cells)
-    const props = buildFeatures([{k: 'tree', stage: 3, x: -8, z: -6, j: 0}, {k: 'tree', stage: 2, x: -5, z: -5, j: 1}, {k: 'tree', stage: 3, x: 6, z: -6, j: 2},
+    if (look && look.lava) addLava();
+    const props = buildFeatures(look ? [{k: 'rock', stage: 1, x: -2, z: -5, v: 'stone', j: 0}, {k: 'rock', stage: 0, x: 7, z: 3, j: 1}, {k: 'rock', stage: 0, x: -8, z: 4, j: 2}, {k: 'rock', stage: 1, x: 6, z: -5, v: 'stone', j: 3}] : [{k: 'tree', stage: 3, x: -8, z: -6, j: 0}, {k: 'tree', stage: 2, x: -5, z: -5, j: 1}, {k: 'tree', stage: 3, x: 6, z: -6, j: 2},
       {k: 'rock', stage: 1, x: -2, z: -5, v: 'stone', j: 0}, {k: 'rock', stage: 0, x: 7, z: 3, j: 1}, {k: 'rock', stage: 0, x: -8, z: 4, j: 2}, {k: 'tree', stage: 1, x: 3, z: -6, j: 1}]);
     props.position.set(0, 0, 0); root.add(props);
     props.traverse(o => { if (o.isMesh) { geos.push(o.geometry); mats.push(o.material); if (o.material.map) texs.push(o.material.map); } });
@@ -190,7 +253,7 @@ export function createArena(renderer) {
   function setActive(id) { T.active = id; }
 
   function update(dt) {
-    fit(false); T.phase += dt;
+    fit(false); T.phase += dt; if (T.lava) T.lava.uT.value = T.phase;
     for (const b of T.bs.values()) {
       b.ph += dt * 1.6; b.atk = Math.max(0, b.atk - dt); b.hurt = Math.max(0, b.hurt - dt); b.bounce = Math.max(0, b.bounce - dt); if (b.ko) b.koT += dt;
       // lunge toward the target for the first part of the beat, knock-back while hurt; both ease with 1 - exp(-k dt)

@@ -9,8 +9,11 @@
 // opts: {night, pepGain (allies gain this much more Pep each turn), statusLess (a status on an ally lasts this many turns less),
 //   items: {id: itemDef}, mods: {ally: {hp, power, guard, spirit, speed, dmg, take}, foe: {...}, brew}}
 // itemDef: {heal (share of max HP), pep, revive (share), cure, dmg + type (a throw), status + chance, target: ally|allies|foe|foes}
-// Events ({type, ...}): turn, move, item, hit, miss, status, statusTick, heal, pep, stage, ward, ko, revive, break, shieldRegrow, error, win, lose, xp.
-import {CHART, TYPES, STATUS, MOOD, WAIT, HELD, MOVES, PET_BATTLE, CREATURES, STAB, BREAK_BONUS, STAGE, eff as typeEff, isWeak, movesAt} from './battle-data.js';
+// Events ({type, ...}): turn, move, item, hit, miss, status, statusTick, heal, pep, stage, ward, ko, revive, break, shieldRegrow, error, win, lose, xp,
+//   heat {id, heat, max, why: turn|burst|break} (Kiln Golem), reaction {kind: steam|sap|drink, id (the target), from?} (type reactions, design 6.6),
+//   blind {id, turns} (turns 0 = it ended). Keeper gimmicks (CREATURES.gimmick): regrow (shield pips), wave (a forced move every Nth turn),
+//   heat (a counter that forces a move at max, reset by a Break). A forced move shows as the intent and costs no Pep.
+import {CHART, TYPES, STATUS, REACT, MOOD, WAIT, HELD, MOVES, PET_BATTLE, CREATURES, STAB, BREAK_BONUS, STAGE, eff as typeEff, isWeak, movesAt} from './battle-data.js';
 
 export const PEP_MAX = 10, PEP_START = 6, PEP_TURN = 2, STAGE_MAX = 3;
 
@@ -75,7 +78,7 @@ function makeActor(B, side, idx, spec) {
     st: {power: 0, guard: 0, spirit: 0, speed: 0}, status: null, ward: null, next: 0, turnNo: 0,
     moves: pet ? (spec.moves && spec.moves.length ? spec.moves.slice() : movesAt(spec.kind, L)) : def.moves.slice(),
     hold: pet ? spec.hold || null : null, traits, mood: spec.mood || 'okay', used: {},
-    pips: 0, pipsMax: 0, broken: false, revealed: [], intent: null, boss: !!def.boss,
+    pips: 0, pipsMax: 0, broken: false, revealed: [], intent: null, boss: !!def.boss, blind: 0, heat: 0,
     mul: {dmg: mods.dmg || 1, take: mods.take || 1}, ai: pet ? null : def.ai, gimmick: pet ? null : def.gimmick || null,
   };
   if (pet) {
@@ -165,7 +168,7 @@ export function preview(B, actorId, moveId, targetId) {
     dmg: hits.length ? hits[0].dmg : 0, hits: hits.length, total: hits.reduce((s, h) => s + h.dmg, 0), eff: e,
     pips: hits.reduce((s, h) => s + h.pips, 0), chance: ef.status || ef.stage ? (ef.chance == null ? 100 : ef.chance) : 0,
     heal: ef.heal ? Math.ceil(ef.heal * t.maxhp) : 0, kills: hits.reduce((s, h) => s + h.dmg, 0) >= t.hp,
-    cost: mv.pep + (a.status && a.status.id === 'daze' ? STATUS.daze.pep : 0), acc: mv.acc,
+    cost: mv.pep + (a.status && a.status.id === 'daze' ? STATUS.daze.pep : 0), acc: accOf(a, mv, t),
   };
 }
 
@@ -211,12 +214,23 @@ function applyEffect(B, user, t, e, ev, healMul = 1) {
   if (e.status && alive(t) && roll()) setStatus(B, t, e.status, ev);
 }
 
+// type reactions on a Soaked target (REACT in battle-data.js): Fire makes Steam, Leaf drinks it up
+function react(B, atk, mv, t, dmg, ev) {
+  if (mv.type === 'fire') {
+    clearStatus(B, t, ev, 'steam'); t.blind = Math.max(t.blind, REACT.steamTurns);
+    ev.push({type: 'reaction', kind: 'steam', id: t.id, from: atk.id}, {type: 'blind', id: t.id, turns: t.blind});
+  } else if (mv.type === 'leaf' && alive(atk)) {
+    ev.push({type: 'reaction', kind: 'sap', id: t.id, from: atk.id}); healActor(B, atk, Math.max(1, Math.ceil(REACT.sap * dmg)), ev);
+  }
+}
+
 // hit every target with mv (damage, then effects)
 function hitTargets(B, a, mv, targets, ev, healMul) {
   let dealt = 0, landed = false;
   for (const t of targets) {
     if (!alive(t) && !mv.revive) continue;
-    if (mv.acc < 100 && rnd(B) >= mv.acc / 100) { ev.push({type: 'miss', from: a.id, to: t.id}); continue; }
+    const acc = accOf(a, mv, t);
+    if (acc < 100 && rnd(B) >= acc / 100) { ev.push({type: 'miss', from: a.id, to: t.id}); continue; }
     landed = true;
     if (mv.power > 0) {
       for (const h of hitList(B, a, mv, t)) {
@@ -226,9 +240,13 @@ function hitTargets(B, a, mv, targets, ev, healMul) {
         if (h.weakRevealed) t.revealed.push(h.weakRevealed);
         if (h.survived) { t.hp = 1; t.used.fossil = true; }
         ev.push({type: 'hit', from: a.id, to: t.id, dmg: h.dmg, eff: h.eff, pips: h.pips, broke: h.broke, weakRevealed: h.weakRevealed, hp: t.hp});
-        if (h.broke) { t.broken = true; t.intent = null; ev.push({type: 'break', id: t.id}); }
+        if (h.broke) {
+          t.broken = true; t.intent = null; ev.push({type: 'break', id: t.id});
+          if (t.gimmick && t.gimmick.heat && t.heat) { t.heat = 0; ev.push({type: 'heat', id: t.id, heat: 0, max: t.gimmick.heat.max, why: 'break'}); }
+        }
         if (t.hp <= 0) { koActor(B, t, ev); break; }
         if (t.status && t.status.id === 'sleep') clearStatus(B, t, ev, 'wake');
+        if (t.status && t.status.id === 'soak') react(B, a, mv, t, h.dmg, ev);
         const crop = heldDef(t).crop;
         if (crop && !t.used.crop && t.hp <= t.maxhp / 2) { t.used.crop = true; healActor(B, t, Math.ceil(crop * t.maxhp), ev); }
       }
@@ -251,10 +269,12 @@ function resolve(B, a, mv, targetId) {
   }
   return null;
 }
+// accuracy of mv from a on t: a Steamed (blind) attacker is less accurate against the other side
+const accOf = (a, mv, t) => a.blind > 0 && t && t.side !== a.side ? Math.min(mv.acc, REACT.blindAcc) : mv.acc;
 const moveCost = (a, mv) => mv.pep + (a.status && a.status.id === 'daze' ? STATUS.daze.pep : 0);
 
-function useMove(B, a, mv, targets, ev) {
-  a.pep -= moveCost(a, mv);
+function useMove(B, a, mv, targets, ev, free) {
+  if (!free) a.pep -= moveCost(a, mv);
   ev.push({type: 'move', from: a.id, move: mv.id, targets: targets.map(t => t.id)});
   hitTargets(B, a, mv, targets, ev);
 }
@@ -273,6 +293,7 @@ function finishTurn(B, a, weight, ev, skipped) {
   if (alive(a)) {
     if (a.status && a.status.id !== 'sleep' && --a.status.turns <= 0) clearStatus(B, a, ev);
     if (a.ward && --a.ward.turns <= 0) a.ward = null;
+    if (a.blind > 0 && --a.blind === 0) ev.push({type: 'blind', id: a.id, turns: 0});
     const g = a.gimmick && a.gimmick.regrow;
     if (g && !skipped && a.turnNo % g.every === 0 && !(a.status && a.status.id === g.unless) && a.pips < a.pipsMax) {
       a.pips = Math.min(a.pipsMax, a.pips + g.pips); ev.push({type: 'shieldRegrow', id: a.id, pips: a.pips});
@@ -297,6 +318,9 @@ function advance(B, ev) {
       if (d >= a.hp && heldDef(a).survive && !a.used.fossil) { a.used.fossil = true; d = a.hp - 1; }
       a.hp -= d; ev.push({type: 'statusTick', id: a.id, status: s.id, dmg: d, hp: a.hp});
       if (a.hp <= 0) { koActor(B, a, ev); continue; }
+    }
+    if (a.status && a.status.id === 'soak' && a.types.includes('leaf') && a.hp < a.maxhp) {
+      ev.push({type: 'reaction', kind: 'drink', id: a.id}); healActor(B, a, Math.max(1, Math.ceil(REACT.drink * a.maxhp)), ev);
     }
     if (a.status && a.status.id === 'sleep') {
       ev.push({type: 'turn', id: a.id, n: a.turnNo, skip: 'sleep'});
@@ -337,7 +361,17 @@ function pickTargets(B, a, mv, mode) {
 }
 const basicOf = a => a.moves.find(id => MOVES[id].pep === 0) || a.moves[0];
 
+// a gimmick can force this turn's move: wave = every Nth turn, heat = the counter is full
+function forcedMove(a, turnNo) {
+  const g = a.gimmick;
+  if (!g) return null;
+  if (g.heat && a.heat >= g.heat.max) return g.heat.move;
+  if (g.wave && turnNo % g.wave.every === 0) return g.wave.move;
+  return null;
+}
 function planIntent(B, a) {
+  const forced = forcedMove(a, a.turnNo + 1);
+  if (forced) { a.intent = {move: forced, targets: pickTargets(B, a, MOVES[forced], a.ai.target), forced: true}; return; }
   const turnNo = a.turnNo + 1, budget = Math.min(PEP_MAX, a.pep + PEP_TURN) - (a.status && a.status.id === 'daze' ? STATUS.daze.pep : 0);
   const ok = a.ai.rules.filter(r => a.moves.includes(r.move) && MOVES[r.move].pep <= budget && condOk(B, a, r.if, turnNo));
   let rule = ok.find(r => r.first);
@@ -353,11 +387,17 @@ function planIntent(B, a) {
 export function foeTurn(B) {
   const a = current(B), ev = [];
   if (!a || a.side !== 'foe') return [{type: 'error', why: 'notfoe'}];
+  const forced = !!a.intent.forced;
   let mv = MOVES[a.intent.move];
-  if (moveCost(a, mv) > a.pep) mv = MOVES[basicOf(a)];
+  if (!forced && moveCost(a, mv) > a.pep) mv = MOVES[basicOf(a)];
   let targets = resolve(B, a, mv, a.intent.targets[0]);
   if (!targets || (mv.target === 'foe' && a.intent.targets[0] == null)) targets = resolve(B, a, mv, pickTargets(B, a, mv, a.ai.target)[0]);
-  if (targets) useMove(B, a, mv, targets, ev);
+  if (targets) useMove(B, a, mv, targets, ev, forced);
+  const hg = a.gimmick && a.gimmick.heat;
+  if (hg) {   // Kiln Golem: +1 heat each turn, back to 0 after the burst
+    a.heat = forced && mv.id === hg.move ? 0 : Math.min(hg.max, a.heat + 1);
+    ev.push({type: 'heat', id: a.id, heat: a.heat, max: hg.max, why: a.heat ? 'turn' : 'burst'});
+  }
   finishTurn(B, a, mv.weight, ev); advance(B, ev);
   return ev;
 }

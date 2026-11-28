@@ -4,7 +4,7 @@
 //
 // Flow: choices(R) -> enter(R, id) -> (battle: endBattle | camp: camp / leave | shop: buy / leave | event: eventChoice | forage: done)
 //       -> pickBoon (after an elite, if R.pendingBoons) -> choices(R) ... -> Keeper (win ends the run) -> endRun(R).
-import {ROUTES, RUN, BADGES, BOONS, BOON_IDS, RUN_ITEMS, SHOP_POOL, FORAGE, FORAGE_FALLBACK, EVENTS, EVENT_POOL} from './route-data.js';
+import {ROUTES, RUN, BADGES, BOONS, BOON_IDS, RUN_ITEMS, SHOP_POOL, SHOP_POOLS, FORAGE, FORAGE_FALLBACK, EVENTS, EVENT_POOL} from './route-data.js';
 
 const SUMKEYS = new Set(['healAfter', 'pepStart', 'pepGain', 'critAdd', 'shieldAdd', 'acornMul', 'statusResist']);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -215,7 +215,7 @@ function eliteSpec(R, row) {
   return {foes: rv.team.map(kind => ({kind, level})), elite: true, rival: {id: rv.id, name: rv.name, line: rv.line}};
 }
 function shopStock(R) {
-  const rand = () => rr(R), left = SHOP_POOL.slice(), stock = [];
+  const rand = () => rr(R), left = (SHOP_POOLS[R.route] || SHOP_POOL).slice(), stock = [];
   while (stock.length < RUN.shopSize && left.length) {
     const p = wpick(rand, left, x => x[1]); left.splice(left.indexOf(p), 1);
     stock.push({kind: 'item', id: p[0], price: RUN_ITEMS[p[0]].price});

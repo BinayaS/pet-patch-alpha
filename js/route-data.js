@@ -3,7 +3,7 @@
 
 // PHASE4 (release flag): routes 2-3 (Tidepool Rise, Ember Ridge), the Sky and Fire eggs and Heat. Off = players reach none of it.
 // Tests and tools switch it with setPhase4(true); modules that must add or drop content register with onPhase4(fn).
-export let PHASE4 = false;
+export let PHASE4 = true;
 const phase4Hooks = [];
 export const onPhase4 = fn => { phase4Hooks.push(fn); fn(PHASE4); };
 export function setPhase4(on) { PHASE4 = !!on; for (const fn of phase4Hooks) fn(PHASE4); }
@@ -27,8 +27,30 @@ export const ROUTES = {
       {id: 'bram', name: 'Brindle the Bug Boy', line: 'Bugs beat everything. Probably.', team: ['thornet', 'glimmoth', 'pebblit']},
     ],
   },
-  tidepool: {n: 2, name: 'Tidepool Rise', types: ['water', 'stone'], badge: 'ripple', wild: [10, 15], elite: [16, 17], keeper: {kind: null, level: 20}, pool: [], sizes: [], rivals: []},
-  ember: {n: 3, name: 'Ember Ridge', types: ['fire', 'ground'], badge: 'kiln', wild: [16, 21], elite: [22, 23], keeper: {kind: null, level: 26}, pool: [], sizes: [], rivals: []},
+  tidepool: {
+    n: 2, name: 'Tidepool Rise', types: ['water', 'stone'], badge: 'ripple', wild: [10, 15], elite: [16, 17], keeper: {kind: 'tideclam', level: 20},
+    pool: [
+      {kind: 'shellbit', w: [5, 3, 2]}, {kind: 'puddlefin', w: [5, 3, 2]}, {kind: 'kelpkin', w: [3, 3, 2]}, {kind: 'pufferpod', w: [3, 3, 2]},
+      {kind: 'barnaclump', w: [2, 3, 3]}, {kind: 'coralcap', w: [2, 3, 3]}, {kind: 'skipstone', w: [1, 3, 4]}, {kind: 'geodette', w: [1, 2, 4]},
+    ],
+    sizes: [{1: 60, 2: 40}, {1: 25, 2: 50, 3: 25}, {1: 10, 2: 45, 3: 45}],
+    rivals: [
+      {id: 'coral', name: 'Coral Cora', line: 'The tide brings me only the best friends!', team: ['coralcap', 'kelpkin']},
+      {id: 'pearl', name: 'Pearl the Diver', line: 'Mind the rocks. They bite back.', team: ['skipstone', 'barnaclump', 'pufferpod']},
+    ],
+  },
+  ember: {
+    n: 3, name: 'Ember Ridge', types: ['fire', 'ground'], badge: 'kiln', wild: [16, 21], elite: [22, 23], keeper: {kind: 'kilngolem', level: 26},
+    pool: [
+      {kind: 'emberling', w: [5, 3, 2]}, {kind: 'ashworm', w: [5, 3, 2]}, {kind: 'dunebug', w: [3, 3, 2]}, {kind: 'scorchroot', w: [3, 3, 2]},
+      {kind: 'cinderhog', w: [2, 3, 3]}, {kind: 'flintkit', w: [2, 3, 3]}, {kind: 'kilnbat', w: [1, 3, 4]}, {kind: 'magmite', w: [1, 2, 4]},
+    ],
+    sizes: [{1: 60, 2: 40}, {1: 25, 2: 50, 3: 25}, {1: 10, 2: 45, 3: 45}],
+    rivals: [
+      {id: 'cinder', name: 'Cinder Cal', line: 'Warm hands, warm hearts, warm pets!', team: ['cinderhog', 'emberling']},
+      {id: 'flint', name: 'Old Flint', line: 'I have baked a lot of bread on this ridge.', team: ['magmite', 'kilnbat', 'dunebug']},
+    ],
+  },
   cloudtop: {n: 4, name: 'Cloudtop', types: ['sky', 'fairy'], badge: 'gust', wild: [22, 27], elite: [28, 29], keeper: {kind: null, level: 32}, pool: [], sizes: [], rivals: []},
   foundry: {n: 5, name: 'Old Foundry', types: ['steel', 'stone'], badge: 'anvil', wild: [28, 33], elite: [34, 35], keeper: {kind: null, level: 38}, pool: [], sizes: [], rivals: []},
   fairyring: {n: 6, name: 'Fairy Ring', types: ['fairy', 'leaf'], badge: 'charm', wild: [34, 39], elite: [40, 41], keeper: {kind: null, level: 44}, pool: [], sizes: [], rivals: []},
@@ -146,12 +168,21 @@ export const RIBBON_STALL = {
 export const RIBBON_STALL_ORDER = Object.keys(RIBBON_STALL);
 
 export const SHOP_POOL =[['dew', 5], ['draught', 5], ['tonic', 2], ['revive', 3], ['salve', 4], ['snack', 4], ['flask', 2], ['buzz', 2]];
+// the Pedlar of a route sells what the route asks for: salves against the Tidepool Soak, draughts and tonics against the Ridge's big hits
+export const SHOP_POOLS = {
+  tidepool: [['dew', 4], ['draught', 5], ['salve', 8], ['revive', 3], ['snack', 4], ['flask', 3], ['tonic', 2]],
+  ember: [['draught', 6], ['tonic', 5], ['revive', 4], ['salve', 3], ['snack', 4], ['dew', 3], ['buzz', 2]],
+};
 
 // ---------- forage: farm item ids (data.js ITEMS) [id, weight, [min, max]] ----------
 export const FORAGE = {
   hollow: [['herb', 6, [1, 3]], ['berry', 6, [2, 4]], ['mushroom', 5, [1, 3]], ['wood', 5, [2, 4]], ['sapling', 3, [1, 1]], ['honey', 3, [1, 2]],
     ['wax', 2, [1, 2]], ['glowcap', 2, [1, 1]], ['stone', 3, [1, 3]], ['copper', 1, [1, 2]], ['gem', 0.5, [1, 1]], ['skyplum', 0.4, [1, 1]], ['moonmelon', 0.3, [1, 1]]],
-  tidepool: [], ember: [], cloudtop: [], foundry: [], fairyring: [], nightwood: [], burrow: [],
+  tidepool: [['minnow', 6, [1, 3]], ['puffer', 4, [1, 2]], ['eel', 1.5, [1, 1]], ['stone', 5, [2, 4]], ['coral', 2, [1, 1]], ['herb', 3, [1, 2]], ['sapling', 1, [1, 1]],
+    ['copper', 2, [1, 2]], ['fossil', 1, [1, 1]], ['gem', 0.6, [1, 1]], ['wax', 1, [1, 2]], ['skyplum', 0.4, [1, 1]]],
+  ember: [['stone', 6, [2, 4]], ['copper', 5, [1, 3]], ['iron', 4, [1, 2]], ['wood', 4, [2, 4]], ['mushroom', 3, [1, 2]], ['glowcap', 2, [1, 1]], ['honey', 2, [1, 2]],
+    ['candle', 1, [1, 1]], ['fossil', 1.5, [1, 1]], ['gem', 1, [1, 1]], ['moonmelon', 0.4, [1, 1]]],
+  cloudtop: [], foundry: [], fairyring: [], nightwood: [], burrow: [],
 };
 export const FORAGE_FALLBACK = 'hollow';   // a stub route forages from this table until its own is filled
 
@@ -193,5 +224,34 @@ export const EVENTS = {
     {t: 'Cross carefully', out: [{w: 1, text: 'A calm crossing. The team feels brave.', fx: [{xp: 8}]}]},
     {t: 'Rest first', out: [{w: 1, text: 'A nap in the sun.', fx: [{heal: 0.15}]}]}]},
 };
+Object.assign(EVENTS, {
+  tideglass: {name: 'The Glass Pool', text: 'A still pool shows the sky upside down. Something shiny rests on the bottom.', ch: [
+    {t: 'Wade in', out: [{w: 2, text: 'Cold toes, bright gem.', fx: [{loot: ['gem', 1]}]}, {w: 1, text: 'A crab pinches every toe. Ouch.', fx: [{hurt: 0.1}]}]},
+    {t: 'Skip a stone', out: [{w: 1, text: 'The ripples hum a happy tune.', fx: [{xp: 12}]}]},
+    {t: 'Walk around', out: [{w: 1, text: 'You find a dry path and a small gift.', fx: [{item: 'salve'}]}]}]},
+  crabs: {name: 'The Crab Market', text: 'Crabs have set up stalls on a flat rock. They wave their claws at you.', ch: [
+    {t: 'Buy a salve (7 Acorns)', cost: 7, out: [{w: 1, text: 'A Cure Salve, wrapped in kelp.', fx: [{item: 'salve'}]}]},
+    {t: 'Buy a sip (6 Acorns)', cost: 6, out: [{w: 1, text: 'A Dewdrop Sip for the bag.', fx: [{item: 'dew'}]}]},
+    {t: 'Trade stories', out: [{w: 1, text: 'A crab shares a fishy tip and a few Acorns.', fx: [{acorns: 8}]}]}]},
+  seacave: {name: 'The Sea Cave', text: 'A cave mouth breathes cool, salty air. Pearls glow deep inside.', ch: [
+    {t: 'Go deep', out: [{w: 1, text: 'You carry out a fossil from the wall.', fx: [{loot: ['fossil', 1]}]}, {w: 1, text: 'The tide rushes in. Everyone gets soaked.', fx: [{hurt: 0.12}]}]},
+    {t: 'Rest at the mouth', out: [{w: 1, text: 'The sea air does everyone good.', fx: [{heal: 0.2}]}]},
+    {t: 'Leave a gift (10 Acorns)', cost: 10, out: [{w: 2, text: 'The pearls glow brighter. A boon floats up.', fx: [{boon: true}]}, {w: 1, text: 'The cave is quiet.', fx: []}]}]},
+  hotspring: {name: 'The Hot Spring', text: 'A steaming pool sits between warm rocks. It smells of eggs and minerals.', ch: [
+    {t: 'Soak a while', out: [{w: 3, text: 'Everyone melts. Tired legs feel new.', fx: [{heal: 0.3}]}, {w: 1, text: 'Too hot! A few tails get singed.', fx: [{hurt: 0.08}]}]},
+    {t: 'Dig around it', out: [{w: 1, text: 'Warm stones and a bit of copper.', fx: [{loot: ['copper', 2]}]}]},
+    {t: 'Move on', out: [{w: 1, text: 'You wave goodbye to the steam.', fx: []}]}]},
+  forge: {name: 'The Lonely Forge', text: 'An old kiln still glows on a ledge. A hammer leans on the wall.', ch: [
+    {t: 'Fan the coals', out: [{w: 2, text: 'The kiln roars. A boon pops out of the ash.', fx: [{boon: true}]}, {w: 1, text: 'A spark lands on a tail. Yelp!', fx: [{hurt: 0.1}]}]},
+    {t: 'Take the iron scraps', out: [{w: 1, text: 'A handful of iron ore.', fx: [{loot: ['iron', 2]}]}]},
+    {t: 'Warm up', out: [{w: 1, text: 'A quiet moment by the fire.', fx: [{heal: 0.15}]}]}]},
+  slag: {name: 'The Slag Heap', text: 'A hill of cooled slag glitters in the dusk. Something clinks inside.', ch: [
+    {t: 'Sift it', out: [{w: 2, text: 'You find Acorns hidden in the cinders.', fx: [{acorns: 14}]}, {w: 1, text: 'The pile slides. Everyone gets scuffed.', fx: [{hurt: 0.1}]}]},
+    {t: 'Look for a gem', out: [{w: 1, text: 'A gem, still warm.', fx: [{loot: ['gem', 1]}]}]},
+    {t: 'Leave it', out: [{w: 1, text: 'The slag clinks goodbye.', fx: []}]}]},
+});
 export const EVENT_IDS = Object.keys(EVENTS);
-export const EVENT_POOL = {hollow: EVENT_IDS, tidepool: EVENT_IDS, ember: EVENT_IDS, cloudtop: EVENT_IDS, foundry: EVENT_IDS, fairyring: EVENT_IDS, nightwood: EVENT_IDS, burrow: EVENT_IDS};
+const COMMON_EVENTS = ['well', 'lost', 'trader', 'berries', 'bridge'];
+export const EVENT_POOL = {hollow: ['well', 'lost', 'trader', 'stump', 'shrine', 'berries', 'log', 'bridge'], tidepool: [...COMMON_EVENTS, 'shrine', 'tideglass', 'crabs', 'seacave'],
+  ember: [...COMMON_EVENTS, 'log', 'hotspring', 'forge', 'slag'],
+  cloudtop: EVENT_IDS, foundry: EVENT_IDS, fairyring: EVENT_IDS, nightwood: EVENT_IDS, burrow: EVENT_IDS};

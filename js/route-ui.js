@@ -27,7 +27,7 @@ const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
 const cap = t => t[0].toUpperCase() + t.slice(1);
 
 let C = null, root = null, cssDone = false, opening = false;
-const U = {on: false, pick: {route: null, party: [], bag: [], meal: null}, notice: null, sub: null, sel: null, end: null, names: {}};
+const U = {on: false, pick: {route: null, party: [], bag: [], meal: null, heat: 0}, notice: null, sub: null, sel: null, end: null, names: {}};
 const $ = q => root.querySelector(q);
 
 // ---- icons: cell -> data URL once, drawn at whole art pixels (iconCanvas: UI_PX CSS px per art pixel) ----
@@ -74,11 +74,13 @@ function panel(s) {
   const run = s.battle.run, routes = V.routes(s), cands = V.candidates(s), pr = V.voyageProblem(s);
   if (!U.pick.route || !routes.some(r => r.id === U.pick.route && r.playable && r.unlocked)) U.pick.route = (routes.find(r => r.playable && r.unlocked) || {}).id || null;
   U.pick.party = U.pick.party.filter(id => cands.some(c => c.id === id && c.can));
+  const rtRow = routes.find(r => r.id === U.pick.route), heatOpen = rtRow ? rtRow.heat : 0;
+  U.pick.heat = Math.max(0, Math.min(U.pick.heat | 0, heatOpen));
   const stock = id => s.items[id] || 0;
   { const left = {}; U.pick.bag = U.pick.bag.filter(id => (left[id] = (left[id] || 0) + 1) <= stock(id)); }
   if (U.pick.meal && !stock(U.pick.meal)) U.pick.meal = null;
   const stall = stallHtml(s);
-  const key = ['v', run ? 'run' : '', pr, U.pick.route, U.pick.party.join(), U.pick.bag.join(), U.pick.meal, Object.keys(BREW_ITEMS).concat(Object.keys(MEALS)).map(stock).join(), stall.key, cands.map(c => c.id + c.kind + c.level + c.can + (c.sore ? Math.ceil(c.sore / 30) : 0)).join(), s.battle.badges.join()].join('~');
+  const key = ['v', run ? 'run' : '', pr, U.pick.route, U.pick.heat, heatOpen, U.pick.party.join(), U.pick.bag.join(), U.pick.meal, Object.keys(BREW_ITEMS).concat(Object.keys(MEALS)).map(stock).join(), stall.key, cands.map(c => c.id + c.kind + c.level + c.can + (c.sore ? Math.ceil(c.sore / 30) : 0)).join(), s.battle.badges.join()].join('~');
   let h = '<div class="hd"><span>VOYAGE</span></div>';
   if (run) {
     const v = rv();
@@ -91,6 +93,10 @@ function panel(s) {
   }).join('') + '</div>';
   const rt = U.pick.route && ROUTES[U.pick.route];
   if (rt) h += `<div class="itext small">${esc(rt.name)}: wild creatures level ${rt.wild[0]} to ${rt.wild[1]}. The Keeper holds the ${esc(BADGES[rt.badge].name)}: ${esc(BADGES[rt.badge].text.toLowerCase())}.</div>`;
+  if (heatOpen > 0) {
+    h += `<div class="hd"><span>HEAT</span></div><div class="vy-heat">` + Array.from({length: heatOpen + 1}, (_, i) => btn(`data-vheat="${i}"`, `<span>${i}</span>`, {on: U.pick.heat === i})).join('') + '</div>'
+      + '<div class="itext small">Each Heat level makes the foes 2 levels stronger and adds an elite rival. The route pays 20% more Acorns, and the Keeper gives 1 more Ribbon.</div>';
+  }
   h += '<div class="jobs">' + (cands.map(c => btn(`data-vpet="${c.id}"`, `<span>${crit(c.kind)}${esc(c.name.toUpperCase())} LV ${c.level}</span>`
     + (c.why === 'sore' ? `<span class="c">SORE ${C.secs(c.sore)}</span>` : c.why ? '<span class="c">BUSY</span>' : ''), {on: U.pick.party.includes(c.id), dis: !c.can})).join('') || '<div class="itext">No pets that can fight yet.</div>') + '</div>';
   h += bagHtml(s);
@@ -149,7 +155,8 @@ function pet(s, a) {
 }
 function panelClick(d) {
   const s = sv();
-  if (d.vroute) { U.pick.route = d.vroute; C.A.ui('click'); return true; }
+  if (d.vroute) { U.pick.route = d.vroute; U.pick.heat = 0; C.A.ui('click'); return true; }
+  if (d.vheat) { U.pick.heat = +d.vheat; C.A.ui('click'); return true; }
   if (d.vpet) {
     const id = +d.vpet, i = U.pick.party.indexOf(id);
     if (i >= 0) U.pick.party.splice(i, 1); else if (U.pick.party.length < 3) U.pick.party.push(id); else C.toast('A run takes up to 3 pets.');
@@ -167,7 +174,7 @@ function panelClick(d) {
     if (C.S.setHold(s, +d.id, d.vhold === '-' ? null : d.vhold)) { C.save(); C.A.ui('click'); } else C.A.ui('deny');
     return true;
   }
-  if (d.vstart) { start({route: U.pick.route, petIds: U.pick.party.slice(), bag: U.pick.bag.slice(), meal: U.pick.meal}); return true; }
+  if (d.vstart) { start({route: U.pick.route, heat: U.pick.heat, petIds: U.pick.party.slice(), bag: U.pick.bag.slice(), meal: U.pick.meal}); return true; }
   if (d.vresume) { resume(); return true; }
   return false;
 }
@@ -177,7 +184,7 @@ function start(o) {
   const s = sv(); o = {...o, route: ROUTE_ALIAS[o.route] || o.route};
   const why = V.startProblem(s, o);
   if (why) { C.A.ui('deny'); C.toast(PROBLEM[why] || 'The run cannot start.'); return false; }
-  V.startRun(s, o); U.pick.party = []; U.pick.bag = []; U.pick.meal = null; U.notice = U.sub = U.sel = U.end = null; C.save(); C.A.ui('buy');
+  V.startRun(s, o); U.pick.party = []; U.pick.bag = []; U.pick.meal = null; U.pick.heat = 0; U.notice = U.sub = U.sel = U.end = null; C.save(); C.A.ui('buy');
   open(); return true;
 }
 function resume() { open(); }
@@ -390,7 +397,7 @@ async function openFight() {
   try {
     const m = await import('./battle-ui.js'), pp = window.__pp;
     const items = () => { const out = {}; for (const b of run.R.bag) { const o = out[b.id] || (out[b.id] = {...RUN_ITEMS[b.id], n: 0}); o.n++; } return out; };
-    const c = await m.openBattle(C.view.renderer, {battle: run.B, run: {act: a => V.act(s, a), foeTurn: () => V.foeTurn(s), items, finish: () => V.finishBattle(s)},
+    const c = await m.openBattle(C.view.renderer, {battle: run.B, route: run.R.route, run: {act: a => V.act(s, a), foeTurn: () => V.foeTurn(s), items, finish: () => V.finishBattle(s)},
       onClose() { if (pp) pp.bt = null; opening = false; if (U.on) { root.hidden = false; document.documentElement.classList.add('rt-on'); afterAction(); } C.save(); }});
     if (pp) pp.bt = c;
   } catch (e) { console.error('route battle:', e); opening = false; if (U.on) { root.hidden = false; document.documentElement.classList.add('rt-on'); } }

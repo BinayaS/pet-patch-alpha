@@ -14,7 +14,7 @@ import {PET_BATTLE, MOVES, HELD, movesAt} from './battle-data.js';
 import {RIBBON_STALL} from './route-data.js';
 import {mods as badgeMods, newBattleSave, normalizeBattleSave, validMoves} from './voyage.js';   // voyage.js also imports sim.js: only functions, used after both have loaded
 
-export const SAVE_VERSION = 22;
+export const SAVE_VERSION = 23;
 export const cropById = Object.fromEntries(CROPS.map(c => [c.id, c]));
 export const fishById = Object.fromEntries(FISH.map(f => [f.id, f]));
 const CS = CHUNK.size;
@@ -632,6 +632,8 @@ const carryCap = a => a.kind === 'farmer' ? FARMER.carry : capOf(a);
 export const upkeepOf = a => Math.max(1, 1 + a.speedLv + a.carryLv - (petPerk(a, 1) ? 1 : 0));
 export function eggLocked(s, kind) {
   if (!isUnlocked(s, 'egg:' + kind)) return true;
+  const bd = PETS[kind].badge;   // the Sky and Fire eggs are sold once the badge is owned
+  if (bd) return !s.battle.badges.includes(bd);
   const f = PETS[kind].found;
   return !!f && !s.found[kind] && levelOf(s, f[0]) < f[1];
 }
@@ -1903,6 +1905,11 @@ export const MIGRATIONS = {
     // v1.17: Sky Route farm links. s.battle.recipes = the Workbench recipes bought at the Ribbon Stall (none yet)
     if (s.battle && typeof s.battle === 'object') s.battle.recipes = [];
     s.v = 22;
+  },
+  22(s) {
+    // v1.18: Heat is kept per route ({routeId: level}); it was one number that nothing ever raised
+    if (s.battle && typeof s.battle === 'object') s.battle.heat = {};
+    s.v = 23;
   },
   17(s) {
     // v1.13: the farmer has a work list too: catching, farming, hauling, foraging, mining, fishing, all on

@@ -5,7 +5,7 @@
 //   R     the route.js run                B      the live battle (battle.js state) or null
 //   guide {creature: {seen, beaten}} gained on this run, merged into s.battle.guide by endRun
 // voyage.js and sim.js import each other: both only call the other's functions after loading, never while loading.
-import {ROUTES, BADGES, BOONS, RUN, RUN_ITEMS, EVENTS, BREW_ITEMS, BREW_SKILL, MEALS} from './route-data.js';
+import {ROUTES, BADGES, BOONS, RUN, RUN_ITEMS, EVENTS, BREW_ITEMS, BREW_SKILL, MEALS, PHASE4} from './route-data.js';
 import * as RT from './route.js';
 import * as BT from './battle.js';
 import {PET_BATTLE, MOVES, MOOD as BMOOD, movesAt} from './battle-data.js';
@@ -38,7 +38,10 @@ export function mods(s) {
 
 // ---------- the save ----------
 // recipes = the Workbench recipes bought at the Ribbon Stall (v22)
-export const newBattleSave = () => ({badges: [], ribbons: 0, guide: {}, heat: 0, run: null, recipes: []});
+// heat = {routeId: the highest Heat level opened on that route} (v23; a Heat level opens when its Keeper is beaten, see endRun)
+export const newBattleSave = () => ({badges: [], ribbons: 0, guide: {}, heat: {}, run: null, recipes: []});
+// the Heat levels the player may start a run on for this route (always 0 while PHASE4 is off)
+export const heatOf = (s, route) => PHASE4 ? int((s.battle.heat || {})[route], 0, RUN.heatMax) : 0;
 export const validMoves = (kind, list) => Array.isArray(list) && list.length >= 1 && list.length <= 4 && new Set(list).size === list.length &&
   list.every(id => MOVES[id]) && list.some(id => MOVES[id].pep === 0) && !!PET_BATTLE[kind];
 const validRun = r => {
@@ -53,7 +56,8 @@ export function normalizeBattleSave(b, orphan = () => {}) {
   const out = newBattleSave();
   out.badges = (Array.isArray(b.badges) ? b.badges : []).filter((id, i, l) => BADGES[id] && l.indexOf(id) === i);
   out.recipes = (Array.isArray(b.recipes) ? b.recipes : []).filter((id, i, l) => RECIPES[id] && RECIPES[id].ribbons && l.indexOf(id) === i);
-  out.ribbons = int(b.ribbons, 0); out.heat = int(b.heat, 0, RUN.heatMax);
+  out.ribbons = int(b.ribbons, 0);
+  for (const id in obj(b.heat)) if (ROUTES[id] && int(b.heat[id], 0, RUN.heatMax)) out.heat[id] = int(b.heat[id], 0, RUN.heatMax);
   for (const id in obj(b.guide)) { const g = obj(b.guide[id]); out.guide[id] = {seen: int(g.seen, 0), beaten: int(g.beaten, 0)}; }
   if (b.run) { if (validRun(b.run)) { out.run = b.run; if (out.run.B === undefined) out.run.B = null; out.run.guide = obj(out.run.guide); } else orphan('runs', b.run); }
   return out;
@@ -85,7 +89,9 @@ export function routes(s) {
   const order = Object.keys(ROUTES);
   return order.map((id, i) => {
     const r = ROUTES[id], prev = i ? ROUTES[order[i - 1]].badge : null;
-    return {id, n: r.n, name: r.name, badge: r.badge, owned: s.battle.badges.includes(r.badge), playable: r.pool.length > 0, unlocked: !prev || s.battle.badges.includes(prev)};
+    // heat = the highest Heat level the player may start on (0 = only the normal run), heatMax = the top level
+    return {id, n: r.n, name: r.name, badge: r.badge, owned: s.battle.badges.includes(r.badge), playable: r.pool.length > 0 && (PHASE4 || r.n === 1),
+      unlocked: !prev || s.battle.badges.includes(prev), heat: heatOf(s, id), heatMax: RUN.heatMax};
   });
 }
 
@@ -125,7 +131,7 @@ export function startRun(s, opts) {
     pets[id] = {kind: a.kind, name: a.name, level, moves: movesOf(a, level), hold: a.hold || null, traits: (a.traits || []).slice(), mood: moodOf(a)};
     hpMax[id] = maxHp(a.kind, level, (MEALS[meal] && MEALS[meal].mod.hpMul) || 1);
   }
-  const R = RT.newRun({route, party: petIds.slice(), bag: bag.map(b => bagItem(s, b)), meal, seed, heat: Math.min(opts.heat || 0, s.battle.heat), hpMax});
+  const R = RT.newRun({route, party: petIds.slice(), bag: bag.map(b => bagItem(s, b)), meal, seed, heat: Math.min(opts.heat || 0, heatOf(s, route)), hpMax});
   s.battle.run = {ids: petIds.slice(), pets, R, B: null, meal, guide: {}};
   S.sendAway(s, petIds);
   return true;
@@ -247,6 +253,11 @@ export function endRun(s) {
     const before = S.petLevel(a); S.petXP(s, a, res.xp[key]);
     const after = S.petLevel(a);
     if (after > before) { out.levels.push({id: a.id, name: a.name, from: before, to: after}); S.pushEvent(s, {type: 'level', id: a.id, name: a.name, level: after}); }
+  }
+  // beating the Keeper on the highest Heat level opened so far opens the next one (up to RUN.heatMax)
+  if (PHASE4 && res.won && res.heat === heatOf(s, res.route) && res.heat < RUN.heatMax) {
+    s.battle.heat[res.route] = res.heat + 1; out.heatOpened = res.heat + 1;
+    S.pushEvent(s, {type: 'heat', route: res.route, heat: res.heat + 1});
   }
   s.battle.ribbons += res.ribbons;
   if (res.ribbons) S.pushEvent(s, {type: 'ribbons', n: res.ribbons});

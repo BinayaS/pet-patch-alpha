@@ -1,4 +1,5 @@
 // Tuning and art lookups. All numbers for the economy live here.
+import {onPhase4} from './route-data.js';
 import {HELD, TYPES} from './battle-data.js';   // pure data: the held items a pet can carry into a Sky Route battle
 
 // Sprite cells: [sheet, cell size, col, row]. One sprite pixel = one ground texel (a tile is 8 px).
@@ -390,7 +391,7 @@ export const QUICK_GROW = 1.3, HARDY_WET = 2, TWIN_G = 0.4, GIANT_N = 1, HEARTY_
 export const cropStage = (c, col) => ['crops8', 8, col, c.art[3]];
 export const produceArt = c => cropStage(c, 4);
 // items8: row 0 eggs, row 1 hatching eggs (same order), row 2 icons
-export const EGG_COL = {frog: 0, raccoon: 1, hedgehog: 2, snail: 3, mole: 4, beetle: 5};
+export const EGG_COL = {frog: 0, raccoon: 1, hedgehog: 2, snail: 3, mole: 4, beetle: 5, sparrow: 6, salamander: 7};
 export const ICON = {coin: ['items8', 8, 0, 2], food: ['items8', 8, 1, 2], drop: ['items8', 8, 2, 2], seeds: ['items8', 8, 3, 2],
   sign: ['items8', 8, 4, 2], heart: ['items8', 8, 5, 2], star: ['items8', 8, 6, 2]};
 
@@ -421,6 +422,15 @@ export const PETS = {
   beetle:   {name: 'Beetle',   role: null, fav: 'foraging',   cycles: 7, speed: 0.9, cap: 3, capStep: 1, art: ['pets8', 8, 0, 10],
              egg: {coins: 450, food: 28}, found: ['brewing', 6], blurb: 'Strong and tireless. Loves foraging: picks bushes and chops marked trees.'},
 };
+// The Sky and Fire egg pets (Sky Routes phase 4). They are in PETS only while PHASE4 is on (route-data.js). Their eggs are sold once the badge
+// is owned (`badge`, read by sim.js eggLocked). Art: pets8 adult rows 12 and 14, the baby row below; egg colours: items8 cols 6 and 7.
+const BADGE_PETS = {
+  sparrow:    {name: 'Sparrow',    role: null, fav: 'hauling', cycles: 5, speed: 1.25, cap: 2, capStep: 1, art: ['pets8', 8, 0, 12],
+               egg: {coins: 600, food: 36}, badge: 'sprout', blurb: 'Loves hauling. A quick little flier that hums on long trips.'},
+  salamander: {name: 'Salamander', role: null, fav: 'mining',  cycles: 6, speed: 1.05, cap: 3, capStep: 1, art: ['pets8', 8, 0, 14],
+               egg: {coins: 700, food: 40}, badge: 'kiln', blurb: 'Loves mining. Its warm paws crack rocks and it naps on sunny stones.'},
+};
+onPhase4(on => { for (const k in BADGE_PETS) { if (on) PETS[k] = BADGE_PETS[k]; else delete PETS[k]; } });
 // Pet levels: pets learn by working (1 XP a finished trip), on expeditions (`trip`) and faster at the Training yard
 // (a 6 s session gives `yard` XP and counts as a trip, so they tire and eat as when working).
 export const PET_LV = {max: 20, badgeCap: 5, xp: L => 5 + 3 * L, speed: 0.02, yard: 2, yardTime: 6, trip: 5,

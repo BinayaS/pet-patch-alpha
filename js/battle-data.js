@@ -38,7 +38,11 @@ export const STATUS = {
   daze:  {name: 'Daze',  turns: 2, pep: 2},                                 // moves cost +2 Pep
 };
 
-export const MOOD = {glum: 0.9, okay: 1, happy: 1.05, joyful: 1.1};
+// type reactions on a Soaked target (design 6.6): Fire makes Steam (the Soak ends, the target is blind for steamTurns turns and its attacks
+// hit only blindAcc%); Leaf drinks (the attacker heals sap of the damage dealt); a Soaked Leaf actor heals drink of its max HP each turn.
+export const REACT = {steamTurns: 2, blindAcc: 60, sap: 0.25, drink: 0.06};
+
+export const MOOD ={glum: 0.9, okay: 1, happy: 1.05, joyful: 1.1};
 export const WAIT = {quick: 0.6, normal: 1, heavy: 1.4};
 
 // held items (section 9.1) as data. Phase 3 only crafts them.
@@ -230,7 +234,7 @@ export function movesAt(kind, level) {
 // base: hp/power/guard/spirit/speed. pips: shield pips. ai: rules in order; a rule with `first` that matches is chosen at once,
 // else a weighted pick among matching rules. if: hpBelow, hpAbove (own HP share), everyNth (this is the Nth turn, N, 2N...),
 // fromTurn, allyHpBelow (some friend, self included), noBuff (stat id: own stage of it is 0 or less).
-// target: 'random' | 'lowest' (lowest HP share) | 'best' (hits hardest). gimmick: regrow {pips, every, unless: status}.
+// target: 'random' | 'lowest' (lowest HP share) | 'best' (hits hardest). gimmick: regrow {pips, every, unless: status} | wave {every, move} | heat {max, move}.
 // xp: reward per foe at level 6 (scales with level). acorns: run currency drop.
 export const CREATURES = {
   puffcap:   {name: 'Puffcap',   route: 'mossy', types: ['leaf', 'fairy'],  base: {hp: 79, power: 29, guard: 39, spirit: 54, speed: 39}, pips: 2,
@@ -319,7 +323,7 @@ export const CREATURES = {
               moves: ['flintnip', 'sparkdash', 'rubblepounce'], xp: 9, acorns: 4,
               ai: {target: 'best', rules: [{move: 'rubblepounce', w: 1, first: true, if: {everyNth: 3}}, {move: 'sparkdash', w: 3}, {move: 'flintnip', w: 2}]}},
   // Keeper of Tidepool Rise: a giant clam. Gimmick wave: its forced move every 4th turn soaks the whole party (shown as its intent a turn early).
-  tideclam:  {name: 'Tideclam', route: 'tidepool', boss: true, types: ['water', 'stone'], base: {hp: 150, power: 70, guard: 100, spirit: 70, speed: 25}, pips: 6,
+  tideclam:  {name: 'Tideclam', route: 'tidepool', boss: true, types: ['water', 'stone'], base: {hp: 150, power: 85, guard: 100, spirit: 85, speed: 25}, pips: 6,
               moves: ['clamsnap', 'tidalwash', 'pearlbeam', 'brinemend'], xp: 75, acorns: 45,
               gimmick: {wave: {every: 4, move: 'tidalwash'}},
               ai: {target: 'random', rules: [{move: 'brinemend', w: 4, if: {hpBelow: 0.4}}, {move: 'pearlbeam', w: 2}, {move: 'clamsnap', w: 3}]}},

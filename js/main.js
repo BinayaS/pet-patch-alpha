@@ -11,7 +11,7 @@ import * as A from './audio.js';
 import {loadSheets, createView, iconCanvas, addSheet} from './view.js';
 import {CABS, CAB, ARCADE_BONUS, ARCADE} from './arcade.js';
 import {initRouteUI} from './route-ui.js';
-import {BADGES, RIBBON_STALL} from './route-data.js';
+import {BADGES, RIBBON_STALL, ROUTES} from './route-data.js';
 import * as V from './voyage.js';
 let RUI = null;   // Sky Routes (js/route-ui.js): the Balloon's VOYAGE section, the route map, the Journal's Badges and Field Guide pages
 import {initArcadeUI} from './arcade-ui.js';
@@ -25,7 +25,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.17.1';
+const VERSION = 'v1.18.0';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -471,7 +471,7 @@ function renderMenu() {
     for (const k of kinds) {
       const c = S.eggCost(s, k), n = pets.filter(a => a.kind === k).length, locked = S.eggLocked(s, k), free = s.freeEggs[k] > 0;
       eggs += card({id: 'egg:' + k, icon: ico(['items8', 8, EGG_COL[k], 0], 32), name: PETS[k].name.toUpperCase(), lvb: n || '', state: locked ? 'locked' : (!nests || homeFull || !S.canPay(s, c)) ? 'dim' : '',
-        sub: locked ? 'NOT FOUND' : free ? '<span class="ok">FREE</span>' : priceSub(c), title: locked ? `${PETS[k].name}: not found yet` : `${PETS[k].name} egg`});
+        sub: locked ? (PETS[k].badge ? 'NEEDS BADGE' : 'NOT FOUND') : free ? '<span class="ok">FREE</span>' : priceSub(c), title: locked ? (PETS[k].badge ? `${PETS[k].name}: needs the ${BADGES[PETS[k].badge].name}` : `${PETS[k].name}: not found yet`) : `${PETS[k].name} egg`});
     }
     const tz = teaserId(id => id.startsWith('egg:')); if (tz) eggs += teaserCard(tz);
     let mine = hd(`${ico(ICON.heart, 20)} PETS ${pets.length}`, pets.length ? `<span class="pv"><button class="sb${petView === 'cards' ? ' on' : ''}" data-act="pview" data-v="cards">CARDS</button><button class="sb${petView === 'sheet' ? ' on' : ''}" data-act="pview" data-v="sheet">SHEET</button></span>` : '');
@@ -534,7 +534,7 @@ function renderMenu() {
       <div class="set"><span>SOUND</span>${[['master', 'MASTER'], ['music', 'MUSIC'], ['sfx', 'EFFECTS']].map(([k, n]) => `<div class="vol" data-vol="${k}"><span>${n}</span><div class="vtrack" role="slider" aria-label="${n} volume" aria-valuemin="0" aria-valuemax="100"><i></i><u></u></div><b></b></div>`).join('')}</div>
       <div class="set"><button class="sb" data-act="export">EXPORT SAVE</button><button class="sb" data-act="import">IMPORT FILE</button><button class="sb" data-act="paste">PASTE SAVE</button><button class="sb" data-act="reset">NEW FARM</button>
         <p>${readOnly ? 'Not saving (see the message at the top).' : lastSaved ? 'Saved ' + secs((Date.now() - lastSaved) / 1000) + ' ago. ' : ''}Saves stay in this browser; export one to keep a copy or move it.</p></div>
-      <div class="set"><button class="sb" data-act="ui">UI SIZE: ${Math.round(uiZ() * 100)}%</button><p>Bigger buttons and text. ${UI_SIZES.filter(uiFits).length > 1 ? 'Sizes that would not fit this screen are skipped.' : 'This screen is too small for a bigger size.'}</p></div>
+      <div class="set"><button class="sb" data-act="ui">UI SIZE: ${Math.round(uiZ() * 100)}%</button><p>The size of buttons, panels and text. ${UI_SIZES.filter(uiFits).length < UI_SIZES.length ? 'Sizes that would not fit this screen are skipped.' : ''}</p></div>
       <div class="set"><button class="sb" data-act="theme">THEME: ${theme().toUpperCase()}</button><button class="sb${nightLook ? ' on' : ''}" data-act="night">NIGHT LOOK: ${nightLook ? 'ON' : 'OFF'}</button><p>${dayPart()}. A day is ${DAY / 60} minutes of play; some critters only come out at night. Turning the look off keeps the clock.</p></div>
       <div class="set"><p>Crops picked: ${fmt(s.stats.harvested)} · fish caught: ${fmt(s.stats.caught)} · trees chopped: ${fmt(s.stats.chopped || 0)} · rocks mined: ${fmt(s.stats.mined || 0)} · orders: ${fmt(s.stats.orders || 0)} · trips: ${fmt(s.stats.trips || 0)} · honey: ${fmt(s.stats.honey || 0)} · critters caught: ${fmt(s.stats.critters || 0)} · flowers planted: ${fmt(s.stats.flowers || 0)} · coins earned: ${fmt(s.stats.earned)} · food cooked: ${fmt(s.stats.cooked)} · ${VERSION}</p></div>`;
   }
@@ -593,7 +593,7 @@ function dayPart() {
 let nightLook = pref.get('night', '1') !== '0';
 // UI size: index.html's applyUI() zooms the page by uiZ (the 3D view is zoomed back). Screen points (mouse, projected
 // world points, getBoundingClientRect) are real px: divide by uiZ before using them as CSS positions.
-const UI_SIZES = [1, 1.5, 2];
+const UI_SIZES = [0.5, 0.75, 1, 1.5, 2];   // below 100% (Binaya, 2026-11-27): 50% keeps whole pixels on a 1x screen, 75% does not
 const uiZ = () => window.uiZ || 1, scrW = () => innerWidth / uiZ();
 const uiFits = z => innerWidth / z >= 360 && innerHeight / z >= 360;
 let showDone = false;   // Log tab: finished milestones folded away
@@ -833,7 +833,10 @@ function infoFor(id) {
   if (kind === 'up') { const u = UPGRADES[v]; return [id, s.upgrades[v], S.canPay(s, u.cost)].join() + `|<div class="itext"><b>${ico(u.art, 24)}${u.label.toUpperCase()}</b>${u.blurb}</div>
       <div class="cells"><span class="w">${s.upgrades[v] ? 'OWNED' : costHtml(u.cost)}</span></div>`; }
   if (kind === 'egg' && S.eggLocked(s, v)) {
-    const d = PETS[v], [sk, L] = d.found;
+    const d = PETS[v];
+    if (d.badge) return [id, s.battle.badges.join()].join() + `|<div class="itext"><b>${ico(UI.lock, 20, false)}${d.name.toUpperCase()}</b>${d.blurb}</div>
+      <div class="itext">Needs the ${BADGES[d.badge].name}, won from the Keeper of a Sky Route.</div>`;
+    const [sk, L] = d.found;
     return [id, lv(sk)].join() + `|<div class="itext"><b>${ico(UI.lock, 20, false)}${d.name.toUpperCase()}</b>${d.blurb}</div>
       <div class="itext">Not found yet. Its egg turns up on expeditions, or reach ${SKILLS[sk].name} ${L} (you are ${lv(sk)}).</div>`;
   }
@@ -1202,7 +1205,7 @@ function pickSlot(id, sure) {
     else if (S.buyUpgrade(s, v)) { toast(`${UPGRADES[v].label} unlocked!`); A.ui('buy'); } else { toast('Not enough coins yet.'); A.ui('deny'); }
   }
   else if (kind === 'egg') {
-    if (S.eggLocked(s, v)) { toast(`${PETS[v].name} eggs aren't found yet: try an expedition, or reach ${SKILLS[PETS[v].found[0]].name} ${PETS[v].found[1]}.`); A.ui('deny'); }
+    if (S.eggLocked(s, v)) { toast(PETS[v].badge ? `${PETS[v].name} eggs need the ${BADGES[PETS[v].badge].name}.` : `${PETS[v].name} eggs aren't found yet: try an expedition, or reach ${SKILLS[PETS[v].found[0]].name} ${PETS[v].found[1]}.`); A.ui('deny'); }
     else if (!S.builtOf(s, 'nest').length) { toast(S.buildingsOf(s, 'nest').length ? 'Your nest is still being built.' : 'Eggs need a nest, and the farm has none yet.'); A.ui('deny'); }
     else if (S.eggProblem(s, v) === 'home') { toast('Every pet needs a home, and every Nest is taken.'); A.ui('deny'); }
     else if (S.buyEgg(s, v)) { toast('Egg in the nest! It hatches soon.'); A.ui('buy'); } else { toast('Not enough coins or food yet.'); A.ui('deny'); }
@@ -1843,6 +1846,7 @@ function handleEvents() {
   for (const e of s.events) {
     if (e.type === 'built') { const d = BUILDINGS[e.kind]; toast(`${d.label} is built!`, 3500, 1); menuKey = ''; infoKey = ''; }
     else if (e.type === 'level' && !e.skill) { toast(`${e.name} is level ${e.level}!`, 4000, 1); menuKey = ''; infoKey = ''; }   // a pet's level from a Sky Route run
+    else if (e.type === 'heat') { toast(`${ROUTES[e.route] ? ROUTES[e.route].name : 'Route'}: Heat ${e.heat} is open.`, 6000, 2); menuKey = ''; infoKey = ''; }
     else if (e.type === 'badge') { toast(`${e.name} earned! ${RUI_BADGE(e.id)}`, 7000, 2); menuKey = ''; infoKey = ''; }
     else if (e.type === 'voyage') { menuKey = ''; infoKey = ''; }
     else if (e.type === 'ribbonBuy') { toast(`${RIBBON_STALL[e.id] ? RIBBON_STALL[e.id].name : 'Item'} bought.`); menuKey = ''; infoKey = ''; }

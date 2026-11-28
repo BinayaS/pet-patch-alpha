@@ -20,6 +20,7 @@ const damp = (k, dt) => 1 - Math.exp(-k * dt);
 // battleui8.png cell order (art/battleui8/NOTES.md)
 const IC = {st: {burn: 10, sting: 11, sleep: 12, slow: 13, soak: 14, daze: 15}, atk: 16, big: 17, buff: 18, debuff: 19, heal: 20, status: 21, guard: 22, pipF: 23, pipE: 24, brk: 25, weak: 26, pep: 27};
 const typeIc = t => TYPES.indexOf(t);
+const REACT_WORD = {steam: ['STEAM', 'fire'], sap: ['SAP', 'leaf'], drink: ['DRINK', 'leaf']};
 const TYPE_COL = {leaf: '#5fa044', water: '#3f86d8', fire: '#e0702a', ground: '#a06c36', stone: '#858b99', sky: '#6bb8e8', steel: '#9aa6b6', bug: '#8fbc32', fairy: '#e27eba', night: '#6b4c9c'};
 const STAT = {power: 'P', guard: 'G', spirit: 'S', speed: 'SPD'}, STAT_NAME = {power: 'Power', guard: 'Guard', spirit: 'Spirit', speed: 'Speed'};
 const DUR = {move: 0.45, item: 0.5, hit: 0.42, miss: 0.4, heal: 0.4, status: 0.35, statusTick: 0.38, stage: 0.32, ward: 0.3, pep: 0.18, ko: 0.55, revive: 0.45, break: 0.65, shieldRegrow: 0.3};
@@ -46,6 +47,19 @@ function icon(i, big) {   // big: outlined 20 px (intents); else 16 px (plates)
   const n = big ? 20 : 16;
   return `<img class="px bi" src="${u}" width="${n}" height="${n}" alt="">`;
 }
+// the Steam (blind) marker: no battleui8 cell fits, so a tiny 8 x 8 cloud is drawn in code, at whole art pixels like the other icons
+let steamU = null;
+function steamIcon() {
+  if (!steamU) {
+    const up = upPx(), c = document.createElement('canvas'); c.width = c.height = 8 * up; const g = c.getContext('2d');
+    ['..####..', '.#wwww#.', '#wwwwww#', '#wwwwww#', '.######.', '..#..#..', '.#..#...', '........'].forEach((row, y) => [...row].forEach((ch, x) => {
+      if (ch === '.') return; g.fillStyle = ch === 'w' ? '#f4f6fa' : '#5a6070'; g.fillRect(x * up, y * up, up, up);
+    }));
+    steamU = c.toDataURL();
+  }
+  return `<img class="px bi" src="${steamU}" width="16" height="16" alt="">`;
+}
+const heatPips = (n, max) => Array.from({length: max}, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('');
 const PORT = new Map();
 function portrait(a) {   // the idle frame, 16 x 16 art px (the Keeper: its head and front), as a data URL; never scaled
   if (PORT.has(a.kind)) return PORT.get(a.kind);
@@ -77,7 +91,7 @@ export async function openBattle(renderer, cfg) {
   q = []; beat = null; lastAlly = null; phase = 'play'; endDone = false; over = false; sel = null; floats = []; sparks = []; sayT = 0;
   arena = createArena(renderer);
   build(); syncAll();
-  arena.open(B);
+  arena.open(B, cfg.route || (run && run.route) || null);
   document.documentElement.classList.add('bt-on');
   keyH = e => { if (e.key === 'Escape') clearSel(); else if (/^[1-4]$/.test(e.key) && phase === 'player' && !over) { const b = root.querySelector(`.bt-mv[data-i="${+e.key - 1}"]:not([disabled]):not([hidden])`); if (b) b.click(); } };
   addEventListener('keydown', keyH);
@@ -119,10 +133,10 @@ function build() {
     pl.className = 'bt-plate ' + a.side; pl.dataset.id = a.id;
     pl.innerHTML = `<span class="bt-pt"><span class="bt-nm"></span><em class="bt-lv"></em></span><span class="bt-hp"><span class="gbar"><i></i></span><em class="bt-hv"></em></span>`
       + (ally ? `<span class="bt-pp">${icon(IC.pep)}<em class="bt-pv2"></em><span class="gbar pp"><i></i></span></span>` : '')
-      + `<span class="bt-r1"></span><span class="bt-r2"></span><span class="bt-pv"></span>`;
+      + `<span class="bt-r1"></span><span class="bt-r2"></span>` + (a.gimmick && a.gimmick.heat ? `<span class="bt-ht"><em>HEAT</em><span class="hp"></span></span>` : '') + `<span class="bt-pv"></span>`;
     (ally ? allies : foes).appendChild(pl);
     P.set(a.id, {el: pl, nm: pl.querySelector('.bt-nm'), lv: pl.querySelector('.bt-lv'), hpb: pl.querySelector('.bt-hp .gbar'), hpi: pl.querySelector('.bt-hp i'), hv: pl.querySelector('.bt-hv'),
-      ppi: pl.querySelector('.pp i'), ppv: pl.querySelector('.bt-pv2'), r1: pl.querySelector('.bt-r1'), r2: pl.querySelector('.bt-r2'), pv: pl.querySelector('.bt-pv'),
+      ppi: pl.querySelector('.pp i'), ppv: pl.querySelector('.bt-pv2'), r1: pl.querySelector('.bt-r1'), r2: pl.querySelector('.bt-r2'), ht: pl.querySelector('.bt-ht .hp'), pv: pl.querySelector('.bt-pv'),
       k: {}, hp: a.hp, pp: a.pep});
     const hz = document.createElement('button'); hz.className = 'bt-hit'; hz.dataset.id = a.id; hz.tabIndex = -1; hz.setAttribute('aria-label', a.name); field.appendChild(hz); Hit.set(a.id, {el: hz, k: ''});
     if (!ally) { const tg = document.createElement('div'); tg.className = 'bt-in s' + (a.idx % 2); tg.hidden = true; field.appendChild(tg); Tag.set(a.id, {el: tg, k: '', pk: ''}); }
@@ -132,6 +146,7 @@ function build() {
 
 // ---- the display state D: copied from the engine when things settle, moved along by events while they play ----
 const copy = a => ({id: a.id, side: a.side, kind: a.kind, boss: a.boss, name: a.name, level: a.level, types: a.types, hp: a.hp, maxhp: a.maxhp, pep: a.pep, pips: a.pips, pipsMax: a.pipsMax,
+  heat: a.heat || 0, heatMax: a.gimmick && a.gimmick.heat ? a.gimmick.heat.max : 0, blind: a.blind || 0,
   broken: a.broken, status: a.status ? {id: a.status.id, turns: a.status.turns} : null, st: {...a.st}, ward: a.ward ? {...a.ward} : null, revealed: a.revealed.slice(), intent: a.intent ? {move: a.intent.move, targets: a.intent.targets.slice()} : null, moves: a.moves.slice()});
 function syncAll() { for (const a of B.actors) D.set(a.id, copy(a)); }
 // what a foe plans, as an icon and a number (from the engine's own preview, so it is the exact damage)
@@ -145,7 +160,7 @@ function intentOf(f) {
   } else if (ef.heal) i = IC.heal;
   else if (ef.ward) i = IC.guard;
   else if (ef.stage) i = ef.stage[1] > 0 ? IC.buff : IC.debuff;
-  return {i, num, name: mv.name};
+  return {i, num, name: mv.name, forced: !!it.forced};
 }
 
 // ---- events -> beats ----
@@ -230,6 +245,13 @@ function apply(ev) {
     case 'revive': { const t = d(ev.id); t.hp = ev.hp; arena.revive(ev.id); fl(ev.id, 'Revived', 'heal'); break; }
     case 'break': { const t = d(ev.id); t.broken = true; t.intent = null; burst(ev.id); break; }
     case 'shieldRegrow': { const t = d(ev.id); t.pips = ev.pips; t.broken = false; break; }
+    case 'heat': {
+      const t = d(ev.id); t.heat = ev.heat; t.heatMax = ev.max;
+      if (ev.why === 'burst') { const p = P.get(ev.id); if (p) { p.el.classList.remove('flash'); void p.el.offsetWidth; p.el.classList.add('flash'); } }
+      break;
+    }
+    case 'reaction': { const w = REACT_WORD[ev.kind]; if (w) fl(ev.id, w[0], 'react ' + w[1]); break; }
+    case 'blind': d(ev.id).blind = ev.turns; break;
     default: break;   // win, lose, xp, error: the result panel reads the engine after the queue
   }
   refreshAll();
@@ -266,7 +288,8 @@ function refreshAll() {
     const d = D.get(a.id), p = P.get(a.id), ally = d.side === 'ally';
     setTxt(p, 'nm', p.nm, d.name); setTxt(p, 'lv', p.lv, 'Lv' + d.level);
     const types = d.types.map(t => icon(typeIc(t))).join(''), st = d.status ? icon(IC.st[d.status.id]) + `<b class="sc">${d.status.turns}</b>` : '', ward = d.ward ? icon(IC.guard) : '';
-    setHtml(p, 'r1', p.r1, types + st + ward + stageChips(d));
+    setHtml(p, 'r1', p.r1, types + st + (d.blind > 0 ? steamIcon() + `<b class="sc">${d.blind}</b>` : '') + ward + stageChips(d));
+    if (p.ht) setHtml(p, 'ht', p.ht, heatPips(d.heat, d.heatMax));
     if (!ally) {
       const pips = d.broken ? icon(IC.brk) + '<b class="bk-tag">BROKEN</b>' + icon(IC.pipE).repeat(d.pipsMax) : icon(IC.pipF).repeat(d.pips) + icon(IC.pipE).repeat(d.pipsMax - d.pips);
       const wk = weaknesses(d.types).map(t => d.revealed.includes(t) ? icon(typeIc(t)) : icon(IC.weak)).join('');
@@ -284,8 +307,8 @@ function refreshIntents() {
     if (f.side !== 'foe') continue;
     const d = D.get(f.id), tag = Tag.get(f.id), it = d.hp > 0 && !d.broken ? intentOfD(d) : null;
     if (it) for (const t of d.intent.targets) hitBy.add(t);
-    const k = it ? it.i + '|' + it.num : d.broken && d.hp > 0 ? 'brk' : '';
-    if (tag.k !== k) { tag.k = k; tag.el.hidden = !k; tag.el.innerHTML = it ? icon(it.i, true) + (it.num ? `<b>${it.num}</b>` : '') : k === 'brk' ? icon(IC.brk, true) : ''; }
+    const k = it ? it.i + '|' + it.num + (it.forced ? '|f' : '') : d.broken && d.hp > 0 ? 'brk' : '';
+    if (tag.k !== k) { tag.k = k; tag.el.hidden = !k; setCls(tag.el, 'forced', it && it.forced); tag.el.innerHTML = it ? icon(it.i, true) + (it.num ? `<b>${it.num}</b>` : '') : k === 'brk' ? icon(IC.brk, true) : ''; }
   }
   for (const a of B.actors) if (a.side === 'ally') setCls(P.get(a.id).el, 'tg', hitBy.has(a.id) && D.get(a.id).hp > 0);
 }
