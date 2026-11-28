@@ -797,13 +797,14 @@ const MODELS = {
     k.anim.push(['brew', g => g.cyl('brew', 8, 10, 8, 4, 4, 2)]);
     FLAME_FRAMES.forEach(([a, b], i) => k.anim.push(['fire' + (i || ''), g => { g.box('flame', 5, 2, 10, 2, a, 2); g.box('flame', 9, 2, 11, 2, b, 2); }]));
   }},
-  sprinkler: {h: 7, make(k) {   // a copper standpipe on a stone pad: collar, a gold valve with a red wheel, and a spinning four-armed head with bright nozzle tips
-    k.box('cobble', 1, 0, 1, 6, 1, 6); k.box('stone', 2, 1, 2, 4, 1, 4);
-    k.box('copperM', 3, 2, 3, 2, 3, 2); k.box('iron', 2, 4, 2, 4, 1, 4) ;
-    k.box('gold', 5, 2, 3, 2, 1, 2); k.box('red', 7, 2, 3, 1, 2, 2);                           // valve and its wheel
-    k.box('rope', 1, 1, 1, 2, 1, 1); k.box('rope', 1, 1, 2, 1, 1, 2); k.box('rope', 2, 1, 3, 1, 1, 1);   // a coil of hose on the pad
-    k.anim.push(['head', g => { g.box('copperM', 1, 5, 3, 6, 1, 2); g.box('copperM', 3, 5, 1, 2, 1, 6); g.box('oreCopper', 3, 6, 3, 2, 1, 2);
-      g.box('spray', 0, 5, 3, 1, 1, 2); g.box('spray', 7, 5, 3, 1, 1, 2); g.box('spray', 3, 5, 0, 2, 1, 1); g.box('spray', 3, 5, 7, 2, 1, 1); }]);
+  sprinkler: {h: 10, make(k) {   // a copper standpipe on a stone pad: collar, a gold valve with a red wheel, and a spinning four-armed head with bright nozzle tips
+    // 2x2 cells (16 art px), centred on (8, 8): the head turns about that point
+    k.box('cobble', 1, 0, 1, 14, 1, 14); k.box('stone', 3, 1, 3, 10, 1, 10);
+    k.box('copperM', 7, 2, 7, 2, 6, 2); k.box('iron', 6, 2, 6, 4, 1, 4); k.box('iron', 6, 7, 6, 4, 1, 4);   // a tall standpipe with collars
+    k.box('gold', 9, 4, 7, 2, 1, 2); k.box('red', 11, 3, 7, 1, 3, 2);                           // valve and its wheel
+    k.box('rope', 1, 1, 1, 3, 1, 1); k.box('rope', 1, 1, 2, 1, 1, 2); k.box('rope', 2, 1, 3, 1, 1, 1);   // a coil of hose on the pad
+    k.anim.push(['head', g => { g.box('copperM', 2, 8, 7, 12, 1, 2); g.box('copperM', 7, 8, 2, 2, 1, 12); g.box('oreCopper', 7, 9, 7, 2, 1, 2);
+      g.box('spray', 1, 8, 7, 1, 1, 2); g.box('spray', 14, 8, 7, 1, 1, 2); g.box('spray', 7, 8, 1, 2, 1, 1); g.box('spray', 7, 8, 14, 2, 1, 1); }]);
   }},
   balloon: {h: 35, make(k) {
     k.box('planks', 1, 0, 1, 14, 1, 14);                                       // landing deck

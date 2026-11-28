@@ -103,9 +103,9 @@ export function startDev(pp) {
       const bad = S.arcadeStart(st, cab, o.heat || 0); need(!bad, bad);
       if (o.end) need(S.arcadeAct(st, 'giveup'), 'could not end the run'); return {cab};
     }, 'arcade'],
-    spray: ['{}: a sprinkler waters a dry, growing crop next to it', (o, st) => {
+    spray: ['{}: a sprinkler waters a dry, growing crop in the 8 plots around it', (o, st) => {
       for (const b of S.readyOf(st, 'sprinkler')) for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
-        const p = S.plotAt(st, b.x + dx, b.z + dz); if (p && p.crop && p.crop.g < 1) { p.crop.wet = 0; nudge(['sprinklers'], {}); return {x: p.x, z: p.z}; }
+        const p = S.plotAt(st, b.x + 2 * dx, b.z + 2 * dz); if (p && p.crop && p.crop.g < 1) { p.crop.wet = 0; nudge(['sprinklers'], {}); return {x: p.x, z: p.z}; }
       }
       throw new Error('no built sprinkler next to a growing crop');
     }, 'spray'],
@@ -262,7 +262,7 @@ export function startDev(pp) {
   };
   const DOC = {
     'cam(...names)': 'camera angles, applied in order: ' + Object.keys(ANGLES).join(', ') + ' (e.g. cam("top","near"))',
-    'camSet({x,z,yaw,pitch,dist})': 'set the camera exactly (pitch 25-85, dist 6-70)',
+    'camSet({x,z,yaw,pitch,dist})': 'set the camera exactly (pitch 25-85, dist 6 up to maxDist: 36-100, grows with owned land)',
     'focus(x,z)': 'move the camera to a cell', 'cine(on)': 'slow cinematic orbit on/off (title menu and in play; test pages orbit only after cine(true), on stepped time)', 'ui(on)': 'show/hide the HUD (for clean screenshots)', 'grid(on)': 'grid lines',
     'pxgrid()': 'list the visible UI and cabinet art (img, canvas, svg) that is off the device-pixel grid; [] when all is on it',
     'menu(tab)': 'open the menu on a tab (crops, storage, skills, eggs, pets, farm, settings); no tab closes it',

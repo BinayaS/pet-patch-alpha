@@ -1232,9 +1232,9 @@ export function createView(canvas) {
       }
       if (b.kind === 'sprinkler' && !b.build) {
         const on = now - (v.sprayT || -1e9) < 1500; an.head.rotation.y = on ? now / 120 : an.head.rotation.y;
-        const ca = Math.cos(an.head.rotation.y), sa = Math.sin(an.head.rotation.y);   // turn about the cell centre
-        an.head.position.set(0.5 - 0.5 * ca - 0.5 * sa, 0, 0.5 + 0.5 * sa - 0.5 * ca);
-        if (on && now - (v.dropT || 0) > 90) { v.dropT = now; const a = now / 120; burst(b.x + 0.5 + Math.cos(a) * 0.3, 0.7, b.z + 0.5 + Math.sin(a) * 0.3, SPLASH, 2, {up: 1.6, spread: 1.4, life: 0.5}); }
+        const ca = Math.cos(an.head.rotation.y), sa = Math.sin(an.head.rotation.y);   // turn about the footprint centre (1, 1)
+        an.head.position.set(1 - ca - sa, 0, 1 + sa - ca);
+        if (on && now - (v.dropT || 0) > 90) { v.dropT = now; const a = now / 120; burst(b.x + 1 + Math.cos(a) * 0.8, 1.1, b.z + 1 + Math.sin(a) * 0.8, SPLASH, 3, {up: 1.6, spread: 3.2, life: 0.7}); }   // drops fly out to the ring of plots (about 2.5 cells)
       }
       if (b.kind === 'balloon' && !b.build) {
         // the balloon lifts off when pets go, is away for the trip, and drifts back down before they land
@@ -1307,46 +1307,53 @@ uniform float cfT, cfNight, cfQ, cfSeed, cfMut; uniform vec3 cfCol;
 float cfH(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 bool cfM(float b) { return mod(floor(cfMut / b), 2.0) >= 1.0; }
 float cfA(vec2 p) { return texture2D(map, (floor(p * 12.0) + 0.5) / 12.0).a > 0.5 ? 1.0 : 0.0; }   // snapped to the art pixel: the texture is 1 texel per art pixel and linear filtered
-// true when one of the four straight lines from this texel is clear for 3 texels (so the texel is outside the art, not in a gap)
-bool cfOpen(vec2 u) { vec2 px = vec2(1.0 / 12.0); for (int i = 0; i < 4; i++) { vec2 d = i == 0 ? vec2(px.x, 0.0) : i == 1 ? vec2(-px.x, 0.0) : i == 2 ? vec2(0.0, px.y) : vec2(0.0, -px.y);
-    if (cfA(u + d) + cfA(u + 2.0 * d) + cfA(u + 3.0 * d) < 0.5) return true; } return false; }
-// soft coverage of the art around a point: 0 far away, near 1 touching it (12 samples, two rings)
-float cfCov(vec2 u) { vec2 px = vec2(1.0 / 12.0); float a = 0.0, b = 0.0;
-  a += cfA(u + vec2(px.x, 0.0) * 0.6) + cfA(u - vec2(px.x, 0.0) * 0.6) + cfA(u + vec2(0.0, px.y) * 0.6) + cfA(u - vec2(0.0, px.y) * 0.6);
-  a += cfA(u + px * 0.45) + cfA(u - px * 0.45) + cfA(u + vec2(px.x, -px.y) * 0.45) + cfA(u + vec2(-px.x, px.y) * 0.45);
-  b += cfA(u + vec2(px.x, 0.0) * 1.6) + cfA(u - vec2(px.x, 0.0) * 1.6) + cfA(u + vec2(0.0, px.y) * 1.6) + cfA(u - vec2(0.0, px.y) * 1.6);
-  return a * 0.0875 + b * 0.075; }
+// smooth (bilinear) art coverage at any point: the art's own texels stay crisp, but the effects around them use this so
+// their edges are soft and never step on the art grid
+float cfAs(vec2 u) { vec2 p = u * 12.0 - 0.5, i = floor(p), f = fract(p);
+  return mix(mix(cfA((i + 0.5) / 12.0), cfA((i + vec2(1.5, 0.5)) / 12.0), f.x), mix(cfA((i + vec2(0.5, 1.5)) / 12.0), cfA((i + 1.5) / 12.0), f.x), f.y); }
+// smooth colour of the art at any point (bilinear over the art texels only, weighted by their alpha)
+vec3 cfCs(vec2 u) { vec2 p = u * 12.0 - 0.5, i = floor(p), f = fract(p); vec4 s = vec4(0.0);
+  vec2 o[4]; o[0] = vec2(0.5); o[1] = vec2(1.5, 0.5); o[2] = vec2(0.5, 1.5); o[3] = vec2(1.5);
+  for (int k = 0; k < 4; k++) { vec2 q = (i + o[k]) / 12.0; float w = (k == 0 || k == 2 ? 1.0 - f.x : f.x) * (k < 2 ? 1.0 - f.y : f.y) * cfA(q);
+    s += vec4(texture2D(map, (floor(q * 12.0) + 0.5) / 12.0).rgb * w, w); }
+  return s.rgb / max(s.a, 1e-3); }
+// soft coverage of the art around a point: 0 far away, near 1 inside it (the point plus a ring of 8 at 1.2 texels)
+float cfCov(vec2 u) { float r = 1.2 / 12.0, k = 0.7071 * r, a = cfAs(u) * 2.0;
+  a += cfAs(u + vec2(r, 0.0)) + cfAs(u - vec2(r, 0.0)) + cfAs(u + vec2(0.0, r)) + cfAs(u - vec2(0.0, r));
+  a += cfAs(u + vec2(k, k)) + cfAs(u - vec2(k, k)) + cfAs(u + vec2(k, -k)) + cfAs(u + vec2(-k, k));
+  return a / 10.0; }
+// a soft round point that swells and fades in a new random spot each cycle (sparkles, glints, stars); sc in art px
+float cfPop(vec2 sc, float cyc, float fk, float sd, float rad, float lo, float span) { float st = floor(cyc), env = sin(fract(cyc) * 3.14159);
+  vec2 p = vec2(cfH(vec2(fk, st + sd)), cfH(vec2(st, fk * 3.1 + sd))) * span + lo;
+  return env * env * smoothstep(rad, 0.0, length(sc - p)); }
 vec4 cropFx() {
   const float N = 12.0; vec2 px = vec2(1.0 / N), sc = vUv * N, g = floor(sc), uv = (g + 0.5) / N;
   vec4 c = texture2D(map, uv); float t = cfT, sd = cfSeed;
   bool gi = cfM(1.0), go = cfM(2.0), qu = cfM(4.0), ha = cfM(8.0), he = cfM(16.0), gl = cfM(32.0), sw = cfM(64.0), tw = cfM(128.0);
   if (c.a > 0.5) {
     vec3 col = c.rgb; float add = 0.0;
-    if (go) { col *= vec3(1.2, 1.0, 0.5); float s = cfH(g + sd); add += 0.3 * smoothstep(0.78, 0.82, s) * pow(0.5 + 0.5 * sin(t * 5.0 + s * 60.0), 3.0); float bd = mod(sc.x + sc.y - t * 6.0 + sd, 9.0); add += 0.15 * smoothstep(0.0, 0.7, bd) * smoothstep(1.9, 0.9, bd); }
+    if (go) { col *= vec3(1.2, 1.0, 0.5); add += 0.35 * max(cfPop(sc, t * 0.9 + sd, 0.0, sd, 1.1, 2.0, 8.0), cfPop(sc, t * 0.9 + 0.5 + sd, 1.0, sd, 1.1, 2.0, 8.0)); float bd = mod(sc.x + sc.y - t * 6.0 + sd, 9.0); add += 0.15 * smoothstep(0.0, 0.7, bd) * smoothstep(1.9, 0.9, bd); }
     if (ha) { col *= vec3(0.9, 0.98, 1.1); float bd = mod(sc.y + t * 3.0 + sd, 8.0); col = mix(col, vec3(0.6, 0.85, 1.0), 0.4 * smoothstep(0.0, 0.8, bd) * smoothstep(2.8, 1.8, bd)); }
     if (he) { float b = fract(t / 1.3 + sd * 0.1); float p = smoothstep(0.0, 0.04, b) * smoothstep(0.17, 0.08, b) + 0.6 * smoothstep(0.2, 0.26, b) * smoothstep(0.38, 0.3, b); col = mix(col, vec3(1.0, 0.3, 0.28), 0.32 * p); }
     if (gl) { float p = sin(t * 2.4 + sd) * 0.5 + 0.5; add += (0.08 + 0.15 * p) * (1.0 + cfNight); col = mix(col, vec3(0.6, 1.0, 0.75), 0.1 + 0.15 * p); }
     if (qu) { float cy = fract(t / 1.1 + sd * 0.07); float sy = cy / 0.85 * 12.0; add += 0.3 * smoothstep(1.3, 0.2, abs(sc.y - sy)) * smoothstep(0.85, 0.78, cy); }
     if (cfQ >= 2.0) { float per = cfQ > 2.5 ? 2.2 : 3.4, wd = cfQ > 2.5 ? 2.0 : 1.2; float ph = fract((t + sd * 0.3) / per); float pos = ph * (24.0 + wd * 2.0) - wd; float d = sc.x + (12.0 - sc.y) - 1.0; add += (cfQ > 2.5 ? 0.3 : 0.2) * smoothstep(wd, wd * 0.2, abs(d - pos)); }
-    if (cfQ > 0.5) { float h = cfH(g * 1.7 + sd * 3.1); if (h > 0.96) col = mix(col, vec3(1.0), 0.5 * smoothstep(0.96, 0.985, h) * pow(0.5 + 0.5 * sin(t * 2.6 + h * 400.0), 12.0) * smoothstep(0.8, 0.1, length(sc - g - 0.5))); }   // a rare soft glint, fading in with its hash (no hard switch)
+    if (cfQ > 0.5) { float cyc = t / 3.5 + sd, gp = cfPop(sc, cyc, 7.0, sd, 1.0, 2.0, 8.0); col = mix(col, vec3(1.0), 0.5 * gp * gp * smoothstep(0.55, 0.75, cfH(vec2(floor(cyc), sd)))); }   // a rare soft round glint in a new spot (some cycles only)
     return vec4(min(col * (1.0 + min(add, 0.35)), 1.0), 1.0);   // brighten by at most 35%: dark pixels stay dark
   }
-  // transparent texels. Nothing here may fill a gap inside the art's outline: only an OUTSIDE EDGE texel (exactly one opaque
-  // axis neighbour, and open air for 3 texels straight away from it) gets a colour, so the crop keeps its own shape.
-  float nl = cfA(uv - vec2(px.x, 0.0)), nr = cfA(uv + vec2(px.x, 0.0)), nu = cfA(uv + vec2(0.0, px.y)), nd = cfA(uv - vec2(0.0, px.y));
-  float na = nl + nr + nu + nd; bool edge = false;
-  if (na > 0.5 && na < 1.5) { vec2 o = nl > 0.5 ? vec2(px.x, 0.0) : nr > 0.5 ? vec2(-px.x, 0.0) : nu > 0.5 ? vec2(0.0, -px.y) : vec2(0.0, px.y);
-    edge = cfA(uv + o) + cfA(uv + 2.0 * o) + cfA(uv + 3.0 * o) < 0.5; }
-  bool ck = mod(g.x + g.y, 2.0) < 1.0;
-  if (sw && cfOpen(uv)) { float sa = 0.0;   // Sweet: three soft little stars that swell and fade, each in a new spot every cycle
+  // transparent texels: soft effects around the art. Their alpha comes from the smooth coverage, so they fade out round
+  // the silhouette instead of filling whole squares.
+  float near = cfAs(vUv), cv0 = cfCov(vUv);
+  if (sw) { float sa = 0.0;   // Sweet: three soft little stars that swell and fade in open air, each in a new spot every cycle
     for (int k = 0; k < 3; k++) { float fk = float(k); float cyc = t * 2.2 + fk * 0.37 + sd, st = floor(cyc), env = sin(fract(cyc) * 3.14159);
-      vec2 p = floor(vec2(cfH(vec2(fk, st + sd)), cfH(vec2(st, fk * 3.1 + sd))) * 10.0) + 1.5, dd = abs(sc - p);
+      vec2 p = vec2(cfH(vec2(fk, st + sd)), cfH(vec2(st, fk * 3.1 + sd))) * 10.0 + 1.0, dd = abs(sc - p);
       float star = smoothstep(0.75, 0.0, length(dd)) + 0.7 * max(smoothstep(1.5, 0.0, dd.x) * smoothstep(0.3, 0.0, dd.y), smoothstep(1.5, 0.0, dd.y) * smoothstep(0.3, 0.0, dd.x));
       sa = max(sa, env * env * min(star, 1.0)); }
+    sa *= 1.0 - smoothstep(0.05, 0.4, cv0);   // not over the art or in its small gaps
     if (sa > 0.004) return vec4(mix(vec3(1.0, 0.45, 0.72), vec3(1.0, 0.85, 0.94), sa), sa); }
-  if (edge && gi && !ck) return vec4(0.16, 0.1, 0.07, 1.0);   // Giant: a dark outline (every other edge texel)
-  // Grade: a soft thin glow around the silhouette (alpha falls off with distance from the art; shaders may be finer than the art pixels)
-  float cv = min(cfCov(vUv) * 2.4, 1.0);
+  if (gi) { float ol = smoothstep(0.06, 0.32, near); if (ol > 0.02) return vec4(0.16, 0.1, 0.07, 0.8 * ol); }   // Giant: a thin soft dark outline
+  // Grade: a soft thin glow around the silhouette
+  float cv = smoothstep(0.0, 0.42, cv0);
   if (cv > 0.01) {
     float ga = cfQ > 2.5 ? 0.95 : (cfQ > 1.5 ? 0.8 : (cfQ > 0.5 ? 0.6 : 0.0));
     if (cfQ > 0.5 && cfQ < 1.5) ga *= 0.3 + 0.7 * smoothstep(7.0, 3.0, vUv.y * 12.0);   // Uncommon: mostly on the ground side
@@ -1357,8 +1364,10 @@ vec4 cropFx() {
     if (gl) { float p = sin(t * 2.4 + sd) * 0.5 + 0.5; wa = cv * (0.25 + 0.4 * p) * (1.0 + cfNight * 0.6); gc = mix(gc, vec3(0.55, 1.0, 0.75), wa / max(wa + ga, 0.001)); }
     float al = min(max(ga, 0.0) + wa, 0.85);
     if (al > 0.03) return vec4(gc, al);
-  }  // Twin: a ghost echo on the right-hand fringe only (nothing opaque to its right, so it never fills a gap)
-  if (tw && cfA(uv + vec2(px.x, 0.0)) + cfA(uv + vec2(2.0 * px.x, 0.0)) < 0.5 && cfA(uv - vec2(2.0 * px.x, 0.0)) > 0.5 && na < 0.5) { vec4 e = texture2D(map, uv - vec2(2.0 * px.x, 0.0)); return vec4(e.rgb * vec3(0.8, 0.9, 1.0) + 0.12, 1.0); }
+  }
+  if (tw) {   // Twin: a soft pale ghost of the plant, two art px to the right, only where nothing of the art is to its right
+    float ga = cfAs(vUv - vec2(2.0 * px.x, 0.0)) * (1.0 - smoothstep(0.0, 0.35, cfAs(vUv + vec2(px.x, 0.0)) + cfAs(vUv + vec2(2.0 * px.x, 0.0)) + near));
+    if (ga > 0.03) return vec4(cfCs(vUv - vec2(2.0 * px.x, 0.0)) * vec3(0.8, 0.9, 1.0) + 0.14, 0.75 * ga); }
   return vec4(0.0);
 }`;
   const fxMats = new Set();

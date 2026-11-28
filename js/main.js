@@ -25,7 +25,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.20.0';
+const VERSION = 'v1.21.0';
 const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -306,6 +306,8 @@ const bar = (k, cls = '') => `<div class="gbar ${cls}"><i style="width:${Math.ro
 // In your hand: a crop id (plant it), 'hoe' (till grass), 'road' (lay a path), 'clear', 'axe' / 'pick' (mark trees / rocks for work),
 // 'use:<item>' (use a stored item on a cell), 'land' (buy land) or 'build:<kind>' (place a building)
 const buildKind = t => t && t.startsWith('build:') ? t.slice(6) : null;
+// buildings with onGrid (the sprinkler) sit on the even plot grid: the cursor, ghost and click snap to it
+const snapTile = (kind, tile) => tile && BUILDINGS[kind] && BUILDINGS[kind].onGrid ? {x: tile.x & ~1, z: tile.z & ~1} : tile;
 const useKind = t => t && t.startsWith('use:') ? t.slice(4) : null;
 // 'move:<building id>': a building picked up with MOVE, held until you put it down on a free spot (STOP / Esc / right-click: it stays)
 const moveId = t => t && t.startsWith('move:') ? +t.slice(5) : null;
@@ -1722,7 +1724,7 @@ function tileInfo(tile, t) {
     return lock === 'soon' ? `${L.name}: coming in a later version` : lock ? `${L.name}: needs Farm level ${lock} (you are ${S.farmLevel(s)})` : `${L.name} for sale: ${fmt(S.chunkCost(cx, cz).coins)} coins.`;
   }
   const bk = buildKind(tool), mb = movingB(tool);
-  if (bk) { const why = S.placeProblem(s, bk, t.x, t.z); return why ? placeText(bk, why) : `A free spot for the ${BUILDINGS[bk].label.toLowerCase()}`; }
+  if (bk) { const g = snapTile(bk, t), why = S.placeProblem(s, bk, g.x, g.z); return why ? placeText(bk, why) : `A free spot for the ${BUILDINGS[bk].label.toLowerCase()}`; }
   if (mb) { const why = S.moveProblem(s, mb, t.x, t.z); return why ? placeText(mb.kind, why) : `A free spot for the ${BUILDINGS[mb.kind].label.toLowerCase()}`; }
   const b = S.buildingAt(s, t.x, t.z);
   if (b) return buildingTip(b);
@@ -1753,7 +1755,7 @@ function tillWhy(t) {
   return 'Stone land can\'t be tilled';
 }
 const PLACE_TEXT = {locked: 'Not open yet: it needs a higher Farm level', land: 'This land is not bought yet', busy: 'Needs empty grass (no plot, path, building, bush or tree)', tree: 'Too close to a tree or rock',
-  soil: 'Sprinklers go on grass right next to a plot'};
+  soil: 'A sprinkler needs a plot next to it', grid: 'A sprinkler takes one plot space: it goes on the plot grid'};
 const placeText = (bk, why) => PLACE_TEXT[why] || 'Needs empty grass here';
 function featText(t) {
   const n = t.n, st = S.featStage(n), mark = n.mark ? ' · marked' : '';
@@ -1768,7 +1770,8 @@ const warnOnce = msg => { if (warned !== msg) { warned = msg; toast(msg); } };
 let placedRun = null;   // buildings placed in this press, for one combined toast
 function paintAt(e) {
   if (!tool) return;
-  const {tile} = view.pick(e.clientX, e.clientY); if (!tile) return;
+  const picked = view.pick(e.clientX, e.clientY).tile; if (!picked) return;
+  const tile = snapTile((buildKind(tool) || (movingB(tool) || {}).kind), picked);
   const t = S.tileAt(s, tile.x, tile.z), bk = buildKind(tool);
   // the hoe, seeds, clear, fertilizer and tonic act on a whole plot: once per plot in a drag, like one cell before
   const k = plotTool(t) ? 'p' + (tile.x & ~1) + ',' + (tile.z & ~1) : tile.x + ',' + tile.z; if (painted.has(k)) return; painted.add(k);
@@ -1925,15 +1928,15 @@ function tapTip(e) {
 function hideTip() { clearTimeout(tipT); showUI(tip, false); tip.style.whiteSpace = ''; tip.style.maxWidth = ''; if (view && !tool) view.setCursor(null); }
 cv.addEventListener('pointerleave', e => { if (e.pointerType === 'touch') return; showUI(tip, false); if (view) { view.setCursor(null); view.setGhost(null); view.highlightSale(null); hoverRange = null; syncRange(); } });
 // what the cell under the pointer would do with what's in your hand
-function hoverCell(tile, building) {
+function hoverCell(tile, building) {   // (a building that sits on the plot grid snaps to it: snapTile)
   const t = tile && S.tileAt(s, tile.x, tile.z), bk = buildKind(tool);
   { const gk = ghostKind(tool); hoverRange = gk && tile ? rangeFor(gk, tile.x, tile.z) : null; syncRange(); }
   const [cx, cz] = tile ? S.chunkOf(tile.x, tile.z) : [null, null];
   const sale = tile && !t && tool === 'land' && S.buyableChunks(s).some(c => c[0] === cx && c[1] === cz);
   view.highlightSale(sale ? cx : null, sale ? cz : null);
-  if (bk) { const d = BUILDINGS[bk], ok = !!tile && S.canPlace(s, bk, tile.x, tile.z); view.setGhost(bk, tile, ok); view.setCursor(tile, ok, d.fw, d.fd); return; }
+  if (bk) { const d = BUILDINGS[bk], g = snapTile(bk, tile), ok = !!g && S.canPlace(s, bk, g.x, g.z); view.setGhost(bk, g, ok); view.setCursor(g, ok, d.fw, d.fd); return; }
   const mb = movingB(tool);
-  if (mb) { const ok = !!tile && !S.moveProblem(s, mb, tile.x, tile.z); view.setGhost(mb.kind, tile, ok); view.setCursor(tile, ok, mb.fw, mb.fd); return; }
+  if (mb) { const g = snapTile(mb.kind, tile), ok = !!g && !S.moveProblem(s, mb, g.x, g.z); view.setGhost(mb.kind, g, ok); view.setCursor(g, ok, mb.fw, mb.fd); return; }
   view.setGhost(null);
   if (!tool && building) { const b = s.buildings.find(b => b.id === building); if (b) { view.setCursor({x: b.x, z: b.z}, true, b.fw, b.fd); return; } }
   if (!t || tool === 'land') { view.setCursor(null); return; }

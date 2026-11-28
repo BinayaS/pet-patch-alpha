@@ -15,7 +15,7 @@ import {PET_BATTLE, MOVES, HELD, movesAt} from './battle-data.js';
 import {RIBBON_STALL} from './route-data.js';
 import {mods as badgeMods, newBattleSave, normalizeBattleSave, validMoves} from './voyage.js';   // voyage.js also imports sim.js: only functions, used after both have loaded
 
-export const SAVE_VERSION = 24;
+export const SAVE_VERSION = 25;
 export const cropById = Object.fromEntries(CROPS.map(c => [c.id, c]));
 export const fishById = Object.fromEntries(FISH.map(f => [f.id, f]));
 const CS = CHUNK.size;
@@ -327,6 +327,7 @@ const DIR8 = [[0, 1], [1, 0], [-1, 0], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -
 export function placeProblem(s, kind, x, z) {
   const d = BUILDINGS[kind];
   if (!isUnlocked(s, 'build:' + kind)) return 'locked';
+  if (d.onGrid && ((x | 0) & 1 || (z | 0) & 1)) return 'grid';
   for (let i = 0; i < d.fw; i++) for (let j = 0; j < d.fd; j++) {
     const t = tileAt(s, x + i, z + j);
     if (!t) return 'land';
@@ -334,7 +335,7 @@ export function placeProblem(s, kind, x, z) {
     // a cell apart from trees and rocks: their crowns would poke through the model
     for (const [dx, dz] of DIR8) if (canBlock(tileAt(s, t.x + dx, t.z + dz))) return 'tree';
   }
-  if (d.nearSoil && !DIR8.some(([dx, dz]) => { const t = tileAt(s, x + dx, z + dz); return t && t.soil; })) return 'soil';
+  if (d.nearSoil && !DIR8.some(([dx, dz]) => plotAt(s, x + 2 * dx, z + 2 * dz))) return 'soil';
   return null;
 }
 export const canPlace = (s, kind, x, z) => !placeProblem(s, kind, x, z);
@@ -1833,9 +1834,9 @@ export function step(s, dt) {
   if (on('stations')) for (const b of stationsOf(s)) stepStation(s, b, dt);
   if (on('hives')) stepHives(s, dt);
   if (on('critters')) stepCritters(s, dt);
-  // sprinklers water every plot that touches the 8 cells around them whenever its crop dries
+  // a sprinkler takes one plot space (2x2) and waters the 8 plots around it whenever a crop dries
   if (on('sprinklers')) for (const b of readyOf(s, 'sprinkler')) for (const [dx, dz] of DIR8) {
-    const t = plotAt(s, b.x + dx, b.z + dz);
+    const t = plotAt(s, b.x + 2 * dx, b.z + 2 * dz);
     if (t && t.crop && t.crop.g < 1 && t.crop.wet <= 0) { t.crop.wet = wetFor(t.crop, s); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'sprinkle'}); ev(s, {type: 'spray', id: b.id}); }
   }
   if (on('orders')) stepOrders(s, dt);
@@ -1960,6 +1961,34 @@ export const MIGRATIONS = {
     s.cropsFound = {};
     for (const c of CROPS) if (((s.almanac || {})[c.id] || {}).n > 0 || (s.log || {})[c.id] > 0 || (s.items || {})[c.id] > 0) s.cropsFound[c.id] = true;
     s.v = 24;
+  },
+  24(s) {
+    // v1.21: a sprinkler takes one plot space (2x2 on the even grid) and waters the 8 plots around it. Each old sprinkler
+    // moves to the nearest free 2x2 grass spot on the even grid (one with a plot in reach first); with no room within 40
+    // cells it is removed and its base cost (150 coins, 2 plank, 2 copper) comes back.
+    index(s);
+    for (const b of (s.buildings || []).slice()) {
+      if (b.kind !== 'sprinkler' || (b.fw === 2 && b.fd === 2 && !(b.x & 1) && !(b.z & 1))) continue;
+      const free = (x, z) => { for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) { const t = tileAt(s, x + i, z + j); if (!t || t.soil || t.n || t.road || (t.b && t.b !== b.id)) return false; } return true; };
+      const reach = (x, z) => DIR8.some(([dx, dz]) => { const t = tileAt(s, (x + 2 * dx) & ~1, (z + 2 * dz) & ~1); return t && t.soil; });
+      let spot = null, any = null;
+      const cx = b.x & ~1, cz = b.z & ~1;
+      for (let r = 0; r <= 40 && !spot; r += 2) for (let dx = -r; dx <= r && !spot; dx += 2) for (let dz = -r; dz <= r && !spot; dz += 2) {   // even rings: every spot is on the plot grid
+        if (Math.max(Math.abs(dx), Math.abs(dz)) < r || !free(cx + dx, cz + dz)) continue;
+        if (reach(cx + dx, cz + dz)) spot = [cx + dx, cz + dz]; else if (!any) any = [cx + dx, cz + dz];
+      }
+      spot = spot || any;
+      for (const t of s.tiles) if (t.b === b.id) t.b = 0;
+      if (!spot) {
+        s.buildings.splice(s.buildings.indexOf(b), 1);
+        s.coins = (s.coins || 0) + 150; s.items = s.items || {};
+        s.items.plank = (s.items.plank || 0) + 2; s.items.copper = (s.items.copper || 0) + 2;
+        continue;
+      }
+      [b.x, b.z] = spot; b.fw = 2; b.fd = 2;
+      for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) tileAt(s, b.x + i, b.z + j).b = b.id;
+    }
+    s.v = 25;
   },
   17(s) {
     // v1.13: the farmer has a work list too: catching, farming, hauling, foraging, mining, fishing, all on
