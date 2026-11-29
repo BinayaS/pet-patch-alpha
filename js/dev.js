@@ -101,7 +101,7 @@ export function startDev(pp) {
     arcade: ['{cab?, heat = 0, end = false}: start a run on a built cabinet (pays the price); end: give up at once (the run ends and pays). Draws come from roll("arcade", n)', (o, st) => {
       const cab = o.cab || (st.buildings.find(b => /^cab_/.test(b.kind) && !b.build) || {}).kind; need(cab, 'no built cabinet');
       const bad = S.arcadeStart(st, cab, o.heat || 0); need(!bad, bad);
-      if (o.end) need(S.arcadeAct(st, 'giveup'), 'could not end the run'); return {cab};
+      if (o.end) need(S.arcadeAct(st, 'giveup', undefined, cab), 'could not end the run'); return {cab};
     }, 'arcade'],
     spray: ['{}: a sprinkler waters a dry, growing crop in the plots around it', (o, st) => {
       for (const b of S.readyOf(st, 'sprinkler')) for (const p of S.sprinklerPlots(st, b.x, b.z)) {
@@ -110,6 +110,9 @@ export function startDev(pp) {
       throw new Error('no built sprinkler next to a growing crop');
     }, 'spray'],
     ground: ['{cx, cz}: buy the chunk next to your land (pays)', (o, st) => { need(S.buyChunk(st, o.cx, o.cz), 'cannot buy chunk ' + o.cx + ',' + o.cz); }, 'ground'],
+    ghbay: ['{}: buy the next free bay of the greenhouse (pays coins and materials)', (o, st) => {
+      const b = need(S.ghBuyable(st)[0], 'no bay left to buy (is the greenhouse built? dev.gh() builds one)'); need(S.buyBay(st, b[0], b[1]), 'cannot pay: ' + JSON.stringify(S.ghBayCost(st))); return {bay: b};
+    }, 'ground'],
     milestone: ['{id}: pay a milestone (goal) reward through the real claim code (no toast, no event)', (o, st) => {
       const g = need(GOALS.find(g => g.id === o.id), 'goal ids: ' + GOALS.map(g => g.id).join(', ')); need(S.claim(st, 'g:' + g.id, g.reward), 'already paid'); return {reward: g.reward};
     }],
@@ -141,6 +144,18 @@ export function startDev(pp) {
     cam(...names) { for (const n of names.length ? names : ['home']) { if (!ANGLES[n]) throw new Error('angles: ' + Object.keys(ANGLES)); ANGLES[n](); } view.clampCam(); },
     camSet(o) { Object.assign(cam, o); view.clampCam(); return {...cam}; },
     focus(x, z) { view.focus(x, z); },
+    // gh(on = true): go inside the greenhouse (a finished one is placed for free first when there is none), gh(false) goes back to the farm
+    gh(on = true) {
+      const st = s();
+      const site = st.buildings.find(b => b.kind === 'greenhouse' && b.build);
+      if (on && site) { delete site.build; S.ghEnsure(st); redraw(); }   // a greenhouse still being built: finish it, never place a second one
+      if (on && !S.ghOpen(st)) {
+        dev.unlockAll(); const f = st.tiles.filter(t => S.canPlace(st, 'greenhouse', t.x, t.z)), t = need(f[Math.floor(f.length / 2)], 'no free spot for a greenhouse');
+        need(S.placeBuilding(st, 'greenhouse', t.x, t.z, true), 'cannot place the greenhouse'); redraw();
+      }
+      if (on) pp.ghEnter(); else pp.ghLeave();
+      return {place: view.place, bays: st.gh.chunks.slice()};
+    },
     cine(on) { return pp.cine(on !== false); },   // cinematic orbit on/off (title menu and, once play starts, the Settings option); test pages orbit only after this
     ui(on) { document.body.classList.toggle('dev-noui', !on); },
     // visible UI and cabinet art (img, canvas, svg) that sits off the device-pixel grid. Running CSS animations are finished first (an art element mid-slide is not at
@@ -335,6 +350,7 @@ export function startDev(pp) {
     'grow()': 'ripen crops, bushes, flowers', 'build()': 'finish every building site', 'critter()': 'spawn a critter soon',
     'unlockAll()': 'raise the Farm level to the top of the unlock ladder (everything open, no level-up cards)',
     'stress(n, {fill})': 'own n chunks (spiral, no limit, free), optionally tilled and planted ~30%; returns counts. For tools/claude_stress.cjs',
+    'gh(on = true)': 'go inside the greenhouse (builds one free if the farm has none); gh(false) goes back to the farm. force("ghbay") buys its next bay',
     'rich()':'a farm with a bit of everything (unlocks everything first)', 'state()': 'a plain summary of the farm', 'screen(x,z,y?)': 'world -> screen px',
     'save() load(txt) fresh()': 'read the save / load a save / start a fresh farm (both reload the page)',
     'force(name, opts)': 'make one event happen now with the outcome you pick, through the real sim code: ' + Object.keys(FORCE).join(', ') + '. force() lists each name with its opts',

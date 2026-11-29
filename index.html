@@ -7,8 +7,8 @@
 <style>
 /* THE PIXEL RULE (UI): one UI pixel = 2 CSS px. Icons draw at 2 CSS px per art pixel, our Bramble fonts (art/font) at 16px
    (one font pixel = 2 CSS px), borders and outlines in 2px steps. Bramble = mixed-case text, Bramble Small = caps labels. */
-@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.31.0-202611291844) format('woff2');font-display:block}
-@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.31.0-202611291844) format('woff2');font-display:block}
+@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.32.0-202611292006) format('woff2');font-display:block}
+@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.32.0-202611292006) format('woff2');font-display:block}
 /* UI look (v1.4): the farm's own palette and shape language (Hades: UI drawn in the world's art) as a Stardew-style
    hotbar. Cream paper, wood edges, a dark brown outline, leaf green = can afford / done, soft red = can't. */
 :root{--u:2px;--hb:60px;
@@ -48,6 +48,8 @@ img.px,canvas.px{image-rendering:pixelated;display:block;flex:none}
 html.titled #title{display:flex}
 html.titled #menu{z-index:6}
 html.titled #wallet,html.titled #bottom,html.titled #goal,html.titled #toolchip,html.titled #info,html.titled #ver,html.titled #clock,html.titled #help,html.titled #tut,html.titled #toast{visibility:hidden}
+/* the hide-UI key (main.js hideUI): everything on top of the world goes away */
+body.noui #ui,body.noui #menu,body.noui #menuBtn,body.noui #wallet,body.noui #goal,body.noui #clock,body.noui #ver,body.noui #toast,body.noui #tip,body.noui #toolchip,body.noui #info,body.noui #banner,body.noui #tut,body.noui #help,body.noui #bottom,body.noui #lvl,body.noui #saveic,body.noui #fl,body.noui #tasks,body.noui #ghLeave{visibility:hidden!important}
 #title.out{opacity:0;transition:opacity .15s steps(3);pointer-events:none}
 html.titled:has(#menu.open) #tCard{visibility:hidden}
 #tCard{display:flex;flex-direction:column;align-items:center;gap:12px;width:min(300px,100%)}
@@ -149,7 +151,7 @@ html.titled #saveic{visibility:hidden}
 /* phones: no long-press callouts, text selection, pinch zoom or double-tap zoom on the game UI (pan-x pan-y lets panels scroll but never zoom the page) */
 body{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 html,body,button,#menu,#info,#help,#bottom,#lvl{touch-action:pan-x pan-y}
-#toolchip.on{display:flex}#banner.on{display:flex}#goal.on{display:flex}#tip.on{display:block}#toast.on{display:block}#tut.on{display:block}#help.on{display:flex;flex-direction:column}#info.on{display:flex}#lvl.on{display:block}
+#toolchip.on{display:flex}#banner.on{display:flex}#goal.on{display:flex}#tip.on{display:block}#toast.on{display:block}#tut.on{display:block}#help.on{display:flex;flex-direction:column}#info.on{display:flex}#lvl.on{display:flex;flex-direction:column}
 
 /* top-left status plate: coins, pet food (once pets are open), Farm level with its progress and what opens next */
 #wallet{position:absolute;left:14px;top:14px;z-index:3;padding:6px 8px;display:flex;flex-direction:column;gap:6px;min-width:210px;font:16px/16px var(--f-small)}
@@ -173,6 +175,7 @@ html.mq-narrow .sumb,html.mq-land .sumb{display:none}
 .gbar{height:10px;box-sizing:border-box;background:var(--cream3);border:2px solid var(--wood2)}   /* the fill sits inside the outline, so the outline always shows (Binaya, 2026-11-29) */
 .gbar i{display:block;height:100%;background:var(--leaf);box-shadow:inset 0 2px 0 #fff4}
 .gbar.red i{background:var(--berry)}
+.ps .gbar i{transition:width .3s linear}   /* pet stat bars glide between the 4-a-second stat steps */
 /* the held-tool panel: one slim row at bottom centre, just above the hotbar (Binaya, 2026-11-27: small and minimal, not in
    the way). Hidden while the drawer is open (it shows the pick itself). */
 #toolchip{position:absolute;left:50%;bottom:calc(var(--hb) + 14px);width:max-content;display:none;align-items:center;padding:4px;font:16px/16px var(--f-small);max-width:calc(100% - 28px);z-index:2;--ay:10px}
@@ -722,22 +725,26 @@ html.mq-narrow .tbtn.tgl{justify-self:start;min-width:152px}
 #goal:active{transform:translateY(2px)}   /* the chip is centred by a measured left (CENTRED in main.js), so a press only moves it down */
 #goal span{overflow:hidden;text-overflow:ellipsis}
 #goal .rw{color:var(--soft)}
+/* LEAVE: inside the greenhouse, top right under the clock; the way back to the farm (no hint text) */
+#ghLeave{position:absolute;right:14px;top:62px;left:auto;width:max-content;min-width:0;margin:0;z-index:3;display:none;justify-content:center;padding:6px 14px;font:16px/16px var(--f-small);--ay:-8px}#ghLeave.on{display:flex}html.gh #goal{display:none!important}
 #tip{position:fixed;pointer-events:none;background:var(--dark);color:var(--paper);padding:4px 8px;display:none;white-space:nowrap;z-index:5;box-shadow:0 0 0 2px var(--line)}
 #tip .land{display:inline-flex;align-items:center;gap:8px}#tip .land .cp.ok{color:#9be36d}#tip .land .cp.no{color:#ff9a85}   /* the price of land for sale: red when you cannot pay */
 #utip{position:fixed;left:0;top:0;pointer-events:none;background:var(--dark);color:var(--paper);padding:4px 8px;display:none;max-width:320px;z-index:30;box-shadow:0 0 0 2px var(--line);font:16px/16px var(--f-small)}#utip.on{display:block}
 /* messages sit under the status plate, out of the way of the farm */
 #toast{position:fixed;left:16px;top:122px;background:var(--dark);color:var(--paper);padding:8px 14px;display:none;max-width:min(340px,calc(100% - 32px));z-index:6;--ax:-16px;--ay:0;box-shadow:0 0 0 2px var(--wood);cursor:pointer}
 /* the Farm level card: centred, never pauses the game */
-#lvl{--lw:min(420px,calc(var(--W) - 24px));position:fixed;z-index:7;left:calc((var(--W) - var(--lw)) / 2);top:44%;translate:0 -50%;width:var(--lw);padding:12px 14px 14px;text-align:center;display:none}
+#lvl{--lw:min(420px,calc(var(--W) - 24px));position:fixed;z-index:7;left:calc((var(--W) - var(--lw)) / 2);top:50%;translate:0 -50%;width:var(--lw);max-height:round(down,calc(var(--H) - 16px),2px);padding:12px 14px 14px;text-align:center;display:none}
 #lvl .lk0{font:16px/16px var(--f-small);color:var(--warn);letter-spacing:2px}
 #lvl .lh{display:flex;justify-content:center;align-items:center;gap:8px;font:32px/32px var(--f-body);color:var(--head);margin:4px 0 12px}
 #lvl.a-in .lh>span{animation:lPop .3s cubic-bezier(.3,1.6,.5,1)}@keyframes lPop{from{scale:.6}}   /* juice: ends at scale 1 */
-#lvl .ll{max-height:round(down,calc(var(--H) * .55),2px);overflow-y:auto;text-align:left;display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;padding:2px 4px 4px}
+#lvl>*{flex:none}   /* a long list scrolls inside the card, and the whole card always fits the screen (Binaya, 2026-11-29) */
+#lvl .ll{flex:0 1 auto;min-height:0;max-height:round(down,calc(var(--H) * .55),2px);overflow-y:auto;text-align:left;display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;padding:2px 4px 4px}
 #lvl .lv{grid-column:1/-1;font:16px/16px var(--f-small);color:var(--head);padding:4px 2px;box-shadow:0 2px 0 var(--cream3)}
 #lvl .lu{display:flex;align-items:center;gap:8px;background:var(--cream2);padding:4px 8px 6px 4px;box-shadow:inset 0 -4px 0 var(--cream3),0 0 0 2px var(--wood);font:16px/16px var(--f-small)}
 #lvl .lu .ic{flex:none;width:44px;height:44px;display:grid;place-items:center;background:var(--cream3);box-shadow:inset 0 0 0 2px #0002}
 #lvl .lu b{display:block;font-weight:400;color:var(--ink)}#lvl .lu i{display:block;font-style:normal;color:var(--soft);margin-top:4px}
-#lvl .tbtn{width:auto;margin:12px auto 0;padding:6px 32px;justify-content:center}
+#lvl .lmore{display:flex;justify-content:center;height:20px;margin-top:4px;visibility:hidden}#lvl .lmore.on{visibility:visible}#lvl .lmore .px{rotate:90deg}   /* more items below: a pixel arrow, a quarter turn keeps it pixel-exact */
+#lvl .tbtn{width:auto;margin:8px auto 0;padding:6px 32px;justify-content:center}
 /* tutorial: a bobbing yellow pixel arrow; its tip sits on the point (left, top) */
 #tut{position:fixed;z-index:8;pointer-events:none;display:none;width:0;height:0}
 #tut .in{position:absolute;left:0;bottom:0;display:flex;flex-direction:column;align-items:center;animation:bob .9s step-end infinite}   /* main.js updateTutorial sets left = -half its width in whole px */
@@ -914,6 +921,7 @@ applyUI();
       <div id="tSlots"><button class="tbtn go" id="tNew"><span data-t="ui.title.newFarm"></span></button><div id="tList"></div><button class="tbtn" id="tBack"><span data-t="ui.title.back"></span></button></div><div id="tVer"></div></div>
   </div>
   <div id="toolchip" class="pf"></div>
+  <button id="ghLeave" class="tbtn pf"><span data-t="ui.gh.leave"></span></button>
   <div id="wallet" class="panel"><div class="wrow"><span id="wCoins" data-t-title="ui.wallet.coinsTip"></span><span id="wFood" data-t-title="ui.wallet.foodTip"></span></div><button id="fl" data-t-title="ui.wallet.levelTip"><span class="fb"><span class="ft"></span><span class="gbar"><i></i></span></span><span class="nx"></span></button></div>
   <div id="info" class="panel" aria-live="polite"></div>
   <div id="tasks" class="panel" role="dialog" data-t-aria="ui.tasks.aria"></div>
@@ -938,11 +946,11 @@ applyUI();
 <div id="err" data-t="ui.err.lib">The 3D library did not load. Reload the page to try again.</div>
 <script src="vendor/three.min.js"></script>
 <!-- the version tag on every game file: bump it on each release so browsers fetch fresh copies (sprites follow it too) -->
-<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.31.0-202611291844", "./js/view.js": "./js/view.js?v=1.31.0-202611291844", "./js/sim.js": "./js/sim.js?v=1.31.0-202611291844",
-  "./js/data.js": "./js/data.js?v=1.31.0-202611291844", "./js/veg.js": "./js/veg.js?v=1.31.0-202611291844", "./js/models.js": "./js/models.js?v=1.31.0-202611291844", "./js/goals.js": "./js/goals.js?v=1.31.0-202611291844", "./js/dev.js": "./js/dev.js?v=1.31.0-202611291844", "./js/audio.js": "./js/audio.js?v=1.31.0-202611291844", "./js/font.js": "./js/font.js?v=1.31.0-202611291844",
-  "./js/arcade.js": "./js/arcade.js?v=1.31.0-202611291844", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.31.0-202611291844", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.31.0-202611291844", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.31.0-202611291844", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.31.0-202611291844", "./js/frame_clock.js": "./js/frame_clock.js?v=1.31.0-202611291844",
-  "./js/battle.js": "./js/battle.js?v=1.31.0-202611291844", "./js/battle-data.js": "./js/battle-data.js?v=1.31.0-202611291844", "./js/battle-ui.js": "./js/battle-ui.js?v=1.31.0-202611291844", "./js/arena.js": "./js/arena.js?v=1.31.0-202611291844",
-  "./js/voyage.js": "./js/voyage.js?v=1.31.0-202611291844", "./js/guide.js": "./js/guide.js?v=1.31.0-202611291844", "./js/guide-data.js": "./js/guide-data.js?v=1.31.0-202611291844", "./js/route-ui.js": "./js/route-ui.js?v=1.31.0-202611291844", "./js/route.js": "./js/route.js?v=1.31.0-202611291844", "./js/route-data.js": "./js/route-data.js?v=1.31.0-202611291844", "./js/changelog.js": "./js/changelog.js?v=1.31.0-202611291844", "./js/landmap.js": "./js/landmap.js?v=1.31.0-202611291844", "./js/text.js": "./js/text.js?v=1.31.0-202611291844"}}</script>
+<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.32.0-202611292006", "./js/view.js": "./js/view.js?v=1.32.0-202611292006", "./js/sim.js": "./js/sim.js?v=1.32.0-202611292006",
+  "./js/data.js": "./js/data.js?v=1.32.0-202611292006", "./js/veg.js": "./js/veg.js?v=1.32.0-202611292006", "./js/models.js": "./js/models.js?v=1.32.0-202611292006", "./js/goals.js": "./js/goals.js?v=1.32.0-202611292006", "./js/dev.js": "./js/dev.js?v=1.32.0-202611292006", "./js/audio.js": "./js/audio.js?v=1.32.0-202611292006", "./js/font.js": "./js/font.js?v=1.32.0-202611292006",
+  "./js/arcade.js": "./js/arcade.js?v=1.32.0-202611292006", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.32.0-202611292006", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.32.0-202611292006", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.32.0-202611292006", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.32.0-202611292006", "./js/frame_clock.js": "./js/frame_clock.js?v=1.32.0-202611292006",
+  "./js/battle.js": "./js/battle.js?v=1.32.0-202611292006", "./js/battle-data.js": "./js/battle-data.js?v=1.32.0-202611292006", "./js/battle-ui.js": "./js/battle-ui.js?v=1.32.0-202611292006", "./js/arena.js": "./js/arena.js?v=1.32.0-202611292006",
+  "./js/voyage.js": "./js/voyage.js?v=1.32.0-202611292006", "./js/guide.js": "./js/guide.js?v=1.32.0-202611292006", "./js/guide-data.js": "./js/guide-data.js?v=1.32.0-202611292006", "./js/route-ui.js": "./js/route-ui.js?v=1.32.0-202611292006", "./js/route.js": "./js/route.js?v=1.32.0-202611292006", "./js/route-data.js": "./js/route-data.js?v=1.32.0-202611292006", "./js/changelog.js": "./js/changelog.js?v=1.32.0-202611292006", "./js/landmap.js": "./js/landmap.js?v=1.32.0-202611292006", "./js/text.js": "./js/text.js?v=1.32.0-202611292006"}}</script>
 <script type="module">import './js/main.js';</script>
 </body>
 </html>

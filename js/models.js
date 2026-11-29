@@ -554,7 +554,7 @@ const ATTRS = [['position', 3], ['normal', 3], ['color', 3], ['fpx', 4], ['ftile
 function merge(geos) {
   let n = 0; for (const g of geos) n += g.attributes.position.count;
   const m = new THREE.BufferGeometry();
-  for (const [name, sz] of ATTRS) {
+  for (const [name, sz] of geos[0].attributes.aPv ? [...ATTRS, ['aPv', 4]] : ATTRS) {
     const arr = new Float32Array(n * sz); let o = 0;
     for (const g of geos) { arr.set(g.attributes[name].array, o * sz); o += g.attributes.position.count; }
     m.setAttribute(name, new THREE.BufferAttribute(arr, sz));
@@ -633,7 +633,20 @@ export const WIND_GLSL = `
     float f = 0.5 + 0.5 * sin(t * 2.3 + p.x * 0.8 + p.y * 0.6);
     return uWindK * (0.3 + 0.55 * w + 0.15 * f * w + 1.2 * g * (0.4 + 0.6 * w));
   }`;
-function ppMaterial(ao) {   // ao: {tex, org, dim, cols, size} | 'ground' | null
+// A swinging part (the lantern scenery): a pendulum about its hook, in the vertex shader. aPv = the hook (world units) and a flag (w = 1 swings, 0 stays still).
+// It leans downwind with the shared wind field and rocks slowly (each lantern out of phase); LANTERN.k scales it (smaller with reduced motion). A true rotation
+// in the plane of the wind and the up axis, so the part keeps its size; about 3 to 8 degrees. The art stays on its own texel grid (vMp is not moved).
+export const LANTERN = {k: {value: 1}};
+export const SWING_GLSL = `
+  uniform float uLanK;
+  vec3 lanternSway(vec3 p, vec4 pv, float t) {
+    if (pv.w < 0.5) return p;
+    float ph = fract(sin(dot(pv.xz, vec2(12.9898, 78.233))) * 43758.5453) * 6.2832, amp = windAmp(pv.xz, t);
+    float a = uLanK * (0.03 + 0.038 * amp + (0.028 + 0.012 * amp) * sin(t * 1.7 + ph) + 0.01 * sin(t * 2.9 + ph * 2.3));
+    vec3 r = p - pv.xyz; float al = dot(r.xz, WDIR), c = cos(a), s = sin(a), al2 = al * c - r.y * s, y2 = r.y * c + al * s;
+    return pv.xyz + vec3(r.x + WDIR.x * (al2 - al), y2, r.z + WDIR.y * (al2 - al));
+  }`;
+function ppMaterial(ao, sway) {   // ao: {tex, org, dim, cols, size} | 'ground' | null; sway: the part may swing (aPv)
   const mat = new THREE.MeshBasicMaterial({vertexColors: true});
   mat.onBeforeCompile = sh => {
     const A = atlas(), U = sh.uniforms, vol = ao && ao.tex ? ao : null;
@@ -641,10 +654,11 @@ function ppMaterial(ao) {   // ao: {tex, org, dim, cols, size} | 'ground' | null
     U.uAO = {value: vol ? 1 : ao === 'ground' ? 2 : 0}; U.uVol = {value: vol ? vol.tex : A.lut};
     U.uVolOrg = {value: vol ? [vol.org[0], vol.org[1], vol.org[2], vol.cols] : [0, 0, 0, 1]};
     U.uVolDim = {value: vol ? vol.dim : [0, 0, 0]}; U.uVolSize = {value: vol ? vol.size : [1, 1]};
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 fpx, ftile; attribute float fgr, fhi; varying vec3 vMp, vN; varying vec4 vFpx, vTile; varying float vGr, vHi;').replace('#include <begin_vertex>', PP_VERT);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 fpx, ftile; attribute float fgr, fhi; varying vec3 vMp, vN; varying vec4 vFpx, vTile; varying float vGr, vHi;' + (sway ? '\nattribute vec4 aPv;' + WIND_GLSL + SWING_GLSL : '')).replace('#include <begin_vertex>', PP_VERT + (sway ? '\ntransformed = lanternSway(transformed, aPv, uWindT);' : ''));
+    if (sway) { U.uWindT = WIND.time; U.uWindK = WIND.k; U.uLanK = LANTERN.k; }
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>' + PP_DECL).replace('#include <map_fragment>', PP_FRAG);
   };
-  mat.customProgramCacheKey = () => 'ppTex4';
+  mat.customProgramCacheKey = () => sway ? 'ppTex4S' : 'ppTex4';
   return mat;
 }
 // A model under construction: parts merged into one mesh.
@@ -689,7 +703,7 @@ class Kit {
     if (ridgeTex) this.box(ridgeTex, x0, yR, zm - 1, w, 2, 2);
     return this;
   }
-  build(o = {}) { const m = new THREE.Mesh(merge(this.parts), ppMaterial(o.ao === undefined ? null : o.ao)); const grp = new THREE.Group(); grp.add(m); return grp; }
+  build(o = {}) { const m = new THREE.Mesh(merge(this.parts), ppMaterial(o.ao === undefined ? null : o.ao, o.sway)); const grp = new THREE.Group(); grp.add(m); return grp; }
 }
 
 // ---------- the buildings ----------
@@ -1114,7 +1128,7 @@ function windmillOf(k, T) {   // T = the tower
   k.cyl('roofR', 8, 13, 8, 1, 5.5, 5);                                                    // cap
   k.box('door', 6, 3, 12, 4, 6, 2); k.box('trim', 5, 3, 12, 1, 7, 2); k.box('trim', 10, 3, 12, 1, 7, 2); k.box('trim', 6, 9, 12, 4, 1, 2);
   k.win(6, 10, 12, 3, 4, 2, 's'); k.box('trim', 5, 9, 12, 5, 1, 2);
-  k.box('beam', 7, 13, 13, 2, 2, 2);                                                      // the axle
+  k.box('beam', 7, 13, 9, 2, 2, 7);                                                       // the axle: from inside the cap (z 9) out into the hub (z 16)
   k.anim.push(['sails', g => {   // built round the hub (0, 0), the mesh sits on the hub and turns
     g.hub = [8, 14, 15];
     for (let i = 0; i < 4; i++) {
@@ -1122,7 +1136,7 @@ function windmillOf(k, T) {   // T = the tower
       g.add('beam', new THREE.BoxGeometry(1 * S8, 9 * S8, 1 * S8).translate(0, 5.5 * S8, 0).rotateZ(a));
       g.add('sail', new THREE.BoxGeometry(3 * S8, 6 * S8, 1 * S8).translate(2 * S8, 5 * S8, 0).rotateZ(a));
     }
-    g.add('beam', new THREE.BoxGeometry(2 * S8, 2 * S8, 2 * S8));
+    g.add('beam', new THREE.BoxGeometry(2 * S8, 2 * S8, 4 * S8).translate(0, 0, -1.5 * S8));   // hub with a shaft running back into the cap (z 12.5-16.5)
   }]);
 }
 function octagon(cx, y, cz, r) {   // a flat 8-sided disc facing up, flat edges toward the axes (the sundial face)
@@ -1199,15 +1213,20 @@ function lanternAt(k, X, Z, dir, lamps) {
   };
   b('beamH', -1, 3, 0, 1, -8, 7);   // the plate on the wall
   b('beamH', 0, 1, 1, 5, -3, 1);    // the arm
+  const P = (u, v) => ax ? [X + u, Z + oz * v] : [X + ox * v, Z + u];
+  const [bx, bz] = P(0.5, 5.5), n0 = k.parts.length;
   b('iron', 0, 1, 5, 1, -5, 2);     // the chain
   b('iron', -1, 3, 4, 3, -6, 1); k.ed = 'h'; b('lantern', -1, 3, 4, 3, -10, 4); k.ed = null; b('iron', -1, 3, 4, 3, -11, 1);   // cap, glass (emissive), foot
-  const P = (u, v) => ax ? [X + u, Z + oz * v] : [X + ox * v, Z + u];
-  const [bx, bz] = P(0.5, 5.5); lamps.push([bx, -8, bz, ox, oz]);
+  lamps.push([bx, -8, bz, ox, oz]);
+  const pv = [bx * S8, -3 * S8, bz * S8, 1];   // the hook: the top of the chain, under the arm end. The chain, cap, glass and foot swing about it.
+  for (const g of k.parts.slice(n0)) { const n = g.attributes.position.count, a = new Float32Array(n * 4); for (let i = 0; i < n; i++) a.set(pv, i * 4); g.setAttribute('aPv', new THREE.BufferAttribute(a, 4)); }
+  const e = k.emits[k.emits.length - 1], m = e.pos.length / 3, ea = new Float32Array(m * 4); for (let i = 0; i < m; i++) ea.set(pv, i * 4); e.pv = ea;   // the glass's light faces swing with it
 }
 export function buildLanterns(list) {
   const k = new Kit(3), lamps = []; k.noAO = true;
   for (const q of list) lanternAt(k, Math.round(q.x * 8), Math.round(q.z * 8), q.dir, lamps);
-  return {grp: k.build({ao: null}), emits: k.emits, lamps};
+  for (const g of k.parts) if (!g.attributes.aPv) g.setAttribute('aPv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 4), 4));   // the wall plates and arms stay still: no flag
+  return {grp: k.build({ao: null, sway: true}), emits: k.emits, lamps};
 }
 // Wooden scaffold around a construction site: poles, planks and a brace, plus a patch of dug-up dirt.
 export function buildScaffold(fw, fd, kind) {

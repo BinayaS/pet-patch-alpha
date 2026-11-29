@@ -1,4 +1,11 @@
 {
+  "changelog.1_32_0.title": "The greenhouse and Pebble Drop boards",
+  "changelog.1_32_0.1": "The greenhouse is now its own place. Step inside, buy more bays and grow glass crops: glasslily, emberpepper and moonorchid.",
+  "changelog.1_32_0.2": "Pebble Drop has 8 new boards with bricks. You can reach every peg, bounces feel livelier and the aim line is gone.",
+  "changelog.1_32_0.3": "Each arcade cabinet keeps its own run. Leave one mid-run, play another, and continue later.",
+  "changelog.1_32_0.4": "New land grows into place and its plants pop in after it settles.",
+  "changelog.1_32_0.5": "Crops sway in the wind, plots have raised edges, and golden crops shine more. Crop stages are easier to tell apart.",
+  "changelog.1_32_0.6": "Press U to hide the screen buttons. The sun and pet bars move smoothly, and item tooltips show the right names.",
   "changelog.1_31_0.title": "Sunsets, lights and clouds",
   "changelog.1_31_0.1": "A new sky: the sun sets with rays of light, and evenings turn warm and golden.",
   "changelog.1_31_0.2": "At night, windows glow, lanterns hang from the cliffs and chimneys smoke.",

@@ -10,14 +10,14 @@ import {CHUNK, PET_ZONE, HOE_COST, BUILDINGS, CROPS, ORCHARD, FISH, ITEMS, RECIP
   REGROW_G, NIGHT_GROW, DAY_GROW, BEE_PER, BEE_MAX, LUCKY_MUL, STREAK, PET_BITE, pickN,
   GRADES, LUCK, MUTATION, MUTATIONS, MUTATION_ORDER, GREENHOUSE, QUICK_GROW, HARDY_WET, TWIN_G, GIANT_N, HEARTY_FOOD, GOLDEN_MUL, GLOW_XP,
   STAT_ORDER, STATS, MOOD, PLAY, TRAITS, TRAIT_POOL, SOIL,
-  MASTERY, masteryNeeds, MASTERY_MARKS, WS_MADE, WS_MAX, wsSlots, wsSpeed, wsUpgrade, TRADE, TRADE_BY_ID, WAGON, WAGON_DECOR, WAGON_PARTS, LANDMARKS} from './data.js';
+  GH_CX, GH_GRID, GH_FIRST, GH_BAY, MASTERY, masteryNeeds, MASTERY_MARKS, WS_MADE, WS_MAX, wsSlots, wsSpeed, wsUpgrade, TRADE, TRADE_BY_ID, WAGON, WAGON_DECOR, WAGON_PARTS, LANDMARKS} from './data.js';
 import {CABS, CAB, ARCADE_BONUS, newArcade, normalizeArcade, playCost, startRun, act as arcAct, step as arcStep} from './arcade.js';
 import {PET_BATTLE, MOVES, HELD, movesAt} from './battle-data.js';
 import {RIBBON_STALL} from './route-data.js';
 import {t} from './text.js';
 import {mods as badgeMods, newBattleSave, normalizeBattleSave, validMoves} from './voyage.js';   // voyage.js also imports sim.js: only functions, used after both have loaded
 
-export const SAVE_VERSION = 33;
+export const SAVE_VERSION = 35;
 export const cropById = Object.fromEntries([...CROPS, ...ORCHARD].map(c => [c.id, c]));   // plants of both kinds; CROPS alone is the 50 plants of the seed list and the Journal
 export const fishById = Object.fromEntries(FISH.map(f => [f.id, f]));
 const CS = CHUNK.size;
@@ -31,7 +31,7 @@ export function newGame(seed) {
     v: SAVE_VERSION, seed: sd, wseed: sd,   // seed = the running random numbers (changes with every roll); wseed = the world seed (never changes: chunks come from it)
     coins: START.coins, food: START.food, time: 0, nextId: 1, tut: 0, upgrades: {},
     crops: CROPS.filter(c => c.unlock === 0 && !c.rare).map(c => c.id),
-    chunks: [], lands: {}, tiles: [], items: {}, buildings: [], agents: [], eggs: [], eggsBought: {}, events: [],
+    chunks: [], lands: {}, tiles: [], gh: {chunks: []}, items: {}, buildings: [], agents: [], eggs: [], eggsBought: {}, events: [],
     skills: Object.fromEntries(Object.keys(SKILLS).map(k => [k, {xp: 0}])),
     stats: {harvested: 0, earned: 0, cooked: 0, caught: 0}, orphans: {},
     tools: Object.fromEntries(TOOL_ORDER.map(t => [t, 0])), orders: [], orderT: 0, trip: null,
@@ -89,6 +89,8 @@ const pickW = (s, list, w, rng) => { const total = list.reduce((n, x) => n + w(x
 
 // ---------- land ----------
 const key = (x, z) => x + ',' + z;
+// The greenhouse inside (v34): its bays are chunks at cx >= GH_CX, in the same tile list as the farm. `inGh(x)`: is this cell (x) inside it?
+export const inGh = x => x >= GH_CX * CHUNK.size;
 export const chunkOf = (x, z) => [Math.floor(x / CS), Math.floor(z / CS)];
 export const ownsChunk = (s, cx, cz) => { let o = s._own; if (!o || o.n !== s.chunks.length) o = s._own = {n: s.chunks.length, set: new Set(s.chunks)}; return o.set.has(key(cx, cz)); };
 function index(s) { s.tidx = new Map(s.tiles.map(t => [key(t.x, t.z), t])); dirty(s); }
@@ -120,7 +122,9 @@ export const poOf = t => t.po === undefined ? (t.x & 1) | ((t.z & 1) << 1) : t.p
 export const plotAt = (s, x, z) => { const c = tileAt(s, x, z); if (!c || !c.soil) return null; const po = poOf(c); return po ? tileAt(s, x - (po & 1), z - (po >> 1)) : c; };
 // the 4 cells of the plot whose origin is x, z (a cell is null where the land is not bought)
 export const plotCells = (s, x, z) => [[0, 0], [1, 0], [0, 1], [1, 1]].map(([i, j]) => tileAt(s, x + i, z + j));
-export const plots = s => s._soil || (s._soil = s.tiles.filter(t => t.soil && !poOf(t)));
+export const plots = s => s._soil || (s._soil = s.tiles.filter(t => t.soil && !poOf(t)));   // every plot, the greenhouse's too (they grow and are drawn)
+// the plots of the farm island only: workers and critters never go inside the greenhouse (the list keeps its identity while `plots` does, so zone caches stay valid)
+export const farmPlots = s => { const all = plots(s); return s._soilF && s._soilF.src === all ? s._soilF.list : (s._soilF = {src: all, list: all.filter(t => !inGh(t.x))}).list; };
 // make (soil = true) or unmake (false) the 4 cells of the plot at x, z; the origin must be passed in as cells[0]
 const setPlotSoil = (cells, on) => cells.forEach((c, k) => { c.soil = on; if (on) c.po = k; else delete c.po; });   // cells = plotCells(s, x, z)
 // grass that may become part of a plot (a road, a building, a tree, rock or bush, or stone land can't; wild flowers are tilled over)
@@ -162,6 +166,39 @@ export const chunkCost = s => ({coins: CHUNK.price(s.chunks.length)});
 export function buyChunk(s, cx, cz) {
   if (!isUnlocked(s, 'build:land') || !buyableChunks(s).some(c => c[0] === cx && c[1] === cz) || chunkLock(s, cx, cz) || !pay(s, chunkCost(s))) return false;
   addChunk(s, cx, cz, 'meadow'); applySeed(s, cx, cz); ev(s, {type: 'ground'}); return true;
+}
+// ---------- the greenhouse's bays (v34) ----------
+// s.gh.chunks = the bays you own as chunk keys (cx >= GH_CX). The first one comes when the Greenhouse is finished (or at once for an old save that has one).
+export const ghOpen = s => s.buildings.some(b => b.kind === 'greenhouse' && !b.build);
+export const ghOwns = (s, cx, cz) => s.gh.chunks.includes(key(cx, cz));
+const ghCell = (cx, cz) => cx >= GH_CX && cx < GH_CX + GH_GRID && cz >= 0 && cz < GH_GRID;
+function ghAddBay(s, cx, cz) { s.gh.chunks.push(key(cx, cz)); addCells(s, cx, cz); s._ghb = null; }
+export function ghEnsure(s) { if (ghOpen(s) && !s.gh.chunks.length) { ghAddBay(s, GH_FIRST[0], GH_FIRST[1]); return true; } return false; }
+// bays you can buy: the free cells of the 3x3 grid next to a bay you own
+export function ghBuyable(s) {
+  if (!ghOpen(s)) return [];
+  const out = [], seen = new Set();
+  for (const k of s.gh.chunks) {
+    const [cx, cz] = k.split(',').map(Number);
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = cx + dx, nz = cz + dz, nk = key(nx, nz);
+      if (seen.has(nk) || !ghCell(nx, nz) || ghOwns(s, nx, nz)) continue;
+      seen.add(nk); out.push([nx, nz]);
+    }
+  }
+  return out;
+}
+// the price of the next bay: k = bays bought after the first
+export const ghBayCost = s => { const k = Math.max(0, s.gh.chunks.length - 1); return {coins: GH_BAY.coins(k), items: GH_BAY.items(k)}; };
+export function buyBay(s, cx, cz) {
+  if (!ghBuyable(s).some(c => c[0] === cx && c[1] === cz) || !pay(s, ghBayCost(s))) return false;
+  ghAddBay(s, cx, cz); ev(s, {type: 'ground'}); return true;
+}
+// the greenhouse's bounds in cells [x0, z0, x1, z1] (x1, z1 exclusive), for the camera
+export function ghBounds(s) {
+  let [x0, z0, x1, z1] = [1e9, 1e9, -1e9, -1e9];
+  for (const k of s.gh.chunks) { const [cx, cz] = k.split(',').map(Number); x0 = Math.min(x0, cx * CS); z0 = Math.min(z0, cz * CS); x1 = Math.max(x1, cx * CS + CS); z1 = Math.max(z1, cz * CS + CS); }
+  return s.gh.chunks.length ? [x0, z0, x1, z1] : [GH_FIRST[0] * CS, GH_FIRST[1] * CS, GH_FIRST[0] * CS + CS, GH_FIRST[1] * CS + CS];
 }
 // owned land bounds in cells: [x0, z0, x1, z1] (x1, z1 exclusive). Chunks only get added: a longer list extends the old bounds.
 export function bounds(s) {
@@ -251,7 +288,7 @@ export function scatterChunk(s, cx, cz) {
 // the cells that differ from it (sparseCells); loading makes the chunk again, then applies the differences (expandChunk).
 const cellI = (t, cx, cz) => (t.x - cx * CS) * CS + (t.z - cz * CS);
 function genSeed(wseed, cx, cz) {
-  const m = new Map(); if (!cx && !cz) return m;
+  const m = new Map(); if ((!cx && !cz) || cx >= GH_CX) return m;   // the home chunk and the greenhouse bays start empty
   const sc = {seed: wseed, wseed, tiles: [], chunks: [], lands: {}, tools: {pick: 0}, skills: {mining: {xp: 0}}, buildings: [], agents: []};
   addChunk(sc, cx, cz, 'meadow'); scatterChunk(sc, cx, cz);
   for (const t of sc.tiles) if (t.n || t.soil) m.set(cellI(t, cx, cz), {n: t.n && {...t.n}, soil: t.soil, gr: !!t.gr, sl: t.sl | 0, crop: t.crop && JSON.parse(JSON.stringify(t.crop))});
@@ -532,7 +569,7 @@ export function placeProblem(s, kind, x, z, r = 0) {
   if (kind === 'msign_gold' && !masteryPerk(s, 'gold')) return 'nosign';
   for (let i = 0; i < fw; i++) for (let j = 0; j < fd; j++) {
     const t = tileAt(s, x + i, z + j);
-    if (!t) return 'land';
+    if (!t || inGh(t.x)) return 'land';   // nothing is built inside the greenhouse: only beds
     if (t.soil || t.b || t.n || t.road) return 'busy';
     // a cell apart from trees and rocks: their crowns would poke through the model
     for (const [dx, dz] of DIR8) if (canBlock(tileAt(s, t.x + dx, t.z + dz))) return 'tree';
@@ -572,6 +609,7 @@ export function placeBuilding(s, kind, x, z, free = false, r = 0) {
   s.buildings.push(b);
   for (let i = 0; i < fw; i++) for (let j = 0; j < fd; j++) tileAt(s, x + i, z + j).b = b.id;
   areaChanged(s, b);
+  if (kind === 'greenhouse' && !b.build) ghEnsure(s);
   ev(s, {type: 'build', id: b.id}); return true;
 }
 // Cancel a construction site: you get back exactly what you paid.
@@ -808,9 +846,9 @@ export function petBonuses(s, a) {
   return out;
 }
 const gatherJobs = new Set(['harvest', 'forage', 'honey', 'chop', 'mine', 'quarry', 'fish']);
-// Once a second: drift every pet's stats and refresh its mood. Cheap on purpose (one loop over the pets).
+// Four times a second (Binaya, 2026-11-29: the bars must update quicker): drift every pet's stats and refresh its mood. Cheap on purpose (one loop over the pets).
 function stepStats(s, dt) {
-  s._stT = (s._stT || 0) + dt; if (s._stT < 1) return;
+  s._stT = (s._stT || 0) + dt; if (s._stT < 0.25) return;
   const d = s._stT; s._stT = 0;
   if (!isUnlocked(s, 'sys:mood')) return;
   const funOn = isUnlocked(s, 'sys:fun'), traits = isUnlocked(s, 'sys:traits'), night = isNight(s.time);
@@ -930,6 +968,7 @@ export const hoeCost = s => Math.max(0, HOE_COST - 2 * s.tools.hoe);
 // the hoe (and an orchard plant on grass) makes a 2x2 plot with the cell as its north-west corner, on any cell.
 export function paintTile(s, t, tool) {
   if (!t || t.b || !toolUnlocked(s, tool)) return false;
+  if (inGh(t.x) && (tool === 'road' || tool === 'flower' || tool === 'sapling' || tool.startsWith('bush:') || (cropById[tool] && cropById[tool].orchard))) return false;   // inside only beds are made: no path, flowers, trees or orchard plants
   if (tool === 'road') {   // a path on empty grass or stone land: nothing on it, never on soil
     if (t.soil || t.n || t.road) return false;
     if (!pay(s, {coins: ROAD.cost})) return 'poor';
@@ -984,6 +1023,7 @@ export function paintTile(s, t, tool) {
   }
   // a seed in your hand plants the crop right away; with a Seed Shed the plot remembers it for the workers
   const c = cropById[tool]; if (!c || c.orchard || !s.crops.includes(tool) || p.crop || !needMet(s, p, c)) return false;
+  if (c.gh && !inGh(p.x)) return 'gh';   // a glass plant grows only inside the greenhouse
   if (!canSeed(s, c)) return 'poor';
   s.coins = Math.max(0, s.coins - seedCost(s, c)); p.crop = newCrop(s, p, c); p.order = null; s.stats.planted = (s.stats.planted || 0) + 1;
   p.sign = canReplant(s) ? c.id : null;
@@ -1629,13 +1669,13 @@ function critSources(s) {
   const m = {}, add = (k, x, z) => (m[k] || (m[k] = [])).push([x, z]);
   for (const t of featTiles(s)) add(t.n.k, t.x, t.z);
   for (const b of s.buildings) if (built(b) && ['fishpond', 'pond', 'fpot', 'lamp', 'hive'].includes(b.kind)) add(b.kind, b.x, b.z);
-  for (const t of plots(s)) if (t.crop) { if (!cropById[t.crop.id].orchard) add('crop', t.x, t.z); else if (t.crop.g >= 1) add('orchard', t.x, t.z); }
+  for (const t of farmPlots(s)) if (t.crop) { if (!cropById[t.crop.id].orchard) add('crop', t.x, t.z); else if (t.crop.g >= 1) add('orchard', t.x, t.z); }
   s._cs = {t: s.time, m}; return m;
 }
 const critSpots = (s, C) => { const m = critSources(s); return C.near[0].flatMap(k => m[k] || []); };
 // not on the island's rim: a critter there hangs over the edge (and is hard to reach with the net)
 const inland = (s, t) => tileAt(s, t.x - 1, t.z) && tileAt(s, t.x + 1, t.z) && tileAt(s, t.x, t.z - 1) && tileAt(s, t.x, t.z + 1);
-const critterOk = (s, C, t) => !!t && !blocked(t) && !t.b && !!inland(s, t);   // not inside a building's model
+const critterOk = (s, C, t) => !!t && !inGh(t.x) && !blocked(t) && !t.b && !!inland(s, t);   // not inside a building's model
 export function netCritter(s, id) {
   if (!toolUnlocked(s, 'net') || !crittersOf(s).some(c => c.id === id)) return false;
   s._net = id; return true;
@@ -1790,13 +1830,43 @@ function zoneList(s, a, all, slot) {   // the tiles of `all` (plots or features)
   for (let cx = z[0]; cx <= z[2]; cx++) for (let cz = z[1]; cz <= z[3]; cz++) { const l = c.m.get(cx + ',' + cz); if (l) for (const t of l) out.push(t); }
   return out;
 }
-const zPlots = (s, a) => zoneList(s, a, plots(s), '_cSoil');
+const zPlots = (s, a) => zoneList(s, a, farmPlots(s), '_cSoil');
 const zFeats = (s, a) => zoneList(s, a, featTiles(s), '_cFeat');
 const zB = (s, a, list) => { const z = zoneOf(s, a); return z ? list.filter(b => inZone(z, b.x, b.z)) : list; };   // buildings in the zone
 // a pet reserves the cell it walks to; s._rt keeps those cells, so letting go of them never searches the whole farm
 const reserve = (s, t, a) => { t.res = a.id; (s._rt || (s._rt = new Set())).add(t); };
 const releaseAll = (s, a) => { if (!s._rt) return; for (const t of s._rt) { if (t.res === a.id) t.res = null; if (!t.res) s._rt.delete(t); } };
 
+// Picks one ripe plot. a = the worker (the crops go in its hands); a = null is the player inside the greenhouse (the crops go straight to storage).
+function pickPlot(s, t, a) {
+  const c = cropById[t.crop.id], v = harvestValue(s, t), n = v.items;
+  const cr = t.crop; if (c.orchard) cr.f = 0; else t.crop = null;   // an orchard plant stays and ripens its next fruit
+  const got = []; for (let i = 0; i < n; i++) got.push(c.id);
+  for (let i = 0; i < v.treats; i++) got.push('treat');
+  if (a) a.carry.push(...got); else storeItems(s, got, null, true);
+  s.cropsFound[c.id] = true;
+  if (c.orchard) { /* stays as it is */ }
+  else if (c.regrow && (cr.hv | 0) < c.regrow - 1) t.crop = {id: cr.id, g: REGROW_G, wet: 0, q: cr.q | 0, m: cr.m.slice(), r: cr.r | 3, tw: 0, hv: (cr.hv | 0) + 1};   // Regrows: the crop stays at 60% for 3 harvests in all
+  else if (hasMut(cr, 'twin') && !cr.tw) t.crop ={id: cr.id, g: TWIN_G, wet: 0, q: cr.q | 0, m: cr.m.slice(), r: 1, tw: 1};   // Twin: regrows once
+  if (a) a._last = c.id;
+  t.sign = t.crop || canReplant(s) ? c.id : null;   // Seed Shed: the plot keeps its crop for the planters
+  t.lg = canReplant(s) ? cr.q | 0 : 0;   // lineage: only a Seed Shed replants, so only then the grade is kept
+  if (t.fert > 0) t.fert--;
+  if (a && a.kind === 'farmer') { a.held = c.id; act(a, 0.55, () => { a.held = null; }, 'lift'); }   // hold it up for a moment
+  const pc = a && a.kind !== 'farmer' && masteryPerk(s, 'pets') ? Math.round(v.coins * (MASTERY.pets - 1)) : 0;   // 100-star mark: pet harvests pay 10% more
+  s.coins += v.coins + pc; s.food += v.food; s.stats.harvested += n; s.stats.earned += v.coins + pc; logItem(s, c.id, n);
+  if (v.treats) logItem(s, 'treat', v.treats);
+  const al = almanacOf(s, c.id); al.n += n; al.q = Math.max(al.q, cr.q | 0); s.stats.bestGrade = Math.max(s.stats.bestGrade || 0, cr.q | 0);
+  if (c.trait === 'pet' && a && a.kind !== 'farmer' && a.st) { a.st.belly = Math.min(100, a.st.belly + PET_BITE); ev(s, {type: 'float', x: a.x, z: a.z - 0.4, text: yumText(), color: '#ffd166'}); }   // Pet snack: the picker eats a bite
+  addXP(s, 'farming', Math.round(v.xp * streakMul(s, c)), a); masteryCheck(s, false, c.id);
+  ev(s, {type: 'tile', x: t.x, z: t.z, what: 'pick'}); ev(s, {type: 'float', x: t.x + 1, z: t.z + 1, text: '+' + v.coins, color: '#ffd166'});
+}
+// The player picks a ripe plot with a tap, inside the greenhouse only (on the farm the farmer and the pets pick). true or false.
+export function harvestPlot(s, t) {
+  const p = t && t.soil ? plotAt(s, t.x, t.z) : null;
+  if (!p || !inGh(p.x) || !p.crop || !cropRipe(p.crop)) return false;
+  pickPlot(s, p, null); return true;
+}
 const JOBS = {
   harvest: {
     cat: 'farming', find: (s, a) => zPlots(s, a).some(ripe),
@@ -1808,26 +1878,7 @@ const JOBS = {
           reserve(s, t, a); go(a, t.x + 1, t.z + 1); this.picked += PLOT_YIELD;
           act(a, 0.45, () => {
             t.res = null; t._need = null; if (!t.crop || !cropRipe(t.crop)) return;
-            const c = cropById[t.crop.id], v = harvestValue(s, t), n = v.items;
-            const cr = t.crop; if (c.orchard) cr.f = 0; else t.crop = null;   // an orchard plant stays and ripens its next fruit
-            for (let i = 0; i < n; i++) a.carry.push(c.id);
-            for (let i = 0; i < v.treats; i++) a.carry.push('treat');
-            s.cropsFound[c.id] = true;
-            if (c.orchard) { /* stays as it is */ }
-            else if (c.regrow && (cr.hv | 0) < c.regrow - 1) t.crop = {id: cr.id, g: REGROW_G, wet: 0, q: cr.q | 0, m: cr.m.slice(), r: cr.r | 3, tw: 0, hv: (cr.hv | 0) + 1};   // Regrows: the crop stays at 60% for 3 harvests in all
-            else if (hasMut(cr, 'twin') && !cr.tw) t.crop ={id: cr.id, g: TWIN_G, wet: 0, q: cr.q | 0, m: cr.m.slice(), r: 1, tw: 1};   // Twin: regrows once
-            a._last = c.id;
-            t.sign = t.crop || canReplant(s) ? c.id : null;   // Seed Shed: the plot keeps its crop for the planters
-            t.lg = canReplant(s) ? cr.q | 0 : 0;   // lineage: only a Seed Shed replants, so only then the grade is kept
-            if (t.fert > 0) t.fert--;
-            if (a.kind === 'farmer') { a.held = c.id; act(a, 0.55, () => { a.held = null; }, 'lift'); }   // hold it up for a moment
-            const pc = a.kind !== 'farmer' && masteryPerk(s, 'pets') ? Math.round(v.coins * (MASTERY.pets - 1)) : 0;   // 100-star mark: pet harvests pay 10% more
-            s.coins += v.coins + pc; s.food += v.food; s.stats.harvested += n; s.stats.earned += v.coins + pc; logItem(s, c.id, n);
-            if (v.treats) logItem(s, 'treat', v.treats);
-            const al = almanacOf(s, c.id); al.n += n; al.q = Math.max(al.q, cr.q | 0); s.stats.bestGrade = Math.max(s.stats.bestGrade || 0, cr.q | 0);
-            if (c.trait === 'pet' && a.kind !== 'farmer' && a.st) { a.st.belly = Math.min(100, a.st.belly + PET_BITE); ev(s, {type: 'float', x: a.x, z: a.z - 0.4, text: yumText(), color: '#ffd166'}); }   // Pet snack: the picker eats a bite
-            addXP(s, 'farming', Math.round(v.xp * streakMul(s, c)), a); masteryCheck(s, false, c.id);
-            ev(s, {type: 'tile', x: t.x, z: t.z, what: 'pick'}); ev(s, {type: 'float', x: t.x + 1, z: t.z + 1, text: '+' + v.coins, color: '#ffd166'});
+            pickPlot(s, t, a);
           }, 'pick');
           return true;
         }
@@ -2379,9 +2430,8 @@ export function buySoilAll(s) {
   return n;
 }
 export const almanacOf = (s, id) => s.almanac[id] || (s.almanac[id] = {n: 0, q: 0, m: []});
-// is a Greenhouse (finished) within GREENHOUSE.range cells of the plot? (gap between the two footprints, any direction)
-export const greenhouseNear = (s, t) => readyOf(s, 'greenhouse').some(b => Math.max(0, b.x - (t.x + 1), t.x - (b.x + b.fw - 1), b.z - (t.z + 1), t.z - (b.z + b.fd - 1)) <= GREENHOUSE.range);
-export const gradeOpen = (s, t, q) => q <= 0 || (q === 3 ? greenhouseNear(s, t) : farmLevel(s) >= GRADES[q].fl);
+// the Special grade (3) rolls only inside the greenhouse
+export const gradeOpen = (s, t, q) => q <= 0 || (q === 3 ? inGh(t.x) : farmLevel(s) >= GRADES[q].fl);
 export const bestGrade = (s, t) => { let q = 0; for (let i = 1; i < 4; i++) if (gradeOpen(s, t, i)) q = i; return q; };
 // luck L of a plot and its parts [label, value]
 // `a` = the pet that plants (omit for the plot's own luck): a Joyful pet and the Green paw trait add luck at planting
@@ -2389,7 +2439,7 @@ export const bestGrade = (s, t) => { let q = 0; for (let i = 1; i < 4; i++) if (
 export function luckOf(s, t, a, c) {
   const lin = canReplant(s) ? t.lg || 0 : 0, fl = levelOf(s, 'farming'), parts = [[luckName('farming', {n: fl}), LUCK.perLevel * fl]];
   if (t.fert > 0) parts.push([luckName('fertilizer'), LUCK.fert]);
-  if (greenhouseNear(s, t)) parts.push([luckName('greenhouse'), GREENHOUSE.luck]);
+  if (inGh(t.x)) parts.push([luckName('greenhouse'), GREENHOUSE.luck]);
   if (s.arcade.beat.cab_drop) parts.push([ARCADE_BONUS.cab_drop.part, ARCADE_BONUS.cab_drop.luck]);   // arcade: beaten once, for good
   if (soilOf(t)) parts.push([luckName('soil', {n: soilOf(t)}), SOIL.luck * soilOf(t)]);
   if (lin) parts.push([luckName('lineage', {grade: GRADES[lin].name}), LUCK.lineage * lin]);
@@ -2418,7 +2468,7 @@ function rollMutations(s, t, c) {
     c.r |= 1 << i;
     for (let slot = c.m.length; slot < c.q; slot++) {
       const fq = forced(s, 'mutation');
-      if (fq === 'none' || (fq === undefined && rand(s) >= (c.wet > 0 || cropById[c.id].dry ? MUTATION.wet : MUTATION.dry))) continue;
+      if (fq === 'none' || (fq === undefined && rand(s) >= (c.wet > 0 || cropById[c.id].dry || inGh(t.x) ? MUTATION.wet : MUTATION.dry))) continue;
       const left = MUTATION_ORDER.filter(id => !c.m.includes(id)); if (fq !== undefined && !left.includes(fq)) continue;
       const lucky = cropById[c.id].trait === 'lucky' ? cropById[c.id].arg : null;   // Lucky: that mutation is x3 as likely when one is picked
       const m = fq !== undefined ? fq : pickW(s, left, id => MUTATIONS[id].w * (id === lucky ? LUCKY_MUL : 1));
@@ -2446,11 +2496,13 @@ export function streakMul(s, C) {
 }
 // crop growth speed from the Farming perk and the badges (the one place the Sprout Badge's growMul applies)
 const growRate = s => (hasPerk(s, 'farming', 1) ? 1.15 : 1) * badgeMods(s).growMul;
-// Night bloom crops grow x2 at night and x0.6 by day
-const nightMul = (s, C) => C.night ? (isNight(s.time) ? NIGHT_GROW : DAY_GROW) : 1;
+// Night bloom crops grow x2 at night and x0.6 by day; inside the greenhouse the hour never matters (always the night rate)
+const nightMul = (s, C, t) => C.night ? (isNight(s.time) || (t && inGh(t.x)) ? NIGHT_GROW : DAY_GROW) : 1;
+// inside the greenhouse everything grows GREENHOUSE.growMul x as fast
+const ghMul = t => inGh(t.x) ? GREENHOUSE.growMul : 1;
 // seconds of watered growth still needed
 export function timeLeft(s, t) {
-  const c = t.crop, C = cropById[c.id], rate = growRate(s) * nightMul(s, C) *(t.fert > 0 ? USES.fertilizer.boost : 1) * (hasMut(c, 'quick') ? QUICK_GROW : 1);
+  const c = t.crop, C = cropById[c.id], rate = growRate(s) * ghMul(t) * nightMul(s, C, t) *(t.fert > 0 ? USES.fertilizer.boost : 1) * (hasMut(c, 'quick') ? QUICK_GROW : 1);
   if (C.orchard) return c.g < 1 ? (1 - c.g) * C.grow / rate : (1 - c.f) * C.fruitEvery / rate;   // to mature, then to the next ripe fruit
   return (1 - c.g) * C.grow / rate;
 }
@@ -2464,23 +2516,24 @@ export function step(s, dt) {
     const C = cropById[c.id];
     if (C.orchard) {   // no water: it grows to mature (g = 1), then its fruit timer f runs to 1 and waits for a pick
       if (c.g >= 1 && c.f >= 1) continue;
-      const k = dt * grow * (t.fert > 0 ? USES.fertilizer.boost : 1);
+      const k = dt * grow * ghMul(t) * (t.fert > 0 ? USES.fertilizer.boost : 1);
       if (c.g < 1) { c.g = Math.min(1, c.g + k / C.grow); if (c.g >= 1) ev(s, {type: 'tile', x: t.x, z: t.z, what: 'grow'}); }
       else { c.f = Math.min(1, c.f + k / C.fruitEvery); if (c.f >= 1) ev(s, {type: 'tile', x: t.x, z: t.z, what: 'grow'}); }
       continue;
     }
     if (c.g >= 1) continue;
-    if ((c.wet > 0 || C.dry) && needMet(s, t, C, true)) {   // a Dry crop grows without water; a shade or bloom crop waits for its condition
-      const was = c.g; if (!C.dry) c.wet -= dt; c.g = Math.min(1, c.g + dt * grow * nightMul(s, C) * (t.fert > 0 ? USES.fertilizer.boost : 1) * (hasMut(c, 'quick') ? QUICK_GROW : 1) / C.grow);
+    const gh = inGh(t.x);   // inside the greenhouse the misters never let the soil dry
+    if ((c.wet > 0 || C.dry || gh) && needMet(s, t, C, true)) {   // a Dry crop grows without water; a shade or bloom crop waits for its condition
+      const was = c.g; if (!C.dry && !gh) c.wet -= dt; c.g = Math.min(1, c.g + dt * grow * ghMul(t) * nightMul(s, C, t) * (t.fert > 0 ? USES.fertilizer.boost : 1) * (hasMut(c, 'quick') ? QUICK_GROW : 1) / C.grow);
       if (c.q > 0) rollMutations(s, t, c);
-      if ((!C.dry && c.wet <= 0) || (was < 0.5 && c.g >= 0.5) || c.g >= 1) ev(s, {type: 'tile', x: t.x, z: t.z, what: 'grow'});
+      if ((!C.dry && !gh && c.wet <= 0) || (was < 0.5 && c.g >= 0.5) || c.g >= 1) ev(s, {type: 'tile', x: t.x, z: t.z, what: 'grow'});
     }
   }
   if (on('features')) featStep(s);
   if (on('builds')) for (const b of s.buildings) {
     if (!b.build) continue;
     b.build.t += dt;
-    if (b.build.t >= b.build.need) { delete b.build; ev(s, {type: 'built', id: b.id, kind: b.kind, x: b.x + b.fw / 2, z: b.z + b.fd / 2}); }
+    if (b.build.t >= b.build.need) { delete b.build; if (b.kind === 'greenhouse') ghEnsure(s); ev(s, {type: 'built', id: b.id, kind: b.kind, x: b.x + b.fw / 2, z: b.z + b.fd / 2}); }
   }
   if (on('builds')) for (const b of s.buildings) if (b.rb) { b.rb.t -= dt; if (b.rb.t <= 0) { delete b.rb; ev(s, {type: 'build', id: b.id}); } }
   if (on('stations')) for (const b of stationsOf(s)) stepStation(s, b, dt);
@@ -2509,7 +2562,7 @@ export function step(s, dt) {
 }
 
 // ---------- arcade cabinets (arcade.js is the roguelike run engine; this is the coins, the save and the bonuses) ----------
-// The run lives in s.arcade.run (saved, so a reload resumes it). Its floor game only moves while the cabinet screen is open (s._arcOpen).
+// Each cabinet keeps its own run in s.arcade.runs[cab] (saved, so a reload resumes it). A floor game only moves while its own cabinet screen is open (s._arcOpen = that cabinet's id).
 export const arcadeCost = s => playCost(farmLevel(s));
 export const arcadeCoinMul = s => 1 + (s.arcade.beat.cab_reels ? ARCADE_BONUS.cab_reels.coin : 0);   // Seed Reels cleared: harvest coins +5%
 export const arcadeXpBonus = s => s.arcade.beat.cab_hilo ? ARCADE_BONUS.cab_hilo.xp : 0;   // High or Low cleared: pet XP +10%
@@ -2518,26 +2571,25 @@ export function arcadeProblem(s, kind) {
   if (!CABS.includes(kind)) return t('sim.arcade.no_cabinet');
   if (!readyOf(s, kind)[0]) return t('sim.arcade.build_first');
   if (!CAB[kind].ready) return t('sim.arcade.repair');
-  const run = s.arcade.run;
-  return run && run.cab !== kind ? t('sim.arcade.other_run') : null;
+  return null;
 }
 // pays the price and starts a run at `heat` (at most the Heat you have unlocked on that cabinet); null if it started, else why not
 export function arcadeStart(s, kind, heat = 0) {
   const bad = arcadeProblem(s, kind); if (bad) return bad;
-  if (s.arcade.run) return t('sim.arcade.run_going');
+  if (s.arcade.runs[kind]) return t('sim.arcade.run_going');
   const cost = arcadeCost(s); if (s.coins < cost) return t('sim.arcade.no_coins');
   s.coins -= cost; startRun(s.arcade, kind, heat, cost, arcRand(s));
   ev(s, {type: 'arcade', what: 'start', cab: kind}); return null;
 }
 // the player's move in the open cabinet (see arcade.js act): true if it did something
-export function arcadeAct(s, what, arg) {
-  const r = arcAct(s.arcade, what, arg, arcRand(s)); if (!r) return false;
+export function arcadeAct(s, what, arg, cab = s._arcOpen) {   // cab: the cabinet whose run it is (the open one by default)
+  const r = arcAct(s.arcade, what, arg, arcRand(s), cab); if (!r) return false;
   arcEvents(s, r); return true;
 }
-export function arcadeOpen(s, on) { s._arcOpen = !!on; }
+export function arcadeOpen(s, cab) { s._arcOpen = cab || null; }   // the cabinet whose screen is open (null: none), the only one whose floor game moves
 function stepArcade(s, dt) {
-  if (!s._arcOpen || !s.arcade.run) return;
-  const r = arcStep(s.arcade, dt, arcRand(s)); if (r.length) arcEvents(s, r);
+  if (!s._arcOpen || !s.arcade.runs[s._arcOpen]) return;
+  const r = arcStep(s.arcade, dt, arcRand(s), s._arcOpen); if (r.length) arcEvents(s, r);
 }
 function arcEvents(s, list) {   // the coin prize is paid once, when the run ends
   for (const e of list) { if (e.t === 'end') s.coins += e.payout; ev(s, {...e, type: 'arcade', what: e.t}); }
@@ -2589,6 +2641,31 @@ function giveRing(s) {
   const c = BUILDINGS.ring.cost().coins; s.coins += c; s.notice.ring = c;
 }
 export const MIGRATIONS = {
+  34(s) {
+    // v35: every arcade cabinet keeps its own run (s.arcade.runs[cab]). The one old run (s.arcade.run) moves to its cabinet's slot.
+    const A = obj(s.arcade), old = A.run; delete A.run; A.runs = {};
+    if (old && typeof old === 'object' && typeof old.cab === 'string') A.runs[old.cab] = old;
+    s.arcade = A; s.v = 35;
+  },
+  33(s) {
+    // v34: one greenhouse with its own rooms inside. Keep the first built one (a finished one first) and remove the others; the n-th one was bought for
+    // cost(n), so each removed one gives its full price back (coins and materials) with one message (s.notice.greenhouse). normalize() opens the first bay.
+    const gs = arr(s.buildings).filter(b => b && b.kind === 'greenhouse');
+    if (gs.length > 1) {
+      const keep = gs.find(b => !b.build) || gs[0], c = BUILDINGS.greenhouse.cost; let coins = 0; const items = {};
+      gs.forEach((b, i) => {
+        if (b === keep) return;
+        const p = c(i); coins += p.coins; for (const k in p.items) items[k] = (items[k] || 0) + p.items[k];
+      });
+      const gone = new Set(gs.filter(b => b !== keep).map(b => b.id));
+      s.buildings = s.buildings.filter(b => !(b && gone.has(b.id)));
+      for (const t of arr(s.tiles)) if (t && gone.has(t.b)) t.b = 0;
+      s.coins = num(s.coins, 0, 0) + coins; s.items = obj(s.items); for (const k in items) s.items[k] = (Math.floor(num(s.items[k], 0, 0))) + items[k];
+      s.notice = {...obj(s.notice), greenhouse: {n: gone.size, coins}};
+    }
+    s.gh = {chunks: []};
+    s.v = 34;
+  },
   32(s) {
     // v33: a plot's cells know their corner (t.po), so a plot can start on any cell. Every older plot is on the even grid, and a soil
     // cell with no po is read as that (sparse saves have none to rewrite); a save with every cell listed gets its po written out.
@@ -2992,10 +3069,13 @@ export function normalize(s) {
   for (const k in s.lands) if (!s.chunks.includes(k)) delete s.lands[k];
   // an owned chunk with no known land type is meadow (never the map's type: that could take soil away from crops)
   for (const k of s.chunks) if (!LANDS[s.lands[k]]) { if (s.lands[k] !== undefined) orphan('lands', {k, land: s.lands[k]}); s.lands[k] = 'meadow'; }
+  // the greenhouse's bays (v34): plain ground, with the saved differences (soil, crops) put on them like on a farm chunk
+  s.gh = obj(s.gh);
+  s.gh.chunks = [...new Set(arr(s.gh.chunks).filter(k => typeof k === 'string' && /^-?\d+,-?\d+$/.test(k)).filter(k => { const [cx, cz] = k.split(',').map(Number); return ghCell(cx, cz); }))];
   if (Array.isArray(s.tiles)) {   // every cell written out (a hand-made save, or a test): the cells are used as they are
     s.tiles = s.tiles.filter(t => t && Number.isFinite(t.x) && Number.isFinite(t.z));
     index(s);
-    for (const k of s.chunks) {   // every owned chunk has all its cells
+    for (const k of [...s.chunks, ...s.gh.chunks]) {   // every owned chunk has all its cells
       const [cx, cz] = k.split(',').map(Number);
       for (let x = cx * CS; x < cx * CS + CS; x++) for (let z = cz * CS; z < cz * CS + CS; z++)
         if (!tileAt(s, x, z)) s.tiles.push(newTile(x, z));
@@ -3003,7 +3083,7 @@ export function normalize(s) {
     index(s);
   } else {   // v32: each chunk is made from the world seed, then the saved differences are put on it
     const cells = obj(s.cells); s.tiles = []; s.tidx = new Map();
-    for (const k of s.chunks) { const [cx, cz] = k.split(',').map(Number); expandChunk(s, cx, cz, cells[k]); }
+    for (const k of [...s.chunks, ...s.gh.chunks]) { const [cx, cz] = k.split(',').map(Number); expandChunk(s, cx, cz, cells[k]); }
     dirty(s);
   }
   delete s.cells;
@@ -3060,6 +3140,7 @@ export function normalize(s) {
   }
   fixPlots(s, orphan);
   fixGrassPlots(s);
+  ghEnsure(s);   // a farm with a finished greenhouse always has its first bay
   for (const b of s.buildings) if (b.kind === 'fishpond') b.farmer = b.farmer !== false; else delete b.farmer;
   s.notice = obj(s.notice); const dr = Math.floor(num(s.notice.dockRefund, 0, 0)); if (dr) s.notice.dockRefund = dr; else delete s.notice.dockRefund;   // one-time message for main.js
   for (const b of s.buildings) if (BUILDINGS[b.kind].station || b.kind === 'balloon') b.out = Array.isArray(b.out) ? b.out.filter(id => ITEMS[id]) : []; else delete b.out;

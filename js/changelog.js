@@ -8,6 +8,7 @@ const entry = (v, date) => {
   return {v, date, title: t(k + '.title'), items};
 };
 export const CHANGELOG = [
+  entry('1.32.0', '2026-11-29'),
   entry('1.31.0', '2026-11-29'),
   entry('1.30.0', '2026-11-28'),
   entry('1.29.2', '2026-11-28'),

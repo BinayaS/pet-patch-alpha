@@ -309,7 +309,7 @@ export function initArcadeUI(env) {
   K.snd = snd;
   const fx = makeFx(snd), HOLD = 0.9;   // HOLD: seconds the floor stays on screen under the stamp before the next screen
   const ui = {on: false, cab: null, tab: 'play', heat: 0, held: [], pf: 2, hudHtml: '', keyPane: '', keyPad: '', keyStrip: '', keyOwn: '', tip: '', sure: false, f: 2, lw: 0, lh: 0, lay: true, ph: '', endT: -1, auto: false, vG: null, v: {}, cu: [], shake: ''};
-  const st = () => env.s, runOf = () => { const r = st().arcade.run; return r && r.cab === ui.cab ? r : null; };
+  const st = () => env.s, runOf = () => ui.cab ? st().arcade.runs[ui.cab] : null;
   const mod = () => CAB[ui.cab];
   const setSize = () => { const z = (mod() && mod().size) || [160, 120]; W = z[0]; H = z[1]; if (cv.width !== W) cv.width = W; if (cv.height !== H) cv.height = H; };
 
@@ -317,15 +317,15 @@ export function initArcadeUI(env) {
     const s = st(), why = env.readOnly() ? t('arcade.toast.read_only') : S.arcadeProblem(s, kind);
     if (why) { A.ui('deny'); toast(t('arcade.toast.problem', {why})); return false; }
     ui.on = true; fx.reset(); fx.fast = false; ui.vG = null; ui.ph = ''; ui.endT = -1; ui.auto = false; ui.lay = true; ui.cab = kind; ui.tab = 'play'; ui.heat = Math.min(ui.heat, s.arcade.heat[kind]); ui.held = []; ui.keyPane = ui.keyPad = ui.keyStrip = ui.keyOwn = ''; ui.tip = ''; ui.sure = false;
-    S.arcadeOpen(s, true); root.classList.add('on'); $('arcTitle').textContent = BUILDINGS[kind].label.toUpperCase(); A.ui('open');
+    S.arcadeOpen(s, kind); root.classList.add('on'); $('arcTitle').textContent = BUILDINGS[kind].label.toUpperCase(); A.ui('open');
     setSize(); layout(); if (mod().warm) mod().warm(K); if (env.onOpen) env.onOpen(); frame(); return true;
   }
   function close() {
     if (!ui.on) return;
-    const r0 = st().arcade.run; if (r0 && r0.g) r0.g.ts = 1;
-    ui.on = false; showWorld(); S.arcadeOpen(st(), false); root.classList.remove('on'); A.ui('close'); env.save(); if (env.onClose) env.onClose();
+    const r0 = runOf(); if (r0 && r0.g) r0.g.ts = 1;   // a run left behind resumes at normal speed
+    ui.on = false; showWorld(); S.arcadeOpen(st(), null); root.classList.remove('on'); A.ui('close'); env.save(); if (env.onClose) env.onClose();
   }
-  const act = (what, arg) => S.arcadeAct(st(), what, arg);
+  const act = (what, arg) => S.arcadeAct(st(), what, arg, ui.cab);
 
   // Device pixels (the page is zoomed so one UI pixel = n device px, 2 CSS px): the board is drawn at k whole device px per art pixel, the largest k
   // that fits the screen (k >= 2 when possible, else 1). The chrome (title, tabs, strip, buttons, frame) is UI: --u is one UI pixel. The panes
@@ -464,8 +464,8 @@ export function initArcadeUI(env) {
   // ---------- one frame: the state may have changed (the sim ticks), so sync the DOM and draw the floor ----------
   function frame(fdt) {   // fdt = the game loop's frame dt (seconds); none when the cabinet opens
     if (!ui.on) return;
-    const s = st(), run = runOf(), other = s.arcade.run && !run;
-    if (other || !s.arcade.run && ui.cab && !CAB[ui.cab]) { close(); return; }
+    const s = st(), run = runOf();
+    if (ui.cab && !CAB[ui.cab]) { close(); return; }
     const raw = fdt > 0 ? Math.min(TEST ? 5 : 0.1, fdt) : 0, dt = raw * (fx.fast ? 3 : 1);   // the frame clock's even dt; a tap runs everything at 3x
     const phase = run ? run.phase : '';
     if (phase !== ui.ph) {   // a floor just ended: the stamp slams in over the frozen floor

@@ -49,7 +49,7 @@
   "data.building.yard.label": "Training yard",
   "data.building.yard.blurb": "Pets with the Training job practise here and level up faster than by working.",
   "data.building.greenhouse.label": "Greenhouse",
-  "data.building.greenhouse.blurb": "Plots within 4 cells grow better crops: +0.5 luck, and only here can a Special crop grow.",
+  "data.building.greenhouse.blurb": "One per farm. Step inside to grow plants that are faster, never dry and luckier. Some plants grow only in here.",
   "data.building.hive.label": "Beehive",
   "data.building.hive.blurb": "Bees make honey, and sometimes wax, from the orchard plants nearby. Better plants give better honey. Bee flower crops make them faster.",
   "data.building.quarry.label": "Quarry",
@@ -67,7 +67,7 @@
   "data.building.pond.label": "Pond",
   "data.building.pond.blurb": "A little pond with a lily pad.",
   "data.building.cab_drop.label": "Pebble Drop",
-  "data.building.cab_drop.blurb": "A peg-board run: 5 pebbles a floor, 8 floors, draft charms. Clear all 8 for lasting luck on every plot.",
+  "data.building.cab_drop.blurb": "A peg-board run: 10 pebbles a floor, 8 floors, draft charms. Clear all 8 for lasting luck on every plot.",
   "data.building.cab_reels.label": "Seed Reels",
   "data.building.cab_reels.blurb": "A seed-bag slot machine: 8 floors, grow your bag. Clear all 8 for more coins from harvests.",
   "data.building.cab_hilo.label": "High or Low",
@@ -890,5 +890,11 @@
   "data.logpage.trade.name": "Trade goods",
   "data.logpage.critters.name": "Critters",
   "data.logpage.pets.name": "Pets",
-  "data.logpage.full": "{name} page full"
+  "data.logpage.full": "{name} page full",
+  "data.crop.glasslily.name": "Glass Lily",
+  "data.crop.glasslily.desc": "A clear, pale lily that only opens under glass.",
+  "data.crop.emberpepper.name": "Ember Pepper",
+  "data.crop.emberpepper.desc": "A small pepper that glows like a coal. It needs a warm, still room.",
+  "data.crop.moonorchid.name": "Moon Orchid",
+  "data.crop.moonorchid.desc": "A violet orchid that blooms in the glow of the glasshouse, day and night."
 }

@@ -4,7 +4,7 @@
 // A run = 8 floors of one cabinet's game. Clear a floor (score >= target): chips for the overshoot, tickets, then a draft (pick 1 of 3
 // charms/pieces); a shop after floors 3 and 6. Miss: lose a heart (no hearts: the run ends), the floor is played again. Floor 8 is a
 // boss floor. Coins pay by the floors cleared. Tickets (kept forever) buy permanent unlocks at the Prize Counter; Heat 1-5 makes a
-// cabinet harder and pays more.
+// cabinet harder and pays more. Each cabinet keeps its own run in A.runs[cab] (frozen while its screen is closed); act/step take the cab.
 //
 // Each cabinet is its own module with this interface (arcade-peg.js, arcade-reels.js, arcade-cards.js):
 //   id, name, ready (false = under repair, cannot be played), targets[8] (base score to clear each floor; the par for chips when the cabinet has won(g)), bosses [{id,name,text}],
@@ -63,8 +63,8 @@ export const has = (A, id) => !!A.unlocks[id];
 
 // ---------- the saved shape: s.arcade ----------
 export function newArcade() {
-  const A = {tickets: 0, unlocks: {}, heat: {}, best: {}, plays: {}, clears: {}, beat: {}, codex: {}, run: null};
-  for (const c of CABS) { A.heat[c] = 0; A.best[c] = 0; A.plays[c] = 0; A.clears[c] = [0, 0, 0, 0, 0, 0]; A.beat[c] = false; A.codex[c] = {}; }
+  const A = {tickets: 0, unlocks: {}, heat: {}, best: {}, plays: {}, clears: {}, beat: {}, codex: {}, runs: {}};
+  for (const c of CABS) { A.heat[c] = 0; A.best[c] = 0; A.plays[c] = 0; A.clears[c] = [0, 0, 0, 0, 0, 0]; A.beat[c] = false; A.codex[c] = {}; A.runs[c] = null; }   // runs: one saved run per cabinet (null = none); a run keeps floor, hearts, chips, items, shop/draft and the floor game state
   return A;
 }
 const PHASES = ['kit', 'floor', 'floorend', 'draft', 'shop', 'won', 'lost'];
@@ -77,12 +77,14 @@ export function normalizeArcade(raw) {   // a loaded save: keep what is valid, d
     const cl = ob(o.clears)[c]; if (Array.isArray(cl)) for (let h = 0; h <= ARCADE.heatMax; h++) A.clears[c][h] = n(cl[h], 0, 1e9);
     const cx = ob(ob(o.codex)[c]); for (const id in cx) if (itemOf(c, id)) A.codex[c][id] = {seen: !!ob(cx[id]).seen, runs: n(ob(cx[id]).runs, 0, 1e9), best: n(ob(cx[id]).best, 0, ARCADE.floors)};
   }
-  const r = o.run;
-  if (r && typeof r === 'object' && CAB[r.cab] && CAB[r.cab].ready && PHASES.includes(r.phase) && Number.isFinite(r.floor) && r.floor >= 1 && r.floor <= ARCADE.floors && Array.isArray(r.items) && r.g && typeof r.g === 'object') A.run = r;
-  const cm = A.run && CAB[A.run.cab];
-  if (cm && cm.stale && cm.stale(A.run.g) && (A.run.phase === 'floor' || A.run.phase === 'floorend')) {   // a floor saved by an older version of its game: a new floor, no charge, no heart lost
-    let sd = A.run.floor * 131 + A.run.heat * 7 + 1; const rnd = () => { sd = (Math.imul(sd, 1664525) + 1013904223) >>> 0; return sd / 4294967296; };
-    A.run.target = Math.round(targetOf(A.run.cab, A.run.floor, A.run.heat)); A.run.g = cm.newFloor(ctxOf(A.run), rnd);   // the par may have changed with the new rules too
+  for (const c of CABS) {
+    const r = ob(o.runs)[c];
+    if (!(r && typeof r === 'object' && r.cab === c && CAB[c].ready && PHASES.includes(r.phase) && Number.isFinite(r.floor) && r.floor >= 1 && r.floor <= ARCADE.floors && Array.isArray(r.items) && r.g && typeof r.g === 'object')) continue;
+    A.runs[c] = r;
+    if (CAB[c].stale && CAB[c].stale(r.g) && (r.phase === 'floor' || r.phase === 'floorend')) {   // a floor saved by an older version of its game: a new floor, no charge, no heart lost
+      let sd = r.floor * 131 + r.heat * 7 + 1; const rnd = () => { sd = (Math.imul(sd, 1664525) + 1013904223) >>> 0; return sd / 4294967296; };
+      r.target = Math.round(targetOf(c, r.floor, r.heat)); r.g = CAB[c].newFloor(ctxOf(r), rnd);   // the par may have changed with the new rules too
+    }
   }
   return A;
 }
@@ -118,7 +120,7 @@ export function startRun(A, cab, heat, cost, rand) {
     rerolls: (h < 5 ? 1 : 0) + (has(A, 'reroll') ? 1 : 0), haggle: has(A, 'haggle'), jar: has(A, 'jar'), packs, bosses, items: [], removed: [],
     phase: 'floor', cleared: 0, tickets: 0, target: 0, res: null, offers: null, shop: null, payout: 0, g: null};
   if (has(A, 'pouch')) { const c = m.items.filter(i => i.pack === 0 && i.rar === 'common' && i.kind === 'charm'); if (c.length) { const it = pickBy(c, rand); run.items.push(it.id); seen(A, cab, it.id, false); } }
-  A.plays[cab]++; A.run = run;
+  A.plays[cab]++; A.runs[cab] = run;
   if (has(A, 'kit_' + cab) && m.kits.length) { run.phase = 'kit'; run.offers = m.kits.slice(); m.kits.forEach(id => seen(A, cab, id, false)); }
   else beginFloor(run, rand);
   return run;
@@ -159,13 +161,13 @@ function endRun(A, run, won, ev) {
 }
 
 // the player's action. Returns the events it caused (an array, maybe empty), or null when it does nothing.
-export function act(A, what, arg, rand) {
+export function act(A, what, arg, rand, cab) {   // cab: whose run it is for (not needed for a prize)
   const ev = [];
   if (what === 'prize') {   // a Prize Counter unlock: works with or without a run
     const p = prizeById[arg]; if (!p || A.unlocks[p.id] || A.tickets < p.cost) return null;
     A.tickets -= p.cost; A.unlocks[p.id] = true; ev.push({t: 'prize', id: p.id}); return ev;
   }
-  const run = A.run; if (!run) return null;
+  const run = A.runs[cab]; if (!run) return null;
   const m = CAB[run.cab];
   if (what === 'giveup') { if (run.phase === 'won' || run.phase === 'lost') return null; endRun(A, run, false, ev); return ev; }
   switch (run.phase) {
@@ -208,13 +210,13 @@ export function act(A, what, arg, rand) {
     }
     case 'won': case 'lost':
       if (what !== 'finish') return null;
-      A.run = null; return ev;
+      A.runs[run.cab] = null; return ev;
   }
   return null;
 }
 // time passes (the cabinet's animation: falling pebbles, spinning reels, flipping cards)
-export function step(A, dt, rand) {
-  const run = A.run; if (!run || run.phase !== 'floor') return [];
+export function step(A, dt, rand, cab) {
+  const run = A.runs[cab]; if (!run || run.phase !== 'floor') return [];
   const m = CAB[run.cab], ev = [];
   m.step(run.g, ctxOf(run), dt, rand);
   if (m.done(run.g)) floorEnd(A, run, ev);

@@ -12,7 +12,7 @@ import {t} from './text.js';
 //
 // act('fire', angle) runs the WHOLE shot at once on a fixed 120 Hz step (deterministic from (state, angle): no random numbers) and records every
 // position and every peg hit; the view plays that record back (g.pt is the playback clock, g.ts the view's time scale for hit-stop and slow motion).
-// The floor state `g` is plain JSON; g.v = 4 is the version of this board (an older saved board restarts as a new floor, see arcade.js stale()).
+// The floor state `g` is plain JSON; g.v = 5 is the version of this board (an older saved board restarts as a new floor, see arcade.js stale()).
 export const id = 'cab_drop', name = t('arcade.cab.cab_drop'), ready = true;
 export const size = [320, 240];   // this cabinet's screen is drawn at twice the density of the others (arcade-ui.js sizes the canvas)
 export const scoreWin = false;    // the score is not the goal: the engine asks won(g)
@@ -52,16 +52,17 @@ export const kits = ['heavy', 'paint', 'bombsq'];
 export const removable = () => [];   // no pieces to remove: the shop has no remove option here
 
 // ---------- the board (art pixels of the 320 x 240 screen, seconds) ----------
-const VER = 4, PX = 160, DY = 19, WL = 44, WR = 276, CEIL = 3;
-export const TCOUNT = [3, 4, 5, 6, 7, 8, 9, 10];   // target pegs on floors 1-8 (+1 per Heat level; round 6: they rise gently, were 1,2,6,12,14,16,18,16)
+const VER = 5, PX = 160, DY = 19, WL = 44, WR = 276, CEIL = 3;
+export const TCOUNT = [4, 5, 8, 11, 14, 17, 20, 22];   // target pegs on floors 1-8 (+1 per Heat level; was 3,4,5,6,7,8,9,10: the pegs are all reachable now, so more are needed)
 export const PEBBLES = 10;   // pebbles at the start of every floor (round 6: the same fresh count each floor; Thrift +1; was 16,16,10,5,4,3,4,3)
-const HARD = [-9, -9, -9, -2, 0, 0, 0, 0.5];   // how much each floor prefers hard target pegs (negative: easy ones)
-const SPREAD = [-1, -1, -1, 20, 28, 34, 36, 34];   // the least distance (art px) between two targets on floors 1-8: later floors spread them so one shot lights fewer; below 0 they gather round the easiest one
+const HARD = [-9, -9, -9, 0, 2, 3, 3, 4];   // how much each floor prefers hard target pegs (negative: easy ones)
+const SPREAD = [-1, -1, -1, 28, 44, 52, 56, 52];   // the least distance (art px) between two targets on floors 1-8: later floors spread them so one shot lights fewer; below 0 they gather round the easiest one
 export const GIFT_T = 3, GIFT_PTS = 600, MAXGIFT = 2;   // one shot that lights this many targets, or scores this many points, gives a free pebble (at most 2 a floor)
 export const LEFTPTS = 150, CLEARPTS = 100, CDG = 0.16;   // a won floor: 100 points, then every pebble left counts down into 150 points, one every 0.16 s (and 1 chip per 2)
-// physics: fixed 120 Hz step, a terminal speed so a pebble never skips a peg
-const H = 1 / 120, GRAV = 900, VMAX = 520, V0 = 380, RB = 3, REST = 0.6, WREST = 0.78, KICK = 300, MAXSTEPS = 120 * 16, SETTLE = 0.2, FIN = 1.1, AMAX = 1.25;
-const PIVX = 160, PIVY = 12, MUZ = 18, BY = 222, SLOT_Y = 226, EXIT = 246, SLOTN = 5, STUCK = 1.5, BSP = 50, MAXCATCH = 3;   // at most 3 free pebbles from the basket on one floor (a perfect player could otherwise chain them for ever)
+// physics: a fixed 120 Hz step run as SUB sub-steps (a pebble never tunnels), a terminal speed
+const H = 1 / 120, SUB = 2, GRAV = 1150, VMAX = 640, V0 = 460, RB = 3, REST = 0.6, WREST = 0.75, KICK = 360, MAXSTEPS = 120 * 16, SETTLE = 0.2, FIN = 1.1, AMAX = 1.5;   // was (no sub-steps) GRAV 900, VMAX 520, V0 380, REST 0.6, WREST 0.78, KICK 300, AMAX 1.25
+const PIVX = 160, PIVY = 12, MUZ = 18, BY = 222, SLOT_Y = 226, EXIT = 246, SLOTN = 5, STUCK = 1, BSP = 50, MAXCATCH = 3;   // at most 3 free pebbles from the basket on one floor (a perfect player could otherwise chain them for ever)
+const BL = 6, BRR = 2.6;   // a brick: a rounded bar, half length BL, half thickness BRR (a peg with a third number: its angle in steps of 22.5 degrees)
 const PR = {1: 3.3, 2: 3.3, 3: 3.3, 4: 3.3, 5: 3.3, 6: 3.6};   // peg radii
 const BASE = {1: 10, 2: 25, 3: 20, 4: 10, 5: 10, 6: 100};       // points of a hit before the chain multiplier
 const SLOTV = [100, 250, 1000, 250, 100];
@@ -88,22 +89,61 @@ const qp = (x, y) => [Math.round(x * 2) / 2, Math.round(y * 2) / 2];
 const line = (x0, y0, x1, y1, n) => Array.from({length: n}, (_, i) => qp(x0 + (x1 - x0) * i / (n - 1), y0 + (y1 - y0) * i / (n - 1)));
 const arc = (cx, cy, r, a0, a1, n) => Array.from({length: n}, (_, i) => qp(cx + r * Math.cos(a0 + (a1 - a0) * i / (n - 1)), cy + r * Math.sin(a0 + (a1 - a0) * i / (n - 1))));
 const PI = Math.PI;
+const brick = (x, y, th) => [...qp(x, y), ((Math.round(th / (PI / 8)) % 8) + 8) % 8];   // th: the bar's direction, any angle
+const bArc = (cx, cy, r, a0, a1, n) => Array.from({length: n}, (_, i) => { const a = a0 + (a1 - a0) * i / (n - 1); return brick(cx + r * Math.cos(a), cy + r * Math.sin(a), a + PI / 2); });
+const bLine = (x0, y0, x1, y1, n) => Array.from({length: n}, (_, i) => brick(x0 + (x1 - x0) * i / (n - 1), y0 + (y1 - y0) * i / (n - 1), Math.atan2(y1 - y0, x1 - x0)));
+const mir = pts => pts.map(q => q.length > 2 ? [320 - q[0], q[1], (8 - q[2]) % 8] : [320 - q[0], q[1]]);
+const wave = (y0, amp, ph, n, bricks) => { const f = x => y0 + amp * Math.sin((x - 60) / 200 * PI * 3 + ph), d = x => Math.atan(amp * 3 * PI / 200 * Math.cos((x - 60) / 200 * PI * 3 + ph)); return Array.from({length: n}, (_, i) => { const x = 60 + 200 * i / (n - 1); return bricks ? brick(x, f(x), d(x)) : qp(x, f(x)); }); };
 const spiral = () => { const o = []; let th = 0.6; while (th < 6 * PI) { const r = 12 + 70 * th / (6 * PI); o.push(qp(160 + r * Math.cos(th), 128 + r * Math.sin(th))); th += 21 / r; } return o; };
+const eye = cx => [qp(cx, 90)].concat(arc(cx, 90, 16, 0, 2 * PI * 5 / 6, 6));
+const crown = () => [qp(160, 92)].concat(arc(160, 92, 22, 0, 2 * PI * 6 / 7, 7), arc(160, 92, 46, 0, 2 * PI * 13 / 14, 14));
+// eight themed boards, one per floor (round pegs and bricks): orchard, rings, arches, waves, funnel, smile, spiral, tree
 const LAYOUTS = [
-  ['orchard', [].concat(...[0, 1, 2, 3, 4].map(i => line(i % 2 ? 90 : 76, 66 + 28 * i, i % 2 ? 230 : 244, 66 + 28 * i, i % 2 ? 7 : 8)))],
-  ['rings', [qp(160, 125)].concat(arc(160, 125, 26, 0, 2 * PI * 5 / 6, 6), arc(160, 125, 52, 0, 2 * PI * 13 / 14, 14), arc(160, 125, 80, 0, 2 * PI * 21 / 22, 22))],
-  ['columns', [].concat(...[84, 122, 160, 198, 236].map((x, c) => line(x, c % 2 ? 76 : 64, x, c % 2 ? 202 : 190, 7)))],
-  ['valley', [].concat(line(66, 52, 150, 154, 7), line(254, 52, 170, 154, 7), line(66, 92, 124, 162, 5), line(254, 92, 196, 162, 5), line(82, 192, 238, 192, 8), line(160, 56, 160, 120, 4))],
-  ['double_w', [].concat(line(66, 54, 104, 134, 5), line(104, 134, 160, 76, 5).slice(1), line(160, 76, 216, 134, 5).slice(1), line(216, 134, 254, 54, 5).slice(1), line(66, 104, 104, 184, 5), line(104, 184, 160, 126, 5).slice(1), line(160, 126, 216, 184, 5).slice(1), line(216, 184, 254, 104, 5).slice(1))],
-  ['smiles', [].concat(arc(160, 56, 40, 0.15 * PI, 0.85 * PI, 5), arc(160, 56, 72, 0.15 * PI, 0.85 * PI, 8), arc(160, 56, 104, 0.15 * PI, 0.85 * PI, 11), arc(160, 206, 38, 1.15 * PI, 1.85 * PI, 5), arc(160, 206, 70, 1.15 * PI, 1.85 * PI, 8))],
+  ['orchard', [].concat(...[0, 1, 2, 3, 4].map(i => line(i % 2 ? 90 : 76, 66 + 28 * i, i % 2 ? 230 : 244, 66 + 28 * i, i % 2 ? 7 : 8)), [brick(112, 206, -PI / 8), brick(208, 206, PI / 8)])],
+  ['rings', [qp(160, 125)].concat(arc(160, 125, 38, 0, 2 * PI * 9 / 10, 10), arc(160, 125, 66, 0, 2 * PI * 17 / 18, 18), bArc(160, 125, 88, 0.1, 0.1 + 2 * PI * 19 / 20, 20))],
+  ['arches', [].concat(...[88, 160, 232].map(cx => arc(cx, 184, 28, PI, 2 * PI, 6)), bArc(160, 190, 100, 1.15 * PI, 1.85 * PI, 9), line(80, 62, 240, 62, 9), line(112, 130, 208, 130, 5))],
+  ['waves', [].concat(wave(58, 9, 0, 13), wave(88, 9, 1.5, 9, true), wave(120, 9, 3, 13), wave(152, 9, 4.5, 9, true), wave(190, 9, 0.5, 13))],
+  ['funnel', [].concat(...[0, 1, 2, 3, 4, 5, 6].map(i => line(160 - 13 * (6 - i), 64 + 22 * i, 160 + 13 * (6 - i), 64 + 22 * i, 7 - i)), bLine(60, 64, 136, 196, 7), mir(bLine(60, 64, 136, 196, 7)))],
+  ['smile', [].concat(eye(118), eye(202), arc(160, 92, 52, 0.28 * PI, 0.72 * PI, 6), [qp(160, 112)], bArc(160, 92, 76, 0.18 * PI, 0.82 * PI, 9), bLine(92, 60, 138, 54, 3), mir(bLine(92, 60, 138, 54, 3)), arc(84, 150, 16, 0, 2 * PI * 5 / 6, 6), arc(236, 150, 16, 0, 2 * PI * 5 / 6, 6), line(104, 200, 216, 200, 8))],
   ['spiral', spiral()],
-  ['crossroads', [].concat(line(70, 54, 250, 198, 11), line(250, 54, 70, 198, 11).filter((_, i) => i !== 5), line(160, 56, 160, 92, 3), line(160, 160, 160, 196, 3), line(66, 126, 110, 126, 3), line(210, 126, 254, 126, 3))],
+  ['tree', [].concat(crown(), line(160, 142, 160, 204, 5), bLine(148, 150, 92, 124, 3), mir(bLine(148, 150, 92, 124, 3)), bLine(148, 178, 100, 166, 2), mir(bLine(148, 178, 100, 166, 2)), line(64, 206, 256, 206, 9), arc(160, 92, 74, 0.9 * PI, 1.4 * PI, 5), arc(160, 92, 74, 1.6 * PI, 2.1 * PI, 5))],
 ];
-const LAYS = LAYOUTS.map(([name, pts]) => {   // clip to the board, drop pegs that would touch another, sort by y
-  const P = [];
-  for (const q of pts.slice().sort((a, b) => a[1] - b[1] || a[0] - b[0])) if (q[0] >= 62 && q[0] <= 258 && q[1] >= 46 && q[1] <= 206 && P.every(o => Math.hypot(o[0] - q[0], o[1] - q[1]) > 15)) P.push(q);
-  P.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
-  return {name: t(`arcade.peg.layout.${name}`), P, B: P.map(q => Math.round(q[1] / DY))};
+// the shape tests: a round peg is a point, a brick a segment (UX, UY: its direction); near() puts the point of peg n nearest to (bx, by) into NR
+const NR = [0, 0];
+function near(Ly, n, ox, bx, by) {
+  const q = Ly.P[n]; let cx = q[0] + ox, cy = q[1];
+  if (q.length > 2) { const ux = Ly.UX[n], uy = Ly.UY[n], s = clamp((bx - cx) * ux + (by - cy) * uy, -BL, BL); cx += ux * s; cy += uy * s; }
+  NR[0] = cx; NR[1] = cy;
+}
+const drift = (b, dt) => {   // move the pebble, bounce it off the walls and the ceiling
+  b.x += b.vx * dt; b.y += b.vy * dt;
+  if (b.x < WL + RB) { b.x = WL + RB; b.vx = Math.abs(b.vx) * WREST; } else if (b.x > WR - RB) { b.x = WR - RB; b.vx = -Math.abs(b.vx) * WREST; }
+  if (b.y < CEIL + RB) { b.y = CEIL + RB; b.vy = Math.abs(b.vy) * WREST; }
+};
+// Every peg must be reachable by a DIRECT shot (every other peg gone): a bare pebble is flown at every aim (0.01 rad) and a peg stays only if at least 3 aims touch it, also with the
+// peg shifted 7 px either way (the Moving boss slides the pegs). So whatever has popped, no peg is out of reach. Returns, per peg, the aims that touch it at each shift.
+function reach(Ly) {
+  const P = Ly.P, n = P.length, hit = P.map(() => [0, 0, 0]), last = new Int16Array(3 * n).fill(-9999);
+  for (let a100 = -150; a100 <= 150; a100++) {
+    const a = a100 / 100, b = {x: PIVX + Math.sin(a) * MUZ, y: PIVY + Math.cos(a) * MUZ, vx: V0 * Math.sin(a), vy: V0 * Math.cos(a)};
+    for (let st = 0; st < 240 * 3 && b.y < EXIT; st++) {
+      b.vy = Math.min(b.vy + GRAV * H / SUB, VMAX); drift(b, H / SUB);
+      let lo = 0, hi = n; while (lo < hi) { const mid = (lo + hi) >> 1; if (P[mid][1] < b.y - 16) lo = mid + 1; else hi = mid; }
+      for (let q = lo; q < n && P[q][1] <= b.y + 16; q++) for (let o = 0; o < 3; o++) {
+        near(Ly, q, (o - 1) * 7, b.x, b.y); const rr = RB + (P[q].length > 2 ? BRR : 3.3) - 0.5;
+        if ((b.x - NR[0]) ** 2 + (b.y - NR[1]) ** 2 < rr * rr && last[3 * q + o] !== a100) { last[3 * q + o] = a100; hit[q][o]++; }
+      }
+    }
+  }
+  return hit;
+}
+const shapes = P => ({P, UX: P.map(q => q.length > 2 ? Math.cos(q[2] * PI / 8) : 0), UY: P.map(q => q.length > 2 ? Math.sin(q[2] * PI / 8) : 0)});
+const LAYS = LAYOUTS.map(([name, pts]) => {   // clip to the board, drop pegs that would touch another, sort by y, then drop what no direct shot reaches
+  const C = [];
+  for (const q of pts.slice().sort((a, b) => a[1] - b[1] || a[0] - b[0])) if (q[0] >= 58 && q[0] <= 262 && q[1] >= 40 && q[1] <= 208 && C.every(o => Math.hypot(o[0] - q[0], o[1] - q[1]) > (o.length > 2 || q.length > 2 ? 13 : 15))) C.push(q);
+  C.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+  const hit = reach(shapes(C)), P = C.filter((_, i) => Math.min(...hit[i]) >= 3), Ly = shapes(P);
+  return {name: t(`arcade.peg.layout.${name}`), P, UX: Ly.UX, UY: Ly.UY, B: P.map(q => Math.round(q[1] / DY))};
 });
 export const layoutName = g => LAYS[g.lay].name;
 export const layoutSizes = () => LAYS.map(l => l.P.length);
@@ -113,28 +153,27 @@ function board(c, lay, nT) {   // a floor with every peg plain (kind 1); newFloo
   return {v: VER, lay, m, t: 0, mt: 0, mt0: 0, bt: 0, bt0: 0, pt: 0, endT: 0, ts: 1, fin: 0, cd: 0, aim: 0, left: m.pebbles, n: 0, seeds: 0, catches: 0, gifts: 0, gf: 0, st: 0, sp: 0, rem: 0, cdt: 0, score: 0, tl: nT, tot: nT, won: false, wonT: -1, cb: 0, air: [], pegs: Array(n).fill(1), lit: Array(n).fill(0), over: false,
     mv: c.bosses.includes('moving'), shrink: c.bosses.includes('shrink'), fog: c.bosses.includes('fog')};
 }
-// How hard each peg is to hit as a target: the number of aimed angles (a 0.02 rad grid) that light it on a full board (made once per layout; no random numbers).
-// 0 = no aimed shot reaches it: it is never a target. A floor leans towards easy or hard pegs by HARD.
+// How hard each round peg is to hit as a target: the number of aimed angles (a 0.025 rad grid) that light it on a full board (made once per layout; no random numbers).
+// A floor leans towards easy or hard pegs by HARD. (Every peg of a layout is reachable by a direct shot: see reach().)
 const REACH = [];
 function reachOf(lay) {
   if (REACH[lay]) return REACH[lay];
-  const g = board({floor: lay + 1, heat: 0, bosses: [], items: []}, lay, 1), n = g.pegs.length, out = [];
-  for (let p = 0; p < n; p++) {
-    const h = {...g, pegs: Array(n).fill(1), lit: Array(n).fill(0), tl: 1, tot: 1}; h.pegs[p] = 6;
-    let cnt = 0; for (let k = 0; k <= 120; k++) if (simulate(h, -1.2 + k * 0.02).tl > 0) cnt++;
-    out.push(cnt);
+  const g = board({floor: lay + 1, heat: 0, bosses: [], items: []}, lay, 1), n = g.pegs.length, out = Array(n).fill(0);
+  for (let k = 0; k <= 120; k++) {
+    const h = {...g, pegs: g.pegs.slice(), lit: g.lit.slice(), air: []}; shoot(h, aimOf(-1.5 + k * 0.025), false);
+    for (const e of h.air[0].ev) if (!e.free) out[e.p]++;
   }
-  const rank = out.map((v, i) => out.filter(w => w > v).length / Math.max(1, n - 1));   // 0 = the easiest peg ... 1 = the hardest
+  const rank = out.map(v => out.filter(w => w > v).length / Math.max(1, n - 1));   // 0 = the easiest peg ... 1 = the hardest
   return (REACH[lay] = {cnt: out, hard: rank});
 }
 export function newFloor(c, rand) {
-  const lay = (c.floor - 1) % LAYS.length, P = LAYS[lay].P, n = P.length, m = mods(c.items, c.floor), R = reachOf(lay);
+  const lay = (c.floor - 1) % LAYS.length, P = LAYS[lay].P, Ly = LAYS[lay], m = mods(c.items, c.floor), R = reachOf(lay), rnd = P.map((_, i) => i).filter(i => P[i].length < 3), n = rnd.length;
   const nT = Math.min(n - (m.gold + m.bomb + 3 + m.seedN) - 3, TCOUNT[Math.min(7, c.floor - 1)] + c.heat), w = HARD[Math.min(7, c.floor - 1)];
   const g = board(c, lay, nT);
-  // the targets: each floor leans easy (many aimed angles reach the peg) or hard (few do); the other pegs take the rest in a random order
-  const key = P.map((q, i) => R.cnt[i] ? rand() + w * R.hard[i] : -9), all = P.map((_, i) => i).sort((a, z) => key[z] - key[a]), sp = SPREAD[Math.min(7, c.floor - 1)], pick = [];
+  // the targets and the special pegs sit on round pegs only (a brick is always a plain peg): each floor leans easy (many aimed angles reach the peg) or hard (few do)
+  const key = P.map((q, i) => rand() + w * R.hard[i]), all = rnd.slice().sort((a, z) => key[z] - key[a]), sp = SPREAD[Math.min(7, c.floor - 1)], pick = [];
   if (sp < 0) { const f = all[0]; all.sort((a, z) => Math.hypot(P[a][0] - P[f][0], P[a][1] - P[f][1]) - Math.hypot(P[z][0] - P[f][0], P[z][1] - P[f][1])); }   // an easy floor: the targets sit together round the easiest one
-  for (const i of all) if (pick.length < nT && key[i] > -5 && pick.every(j => Math.hypot(P[i][0] - P[j][0], P[i][1] - P[j][1]) >= sp)) pick.push(i);   // best first, each at least `sp` from the others
+  for (const i of all) if (pick.length < nT && pick.every(j => Math.hypot(P[i][0] - P[j][0], P[i][1] - P[j][1]) >= sp)) pick.push(i);   // best first, each at least `sp` from the others
   for (const i of all) if (pick.length < nT && !pick.includes(i)) pick.push(i);   // a crowded board: fill up without the spacing
   const rest = all.filter(i => !pick.includes(i));
   for (let k = rest.length - 1; k > 0; k--) { const j = Math.floor(rand() * (k + 1)); [rest[k], rest[j]] = [rest[j], rest[k]]; }
@@ -180,35 +219,38 @@ function hit(g, b, p, px, py, k0, T, bodies, st) {
   }
 }
 // gravity, walls, then the pegs near the pebble: returns the peg it bounced off (lit or not), or null
-function collide(g, b, T) {
-  b.vy = Math.min(b.vy + GRAV * H, VMAX);
-  if (g.m.magnet && b.y > 150 && !g.won) b.vx += (basketX(g, g.bt0 + T) - b.x) * 0.9 * H;
-  b.x += b.vx * H; b.y += b.vy * H; b.wall = false;
-  if (b.x < WL + RB) { b.x = WL + RB; b.vx = Math.abs(b.vx) * WREST; b.wall = true; } else if (b.x > WR - RB) { b.x = WR - RB; b.vx = -Math.abs(b.vx) * WREST; b.wall = true; }
-  if (b.y < CEIL + RB) { b.y = CEIL + RB; b.vy = Math.abs(b.vy) * WREST; b.wall = true; }
+function collide(g, b, T, dt) {
+  b.vy = Math.min(b.vy + GRAV * dt, VMAX);
+  if (g.m.magnet && b.y > 150 && !g.won) b.vx += (basketX(g, g.bt0 + T) - b.x) * 0.9 * dt;
+  drift(b, dt);
   if (b.y > b.maxY + 12) { b.maxY = b.y; b.prog = Math.max(b.prog, T); }
-  const Ly = LAYS[g.lay], P = Ly.P, y0 = b.y - RB - 4;
+  const Ly = LAYS[g.lay], P = Ly.P, y0 = b.y - RB - 16;
   let lo = 0, hi = P.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (P[mid][1] < y0) lo = mid + 1; else hi = mid; }
-  for (let n = lo; n < P.length && P[n][1] <= b.y + RB + 4; n++) {
+  for (let n = lo; n < P.length && P[n][1] <= b.y + RB + 16; n++) {
     const k = g.pegs[n]; if (!k) continue;
-    const px = P[n][0] + offOf(g, Ly.B[n], g.mt0 + T), py = P[n][1], dx = b.x - px, dy = b.y - py, rr = RB + PR[k], d2 = dx * dx + dy * dy;
+    const ox = offOf(g, Ly.B[n], g.mt0 + T), br = P[n].length > 2; near(Ly, n, ox, b.x, b.y);
+    const px = NR[0], py = NR[1], dx = b.x - px, dy = b.y - py, rr = RB + (br ? BRR : PR[k]), d2 = dx * dx + dy * dy;
     if (d2 >= rr * rr) continue;
-    const d = Math.sqrt(d2), nx = d > 1e-6 ? dx / d : 0, ny = d > 1e-6 ? dy / d : -1;
+    const d = Math.sqrt(d2), nx = d > 1e-6 ? dx / d : 0, ny = d > 1e-6 ? dy / d : -1;   // the surface normal (for a brick: from the nearest point of the bar)
     b.x = px + nx * rr; b.y = py + ny * rr;
     const vn = b.vx * nx + b.vy * ny;
-    if (vn < 0) { b.vx -= (1 + REST) * vn * nx; b.vy -= (1 + REST) * vn * ny; }
+    if (vn < 0) {
+      b.vx -= (1 + REST) * vn * nx; b.vy -= (1 + REST) * vn * ny;
+      const j = ((n * 7 + b.k) % 5 - 2) * 0.015, cj = Math.cos(j), sj = Math.sin(j), vx = b.vx;   // a small spread (no random numbers: it follows the peg and the step) so a bounce is never a dead mirror
+      b.vx = vx * cj - b.vy * sj; b.vy = vx * sj + b.vy * cj;
+    }
     if (Math.abs(b.vx) + Math.abs(b.vy) < 12) b.vx += (n % 2 ? 1 : -1) * 25;   // never rests on a peg
-    return {p: n, px, py, k};
+    return {p: n, px: P[n][0] + ox, py, k};
   }
   return null;
 }
-// a pebble with no progress for 1.5 s: the lit pegs it touches clear early so it can fall
+// a pebble with no progress for 1 s: the lit pegs it touches clear early so it can fall
 function unstick(g, b, T, e0) {
   let n = 0; const Ly = LAYS[g.lay], P = Ly.P;
   for (let p = 0; p < P.length; p++) {
-    if (!g.lit[p] || !g.pegs[p] || Math.abs(b.y - P[p][1]) > 14) continue;
-    const px = P[p][0] + offOf(g, Ly.B[p], g.mt0 + T), dx = b.x - px, dy = b.y - P[p][1];
-    if (dx * dx + dy * dy < (RB + PR[g.pegs[p]] + 4) ** 2) { b.ev.push({t: r1(T * 1000) / 1000, p, k: g.pegs[p], free: true, x: r1(px), y: P[p][1]}); g.pegs[p] = 0; g.lit[p] = 0; n++; }
+    if (!g.lit[p] || !g.pegs[p] || Math.abs(b.y - P[p][1]) > 20) continue;
+    const ox = offOf(g, Ly.B[p], g.mt0 + T); near(Ly, p, ox, b.x, b.y); const dx = b.x - NR[0], dy = b.y - NR[1];
+    if (dx * dx + dy * dy < (RB + (P[p].length > 2 ? BRR : PR[g.pegs[p]]) + 4) ** 2) { b.ev.push({t: r1(T * 1000) / 1000, p, k: g.pegs[p], free: true, x: r1(P[p][0] + ox), y: P[p][1]}); g.pegs[p] = 0; g.lit[p] = 0; n++; }
   }
   if (!n) b.vx += (b.x < PX ? 1 : -1) * 40;
   b.prog = T;
@@ -231,8 +273,7 @@ function shoot(g, angle, rec) {
       const b = bodies[q]; if (b.done) continue; any = true;
       if (T < b.t0 - 1e-9 || b.bs === st) continue;
       if (!b.k) { b.k = 1; if (rec) b.path.push(r1(b.x), r1(b.y)); continue; }
-      const c = collide(g, b, T);
-      if (c && !g.lit[c.p]) hit(g, b, c.p, c.px, c.py, c.k, T, bodies, st);
+      for (let u = 0; u < SUB; u++) { const c = collide(g, b, T, H / SUB); if (c && !g.lit[c.p]) hit(g, b, c.p, c.px, c.py, c.k, T, bodies, st); }
       b.k++; if (rec) b.path.push(r1(b.x), r1(b.y));
       settle(g, b, T);
       if (!b.done && T - b.prog > STUCK) unstick(g, b, T);
@@ -275,7 +316,7 @@ export function step(g, c, dt, rand) {
     if (all && g.pt >= g.endT + SETTLE) {
       if (g.cb) { g.score += g.cb; g.cb = 0; }
       for (let p = 0; p < g.pegs.length; p++) if (g.lit[p]) { g.pegs[p] = 0; g.lit[p] = 0; }   // the lit pegs pop away
-      g.air = []; g.cd = 0.05;
+      g.air = []; g.cd = 0.05; rescue(g);
     }
   } else g.bt += ds;
   if (g.over) {
@@ -286,6 +327,14 @@ export function step(g, c, dt, rand) {
     }
   } else if (!g.air.length && (g.won || g.left <= 0)) { g.over = true; g.fin = g.won ? 1 + CDG * g.left : FIN; g.cdt = -0.5; }
 }
+// Safety net: every peg is reachable by a direct shot, so this should never fire. If, with 1 or 2 targets left, no aimed angle lights any of them on the board as it is now,
+// the first of those targets counts as lit (a free hit) so the floor can never be stuck.
+function rescue(g) {
+  if (g.over || g.tl < 1 || g.tl > 2 || g.left < 1) return;
+  for (let k = -75; k <= 75; k++) if (simulate(g, k * 0.02).tl > 0) return;
+  const p = g.pegs.indexOf(6); if (p < 0) return;
+  g.pegs[p] = 1; g.tl--; g.st++; if (g.tl === 0) { g.won = true; g.wonT = 0; g.cb = CLEARPTS; g.rem = g.left; }
+}
 // what a shot at this angle would do now, without changing the floor (for bots and tests): {tl: targets lit, pts, won, left}
 export function simulate(g, angle) {
   const h = {...g, pegs: g.pegs.slice(), lit: g.lit.slice(), air: [], aim: angle}, tl0 = g.tl;
@@ -293,17 +342,6 @@ export function simulate(g, angle) {
   let pts = 0; for (const b of h.air) pts += b.val;
   return {tl: tl0 - h.tl, pts: pts + (h.won ? h.cb + h.left * LEFTPTS : 0), won: h.won, left: h.left};
 }
-// the aim guide: the way a pebble fired at this angle goes until its first contact with a peg or a wall (points every 2 steps, the last one is the contact)
-export function guide(g, angle) {
-  const b = mk(0, angle, false), out = [], h = {...g, mt0: g.mt, bt0: g.bt};
-  for (let st = 1; st <= 160; st++) {
-    const c = collide(h, b, st * H), end = c || b.wall || b.y > BY;
-    if (st % 2 === 0 || end) out.push(b.x, b.y);
-    if (end) break;
-  }
-  return out;
-}
-
 // ---------- the view (320 x 240) ----------
 // pegs: 1 blue, 2 gold, 3 bomb, 4 bounce, 5 seed, 6 target (an acorn). Palettes: rim, dark, mid, light, spark.
 const PAL = {
@@ -322,6 +360,14 @@ function discSprite(c, pal, lit) {   // a 7 x 7 shaded round peg with a 1 px hig
   }
   dot(c, 3, 3, lit ? '#ffffff' : pal[4]);
   if (lit) { for (const [x, y] of [[4, 0], [3, 0], [5, 0], [4, 8], [3, 8], [5, 8], [0, 4], [0, 3], [0, 5], [8, 4], [8, 3], [8, 5]]) dot(c, x, y, '#ffffff'); }
+}
+function brickSprite(c, k, lit) {   // a 19 x 19 shaded bar (a rounded rod, half length BL) at angle k x 22.5 degrees: its own pixel drawing for each angle, never a rotated sprite
+  const th = k * PI / 8, ux = Math.cos(th), uy = Math.sin(th), pal = PAL[1];
+  for (let y = 0; y < 19; y++) for (let x = 0; x < 19; x++) {
+    const dx = x + 0.5 - 9.5, dy = y + 0.5 - 9.5, s = clamp(dx * ux + dy * uy, -BL, BL), ex = dx - ux * s, ey = dy - uy * s, d = Math.hypot(ex, ey); if (d > BRR + 0.45) continue;
+    const l = (-ex * 0.55 - ey * 0.75) / (BRR + 0.4);
+    dot(c, x, y, d > BRR - 0.55 ? (lit ? '#ffffff' : pal[0]) : lit ? (l > 0.2 ? '#ffffff' : '#dce8ff') : l > 0.35 ? pal[3] : l > -0.2 ? pal[2] : pal[1]);
+  }
 }
 function markSprite(c, k, lit) {   // the small mark that tells a special peg apart
   const m = lit ? '#ffffff' : '#fff';
@@ -509,6 +555,7 @@ const spDef = (key, w, h, paint) => SPK[key] = {key, w, h, paint};
 for (const k of [1, 2, 3, 4, 5, 6]) spDef('glow' + k, 20, 20, c => glowSprite(c, GLOW[k] || '#ffffff'));
 for (const lit of [false, true]) spDef('acorn' + (lit ? 'L' : ''), 9, 12, c => acornSprite(c, lit));
 for (const k of [1, 2, 3, 4, 5]) for (const lit of [false, true]) spDef('peg' + k + (lit ? 'L' : ''), 9, 9, c => { discSprite(c, PAL[k], lit); markSprite(c, k, lit); });
+for (let k = 0; k < 8; k++) for (const lit of [false, true]) spDef('brick' + k + (lit ? 'L' : ''), 19, 19, c => brickSprite(c, k, lit));
 spDef('acornD', 9, 12, c2 => { c2.globalAlpha = 0.9; acornSprite(c2, false); });
 spDef('pebble', 6, 6, pebbleSprite); spDef('mount', 30, 20, baseSprite); spDef('pegbg', 320, 240, bgSprite);
 for (let f = 0; f < LA; f++) spDef('bar' + f, 56, 44, c2 => barrelSprite(c2, (f - (LA - 1) / 2) / ((LA - 1) / 2) * AMAX));
@@ -524,10 +571,11 @@ export function warm(K) {
   const C = K.C; for (const col of [C.ink, C.gold, C.dim, C.green, C.red]) { K.warmText('small', col, WARM()); K.warmText('body', col, '0123456789+x.'); }
   K.warmText('small', '#3a2460', '0123456789'); K.warmText('body', '#ffd166', ['clear', 'boss', 'miss'].map(k => t(`arcade.ui.stamp.${k}`)).join('') + t('arcade.ui.score', {n: ''}) + '0123456789');
 }
-function pegDraw(K, g2, x, y, k, lit, age, now, ph) {
-  if (lit && !K.low) { OG.alpha = 0.45 + 0.15 * Math.sin(now * 6 + ph); spk(K, g2, 'glow' + k, x, y, OG); }
+function pegDraw(K, g2, x, y, k, lit, age, now, ph, br) {
+  if (lit && !K.low && br < 0) { OG.alpha = 0.45 + 0.15 * Math.sin(now * 6 + ph); spk(K, g2, 'glow' + k, x, y, OG); }
   const o = lit && age < 0.09 ? OF : undefined;
-  if (k === 6) spk(K, g2, 'acorn' + (lit ? 'L' : ''), x, y, o);
+  if (br >= 0) spk(K, g2, 'brick' + br + (lit ? 'L' : ''), x, y, o);
+  else if (k === 6) spk(K, g2, 'acorn' + (lit ? 'L' : ''), x, y, o);
   else spk(K, g2, 'peg' + k + (lit ? 'L' : ''), x, y, o);
 }
 export function draw(g2, g, c, info, K) {
@@ -538,7 +586,7 @@ export function draw(g2, g, c, info, K) {
   for (let n = 0; n < g.pegs.length; n++) {
     const h = hp[n], base = g.pegs[n], k = h ? h.k : pend[n] || base; if (!k) continue;
     const px = Math.round(pegX(g, n)), py = Math.round(pegY(g, n)), lit = !!h;
-    pegDraw(K, g2, px, py, k, lit, h ? h.t : 9, now, n * 3);
+    pegDraw(K, g2, px, py, k, lit, h ? h.t : 9, now, n * 3, LAYS[g.lay].P[n].length > 2 ? LAYS[g.lay].P[n][2] : -1);
     if (!lit && k === 6) { if (hd.tl === 1) lastT = [px, py]; if (Math.floor((now * 0.7 + n * 0.31 * 4) % 1 * 9) === 0) { R(g2, '#fff', px + 3, py - 5, 1, 1); R(g2, '#ffffff88', px + 4, py - 5, 1, 1); } }
     else if (!lit && k > 1 && Math.floor((now * 0.8 + n * 0.37 * 5) % 1 * 10) === 0) { R(g2, '#fff', px + 2, py - 3, 1, 1); }
   }
@@ -557,13 +605,11 @@ export function draw(g2, g, c, info, K) {
     }
     R(g2, C.line, WR - 1, SLOT_Y - 1, 1, 13);
   }
-  // the launcher: the barrel frame nearest the aim, the dome over its root, the waiting pebble and the aim guide
+  // the launcher: the barrel frame nearest the aim, the dome over its root, the waiting pebble
   const fr = Math.round(clamp(g.aim / AMAX, -1, 1) * (LA - 1) / 2) + (LA - 1) / 2, fa = (fr - (LA - 1) / 2) / ((LA - 1) / 2) * AMAX;
   spk(K, g2, 'bar' + fr, PIVX, PIVY + 10);
   spk(K, g2, 'mount', PIVX, PIVY - 2);
   if (!g.over && g.left > 0 && !g.air.length) {
-    const pts = guide(g, g.aim), ph = Math.floor(now * 14) % 3, nq = pts.length / 2;
-    for (let q = 1; q < nq; q++) { const x = pts[2 * q], y = pts[2 * q + 1], end = q === nq - 1; if (!end && (q + ph) % 3 === 0) continue; g2.globalAlpha = end ? 0.9 : Math.max(0.35, 1 - q / nq * 0.6); R(g2, '#fff', Math.round(x) - 1, Math.round(y) - 1, 2, 2); } g2.globalAlpha = 1;
     spk(K, g2, 'pebble', PIVX + Math.sin(fa) * MUZ, PIVY + Math.cos(fa) * MUZ);
   }
   for (const b of g.air) {   // the pebbles: a short smooth trail, then the ball

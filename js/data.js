@@ -104,8 +104,14 @@ export const FLOWERS = ['red', 'yellow', 'white', 'blue'];   // flower variants,
 const grow = (base, k) => n => Math.round(base * Math.pow(k, n));
 // A building's price when n of its kind exist (sites count): coins and every material cost base x g^n. Only one-of-a-kind buildings keep a `max`.
 const scaled = (coins, g, n, items) => ({coins: grow(coins, g)(n), ...(items ? {items: Object.fromEntries(Object.entries(items).map(([id, q]) => [id, Math.ceil(q * Math.pow(g, n) - 1e-9)]))} : {})});
-// Greenhouse: plots within `range` cells (counted from the building's edge, any direction) get +luck and may grow Special crops.
-export const GREENHOUSE = {range: 4, luck: 0.5};
+// Greenhouse (v34): one per farm. Its inside is its own place (its bays are chunks far from the farm, see GH_CX). Everything planted inside grows
+// growMul x as fast, ignores the time of day (a Night bloom crop always grows at its night rate), never dries (misters) and gets +luck; the Special
+// grade (3) can only roll inside. Some crops (`gh: true`) can only be planted inside.
+export const GREENHOUSE = {growMul: 1.25, luck: 0.5};
+// The inside starts as one bay (a chunk like the first island) and grows to 3x3 bays. Bay k = bays bought after the first. The bays are chunks (GH_CX + 0..2, 0..2);
+// the first is the middle one (GH_CX + 1, 1), so it can grow every way. Far from the farm (GH_CX x 10 cells) so the two never meet.
+export const GH_CX = 400, GH_GRID = 3, GH_FIRST = [GH_CX + 1, 1];
+export const GH_BAY = {coins: k => Math.round(1500 * Math.pow(1.5, k)), items: k => ({plank: 12 + 6 * k, stone: 10 + 5 * k, iron: 3 + 2 * k})};
 // Landmarks (v1.30, the late-game coin sink): grand decor you can build up to LM_MAX of, each copy dearer than the last (price x LM_STEP). Every finished one adds its
 // buff on top of its charm: xp = more Farm XP from every source, walk = pets walk faster (a fraction, so 0.01 = 1%). Prices are coins plus a few stone, planks,
 // bricks and gems, so the coins are the sink: the first copies open at Farm level 26 to 47 (UNLOCKS) when a farm has about that much, the dear later copies keep
@@ -137,7 +143,7 @@ export const BUILDINGS = {
   balloon: {art: G(5, 7), fw: 2, fd: 2, max: 1, cost: () => ({coins: 1500, items: {plank: 8}}), time: () => 60},
   ring:   {art: G(6, 7), fw: 2, fd: 2, max: 1, cost: () => ({coins: 1000, items: {plank: 6, stone: 4}}), time: () => 45},
   yard:   {art: G(3, 7), fw: 2, fd: 2, max: 1, cost: () => ({coins: 800, items: {plank: 4, stone: 4}}), time: () => 40},
-  greenhouse: {art: ['farmprops16', 16, 1, 3], fw: 2, fd: 2, cost: n => ({coins: grow(900, 1.8)(n), items: {plank: 6 + 4 * n, stone: 4 + 2 * n}}), time: grow(45, 1.25), range: GREENHOUSE.range},
+  greenhouse: {art: ['farmprops16', 16, 1, 3], fw: 2, fd: 2, max: 1, cost: n => ({coins: grow(900, 1.8)(n), items: {plank: 6 + 4 * n, stone: 4 + 2 * n}}), time: grow(45, 1.25)},
   hive:   {art: D(0), fw: 1, fd: 1, cost: n => scaled(600, 1.6, n, {plank: 3}), time: () => 30, hive: true},
   quarry: {art: G(1, 1), fw: 2, fd: 2, cost: n => scaled(1800, 1.7, n, {plank: 6}), time: grow(40, 1.25), quarry: true},
   // decor: no work, just charm (see CHARM). Every decor costs coins and the materials it is made of (Binaya, 2026-11-28: one rule for all).
@@ -361,6 +367,7 @@ export const xpPerSec = L => XP_SCALE * (L <= 10 ? 0.2727 * (0.38 / 0.2727) ** (
 const XP_SCALE = 0.75;   // pace.mjs: 1.0 made Farm level 44 come 27% sooner (0.92: 32%, the bot is noisy); 0.75 keeps levels 10-44 within 18% of before
 export const baseGrow = L => Math.round(L <= 10 ? 30 + (L - 1) * 70 / 9 : 100 + (L - 10) * 140 / 34);
 const TRAIT_NUMS = {fast: {gm: 0.5}, big: {gm: 2.5, cm: 1.1}, thirsty: {cm: 1.1, wetMul: 0.5}, regrows: {cm: 0.7 * 1.1 / 1.5}, pet: {foodMul: 2}};   // regrows cm: 3 picks + 2 regrow waits of 40% = 1.8 grow, seed 30%: net = 2.7 G / (1.8 grow) with G = cm gross
+export const GH_CROP_MUL = 1.35;   // a glass-only crop pays 35% more than an outdoor crop of its level (it also needs the greenhouse and its upkeep of bays)
 export const REGROW_HARVESTS = 3, REGROW_G = 0.6, NIGHT_GROW = 2, DAY_GROW = 0.6, BEE_PER = 0.1, BEE_MAX = 0.4, LUCKY_MUL = 3;
 // Fast: picks of Fast crops within `gap` s of the last one add `per` x the picks before them to the XP, up to +`max`. Pet: a pet that picks it gets +PET_BITE Belly.
 // Big: a pick gives BIG_N crops (sell is cut to match, so the coins of a pick are the same). Lucky: + LUCK.lucky luck when the plant is planted.
@@ -369,16 +376,16 @@ export const pickN = c => c.n || PLOT_YIELD;   // crops one pick gives (before G
 const round2 = x => { const p = 10 ** (Math.max(2, Math.ceil(Math.log10(x + 1))) - 2); return Math.round(x / p) * p; };
 // xp per crop picked from the XP rate: a plot gives PLOT_YIELD crops per pick; Regrows picks 3 times in 1.8 grow times. Halves only.
 const xpFor = (L, grow, trait, n = PLOT_YIELD) => Math.max(0.5, Math.round(xpPerSec(L) * grow * (trait === 'regrows' ? 1.8 / 3 : 1) / n * 2) / 2);
-function cropRow({id, group, family, trait, arg = null, lvl = 1, tier, need = null, row}) {
+function cropRow({id, group, family, trait, arg = null, lvl = 1, tier, need = null, row, gh = false}) {
   const L = tier ?? lvl, T = TRAIT_NUMS[trait] || {}, cm = T.cm ?? 1, rare = group === 'rare', n = trait === 'big' ? BIG_N : PLOT_YIELD;
   const grow = Math.max(trait === 'fast' ? 15 : 1, Math.round(baseGrow(L) * (T.gm ?? 1)));
-  const gross = netPerSec(L) * cm * grow / 0.7;
+  const gross = netPerSec(L) * cm * grow / 0.7 * (gh ? GH_CROP_MUL : 1);
   const food = Math.round(L <= 10 ? 1 + 3 * (L - 1) / 9 : 4 + (L - 10) * 0.15) * (T.foodMul ?? 1);
   const c = {id, name: t(`data.crop.${id}.name`), group, family, trait, arg, seed: Math.round(gross * 0.3), sell: Math.max(1, Math.round(gross / n)), grow, food,
     unlock: rare ? 0 : round2(8000 * (L <= 10 ? 1.5 : 1.22) ** (L - 10)), lvl: rare ? 1 : lvl, xp: xpFor(L, grow, trait, n),
     tm: cm, desc: t(`data.crop.${id}.desc`), art: ['crops8', 8, 3, row]};
   if (n !== PLOT_YIELD) c.n = n;
-  if (rare) c.rare = true; if (rare) c.tier = L; if (need) c.need = need;
+  if (rare) c.rare = true; if (rare) c.tier = L; if (need) c.need = need; if (gh) c.gh = true;
   if (T.wetMul) c.wetMul = T.wetMul; if (trait === 'dry') c.dry = true; if (trait === 'regrows') c.regrow = REGROW_HARVESTS;
   if (trait === 'night') c.night = true; if (trait === 'bee') c.bee = true;
   return c;
@@ -428,6 +435,12 @@ const ROSTER = [
   {id: 'wispbloom', group: 'rare', family: 'bud', trait: 'pet', tier: 46},
 ].map((r, i) => cropRow({...r, row: 8 + i}));
 CROPS.push(...ROSTER);
+// Glass-only crops (v34, `gh: true`): plantable only inside the greenhouse. They stay out of the level-curve guarantee below, so the outdoor crops keep their numbers.
+const GLASS = [
+  {id: 'glasslily', group: 'glass', family: 'bell', trait: 'classic', lvl: 12, gh: true},
+  {id: 'emberpepper', group: 'glass', family: 'bell', trait: 'lucky', arg: 'golden', lvl: 16, gh: true},
+  {id: 'moonorchid', group: 'glass', family: 'bud', trait: 'night', lvl: 22, gh: true},
+].map((r, i) => cropRow({...r, row: 50 + i}));
 // Classic crops (the first 6; Redcap, Curlfern, Moonmelon and Skyplum stay as they were): Sunbell, Plumcap and Coralroot are retuned to the curve
 // (sell only); every classic but Redcap takes its XP from the rate.
 for (const [id, sell] of [['sunbell', 12], ['plum', 21], ['coral', 41]]) CROPS.find(c => c.id === id).sell = sell;
@@ -436,7 +449,7 @@ for (const id of ['fern', 'sunbell', 'plum', 'coral', 'glowbud']) { const c = CR
 // a classic keeps its seed and only its sell rises) until it does. Same-level crops may tie.
 export const cropNet = c => c.regrow ? (c.sell * pickN(c) * c.regrow - c.seed) / (c.grow * (1 + 0.4 * (c.regrow - 1))) : (c.sell * pickN(c) - c.seed) / c.grow;
 {
-  const list = CROPS.filter(c => !c.rare).sort((a, b) => a.lvl - b.lvl); let best = 0, levelBest = 0, lastL = 0;
+  const list = CROPS.filter(c => !c.rare && !c.gh).sort((a, b) => a.lvl - b.lvl); let best = 0, levelBest = 0, lastL = 0;
   for (const c of list) {
     if (c.lvl !== lastL) { best = Math.max(best, levelBest); levelBest = 0; lastL = c.lvl; }
     if (best) {
@@ -446,6 +459,7 @@ export const cropNet = c => c.regrow ? (c.sell * pickN(c) * c.regrow - c.seed) /
     levelBest = Math.max(levelBest, cropNet(c));
   }
 }
+CROPS.push(...GLASS);
 // Harvest goals (Binaya, 2026-11-28: "mid game plants require you to have farmed a number of other plants, like Rusty's
 // Retirement"): a shop or land plant of Farming level 12 or more also needs lifetime harvests (the Almanac's PICKED count)
 // of earlier plants, one plant below level 30 and two from level 30. Early plants, the classic 8 and rare seeds have none.
