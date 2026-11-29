@@ -941,7 +941,7 @@ export function paintTile(s, t, tool) {
     if (!pay(s, {coins: hoeCost(s)})) return 'poor';
     const cells = plotCells(s, t.x, t.z); setPlotSoil(cells, true);
     for (const c of cells) { c.sl = 0; if (c.n) { c.n = null; s._feat = null; ev(s, {type: 'feat', x: c.x, z: c.z}); } }   // wild flowers are tilled under
-    s._soil = null; ev(s, {type: 'tile', x: t.x, z: t.z, what: 'till'}); return true;
+    s._soil = null; for (const c of cells) roadChanged(s, c.x, c.z); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'till'}); return true;
   }
   if (tool === 'clear' && t.n) {
     // bushes, flowers, stumps and rubble come out free; a living tree or a rock costs coins and goes for good (grass, no wood or stone)
@@ -979,7 +979,7 @@ export function paintTile(s, t, tool) {
     }
     if (p.sign || p.crop) { p.sign = null; p.crop = null; p.lg = 0; p.order = null; ev(s, {type: 'tile', x: p.x, z: p.z, what: 'clear'}); return true; }
     if (p.res) return false;
-    const cells = plotCells(s, p.x, p.z); setPlotSoil(cells, false); for (const c of cells) { c.fert = 0; c.sl = 0; }   // an empty plot goes back to grass
+    const cells = plotCells(s, p.x, p.z); setPlotSoil(cells, false); for (const c of cells) { c.fert = 0; c.sl = 0; roadChanged(s, c.x, c.z); }   // an empty plot goes back to grass
     s._soil = null; ev(s, {type: 'tile', x: p.x, z: p.z, what: 'clear'}); return true;
   }
   // a seed in your hand plants the crop right away; with a Seed Shed the plot remembers it for the workers
@@ -1759,17 +1759,16 @@ const trainFast = a => a.kind === 'farmer' ? 1 : 1 / (1 + TRAIN.speedStep * (a.s
 // Carry training adds yield to a chopped tree or broken rock (the pet's capStep per level): those jobs take one tree or rock a trip, so a bigger carry did nothing
 const trainYield = a => a.kind === 'farmer' ? 0 : PETS[a.kind].capStep * (a.carryLv || 0);
 // ---------- pet work zones (v32) ----------
-// A pet looks for work only in its zone: the chunks within PET_ZONE chunks (each way, a square) of the chunk of its home building. The
-// farmer has no zone. zoneOf gives the zone as [cx0, cz0, cx1, cz1] in chunks, or null when there is no filtering to do (the farmer, or
+// A pet (and the farmer, whose home is the house) looks for work only in its zone: the chunks within PET_ZONE chunks (each way, a square) of the chunk of its home building.
+// zoneOf gives the zone as [cx0, cz0, cx1, cz1] in chunks, or null when there is no filtering to do (no home, or
 // all the land lies inside the zone: a small farm, where every list stays exactly what it was). The plots and features of a zone come
 // from per-chunk lists, so a big farm costs the same as a small one.
 export const zoneRect = h => { const hx = Math.floor(h.x / CS), hz = Math.floor(h.z / CS); return [hx - PET_ZONE, hz - PET_ZONE, hx + PET_ZONE, hz + PET_ZONE]; };   // the zone square (in chunks) of a home at h
-export function areaHomes(s) {   // the home buildings that have at least one pet (the farmer has none): each is one work area
-  const out = new Map(); for (const a of s.agents) if (a.kind !== 'farmer') { const h = homeOf(s, a); if (h && !out.has(h.id)) out.set(h.id, h); }
+export function areaHomes(s) {   // the home buildings that have at least one pet or the farmer: each is one work area
+  const out = new Map(); for (const a of s.agents) { const h = homeOf(s, a); if (h && !out.has(h.id)) out.set(h.id, h); }
   return [...out.values()];
 }
 export function zoneOf(s, a) {
-  if (a.kind === 'farmer') return null;
   const m = a._zn; if (m && m.t === s.time && m.n === s.buildings.length && m.c === s.chunks.length) return m.z;
   const h = homeOf(s, a); let z = null;
   if (h) {
@@ -2178,7 +2177,7 @@ export function restSpot(s, a, h) {
   return best;
 }
 
-// ---------- walking: free movement in straight lines, around trees and rocks, quicker on paths ----------
+// ---------- walking: free movement in straight lines, around trees and rocks, quicker on paths and tilled soil ----------
 // The grid is only for placing things. Walkers find the quickest route through open cells (8 directions; a path cell
 // costs 1 / ROAD.speed), then pull it tight so they walk straight lines at any angle wherever nothing is in the way and
 // the shortcut is no slower. Buildings don't block (v1.3): walkers go through and past them. Routes are found again
@@ -2186,7 +2185,9 @@ export function restSpot(s, a, h) {
 const RAD = 0.18;   // a walker's half width: lines keep this far from trees, rocks and the island edge
 // search guard: a short route never needs more than 8000 pops; a long one gets more (25 per squared cell of distance, at most 60000)
 const pathNodes = d => Math.min(60000, 8000 + 25 * d * d);
-const roadMul = t => t && t.road ? ROAD.speed : 1;
+// tilled soil walks like a path (Binaya, 2026-11-29: no walking penalty on fields); an orchard plant on grass (t.gr) is grass
+const fastCell = t => !!t && (!!t.road || (!!t.soil && !t.gr));
+const roadMul = t => fastCell(t) ? ROAD.speed : 1;
 export const roadSpeedAt = (s, x, z) => roadMul(tileAt(s, Math.floor(x), Math.floor(z)));
 // The walking grid as flat arrays over the land's bounds (fast to look up), kept per chunk: a changed cell marks its chunk
 // (blockChanged / roadChanged with x, z) and only those chunks are written again; a bought chunk or an unknown change rebuilds all.
@@ -2195,7 +2196,7 @@ function gridChunk(s, g, cx, cz) {
   const k = cx + ',' + cz; let roads = 0;
   for (let x = cx * CS; x < cx * CS + CS; x++) for (let z = cz * CS; z < cz * CS + CS; z++) {
     const t = tileAt(s, x, z), i = x - g.x0 + (z - g.z0) * g.W; if (!t) { g.walk[i] = 0; g.cost[i] = 1; continue; }
-    g.walk[i] = blocked(t) ? 2 : 1; if (t.road) { g.cost[i] = 1 / ROAD.speed; roads++; } else g.cost[i] = 1;
+    g.walk[i] = blocked(t) ? 2 : 1; if (fastCell(t)) { g.cost[i] = 1 / ROAD.speed; roads++; } else g.cost[i] = 1;
   }
   g.roadN += roads - (g.rc.get(k) || 0); g.rc.set(k, roads); g.roads = g.roadN > 0;
 }

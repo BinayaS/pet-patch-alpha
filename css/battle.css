@@ -7,7 +7,7 @@ html.bt-on #help,html.bt-on #lvl,html.bt-on #tut,html.bt-on #tip,html.bt-on #ban
 .bt .px{image-rendering:pixelated}
 .bt button{font:inherit}
 .bt .gbar.mid i{background:var(--gold)}
-.bt .gbar.pp{height:6px;flex:1;box-shadow:inset 0 0 0 2px var(--wood2)}.bt .gbar.pp i{background:var(--gold);box-shadow:none}
+.bt .gbar.pp{height:8px;flex:1}.bt .gbar.pp i{background:var(--gold);box-shadow:none}
 .bt b{font-weight:400}.bt em{font-style:normal}
 
 /* the turn strip: portraits of the next 8 turns, the current one raised and ringed in gold */
@@ -119,7 +119,10 @@ html.mq-narrow .bt-row .tbtn{min-height:48px}
 html.mq-narrow .bt-who{display:none}
 html.mq-land .bt-cmd{grid-template-columns:minmax(0,1fr) minmax(0,1fr);bottom:6px;padding:6px;gap:8px}
 html.mq-land .bt-foes{top:78px;right:8px}
-html.mq-land .bt-plate.foe{width:auto;min-width:128px;max-width:220px}
+html.mq-land .bt-plate.foe{width:auto;min-width:144px;max-width:220px}
+/* a toast in a battle sits where it covers no plate: phones below the plates, landscape in the free top-left corner */
+html.bt-on.mq-narrow #toast{top:208px}
+html.bt-on.mq-land #toast{top:8px;left:8px;right:auto;max-width:196px}
 html.mq-narrow .bt-in.s1{margin-top:-30px}
 
 /* ---- Sky Route map (js/route-ui.js): a full-screen overlay; the map reads bottom to top, the side strip lists party, bag and boons ---- */
@@ -190,10 +193,14 @@ html.rt-on #help,html.rt-on #lvl,html.rt-on #tut,html.rt-on #tip,html.rt-on #ban
 .vj b{font-weight:400}.vj em{font-style:normal}
 
 html.mq-narrow .rt{gap:6px;padding:6px}
-html.mq-narrow .rt-bar{gap:6px;padding:4px 6px}
+html.mq-narrow .rt-bar{gap:6px;padding:4px 6px;flex-wrap:wrap}
+html.mq-narrow .rt-title{order:5;flex:1 0 100%;text-align:center}   /* the stop's name gets its own row: beside the buttons it was cut to "MOSSY HO..." */
+html.mq-narrow .rt-title+.rt-cur{margin-left:auto}
 html.mq-narrow .rt-title{font-size:16px}
 html.mq-narrow .rt-main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:6px}
-html.mq-narrow .rt-side{order:-1;max-height:176px;padding:6px}
+html.mq-narrow .rt-side{order:-1;max-height:200px;padding:6px 6px 8px}   /* party, then bag and boons one line each: fits whole, so no half-cut line at rest */
+.rt-sec{display:contents}
+html.mq-narrow .rt-sec{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}html.mq-narrow .rt-sec .rt-h{margin-top:0}
 html.mq-narrow .rt-party{flex-direction:row;gap:4px}
 html.mq-narrow .rt-pl{flex:1;min-width:0;flex-direction:column;align-items:stretch;gap:4px;padding:4px}
 html.mq-narrow .rt-pl .px{align-self:center}
@@ -202,7 +209,14 @@ html.mq-narrow .rt-it em{display:none}
 html.mq-narrow .rt-mapw{padding:6px}
 html.mq-narrow .rt-map{margin:34px 26px 4px}
 html.mq-narrow .rt-moves{grid-template-columns:1fr}
-html.mq-narrow #rtchip{top:auto;bottom:72px;right:8px}
+html.mq-narrow #rtchip{top:108px;bottom:auto;right:8px}   /* under the goal chip: the bottom bar is two rows tall and the chip sat on its icons */
 html.mq-land .rt-main{grid-template-columns:minmax(0,1fr) 230px}
 html.mq-land .rt-mapw{overflow-y:auto}html.mq-land .rt-map{flex:none;min-height:600px}   /* a short screen scrolls the map; squeezed, the stops would sit on top of each other */
 html.mq-narrow .rt-bar .tbtn{padding:0 8px}
+
+/* a move's full name always shows (Binaya's follow-up, 2026-11-29): a long name wraps instead of getting "...", and on phones the Pep cost drops to the second line */
+.bt-mv .mn{white-space:normal;overflow:visible;overflow-wrap:anywhere}
+html.mq-narrow .bt-mv .mn,html.mq-land .bt-mv .mn{grid-column:2/4}
+html.mq-narrow .bt-mv .mc,html.mq-land .bt-mv .mc{grid-column:3;grid-row:2}
+html.mq-narrow .bt-mv .mm,html.mq-land .bt-mv .mm{grid-column:2;white-space:normal;overflow:visible}
+html.mq-narrow .bt-mv,html.mq-land .bt-mv{padding:4px 8px 8px;column-gap:4px}

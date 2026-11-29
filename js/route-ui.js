@@ -278,8 +278,8 @@ function sideHtml(v) {
   const bag = v.bag.length ? v.bag.map(b => `<span class="rt-it" title="${esc(itemFact(b))}">${esc(b.name)}</span>`).join('') : `<span class="rt-none">${T('route.ui.empty')}</span>`;
   const boons = v.boons.length ? v.boons.map(b => `<span class="rt-it" title="${esc(b.text)}">${esc(b.name)}<em>${esc(b.text)}</em></span>`).join('') : `<span class="rt-none">${T('route.ui.none_yet')}</span>`;
   return `<div class="rt-h">${T('route.ui.party')}</div><div class="rt-party">${party}</div>`
-    + `<div class="rt-h">${T('route.ui.bag', {n: v.bag.length, max: RUN.bag})}</div><div class="rt-bag">${bag}</div>`
-    + `<div class="rt-h">${T('route.ui.boons')}</div><div class="rt-boons">${boons}</div>`
+    + `<div class="rt-sec"><div class="rt-h">${T('route.ui.bag', {n: v.bag.length, max: RUN.bag})}</div><div class="rt-bag">${bag}</div></div>`
+    + `<div class="rt-sec"><div class="rt-h">${T('route.ui.boons')}</div><div class="rt-boons">${boons}</div></div>`
     + (v.scrolls ? `<div class="rt-h">${T('route.ui.scrolls', {n: v.scrolls})}</div>` : '');
 }
 

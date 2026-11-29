@@ -60,9 +60,13 @@ const RAMP = {   // dark, shade, base, light, highlight: shadows lean purple, hi
   cream: ['#a88a78', '#d8bc9c', '#f4e4c4', '#fff4dc', '#ffffff'],
 };
 const TILES = {}, VARS = {};
+// o.emit = the tile's EMISSIVE map: a painter like `paint` (c.px / c.rect ...) that paints only the texels that give light, with the colour
+// they glow, or `true` = the art itself glows. It is painted into a second small atlas laid out texel for texel like the main one (emit tiles
+// come first, so it is only a few rows tall) and read through the same colour table. Parts built from an emit tile are collected by the Kit
+// (Kit.emits) for the view's one emissive batch, which draws them over the night tint (see view.js "warm lights").
 function def(name, w, h, paint, o = {}) {
   const nv = o.variants || 1; VARS[name] = nv;
-  for (let v = 0; v < nv; v++) TILES[v ? name + '~' + v : name] = {name, w, h, paint, v, local: !!o.local, glow: !!o.glow, grime: o.grime || null, hi: !!o.hi};
+  for (let v = 0; v < nv; v++) TILES[v ? name + '~' + v : name] = {name, w, h, paint, v, local: !!o.local, glow: !!o.glow, grime: o.grime || null, hi: !!o.hi, emit: o.emit || null};
 }
 const solid = (name, hex, o) => def(name, 1, 1, c => c.fill(hex), o);
 const MOSS = ['#52823c', '#3a6030'], MUD = ['#5c4228', '#463220'], SOOT = ['#3c3a4c', '#2c2a3c'];
@@ -297,7 +301,10 @@ def('stew', 32, 32, c => {
 def('glass', 3, 4, c => {   // a small window: two panes with a white bar, a glint, a darker sill row
   const g = '#8cc8f0', l = '#c8ecff', f = '#f4fbff', d = '#5f9ad0';
   [[l, f, g], [g, f, g], [g, f, g], [d, f, d]].forEach((row, y) => row.forEach((col, x) => c.px(x, y, col))); c.px(0, 1, '#e4f6ff'); c.px(2, 2, '#b4e0fa');
-}, {local: true});
+}, {local: true, emit: c => {   // lit at dusk and night: warm panes, a bright glint row, a darker bar and sill row
+  const w = '#ffc761', gl = '#ffeda3', bar = '#d68033', sill = '#e6943d';
+  [[w, bar, w], [gl, bar, gl], [w, bar, w], [sill, sill, sill]].forEach((row, y) => row.forEach((col, x) => c.px(x, y, col)));
+}});
 def('pane', 6, 6, c => {   // greenhouse glass: a white frame on the left and top, a diagonal glint, a darker lower edge
   c.fill('#9ed4f0');
   for (let i = 0; i < 6; i++) { c.px(0, i, '#eef6fc'); c.px(i, 0, '#eef6fc'); c.px(i, 5, '#74b4de'); c.px(5, i, '#82bee6'); }
@@ -348,7 +355,11 @@ def('shutter', 2, 4, c => { const R = RAMP.sage; for (let y = 0; y < 4; y++) { c
 // plain colours
 for (const [n, h] of Object.entries({oreCopper: '#e08a44', oreIron: '#d9d4c8', oreGem: '#5fd0e8', oreFossil: '#efe4cf', pinR: '#d8443a', pinB: '#4a78c8', red: '#c2412f',
   gold: '#f2c14e', pink: '#f08ab0', honey: '#f2a93a', dark: '#241e22', white: '#f4f0e8', egg: '#efe4cf', ember: '#a83a22'})) solid(n, h);
-solid('lamp', '#ffd830', {glow: true}); solid('lampOff', '#e8d078', {glow: true}); solid('flame', '#ff9a3c', {glow: true}); solid('flameY', '#ffe066', {glow: true});
+solid('lampOff', '#e8d078', {glow: true});
+def('lamp', 4, 4, c => { c.fill('#f0a828'); c.rect(1, 1, 2, 2, '#ffe46a'); c.px(1, 1, '#fffbe0'); }, {local: true, glow: true, emit: true});   // the lamp's bulb: a warm rim, a bright middle, a white-hot core
+def('lantern', 3, 4, c => { for (let y = 0; y < 4; y++) for (let x = 0; x < 3; x++) c.px(x, y, y === 0 || y === 3 ? '#b09040' : x === 1 ? '#f4e4a0' : '#e8d078'); }, {local: true, glow: true,
+  emit: c => { for (let y = 0; y < 4; y++) for (let x = 0; x < 3; x++) c.px(x, y, y === 0 || y === 3 ? '#995c29' : x === 1 ? '#fff2b3' : '#ffcc66'); }});   // the cliff lantern's glass: dark cap and foot rows, a bright core column
+ solid('flame', '#ff9a3c', {glow: true}); solid('flameY', '#ffe066', {glow: true});
 def('rope', 2, 2, c => { c.px(0, 0, '#c9a46a'); c.px(1, 0, '#a8844c'); c.px(0, 1, '#a8844c'); c.px(1, 1, '#e4c88a'); });
 // v1.10: arcade cabinets, decor
 solid('skin', '#f0b88c'); solid('cream', '#f4e4c4'); solid('lime', '#84c846'); solid('spray', '#cfeaff');
@@ -356,12 +367,12 @@ const cabTile = (name, R) => def(name, 8, 8, c => { c.fill(R[2]); for (let i = 0
 cabTile('cabT', RAMP.teal); cabTile('cabR', RAMP.cred); cabTile('cabP', RAMP.purple);
 const grid = (c, rows, key) => rows.forEach((row, y) => [...row].forEach((ch, x) => c.px(x, y, key[ch])));
 def('coinD', 4, 3, c => grid(c, ['dddd', 'dggd', 'dsmd'], {d: '#241e22', g: '#f8d050', s: '#3a3448', m: '#6a6a88'}), {local: true});
-def('scrT', 4, 5, c => grid(c, ['bbcb', 'bggb', 'bggb', 'tcdt', 'dtcd'], {b: '#0e3844', c: '#8cf0dc', g: '#f8d050', t: '#35c4b8', d: '#1f8e8a'}), {local: true, glow: true});
-def('scrR', 4, 5, c => grid(c, ['gege', 'cccd', 'rgld', 'cccd', 'gggd'], {g: '#f8d050', e: '#e85a48', c: '#f4e4c4', d: '#2a1218', r: '#e85a48', l: '#84c846'}), {local: true, glow: true});
-def('scrP', 4, 5, c => grid(c, ['pggp', 'gggg', 'wwww', 'oooo', 'poop'], {p: '#42257a', g: '#84c846', w: '#f4f0e8', o: '#f8d050'}), {local: true, glow: true});
-def('mqT', 6, 2, c => grid(c, ['gtgtgt', 'tyyyyt'], {g: '#f8d050', t: '#35c4b8', y: '#fff0a0'}), {local: true, glow: true});
-def('mqR', 6, 2, c => grid(c, ['cecece', 'eccccc'], {c: '#fff4dc', e: '#e85a48'}), {local: true, glow: true});
-def('mqP', 6, 2, c => grid(c, ['lplplp', 'pllllp'], {l: '#84c846', p: '#9468d0'}), {local: true, glow: true});
+def('scrT', 4, 5, c => grid(c, ['bbcb', 'bggb', 'bggb', 'tcdt', 'dtcd'], {b: '#0e3844', c: '#8cf0dc', g: '#f8d050', t: '#35c4b8', d: '#1f8e8a'}), {local: true, glow: true, emit: true});
+def('scrR', 4, 5, c => grid(c, ['gege', 'cccd', 'rgld', 'cccd', 'gggd'], {g: '#f8d050', e: '#e85a48', c: '#f4e4c4', d: '#2a1218', r: '#e85a48', l: '#84c846'}), {local: true, glow: true, emit: true});
+def('scrP', 4, 5, c => grid(c, ['pggp', 'gggg', 'wwww', 'oooo', 'poop'], {p: '#42257a', g: '#84c846', w: '#f4f0e8', o: '#f8d050'}), {local: true, glow: true, emit: true});
+def('mqT', 6, 2, c => grid(c, ['gtgtgt', 'tyyyyt'], {g: '#f8d050', t: '#35c4b8', y: '#fff0a0'}), {local: true, glow: true, emit: true});
+def('mqR', 6, 2, c => grid(c, ['cecece', 'eccccc'], {c: '#fff4dc', e: '#e85a48'}), {local: true, glow: true, emit: true});
+def('mqP', 6, 2, c => grid(c, ['lplplp', 'pllllp'], {l: '#84c846', p: '#9468d0'}), {local: true, glow: true, emit: true});
 def('dial', 7, 7, c => {
   const R = RAMP.marble; c.fill(R[3]);
   for (const [x, y] of [[3, 0], [3, 6], [0, 3], [6, 3]]) c.px(x, y, R[0]);
@@ -376,18 +387,25 @@ def('clockF', 6, 6, c => grid(c, ['dddddd', 'dwwgwd', 'dwwdwd', 'dwddwd', 'dwwww
 let ATLAS = null;
 function atlas() {
   if (ATLAS) return ATLAS;
-  const list = Object.values(TILES).sort((a, b) => b.h - a.h || b.w - a.w), AW = 256;
+  const list = Object.values(TILES).sort((a, b) => (b.emit ? 1 : 0) - (a.emit ? 1 : 0) || b.h - a.h || b.w - a.w), AW = 256;   // emit tiles first: the emissive atlas only needs the rows they sit in
   let x = 0, y = 0, rowH = 0;
   for (const t of list) { if (x + t.w > AW) { x = 0; y += rowH; rowH = 0; } t.x = x; t.y = y; x += t.w; rowH = Math.max(rowH, t.h); }
   const AH = y + rowH, data = new Uint8Array(AW * AH), gr = new Map();
-  for (const t of list) {
+  const mkC = (t, arr) => {   // the painter's canvas for one tile, writing into `arr` (the atlas or the emissive atlas), seeded by the tile
     let s = t.v * 977 + 13; for (const ch of t.name) s = (s * 31 + ch.charCodeAt(0)) % 2147483000;
     const r = () => (s = (s * 16807) % 2147483647) / 2147483647, w = t.w, h = t.h;
-    const put = (px, py, col) => { px = ((Math.floor(px) % w) + w) % w; py = ((Math.floor(py) % h) + h) % h; data[(t.y + py) * AW + t.x + px] = pal(col); };
+    const put = (px, py, col) => { px = ((Math.floor(px) % w) + w) % w; py = ((Math.floor(py) % h) + h) % h; arr[(t.y + py) * AW + t.x + px] = pal(col); };
     const c = {w, h, r, ri: n => Math.floor(r() * n), px: put, rect: (rx, ry, rw, rh, col) => { for (let j = 0; j < rh; j++) for (let i = 0; i < rw; i++) put(rx + i, ry + j, col); }, fill: col => c.rect(0, 0, w, h, col)};
-    t.paint(c);
+    return c;
+  };
+  for (const t of list) {
+    t.paint(mkC(t, data));
     if (t.grime) { const key = t.grime.join(); if (!gr.has(key)) gr.set(key, pal2(t.grime[0], t.grime[1])); t.gr = gr.get(key); } else t.gr = 0;
   }
+  // the emissive atlas: the same layout and the same palette indices (0 = gives no light), only the rows the emit tiles sit in
+  let EH = 1; for (const t of list) if (t.emit) EH = Math.max(EH, t.y + t.h);
+  const edata = new Uint8Array(AW * EH);
+  for (const t of list) if (t.emit) (t.emit === true ? t.paint : t.emit)(mkC(t, edata));
   const mk = dataTex;
   // the colour table: palette index x step (-4 .. +3). Darker steps lean toward blue-purple, lighter steps toward warm yellow.
   const lut = new Uint8Array(256 * 8 * 4);
@@ -399,8 +417,22 @@ function atlas() {
     else out = [r, g, b];
     lut[o] = Math.min(255, Math.round(out[0])); lut[o + 1] = Math.min(255, Math.round(out[1])); lut[o + 2] = Math.min(255, Math.round(out[2])); lut[o + 3] = 255;
   }
-  ATLAS = {w: AW, h: AH, tex: mk(data, AW, AH, L8), lut: mk(lut, 256, 8, RGBA8), bytes: AW * AH + 256 * 8 * 4};
+  ATLAS = {w: AW, h: AH, tex: mk(data, AW, AH, L8), lut: mk(lut, 256, 8, RGBA8), etex: mk(edata, AW, EH, L8), eh: EH, bytes: AW * AH + 256 * 8 * 4 + AW * EH};
   return ATLAS;
+}
+export function emitAtlas() { const a = atlas(); return {tex: a.etex, lut: a.lut, size: [a.w, a.eh]}; }   // for the view's emissive batch
+// The faces of a part that give light, cut out of its prepared geometry: `ed` = null (every face that does not look down), 'h' (side faces only)
+// or [nx, nz] (the one side that looks that way). Returns flat arrays for the view: position and normal (model units), face texel place and size
+// (fpx) and the tile rectangle (ftile).
+function emitOf(g, ed) {
+  const p = g.attributes.position.array, nr = g.attributes.normal.array, fp = g.attributes.fpx.array, ft = g.attributes.ftile.array, keep = [];
+  for (let i = 0; i < p.length / 3; i += 3) {
+    const nx = nr[i * 3], ny = nr[i * 3 + 1], nz = nr[i * 3 + 2];
+    if (ed === 'h' ? Math.abs(ny) < 0.5 : ed ? Math.abs(ny) < 0.5 && nx * ed[0] + nz * ed[1] > 0.9 : ny > -0.5) keep.push(i);
+  }
+  const o = {pos: new Float32Array(keep.length * 9), nor: new Float32Array(keep.length * 9), fpx: new Float32Array(keep.length * 12), ftile: new Float32Array(keep.length * 12)};
+  keep.forEach((i, k) => { o.pos.set(p.subarray(i * 3, i * 3 + 9), k * 9); o.nor.set(nr.subarray(i * 3, i * 3 + 9), k * 9); o.fpx.set(fp.subarray(i * 4, i * 4 + 12), k * 12); o.ftile.set(ft.subarray(i * 4, i * 4 + 12), k * 12); });
+  return o;
 }
 function tileOf(name, seed) {
   const nv = VARS[name]; if (nv === undefined) throw new Error('models: no tile ' + name);
@@ -617,17 +649,25 @@ function ppMaterial(ao) {   // ao: {tex, org, dim, cols, size} | 'ground' | null
 }
 // A model under construction: parts merged into one mesh.
 class Kit {
-  constructor(seed = 0) { this.parts = []; this.solids = []; this.xf = null; this.anim = []; this.seed = seed; this.noAO = false; }
+  constructor(seed = 0) { this.parts = []; this.solids = []; this.xf = null; this.anim = []; this.seed = seed; this.noAO = false; this.lights = []; this.emits = []; this.ed = null; this.smoke = []; }
   // Every part grows a hair (one of sixteen steps, under 1/12 of a pixel), the next part by a different step, so two parts with
   // faces in the same plane never z-fight: one of them is always a little in front.
   add(tex, geo) {
     if (this.xf) this.xf(geo);
     const tile = tileOf(tex, this.seed); if (geo.index) geo = geo.toNonIndexed();
     if (!this.noAO) { const a = geo.attributes.position.array, q = new Float32Array(a.length); for (let i = 0; i < a.length; i++) q[i] = a[i] * 8; this.solids.push(q); }
-    grow(geo, ZF * (1 + ((this.n = (this.n || 0) + 1) * 5) % 16)); this.parts.push(prep(geo, tile)); return this;
+    grow(geo, ZF * (1 + ((this.n = (this.n || 0) + 1) * 5) % 16)); const g = prep(geo, tile); this.parts.push(g); if (tile.emit) this.emits.push(emitOf(g, this.ed)); return this;
   }
   // box from its min corner, in pixels
   box(tex, x, y, z, w, h, d) { return this.add(tex, new THREE.BoxGeometry(w * S8, h * S8, d * S8).translate((x + w / 2) * S8, (y + h / 2) * S8, (z + d / 2) * S8)); }
+  // a window: the glass box (its tile is emissive; only the face looking out (face 's' = +z, 'e' = +x, 'w' = -x) gives light) and a halo on that face
+  win(x, y, z, w, h, d, face) {
+    const s = face === 's', e = face === 'e', n = s ? [0, 1] : e ? [1, 0] : [-1, 0];
+    this.ed = n; this.box('glass', x, y, z, w, h, d); this.ed = null;
+    return this.glow([s ? x + w / 2 : e ? x + w : x, y + h / 2, s ? z + d : z + d / 2], n);
+  }
+  // a halo (and a pool of light on the ground) for a light: c = its middle (model px), n = the way out [nx, nz]; o = {r, s, col, spill: [r, s]}
+  glow(c, n, o = {}) { this.lights.push({c, n, ...o}); return this; }
   // box centred at (cx, cy, cz) px, turned rx about x (radians) then ry about y
   rbox(tex, cx, cy, cz, w, h, d, rx = 0, ry = 0) { return this.add(tex, new THREE.BoxGeometry(w * S8, h * S8, d * S8).rotateX(rx).rotateY(ry).translate(cx * S8, cy * S8, cz * S8)); }
   // upright 8-sided cylinder (flat faces toward the axes) standing on y
@@ -663,13 +703,13 @@ const MODELS = {
     k.box('beam', 1, 9, 2, 14, 1, 12);                           // top beam
     k.prismX('plaster', [[3, 10], [13, 10], [8, 14]], 2, 14);    // gable ends
     k.roof('roofR', 'ridge', 1, 15, 2, 14, 10, 15);
-    k.box('stone', 10, 11, 4, 2, 7, 2); k.box('cobble', 9, 18, 3, 4, 1, 4); k.cyl('iron', 11, 19, 5, 1.3, 1.3, 2, 8); k.cyl('ironL', 11, 21, 5, 1.7, 1.7, 1, 8);   // chimney, with a pot and a cap
+    k.box('stone', 10, 11, 4, 2, 7, 2); k.box('cobble', 9, 18, 3, 4, 1, 4); k.cyl('iron', 11, 19, 5, 1.3, 1.3, 2, 8); k.cyl('ironL', 11, 21, 5, 1.7, 1.7, 1, 8); k.smoke.push([11, 22, 5]);   // chimney, with a pot and a cap; the smoke starts on the cap
     k.box('door', 6, 2, 13, 4, 6, 1);                            // door, in a trim frame, with a stone step
     k.box('trim', 5, 2, 13, 1, 7, 2); k.box('trim', 10, 2, 13, 1, 7, 2); k.box('trim', 6, 8, 13, 4, 1, 2); k.box('stone', 5, 0, 14, 6, 1, 2);
     for (const x of [2, 11]) {   // windows with a lintel, a sill and a flower box
-      k.box('glass', x, 4, 13, 3, 4, 1); k.box('trim', x - 1 < 2 ? x : x - 1, 8, 13, x - 1 < 2 ? 3 : 4, 1, 2); k.box('planks', x, 3, 14, 3, 1, 1); k.box('fbox', x, 4, 14, 3, 2, 1);
+      k.win(x, 4, 13, 3, 4, 1, 's'); k.box('trim', x - 1 < 2 ? x : x - 1, 8, 13, x - 1 < 2 ? 3 : 4, 1, 2); k.box('planks', x, 3, 14, 3, 1, 1); k.box('fbox', x, 4, 14, 3, 2, 1);
     }
-    for (const x of [1, 14]) { k.box('glass', x, 4, 6, 1, 4, 3); k.box('trim', x, 3, 5, 1, 1, 5); }   // a window in each side wall
+    for (const x of [1, 14]) { k.win(x, 4, 6, 1, 4, 3, x < 8 ? 'w' : 'e'); k.box('trim', x, 3, 5, 1, 1, 5); }   // a window in each side wall
     k.box('stone', 13, 0, 14, 3, 1, 2);                          // pump: slab, post, handle, spout
     k.box('iron', 14, 1, 15, 1, 5, 1); k.box('iron', 13, 6, 15, 2, 1, 1); k.box('iron', 15, 3, 15, 1, 1, 1);
   }},
@@ -863,7 +903,7 @@ const MODELS = {
     k.prismX('plaster', [[1, 10], [10, 10], [5, 14]], 2, 12);
     k.roof('planksD', 'beamH', 0, 14, 0, 10, 10, 14);
     k.box('door', 10, 0, 10, 3, 6, 1); k.box('trim', 9, 0, 10, 1, 7, 1); k.box('trim', 13, 0, 10, 1, 7, 1);
-    k.box('glass', 4, 6, 10, 3, 3, 1);
+    k.win(4, 6, 10, 3, 3, 1, 's');
     k.box('water', 0, 0, 10, 11, 1, 4);                                                          // the mill race under the wheel
     for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; k.add('planks', new THREE.BoxGeometry(4 * S8, 1 * S8, 2 * S8).rotateZ(a + Math.PI / 2).translate((5 + Math.cos(a) * 5) * S8, (6.5 + Math.sin(a) * 5) * S8, 12 * S8)); }   // paddles
     for (let i = 0; i < 4; i++) k.add('beamH', new THREE.BoxGeometry(10 * S8, 1 * S8, 1 * S8).rotateZ(i * Math.PI / 4).translate(5 * S8, 6.5 * S8, 12 * S8));   // spokes
@@ -877,9 +917,9 @@ const MODELS = {
     k.box('beam', 2, 9, 1, 10, 1, 8);
     k.prismX('plaster', [[2, 10], [8, 10], [5, 14]], 3, 11);
     k.roof('roofO', 'ridgeO', 1, 13, 0, 10, 10, 14);
-    k.box('stone', 9, 9, 2, 2, 8, 2); k.box('cobble', 8, 17, 1, 4, 1, 4);                           // chimney
+    k.box('stone', 9, 9, 2, 2, 8, 2); k.box('cobble', 8, 17, 1, 4, 1, 4); k.smoke.push([10, 18, 3]);   // chimney
     k.box('door', 3, 2, 8, 4, 6, 1); k.box('trim', 7, 2, 8, 1, 7, 1); k.box('trim', 3, 8, 8, 4, 1, 1);
-    k.box('glass', 8, 5, 8, 3, 3, 1);
+    k.win(8, 5, 8, 3, 3, 1, 's');
     k.box('beamH', 2, 1, 10, 1, 7, 1); k.box('beamH', 11, 1, 10, 1, 7, 1); k.rbox('canvasR', 7, 8.5, 9.5, 10, 1, 4, 0.4);   // awning
     k.box('planks', 2, 3, 12, 7, 1, 3); for (const [x, z] of [[2, 12], [8, 12], [2, 14], [8, 14]]) k.box('beamH', x, 0, z, 1, 3, 1);   // the jar table
     for (const [x, z, t] of [[2, 12, 'pinR'], [4, 12, 'honey'], [6, 12, 'lime'], [3, 14, 'pink'], [6, 14, 'pinR']]) { k.box(t, x, 4, z, 2, 3, 2); k.box('gold', x, 7, z, 2, 1, 2); }   // jars with lids
@@ -1073,7 +1113,7 @@ function windmillOf(k, T) {   // T = the tower
   k.cyl(T, 8, 3, 8, 4.5, 5.5, 10);                                                // tower
   k.cyl('roofR', 8, 13, 8, 1, 5.5, 5);                                                    // cap
   k.box('door', 6, 3, 12, 4, 6, 2); k.box('trim', 5, 3, 12, 1, 7, 2); k.box('trim', 10, 3, 12, 1, 7, 2); k.box('trim', 6, 9, 12, 4, 1, 2);
-  k.box('glass', 6, 10, 12, 3, 4, 2); k.box('trim', 5, 9, 12, 5, 1, 2);
+  k.win(6, 10, 12, 3, 4, 2, 's'); k.box('trim', 5, 9, 12, 5, 1, 2);
   k.box('beam', 7, 13, 13, 2, 2, 2);                                                      // the axle
   k.anim.push(['sails', g => {   // built round the hub (0, 0), the mesh sits on the hub and turns
     g.hub = [8, 14, 15];
@@ -1097,8 +1137,9 @@ function cabinet(k, body, trim, scr, mq, stick, btn) {   // one arcade cabinet, 
   k.box('iron', 2, 7, 6, 1, 2, 1); k.box(stick, 2, 9, 6, 1, 1, 1);   // stick and ball
   k.box(btn, 4, 7, 6, 1, 1, 1); k.box(stick, 5, 7, 7, 1, 1, 1);     // two buttons
   k.box(body, 1, 7, 1, 6, 7, 5);                                  // upper cabinet
-  k.box(scr, 2, 8, 6, 4, 5, 1);                                   // the screen, in a dark bezel drawn into the tile
-  k.box(mq, 1, 14, 1, 6, 2, 6);                                   // the marquee
+  k.ed = [0, 1]; k.box(scr, 2, 8, 6, 4, 5, 1);                    // the screen, in a dark bezel drawn into the tile (it gives light)
+  k.ed = 'h'; k.box(mq, 1, 14, 1, 6, 2, 6); k.ed = null;          // the marquee (lit on every side)
+  k.glow([4, 10.5, 7], [0, 1], {r: 0.42, s: 0.5, col: scr === 'scrT' ? [0.5, 0.95, 0.85] : scr === 'scrR' ? [1, 0.8, 0.45] : [0.72, 0.6, 1], spill: [0.7, 0.26]});
   k.box(trim, 0, 3, 2, 1, 1, 4); k.box(trim, 7, 3, 2, 1, 1, 4); k.box(trim, 0, 10, 2, 1, 1, 3); k.box(trim, 7, 10, 2, 1, 1, 3);   // side stripes
 }
 // Trees and rocks as one merged mesh. The farm draws them as sprites now (trees16); only the battle arena still uses these models.
@@ -1135,14 +1176,38 @@ export function buildModel(kind, mask = 0, seed) {
   const def = MODELS[kind]; if (!def) return new THREE.Group();
   const k = new Kit(seed === undefined ? (kind === 'fence' ? 0 : ++made) : seed); def.make(k, mask);
   const key = kind + ':' + mask; let vol = VOLS.get(key); if (vol === undefined) VOLS.set(key, vol = makeVolume(k.solids));
-  const grp = k.build({ao: vol}); grp.userData.anim = {};
+  const grp = k.build({ao: vol}); grp.userData.anim = {}; grp.userData.lights = k.lights; grp.userData.emits = k.emits; grp.userData.smoke = k.smoke;   // light faces, halos and chimney tops, for the view's warm-light pass
   for (const [name, fn] of k.anim) {
     const a = new Kit(k.seed); a.n = k.n; a.noAO = true; fn(a); k.n = a.n; const m = a.build({ao: null}).children[0];
     if (a.hub) { m.position.set(a.hub[0] * S8, a.hub[1] * S8, a.hub[2] * S8); m.frustumCulled = false; m.onBeforeRender = function () { this.rotation.z = -WIND.time.value * 0.45; }; }   // sails turn slowly on the game's clock (the wind clock): deterministic in ?test, stopped when the game is paused
     if (/\d$/.test(name)) m.visible = false;   // the extra flame frames: the view shows them one at a time
+    if (/^(fire|ember)/.test(name)) m.layers.enable(2);   // fire and embers glow: they are drawn again in the glow pass, over the night tint (only visible frames cost; by day that pass is off)
+    if (a.emits.length && !a.hub) k.emits.push(...a.emits);   // a lit part that is its own mesh (the lamp's bulb)
     grp.add(m); grp.userData.anim[name] = m;
   }
   return grp;
+}
+// Lanterns on the cliff sides: scenery hung from a bracket on the wall of the top (dirt) layer, one merged mesh (the wall's own pixels, 8 px per cell).
+// list: [{x, z, dir}] = a point on the wall in world cells and the way out ('s' +z, 'n' -z, 'e' +x, 'w' -x). Returns {grp, emits, lamps}: the mesh, the light faces of
+// the lantern glass (emissive, like Kit.emits) and each bulb's world px position and outward direction (for the glows).
+export const LIGHT_OFF = 0.016;   // the emissive faces sit this far (world units, a seventh of a pixel) in front of the glass they light
+function lanternAt(k, X, Z, dir, lamps) {
+  const ox = dir === 'e' ? 1 : dir === 'w' ? -1 : 0, oz = dir === 's' ? 1 : dir === 'n' ? -1 : 0, ax = oz !== 0;   // ax: the wall runs along x
+  const b = (tex, u0, a, v0, L, y, h) => {   // a box: u0..u0+a along the wall, v0..v0+L out from it, y..y+h
+    const xs = ax ? [X + u0, a] : [ox > 0 ? X + v0 : X - v0 - L, L], zs = ax ? [oz > 0 ? Z + v0 : Z - v0 - L, L] : [Z + u0, a];
+    k.box(tex, xs[0], y, zs[0], xs[1], h, zs[1]);
+  };
+  b('beamH', -1, 3, 0, 1, -8, 7);   // the plate on the wall
+  b('beamH', 0, 1, 1, 5, -3, 1);    // the arm
+  b('iron', 0, 1, 5, 1, -5, 2);     // the chain
+  b('iron', -1, 3, 4, 3, -6, 1); k.ed = 'h'; b('lantern', -1, 3, 4, 3, -10, 4); k.ed = null; b('iron', -1, 3, 4, 3, -11, 1);   // cap, glass (emissive), foot
+  const P = (u, v) => ax ? [X + u, Z + oz * v] : [X + ox * v, Z + u];
+  const [bx, bz] = P(0.5, 5.5); lamps.push([bx, -8, bz, ox, oz]);
+}
+export function buildLanterns(list) {
+  const k = new Kit(3), lamps = []; k.noAO = true;
+  for (const q of list) lanternAt(k, Math.round(q.x * 8), Math.round(q.z * 8), q.dir, lamps);
+  return {grp: k.build({ao: null}), emits: k.emits, lamps};
 }
 // Wooden scaffold around a construction site: poles, planks and a brace, plus a patch of dug-up dirt.
 export function buildScaffold(fw, fd, kind) {

@@ -23,8 +23,8 @@ const GB = id => G(...BATTLE_CELL[id]);
 // 48 chunks of the old 7x7 map still cost about 197,000 coins in all (196,770; it was 197,072). After that it rises in a straight
 // line (the price of the 48th chunk x n / 48, about +365 coins a chunk): 100 chunks cost 1.57 million in all, 300 chunks 16 million.
 export const CHUNK = {size: 10, price: n => { n = Math.max(1, Math.floor(n)); return Math.round(234 * Math.pow(1.0961, Math.min(n, 48) - 1) * Math.max(1, n / 48)); }};
-// A pet looks for work only in its zone: the chunks within PET_ZONE chunks (each way) of its home building. The farmer has no
-// zone. A farm that fits inside the zone (a small farm) plays as if there were no zones.
+// A pet or the farmer looks for work only in its zone: the chunks within PET_ZONE chunks (each way) of its home building (the
+// farmer's is the house). A farm that fits inside the zone (a small farm) plays as if there were no zones.
 export const PET_ZONE = 3;
 // Soil comes in plots: 2x2 cells with their corner on any cell (save v33; before that, even coordinates only), one crop each. A plot grows PLOT_YIELD of its crop per harvest
 // (coins, items and XP all count each one), so a field of plots keeps the pace of the old one-cell beds.
@@ -335,7 +335,7 @@ const CROP_LABELS = {   // the first 8 keep their numbers; these labels change n
 };
 export const CROPS = [
   {id: 'turnip',   seed: 0, sell: 5, grow: 22, food: 1, unlock: 0,    lvl: 1,  xp: 3,  art: ['crops8', 8, 3, 0]},
-  {id: 'fern',     seed: 4, sell: 7, grow: 30, food: 1, unlock: 0,    lvl: 1,  xp: 3,  art: ['crops8', 8, 3, 1]},
+  {id: 'fern',     seed: 4, sell: 7, grow: 30, food: 1, unlock: 20,   lvl: 1,  xp: 3,  art: ['crops8', 8, 3, 1]},
   {id: 'sunbell',  seed: 6, sell: 10, grow: 38, food: 1, unlock: 40,  lvl: 2,  xp: 4,  art: ['crops8', 8, 3, 2]},
   {id: 'plum',     seed: 12, sell: 20, grow: 50, food: 2, unlock: 500,  lvl: 4,  xp: 10, art: ['crops8', 8, 3, 3]},
   {id: 'coral',    seed: 24, sell: 38, grow: 70, food: 3, unlock: 2500,  lvl: 7,  xp: 16, art: ['crops8', 8, 3, 4]},

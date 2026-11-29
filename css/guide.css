@@ -65,9 +65,6 @@
 #guide .gr .ga{flex:none;width:40px;display:flex;justify-content:center;padding-top:2px}
 #guide .gr b{display:block;margin-bottom:2px;font:16px/16px var(--f-small);font-weight:400;color:var(--gw2)}
 #guide .gt{display:flex;gap:12px;align-items:flex-start;margin:12px 0;padding:8px 12px;background:#e4f1cd;box-shadow:inset 0 0 0 2px #b9d79a}
-#guide .gsee{display:flex;flex-wrap:wrap;gap:8px}
-#guide .gchip{padding:6px 10px;border:0;background:var(--gp2);font:16px/16px var(--f-small);color:var(--gk);cursor:pointer;box-shadow:inset 0 -4px 0 var(--gp3),0 0 0 2px var(--gw)}
-#guide .gchip:hover{background:var(--gp)}
 #guide .gcover{display:flex;align-items:center;justify-content:center;background:var(--gw);color:#f3e9d2;text-align:center}
 #guide .gpage.L:has(.gcover){background:var(--gw)}
 #guide .gcv h1{justify-content:center;color:#f3e9d2;font-size:32px}

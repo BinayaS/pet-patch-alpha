@@ -1,11 +1,12 @@
 // Three.js 3D view of the farm, drawn like the "Sprite scenes" artifact: a perspective camera looking down at a
 // steep angle, unlit pixel textures and camera-facing sprites with soft round shadows. The land is a grid of 10x10 chunks.
 // The camera eases toward where you steer it, so panning, turning and zooming are smooth. Reads the model; never changes it.
-import {CHUNK, HIVE, BUILDINGS, CROPS, PETS, FARMER, HATCH_TIME, RECIPES, ITEMS, SKILLS, LANDS, BUSHES, FLOWERS, EXPEDITIONS, CRITTERS, nightness, cropStage, produceArt, toolArt, EGG_COL, ICON, GRADES, MUTATION_ORDER} from './data.js';
+import {CHUNK, DAY, HIVE, BUILDINGS, CROPS, PETS, FARMER, HATCH_TIME, RECIPES, ITEMS, SKILLS, LANDS, BUSHES, FLOWERS, EXPEDITIONS, CRITTERS, nightness, cropStage, produceArt, toolArt, EGG_COL, ICON, GRADES, MUTATION_ORDER} from './data.js';
 import {cropById, buyableChunks, ownsChunk, chunkLand, chunkLock, bounds, tileAt, plotAt, plots, recipeCount, buildingAt, footprint, landOf, needLack, featTiles, featStage, isStation, crittersOf, isUnlocked, zoneRect} from './sim.js';
 import {measure, drawText} from './font.js';
 import {t as txt} from './text.js';
-import {buildModel, buildScaffold, modelHeight, setOpacity, setClip, disposeModel, WIND, WIND_GLSL} from './models.js';
+import {CLIFF, CLIFF_W, cliffAtlas, cliffLayerCanvas, vegAtlas, VW, VH, VB, tree as vegTree, bush as vegBush, crossed as vegCrossed, ivy as vegIvy} from './veg.js';
+import {buildModel, buildScaffold, buildLanterns, emitAtlas, LIGHT_OFF, modelHeight, setOpacity, setClip, disposeModel, WIND, WIND_GLSL} from './models.js';
 
 // THE PIXEL RULE (CLAUDE.md, Rule 1: crisp, consistent pixels): art pixels come in a fixed set of sizes, nothing in between.
 //   PX   = 1/8 of a grid cell: world art (a ground tile is 8x8 px, an 8x8 sprite is one cell wide)
@@ -20,7 +21,7 @@ const PX = 1 / 8, PX_S = PX / 2, UI = 'ui', CS = CHUNK.size;
 const FAR_PX = 1.5;   // far camera: when one world art pixel is under this many device pixels, minor pop-ups (+12, -1 food) are hidden
 const STATUS = {drop: ['status8', 8, 0, 0], heart: ['status8', 8, 1, 0], cloud: ['status8', 8, 2, 0],
   gem: [null, ['status8', 8, 3, 0], ['status8', 8, 4, 0], ['status8', 8, 5, 0]],
-  shade: ['status8', 8, 6, 0], bloom: ['status8', 8, 7, 0], plus: ['plus14', 14, 0, 0], plusOn: ['plus14', 14, 1, 0]};   // shade / bloom: a growing plant that lost the tree or flowers it needs   // gem[q]: the grade gem on a ripe graded crop
+  shade: ['status8', 8, 6, 0], bloom: ['status8', 8, 7, 0], plus: ['plus10', 10, 0, 0], plusOn: ['plus10', 10, 1, 0]};   // shade / bloom: a growing plant that lost the tree or flowers it needs   // gem[q]: the grade gem on a ripe graded crop
 // status icons (drawn at one UI pixel per art pixel, see UI above), side by side in one 48 x 8 sheet: o outline, b blue, l light, w white (drop);
 // r red, R light red (heart: a Joyful pet); g grey-blue, G light grey (cloud: a Glum pet); then the 3 grade gems
 const STATUS_DROP = [
@@ -69,12 +70,12 @@ const NEED_ICONS = [
   ['..oppo..', '.opPPpo.', 'oppyyppo', 'oPpyyPpo', '.oppppo.', '..oEEo..', '...Eo...', '...oo...'],
 ];
 // the land plus (cells 8 and 9): a round gold badge with a dark plus, on the edge of land for sale; the second cell is the lighter one shown while it is aimed at
-// 14 x 14 art pixels: a 1 px dark outline, gold with a 1 px darker bottom-right shade, a 2 px thick plus with 8 px arms and a 2 px gold margin round it. Own sheet (plus14): cell 0 normal, cell 1 lighter (aimed at).
-const PLUS_ROWS = Array.from({length: 14}, (_, y) => [...Array(28)].map((_, i) => {
-  const x = i % 14, hot = i >= 14, edge = x === 0 || x === 13 || y === 0 || y === 13, corner = (x === 0 || x === 13) && (y === 0 || y === 13);
+// 10 x 10 art pixels (20 CSS px with the pad, like the 8x8 status icons; Binaya 2026-11-29: the 14 px one was too big): a 1 px dark outline, gold with a 1 px darker bottom-right shade, a 2 px thick plus with 6 px arms and a 1 px gold margin round it. Own sheet (plus10): cell 0 normal, cell 1 lighter (aimed at).
+const PLUS_ROWS = Array.from({length: 10}, (_, y) => [...Array(20)].map((_, i) => {
+  const x = i % 10, hot = i >= 10, edge = x === 0 || x === 9 || y === 0 || y === 9, corner = (x === 0 || x === 9) && (y === 0 || y === 9);
   if (corner) return '.'; if (edge) return 'o';
-  if ((x >= 6 && x <= 7 && y >= 3 && y <= 10) || (y >= 6 && y <= 7 && x >= 3 && x <= 10)) return 'o';
-  return x === 12 || y === 12 ? (hot ? 'y' : 'Y') : hot ? 'f' : 'y';
+  if ((x >= 4 && x <= 5 && y >= 2 && y <= 7) || (y >= 4 && y <= 5 && x >= 2 && x <= 7)) return 'o';
+  return x === 8 || y === 8 ? (hot ? 'y' : 'Y') : hot ? 'f' : 'y';
 }).join(''));
 for (const rows of NEED_ICONS) for (let y = 0; y < 8; y++) STATUS_ROWS[y] += rows[y];
 Object.assign(STATUS_PAL, {e: '#9be36f', E: '#3fa34d', k: '#8a5a2b', p: '#f06aa0', P: '#ffa3c6', y: '#ffd23f', Y: '#c27a14', f: '#fff2b0'});
@@ -230,7 +231,7 @@ function glowTex(r, [R, G, B]) {
   x.putImageData(im, 0, 0);
   const t = new THREE.CanvasTexture(c); t.magFilter = t.minFilter = 1006; t.generateMipmaps = false; glowC.set(key, t); return t;
 }
-const WARM = [255, 196, 110], FIRE = [255, 140, 60], FLY = [200, 250, 110], TAIL = [250, 255, 150];   // TAIL: the firefly's lit tail pixels (#fdff87)
+const GOLD = [255, 150, 50], WARM = [255, 196, 110], FIRE = [255, 140, 60], FLY = [200, 250, 110], TAIL = [250, 255, 150];   // TAIL: the firefly's lit tail pixels (#fdff87)
 
 const damp = (k, dt) => 1 - Math.exp(-k * dt);   // frame-rate independent easing factor
 const calmMQ = matchMedia('(prefers-reduced-motion: reduce)');   // no world animations for players who asked for less motion
@@ -239,12 +240,12 @@ const calmMQ = matchMedia('(prefers-reduced-motion: reduce)');   // no world ani
 // prCap: the most device pixels per CSS pixel the canvas draws (the canvas is shown at its CSS size, so a lower ratio is upscaled by a whole number, nearest).
 // light: 'flat' = one tinted multiply (no lamp light map), 'half' = light map at half size, 'full' = light map at the screen size.
 // cloudStride: every Nth sky cloud is drawn; puffs: puffs per cloud (shader loop); trails: wind trail slots of 6; parts: particle cap;
-// stars: star redraws per second (0 = every drawn frame); cap: fps cap (0 = the display refresh). The cap itself is applied in main.js frame().
+// stars: star redraws per second (0 = every drawn frame); rays: sun ray layers (1 = one still layer, 2 = two that sway); smoke: chimney smoke puffs per chimney (0 = none); veg: vegetation detail (0 = no leaf clusters, few extras, 1 = fewer, 2 = all); cap: fps cap (0 = the display refresh). The cap itself is applied in main.js frame().
 export const GFX_TIERS = ['low', 'medium', 'high'];
 const GFX = {
-  low:    {prCap: 1,   light: 'flat', cloudShadow: false, cloudStride: 4, puffs: 4, trails: 0, parts: 40,       stars: 10, cap: 30},
-  medium: {prCap: 1.5, light: 'half', cloudShadow: true,  cloudStride: 2, puffs: 9, trails: 3, parts: 120,      stars: 30, cap: 60},
-  high:   {prCap: 2,   light: 'full', cloudShadow: true,  cloudStride: 1, puffs: 9, trails: 6, parts: Infinity, stars: 0,  cap: 0},
+  low:    {prCap: 1,   light: 'flat', cloudShadow: false, cloudStride: 4, puffs: 4, trails: 0, parts: 40,       stars: 10, rays: 1, smoke: 0, veg: 0, cap: 30},
+  medium: {prCap: 1.5, light: 'half', cloudShadow: true,  cloudStride: 2, puffs: 9, trails: 3, parts: 120,      stars: 30, rays: 2, smoke: 6, veg: 1, cap: 60},
+  high:   {prCap: 2,   light: 'full', cloudShadow: true,  cloudStride: 1, puffs: 9, trails: 6, parts: Infinity, stars: 0,  rays: 2, smoke: 8, veg: 2, cap: 0},
 };
 function detectTier(gl) {   // Auto's first guess: a software renderer is Low; a phone or 4 cores or fewer is Medium; the rest High
   let r = '';
@@ -263,11 +264,11 @@ function gfxRatio(cap, dpr) {
 
 export function createView(canvas) {
   if (!imgs.status8) imgs.status8 = pixCanvas(STATUS_ROWS, STATUS_PAL);
-  if (!imgs.plus14) imgs.plus14 = pixCanvas(PLUS_ROWS, STATUS_PAL);
+  if (!imgs.plus10) imgs.plus10 = pixCanvas(PLUS_ROWS, STATUS_PAL);
   const renderer = new THREE.WebGLRenderer({canvas, antialias: false, alpha: true});   // see-through: the page's CSS gradient is the sky
   renderer.setClearColor(0x000000, 0); renderer.localClippingEnabled = true;   // sites rise out of the ground
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));   // resize() sets the tier's ratio
-  let gfxPref = 'auto', gfxTier = 'high', gfxCeil = 'high'; const gfxDetected = detectTier(renderer.getContext());
+  let veg = 2, gfxPref = 'auto', gfxTier = 'high', gfxCeil = 'high'; const gfxDetected = detectTier(renderer.getContext());
   const GQ = () => GFX[gfxTier];
   renderer.info.autoReset = false;   // render() resets it once per frame, so info.render.calls is the whole frame (all passes)
   const scene = new THREE.Scene(); scene.fog = {isFog: true, name: '', color: new THREE.Color(0xffffff), near: 1e5, far: 2e5};   // the haze (render() sets its range and colour each frame)
@@ -679,30 +680,39 @@ export function createView(canvas) {
   ];
   const DECO_SUM = DECO.reduce((a, d) => a + d[3], 0);
   const decoU = {time: {value: 0}, map: {value: null}, spriteTilt};
+  const GRASS = {k: {value: 1}, t: {value: 0}};   // the grass's own wind: strength (smaller with reduced motion) and its clock (slower with reduced motion)
   const decoMats = {};
   function decoMaterial(sheet = 'farmdeco8') {   // one per sheet; time and tilt are shared
     if (decoMats[sheet]) return decoMats[sheet];
-    if (sheet === 'feat16') featSheet();
-    const u = {time: decoU.time, uWindT: WIND.time, uWindK: WIND.k, spriteTilt, map: {value: aa(new THREE.Texture(imgs[sheet]))}, fogColor: {value: new THREE.Color()}, fogNear: {value: 1}, fogFar: {value: 2}}; u.map.value.needsUpdate = true;
+    if (sheet === 'feat16') featSheet(); if (sheet === 'deco16') decoSheet();
+    const u = {time: decoU.time, uWindT: WIND.time, uWindK: WIND.k, uGrassK: GRASS.k, uGT: GRASS.t, spriteTilt, map: {value: aa(new THREE.Texture(imgs[sheet]))}, fogColor: {value: new THREE.Color()}, fogNear: {value: 1}, fogFar: {value: 2}}; u.map.value.needsUpdate = true;
     return decoMats[sheet] = new THREE.ShaderMaterial({
       uniforms: u, fog: true,
-      vertexShader: `attribute vec2 corner; attribute float sway; uniform float time; uniform float spriteTilt; varying vec2 vUv;
+      side: THREE.DoubleSide,
+      vertexShader: `attribute vec2 corner; attribute float sway; attribute vec4 vc; uniform float time; uniform float spriteTilt, uGrassK, uGT; varying vec2 vUv; varying vec3 vShade;
         #include <fog_pars_vertex>
         ${WIND_GLSL}
         void main() {
-          vUv = uv;
+          vUv = uv; vShade = vc.rgb;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           vec2 wd = (viewMatrix * vec4(WDIR.x, 0.0, WDIR.y, 0.0)).xy;   // the shared wind, in view space
-          mv.xy += corner + wd * (sway * corner.y * 0.045 * windAmp(position.xz, uWindT));
+          // h: height above the feet (a card's corner, or the lift of a solid shape). Trees and bushes (sway 0.3 to 1) lean a little with the shared wind.
+          // Grass, ferns, flowers and ivy (sway above 1) bend much more: the base stays put (h to the power 1.5), a gust rolls across the field as a wave
+          // (the phase follows the position along the wind), each tuft a little out of phase; all smooth, in view space (the texels stay crisp).
+          float h = corner.y + vc.w, amp = windAmp(position.xz, uWindT), g = clamp(sway - 1.0, 0.0, 1.5);
+          float ph = fract(sin(dot(position.xz, vec2(12.9898, 78.233))) * 43758.5453) * 6.2832;
+          float wave = 0.5 + 0.5 * sin(dot(position.xz, WDIR) * 0.9 - uGT * 2.3 + ph * 0.3);
+          float bend = min(sway, 1.0) * h * 0.045 * amp + g * pow(max(h, 0.0), 1.5) * uGrassK * (0.07 + 0.11 * amp + 0.13 * wave + 0.035 * sin(uGT * 1.9 + ph));
+          mv.xy += corner + wd * bend;
           vec4 mvPosition = mv;
           #include <fog_vertex>
           gl_Position = projectionMatrix * mv;
           ${TILT_DEPTH('mv', 'corner.y')}
         }`,
-      fragmentShader: `uniform sampler2D map; varying vec2 vUv;
+      fragmentShader: `uniform sampler2D map; varying vec2 vUv; varying vec3 vShade;
         #include <fog_pars_fragment>
         ${AA_GLSL}
-        void main() { vec4 c = aaTex(map, vUv); if (c.a < 0.5) discard; gl_FragColor = vec4(c.rgb, 1.0);
+        void main() { vec4 c = aaTex(map, vUv); if (c.a < 0.5) discard; gl_FragColor = vec4(c.rgb * vShade, 1.0);
           #include <fog_fragment>
         }`,
     });
@@ -710,26 +720,35 @@ export function createView(canvas) {
   // One sheet for every wild thing standing in a chunk, so a chunk draws them in one call: trees16 on top, wild8 (bushes, flowers) below it.
   function featSheet() {
     if (imgs.feat16) return imgs.feat16;
-    const a = imgs.trees16, b = imgs.wild8, c = document.createElement('canvas'); c.width = Math.max(a.width, b.width); c.height = a.height + b.height;
-    const g = c.getContext('2d'); g.drawImage(a, 0, 0); g.drawImage(b, 0, a.height); return imgs.feat16 = c;
+    const a = imgs.trees16, b = imgs.wild8, c = document.createElement('canvas'); c.width = Math.max(a.width, b.width, VW); c.height = a.height + b.height + VH;
+    const g = c.getContext('2d'); g.drawImage(a, 0, 0); g.drawImage(b, 0, a.height); g.drawImage(vegAtlas(), 0, a.height + b.height); return imgs.feat16 = c;
+  }
+  function decoSheet() {   // the grass tufts (farmdeco8) with the vegetation atlas under them
+    if (imgs.deco16) return imgs.deco16;
+    const a = imgs.farmdeco8, c = document.createElement('canvas'); c.width = Math.max(a.width, VW); c.height = a.height + VH;
+    const g = c.getContext('2d'); g.drawImage(a, 0, 0); g.drawImage(vegAtlas(), 0, a.height); return imgs.deco16 = c;
   }
   const featRect = art => art[0] === 'trees16' ? [art[2] * 16, art[3] * 32, 16, 32] : [art[2] * 8, imgs.trees16.height + art[3] * 8, 8, 8];   // the cell of a feature's art on the feat16 sheet (x, y, w, h in px)
   // a merged mesh of ground-standing cards on the feat16 sheet: items [{art, x, z, sway, flip, h}] (h: draw only the bottom h px of a tall cell)
-  function cardMesh(items) {
-    const W = featSheet().width, H = imgs.feat16.height, pos = [], cor = [], uv = [], sw = [], idx = [];
+  function cardMesh(items, solids) {   // solids: [fn(vb)] low-poly trees and bushes added to the same mesh (one draw call)
+    const W = featSheet().width, H = imgs.feat16.height, vb = new VB(W, H, imgs.trees16.height + imgs.wild8.height), pos = vb.pos, cor = vb.cor, uv = vb.uv, sw = vb.sw, idx = vb.idx;
     for (const it of items) {
       const [rx, ry, rw, rh] = featRect(it.art), vis = it.h || rh, i = pos.length / 3, hw = rw / 2 * PX;
       const u0 = rx / W, u1 = (rx + rw) / W, v1 = 1 - (ry + rh - vis) / H, v0 = 1 - (ry + rh) / H, f = it.flip;
       for (const [cxo, cyo, uu, vv] of [[-hw, 0, f ? u1 : u0, v0], [hw, 0, f ? u0 : u1, v0], [hw, vis * PX, f ? u0 : u1, v1], [-hw, vis * PX, f ? u1 : u0, v1]]) {
-        pos.push(it.x, 0, it.z); cor.push(cxo, cyo); uv.push(uu, vv); sw.push(it.sway || 0);
+        pos.push(it.x, 0, it.z); cor.push(cxo, cyo); uv.push(uu, vv); sw.push(it.sway || 0); vb.vc.push(1, 1, 1, 0);
       }
       idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
     }
-    if (!idx.length) return null;
+    for (const f of solids || []) f(vb);
+    return vegMesh(vb, 'feat16');
+  }
+  function vegMesh(vb, sheet) {
+    if (!vb.idx.length) return null;
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('corner', new THREE.Float32BufferAttribute(cor, 2));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('sway', new THREE.Float32BufferAttribute(sw, 1)); g.setIndex(idx);
-    const m = new THREE.Mesh(g, decoMaterial('feat16')); cullSphere(g); return m;
+    g.setAttribute('position', new THREE.Float32BufferAttribute(vb.pos, 3)); g.setAttribute('corner', new THREE.Float32BufferAttribute(vb.cor, 2));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(vb.uv, 2)); g.setAttribute('sway', new THREE.Float32BufferAttribute(vb.sw, 1)); g.setAttribute('vc', new THREE.Float32BufferAttribute(vb.vc, 4)); g.setIndex(vb.idx);
+    const m = new THREE.Mesh(g, decoMaterial(sheet)); cullSphere(g); return m;
   }
   // The quads stand up and lean in view space, so the sphere of the feet is made 5 cells wider (a card is 2 cells tall at most, a rising chunk drops 4)
   function cullSphere(g) { g.computeBoundingSphere(); g.boundingSphere.radius += 5; }
@@ -784,7 +803,8 @@ export function createView(canvas) {
   })();
   root.add(trailMesh);
   function stepWind(now) {   // the shared wind clock, and the trails' area and night dimming; reduced motion: no sway, no trails
-    const calm = calmMQ.matches; WIND.time.value = now / 1000; WIND.k.value = calm ? 0 : 1; trailMesh.visible = !calm && GQ().trails > 0;
+    const calm = calmMQ.matches; WIND.time.value = now / 1000; GRASS.k.value = calm ? 0.3 : 1; GRASS.t.value = calm ? now / 2800 : now / 1000;   // reduced motion: the grass still moves, slower and smaller
+     WIND.k.value = calm ? 0 : 1; trailMesh.visible = !calm && GQ().trails > 0;
     // A streak starts in a 20 x 20 patch around the view (the patch moves in 10-unit steps). Each slot keeps the patch it started in
     // (uOrg) until its next streak begins, so a streak never slides with the camera and never jumps when the view crosses a step.
     // The shader's cycle number is worked out here the same way; a slot is invisible (alpha 0) when its cycle changes.
@@ -868,20 +888,22 @@ export function createView(canvas) {
       if (!tiles.length) { if (v) { dropFeat(v); featV.delete(k); } }
       else {
         const list = tiles.filter(t => !featTr.has(t.x + ',' + t.z));   // cells still animating are drawn on their own
-        const sig = list.map(t => t.x + ':' + t.z + t.n.k[0] + featStage(t.n) + (t.n.o ? 'o' : '') + (t.n.k === 'rock' || t.n.k === 'tree' ? t.n.v : '')).join(',');
+        const sig = GQ().veg + list.map(t => t.x + ':' + t.z + t.n.k[0] + featStage(t.n) + (t.n.o ? 'o' : '') + (t.n.k === 'rock' || t.n.k === 'tree' ? t.n.v : '')).join(',');
         if (!v || v.key !== sig) {
           if (v) dropFeat(v);
           v = {key: sig, hits: []}; featV.set(k, v);
-          const cards = [];
+          const cards = [], solids = [], q = GQ().veg;
           for (const t of list) {
             const a = featArt(t.n); if (!a) continue;
             if (t.n.k === 'tree' || t.n.k === 'rock') {
               const [jx, jz] = featJit(t.x, t.z), st = featStage(t.n), tree = t.n.k === 'tree', x = t.x + 0.5 + jx, z = t.z + 0.55 + jz;
-              cards.push({art: a, x, z, sway: tree ? [0, 0.3, 0.45, 0.55][st] : 0, h: tree ? 0 : 16});
+              if (tree && st > 1) { const kind = (t.n.v | 0) % 3, seed = hash(t.x, t.z) % 997; solids.push(vb => vegTree(vb, kind, st, x, z, seed, q)); }   // young and mature trees are low-poly shapes
+              else cards.push({art: a, x, z, sway: tree ? [0, 0.3, 0.45, 0.55][st] : 0, h: tree ? 0 : 16});
               v.hits.push({x, z, tx: t.x, tz: t.z, w: (tree && st > 1 ? 10 : 8) * PX, h: featPx(t.n) * PX});
-            } else cards.push({art: a, x: t.x + 0.5, z: t.z + 0.55, sway: t.n.k === 'flower' ? 1 : t.n.k === 'bush' ? 0.4 : 0, flip: hash(t.x, t.z) & 1});
+            } else if (t.n.k === 'bush' && (t.n.v === 'berry' || t.n.v === 'herb')) { const x = t.x + 0.5, z = t.z + 0.55, herb = t.n.v === 'herb', ripe = t.n.g >= 1, seed = hash(t.x, t.z) % 997; solids.push(vb => vegBush(vb, herb, ripe, x, z, seed, q)); }
+            else cards.push({art: a, x: t.x + 0.5, z: t.z + 0.55, sway: t.n.k === 'flower' ? 1.4 : t.n.k === 'bush' ? 0.4 : 0, flip: hash(t.x, t.z) & 1});
           }
-          v.cards = cardMesh(cards); if (v.cards) root.add(v.cards);
+          v.cards = cardMesh(cards, solids); if (v.cards) root.add(v.cards);
           v.sh = featShadows(tiles.filter(t => t.n.k === 'tree' || t.n.k === 'rock').map(t => ({k: t.n.k, stage: featStage(t.n), x: t.x, z: t.z}))); if (v.sh) root.add(v.sh);
         }
       }
@@ -913,7 +935,8 @@ export function createView(canvas) {
   function buildDeco(c) {
     if (c.deco) { root.remove(c.deco); c.deco.geometry.dispose(); c.deco = null; }
     if (!curS || !imgs.farmdeco8) return;
-    const W = imgs.farmdeco8.width, H = imgs.farmdeco8.height, pos = [], cor = [], uv = [], sw = [], idx = [];
+    const W = decoSheet().width, H = imgs.deco16.height, vb = new VB(W, H, imgs.farmdeco8.height), pos = vb.pos, cor = vb.cor, uv = vb.uv, sw = vb.sw, idx = vb.idx, q = GQ().veg;
+    const QK = [0.3, 0.6, 1][q];   // how much of the extra growth (tall grass, ferns, flower clumps) this tier keeps
     for (let lx = 0; lx < CS; lx++) for (let lz = 0; lz < CS; lz++) {
       const x = c.cx * CS + lx, z = c.cz * CS + lz, t = tileAt(curS, x, z);
       if (!t || t.soil || t.b || t.n || t.road) continue;
@@ -936,18 +959,26 @@ export function createView(canvas) {
         if (open(0, -1)) da = Math.max(da, 0.5); if (open(0, 1)) da = Math.min(da, 0.5);
         const ax = x + sa, az = z + da, i = pos.length / 3;
         const u0 = d[0] * 8 / W, u1 = (d[0] + 1) * 8 / W, v1 = 1 - d[1] * 8 / H, v0 = 1 - (d[1] + 1) * 8 / H;
-        const flip = (r >> 5) & 1, hw = 4 * PX;
+        const flip = (r >> 5) & 1, hw = 4 * PX, swy = d[2] ? (d[1] === 0 ? 2 : 1.4) : 0;   // grass tufts bend a lot, the little flowers a little
         for (const [cxo, cyo, uu, vv] of [[-hw, 0, flip ? u1 : u0, v0], [hw, 0, flip ? u0 : u1, v0], [hw, 8 * PX, flip ? u0 : u1, v1], [-hw, 8 * PX, flip ? u1 : u0, v1]]) {
-          pos.push(ax, 0, az); cor.push(cxo, cyo); uv.push(uu, vv); sw.push(d[2]);
+          pos.push(ax, 0, az); cor.push(cxo, cyo); uv.push(uu, vv); sw.push(swy); vb.vc.push(1, 1, 1, 0);
         }
         idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
       }
+      // richer cover: tall grass (thick on the rim of the island), ferns and flower clumps, as crossed cards that stand in the world (they have volume when the view turns)
+      if (sf < 0.5) {
+        const rim = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => !tileAt(curS, x + dx, z + dz)), e = hash(x * 5 + 77, z * 11 + 31) % 1000 / 1000;
+        const pt = (rim ? 0.4 : lush ? 0.12 : 0.03) * QK, pf = (lush ? 0.07 : 0.015) * QK, pc = (lush ? 0.07 : 0.022) * QK, kind = e < pt ? 'tall' : e < pt + pf ? 'fern' : e < pt + pf + pc ? 'flower' : null;
+        if (kind) for (let k = 0, m = kind === 'tall' && rim && q > 0 ? 2 : 1; k < m; k++) {
+          const r = hash(x * 3 + k * 17, z * 7 + k * 29);
+          let sa = 0.3 + (r % 45) / 100, da = 0.3 + ((r >> 8) % 45) / 100;
+          if (open(-1, 0)) sa = Math.max(sa, 0.5); if (open(1, 0)) sa = Math.min(sa, 0.5);
+          if (open(0, -1)) da = Math.max(da, 0.5); if (open(0, 1)) da = Math.min(da, 0.5);
+          vegCrossed(vb, kind, x + sa, z + da, r >> 4, kind === 'tall' ? 2 : 1.4);
+        }
+      }
     }
-    if (!idx.length) return;
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('corner', new THREE.Float32BufferAttribute(cor, 2));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('sway', new THREE.Float32BufferAttribute(sw, 1)); g.setIndex(idx);
-    c.deco = new THREE.Mesh(g, decoMaterial()); cullSphere(g); root.add(c.deco);
+    c.deco = vegMesh(vb, 'deco16'); if (c.deco) root.add(c.deco);
   }
   // land for sale next to yours: a small plus badge on the edge the chunk shares with your land (the readable layer: screen space at the UI
   // pixel size, pinned to the middle of that edge, hidden off screen, behind the camera and when the camera is so far that badges would crowd).
@@ -958,7 +989,7 @@ export function createView(canvas) {
     const q = s.chunks.length + ':' + s.chunks[s.chunks.length - 1] + ':' + isUnlocked(s, 'build:land'); if (q === saleQ) return; saleQ = q;
     const list = buyableChunks(s), k = list.map(([cx, cz]) => cx + ',' + cz).join(';');
     if (k === saleKey) return; saleKey = k;
-    for (const o of saleV.splice(0)) { root.remove(o.mesh); o.mesh.geometry.dispose(); o.mesh.material.dispose(); unroot(o.sp); }
+    for (const o of saleV.splice(0)) { if (o.sd === o.first) { root.remove(o.mesh); o.mesh.geometry.dispose(); o.mesh.material.dispose(); } unroot(o.sp); }
     if (!saleGrass) {
       const cv = document.createElement('canvas'); cv.width = cv.height = CS * 8; const g = cv.getContext('2d'); g.imageSmoothingEnabled = false;
       for (let x = 0; x < CS; x++) for (let z = 0; z < CS; z++) g.drawImage(E(), (hash(x, z) % 4) * 8, 0, 8, 8, x * 8, z * 8, 8, 8);
@@ -967,84 +998,65 @@ export function createView(canvas) {
     for (const [cx, cz] of list) {
       const mesh = new THREE.Mesh(new THREE.PlaneGeometry(CS, CS), aaMat(new THREE.MeshBasicMaterial({map: saleGrass, transparent: true, opacity: 0.45, depthWrite: false})));
       mesh.rotation.x = -Math.PI / 2; mesh.position.set(cx * CS + CS / 2, -0.002, cz * CS + CS / 2); mesh.visible = false; root.add(mesh);
-      const [dx, dz] = SIDES.find(([dx, dz]) => ownsChunk(s, cx + dx, cz + dz)) || SIDES[0];   // the first side that touches land you own
-      const ex = dx ? (cx + (dx > 0 ? 1 : 0)) * CS : cx * CS + CS / 2, ez = dz ? (cz + (dz > 0 ? 1 : 0)) * CS : cz * CS + CS / 2;
-      const sp = makeSprite(STATUS.plus, undefined, true, UI); sp.userData.mid = true; sp.center.set(0.5, 0.5); sp.material.transparent = true; sp.visible = false; sp.position.set(ex, 0, ez); root.add(sp);
-      saleV.push({mesh, sp, cx, cz, ex, ez, on: false, hot: false});
+      // Binaya 2026-11-29: a plus on EVERY edge where your land meets this plot (a corner plot gets two), all buying the same plot
+      const sides = SIDES.map((d, i) => i).filter(i => ownsChunk(s, cx + SIDES[i][0], cz + SIDES[i][1])), first = sides[0] ?? 0;
+      for (const sd of sides.length ? sides : [0]) {
+        const [dx, dz] = SIDES[sd];
+        const ex = dx ? (cx + (dx > 0 ? 1 : 0)) * CS : cx * CS + CS / 2, ez = dz ? (cz + (dz > 0 ? 1 : 0)) * CS : cz * CS + CS / 2;
+        const sp = makeSprite(STATUS.plus, undefined, true, UI); sp.userData.mid = true; sp.center.set(0.5, 0.5); sp.material.transparent = true; sp.visible = false; sp.position.set(ex, 0, ez); root.add(sp);
+        saleV.push({mesh, sp, cx, cz, sd, first, ex, ez, on: false, hot: false});
+      }
     }
   }
   function setPlusHot(cx, cz) {   // the plus being aimed at (or null): it lights up and its chunk shows as faded grass
-    for (const o of saleV) { const hot = o.cx === cx && o.cz === cz; if (hot === o.hot) continue; o.hot = hot; setArt(o.sp, hot ? STATUS.plusOn : STATUS.plus); o.mesh.visible = hot; }
+    for (const o of saleV) { const hot = o.cx === cx && o.cz === cz; if (hot === o.hot) continue; o.hot = hot; setArt(o.sp, hot ? STATUS.plusOn : STATUS.plus); o.mesh.visible = hot; }   // every plus of the plot lights up
   }
   const plusXY = (o, r) => { plusP.set(o.ex, 0, o.ez).project(camera); return [r.left + (plusP.x + 1) / 2 * r.width, r.top + (1 - plusP.y) / 2 * r.height]; };
-  // the plus under a screen point (css px, within rad), as {cx, cz, x, y, half} (x, y: its middle; half: half its size), or null
+  // the plus under a screen point (css px, within rad), as {cx, cz, sd, x, y, half} (sd: which edge of the plot; x, y: its middle; half: half its size), or null
   function plusAt(px, py, rad) {
     const r = canvas.getBoundingClientRect(); let best = null, bd = rad * rad;
     for (const o of saleV) {
       if (!o.on) continue;
       const [x, y] = plusXY(o, r), d = (x - px) * (x - px) + (y - py) * (y - py);
-      if (d < bd) { bd = d; best = {cx: o.cx, cz: o.cz, x, y, half: 7 * SCR.px.value / renderer.getPixelRatio()}; }
+      if (d < bd) { bd = d; best = {cx: o.cx, cz: o.cz, sd: o.sd, x, y, half: 5 * SCR.px.value / renderer.getPixelRatio()}; }
     }
     return best;
   }
-  function plusOthers(cx, cz) {   // the middle of every other plus that shows, [[x, y], ...] in css px (so a tip can keep clear of them)
+  function plusOthers(cx, cz, sd) {   // the middle of every other plus that shows, [[x, y], ...] in css px (so a tip can keep clear of them)
     const r = canvas.getBoundingClientRect(), out = [];
-    for (const o of saleV) if (o.on && !(o.cx === cx && o.cz === cz)) out.push(plusXY(o, r));
+    for (const o of saleV) if (o.on && !(o.cx === cx && o.cz === cz && o.sd === sd)) out.push(plusXY(o, r));
     return out;
   }
-  function plusPos(cx, cz) {   // where one plus is now, or null while it is hidden
-    const o = saleV.find(o => o.cx === cx && o.cz === cz); if (!o || !o.on) return null;
-    const [x, y] = plusXY(o, canvas.getBoundingClientRect()); return {x, y, half: 7 * SCR.px.value / renderer.getPixelRatio()};
+  function plusPos(cx, cz, sd) {   // where one plus of a plot is now (edge sd if it shows, else any that shows), or null while all are hidden
+    const o = saleV.find(o => o.on && o.cx === cx && o.cz === cz && o.sd === sd) || saleV.find(o => o.on && o.cx === cx && o.cz === cz); if (!o) return null;
+    const [x, y] = plusXY(o, canvas.getBoundingClientRect()); return {cx, cz, sd: o.sd, x, y, half: 5 * SCR.px.value / renderer.getPixelRatio()};
   }
+  const PLUS_FADE = [1.05, 1.45];   // camera distance / focus distance: full below the first, gone past the second
   // per frame: which plus badges show (a few at most, no allocations). Far camera: when a chunk edge is shorter than 3 badges they are dropped, never shrunk (Rule 1).
   function stepPlus() {
     const w = canvas.clientWidth, h = canvas.clientHeight; if (!saleV.length || !w || !h) return;
     camera.updateMatrixWorld();
-    const room = plusShown && CS / perPx() >= 42 * SCR.px.value / renderer.getPixelRatio();   // css px: a badge is 14 UI px wide
+    const room = plusShown && CS / perPx() >= 30 * SCR.px.value / renderer.getPixelRatio();   // css px: a badge is 10 UI px wide
     for (const o of saleV) {
-      let on = room && chunkSeen(o.cx, o.cz, 0);
-      if (on) { plusP.set(o.ex, 0, o.ez).project(camera); on = plusP.z < 1 && Math.abs(plusP.x) < 1.04 && Math.abs(plusP.y) < 1.04; }
+      let on = room && chunkSeen(o.cx, o.cz, 0), a = 1;
+      if (on) {
+        // Binaya 2026-11-29: the plus badges further away fade out. Smooth by camera distance against the focus distance; the aimed-at one stays full.
+        const d = Math.hypot(camera.position.x - o.ex, camera.position.y, camera.position.z - o.ez) / view.dist;
+        const t = Math.min(1, Math.max(0, (d - PLUS_FADE[0]) / (PLUS_FADE[1] - PLUS_FADE[0]))); a = o.hot ? 1 : 1 - t * t * (3 - 2 * t);
+        plusP.set(o.ex, 0, o.ez).project(camera); on = a > 0.04 && plusP.z < 1 && Math.abs(plusP.x) < 1.04 && Math.abs(plusP.y) < 1.04;
+      }
       o.on = on; if (o.sp.visible !== on) o.sp.visible = on;
+      if (on && o.sp.material.opacity !== a) o.sp.material.opacity = a;
     }
   }
 
-  // ---------- floating island: dirt, earth, then rock under your land, stepping in toward the bottom on open edges ----------
-  // [height, inset from an open edge, palette]; 8 px per cell, textures repeat every 4 cells. Each step in is small, so from the home
-  // camera (about 58 degrees down) and a bit steeper every layer still shows below the one above it.
-  const LAYERS = [
-    [1, 0, ['#7a4c27', '#633d1e', '#93622f', '#4a2c14']],         // dirt under the grass lip
-    [1.25, 0.2, ['#6e4a2e', '#5a3c24', '#855c3a', '#46301c']],    // deeper earth
-    [1.5, 0.55, ['#8a8496', '#746e82', '#9d97a8', '#5c5668']],    // rock
-    [1.5, 1, ['#7a7488', '#665f74', '#8c8698', '#524c60']],
-    [1.5, 1.6, ['#6a6478', '#585266', '#7a7488', '#46415a']],
-    [1.5, 2.3, ['#5c566c', '#4b465c', '#6a647a', '#3c384c']],    // the tip
-  ];
-  function cliffTex(li) {
-    const [h, , pal] = LAYERS[li], W = 32, H = Math.round(h * 8), cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-    const g = cv.getContext('2d'); let r = 1234 + li * 77;
-    const rnd = () => (r = (r * 16807) % 2147483647) / 2147483647;
-    const px = (x, y, c) => { g.fillStyle = c; g.fillRect(x, y, 1, 1); };
-    g.fillStyle = pal[0]; g.fillRect(0, 0, W, H);
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {   // short strata strokes, 2-4 px, no lone specks
-      if (rnd() < 0.09) { const n = 2 + Math.floor(rnd() * 3), c = rnd() < 0.6 ? pal[1] : pal[2]; for (let i = 0; i < n; i++) px((x + i) % W, y, c); }
-    }
-    for (let x = 0; x < W; x++) px(x, H - 1, pal[3]);   // darker bottom edge
-    if (li === 1) for (let x = 3; x < W; x += 6 + Math.floor(rnd() * 7)) { const n = 3 + Math.floor(rnd() * 4); for (let y = 0; y < n && y < H - 1; y++) px(x + (y > 2 && rnd() < 0.4 ? 1 : 0), y, y % 2 ? '#3b240d' : '#4a2c14'); }   // dark roots in the earth
-    if (li === 0) {   // grass lip with drips, a few hanging vines and dark roots in the dirt
-      for (let x = 0; x < W; x++) { px(x, 0, '#86aa4e'); px(x, 1, '#699841'); if (rnd() < 0.3) { px(x, 2, '#699841'); if (rnd() < 0.4) px(x, 3, '#5a8238'); } }
-      for (let x = 2; x < W; x += 5 + Math.floor(rnd() * 6)) {
-        if (rnd() < 0.5) { const n = 3 + Math.floor(rnd() * 4); for (let y = 2; y < 2 + n && y < H; y++) px(x + (y > 4 && rnd() < 0.3 ? 1 : 0), y, y % 3 ? '#4e7a30' : '#62a83a'); }
-        else { const n = 2 + Math.floor(rnd() * 3), x0 = x + 1; for (let y = 3; y < 3 + n && y < H - 1; y++) px(x0 + (y === 3 + n - 1 ? 1 : 0), y, '#3b240d'); }
-      }
-    }
-    if (li > 0) for (let k = 0; k < (li === 1 ? 2 : 4); k++) {   // a lighter rock edge here and there
-      const x = Math.floor(rnd() * (W - 3)), y = 1 + Math.floor(rnd() * (H - 3)); for (let i = 0; i < 3; i++) px(x + i, y, pal[2]);
-    }
-    if (li === LAYERS.length - 1) {   // ragged underside: knock out pixels at the bottom
-      for (let x = 0; x < W; x++) { const n = Math.floor(rnd() * 3); g.clearRect(x, H - n, 1, n); }
-    }
-    const t = aa(new THREE.CanvasTexture(cv)); t.wrapS = THREE.RepeatWrapping; return t;
-  }
+  // ---------- floating island: a grass lip, a dirt band, then stone and rock stepping in toward the bottom on open edges ----------
+  // The layers (veg.js CLIFF) are drawn in code into one atlas, 64 px wide = 8 units (8 px per unit everywhere), so the whole side is one mesh.
+  // [height, inset from an open edge]: the lip hangs over the dirt (which sits one pixel in), each rock layer steps in a little more, so from the
+  // home camera (about 58 degrees down) and a bit steeper every layer still shows below the one above it. Light is baked: warm on top, cooler below.
+  const LAYERS = CLIFF.map(o => [o.h / 8, o.inset]);
+  const layerTex = li => { const t = aa(new THREE.CanvasTexture(cliffLayerCanvas(li))); t.wrapS = THREE.RepeatWrapping; return t; };   // one layer alone (islets, the rising-land skirt)
+  const CLIFF_U = 1 / 8;   // u runs along the edge in world units / 8
   const islandRoot = new THREE.Group(); root.add(islandRoot);
 
   // ---------- sky: puffy clouds drifting below the island and a few small islets floating around it ----------
@@ -1053,60 +1065,79 @@ export function createView(canvas) {
   // angle. Smooth shader light at screen resolution (not art pixels): a warm lit top towards the light of the buildings (top
   // left), a cool shaded belly, a soft bright rim; far layers mix towards the sky colour instead of being see-through. Opaque,
   // so a cloud costs no blending and sorts with the island by depth.
-  const CLOUD_FRAG = `uniform vec3 uColor, uSky; uniform float uHaze; varying vec3 vN, vV;
+  // The sun lights them (stepSky fills these shared uniforms, one set for every cloud mesh): uL = the light direction (the sun, lifted
+  // so low sun still lights the tops), uLit / uShade = the lit side and the belly (white-gold by day, pink-peach and lilac at dusk),
+  // uSunDir / uSun / uSil = where the sun is, its colour and how strong the silver lining is (a bright rim when the sun is behind the cloud).
+  const sunU = {uL: {value: new THREE.Vector3(-0.5, 1, 0.45)}, uLit: {value: new THREE.Color(1, 0.99, 0.96)}, uShade: {value: new THREE.Color(0.72, 0.78, 0.9)},
+    uSunDir: {value: new THREE.Vector3(0, 1, 0)}, uSun: {value: new THREE.Color(1, 0.9, 0.7)}, uSil: {value: 0}, uNt: {value: 0}};
+  // Pixel-art clouds (Binaya, 2026-11-29; Rule 1): every puff is a camera-facing quad. The fragment shader snaps the quad to a grid of
+  // square cells, CLOUD_K x PX world units, laid in the camera plane from the cloud's own origin (so the cells move with the cloud and
+  // scale with the zoom like the ground), and draws a flat-bottomed ball at the cell centre: a crisp pixel silhouette, and a normal for
+  // 5 flat light bands. The puffs of one cloud share the grid, so they line up. The depth of the ball's front is written, so puffs
+  // sort among themselves and with the island.
+  const CLOUD_K = 2;
+  sunU.uCs = {value: PX * CLOUD_K};
+  const CLOUD_FRAG = `uniform mat4 projectionMatrix; uniform vec3 uColor, uSky, uL, uLit, uShade, uSunDir, uSun; uniform float uHaze, uSil, uCs, uNt; varying vec3 vWp, vPc, vO; varying vec2 vS;
     void main() {
-      vec3 n = normalize(vN), L = normalize(vec3(-0.5, 1.0, 0.45));
-      float lit = smoothstep(-0.4, 0.8, dot(n, L)), rim = pow(1.0 - max(dot(n, normalize(vV)), 0.0), 3.0);
-      vec3 c = mix(vec3(0.72, 0.78, 0.9), vec3(1.0, 0.99, 0.96), lit) + rim * 0.14;
-      gl_FragColor = vec4(mix(c * uColor, uSky, uHaze), 1.0);
+      vec3 rt = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]), bk = vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
+      vec3 a = vWp - vO; vec2 q = vec2(dot(a, rt), dot(a, up)), pq = vec2(dot(vPc - vO, rt), dot(vPc - vO, up));
+      vec2 qc = (floor(q / uCs) + 0.5) * uCs, d = (qc - pq) / vS.x; d.y /= 0.85;
+      float s = d.x * d.x + d.y * d.y; if (s > 1.0) discard;
+      vec3 wc = vO + rt * qc.x + up * qc.y + bk * dot(vPc - vO, bk); if (wc.y < vS.y) discard;   // the flat bottom
+      float z = sqrt(1.0 - s); vec3 n = normalize(rt * d.x + up * d.y + bk * z), hit = wc + bk * z * vS.x, V = normalize(cameraPosition - hit);
+      vec4 cp = projectionMatrix * viewMatrix * vec4(hit, 1.0); gl_FragDepth = cp.z / cp.w * 0.5 + 0.5;
+      float rim = 1.0 - max(dot(n, V), 0.0);
+      vec3 L2 = normalize(normalize(uL) * 0.7 + bk * 0.55 + up * 0.35 - rt * 0.45);   // the sun, tilted towards the camera and the top left of the screen, so the bands curve across each puff
+      float l = dot(n, L2) - 0.9 * pow(rim, 1.5);   // and the edges that face away from the camera fall into the darker bands: the cap is only a patch in the middle of each puff
+      float back = clamp(-dot(uSunDir, V) * 1.4, 0.0, 1.0) * uSil;   // the sun right behind the cloud: a bright rim
+      float edge = (1.0 - sqrt(s)) * vS.x;   // world distance to the puff's own edge: one cloud pixel in is the outline
+      int b = l > 0.65 ? 0 : l > 0.28 ? 1 : l > -0.05 ? 2 : l > -0.4 ? 3 : 4;   // cap, lit, mid, shade, belly
+      if (d.y < -0.55) b = 4;
+      if (wc.y - vS.y < uCs * 0.9) b = 5;   // the flat bottom line
+      if (edge < uCs) b = d.y < 0.1 ? 5 : 6;   // lower rim: dark outline; upper rim in the shade tone separates a puff from the one behind it
+      vec3 day[7] = vec3[7](mix(uLit, vec3(1.0, 1.0, 0.94), 0.7), uLit * vec3(0.97, 0.97, 0.99), mix(uShade, uLit, 0.55), uShade, uShade * vec3(0.78, 0.76, 0.96), uShade * vec3(0.6, 0.62, 0.86), uShade * vec3(0.9, 0.92, 1.0));
+      vec3 ngt[7] = vec3[7](vec3(0.86, 0.93, 1.0), vec3(0.68, 0.78, 1.0), vec3(0.5, 0.6, 0.92), vec3(0.3, 0.37, 0.72), vec3(0.24, 0.3, 0.62), vec3(0.1, 0.13, 0.4), vec3(0.24, 0.3, 0.64));   // moonlit
+      vec3 c = mix(day[b] * uColor, ngt[b] * (0.9 + 0.1 * uColor.b), uNt);
+      if (rim > 0.5 && back > 0.3) c = mix(c, mix(uSun, vec3(1.0), 0.5), 0.85);   // the silver lining, one flat band
+      gl_FragColor = vec4(mix(c, uSky, uHaze), 1.0);
     }`;
   // One mesh per layer. Every cloud is baked into it with aC = (its start u, its v, 0); the vertex shader drifts and wraps it from
   // uDrift (the CPU sets 3 uniforms a frame, nothing per cloud). Positions are relative to the cloud centre, rotation and height baked in.
   const CLOUD_R = 46;   // clouds drift in a square this far around the farm and wrap around
-  const CLOUD_VERT = `uniform float uDrift, uR; uniform vec2 uCen; attribute vec2 aC; varying vec3 vN, vV; void main() {
-      float u = mod(aC.x + uDrift + uR, 2.0 * uR) - uR;
-      vec4 wp = modelMatrix * vec4(position + vec3(uCen.x + u, 0.0, uCen.y + aC.y), 1.0); vN = mat3(modelMatrix) * normal; vV = cameraPosition - wp.xyz;
-      gl_Position = projectionMatrix * viewMatrix * wp; }`;
-  const ICO = [1, 2].map(sub => {   // unit icospheres (1 subdivision: 80 triangles, 2: 320), as flat lists of triangle corners
-    const t = (1 + Math.sqrt(5)) / 2, v = [[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]];
-    const f = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]];
-    const nm = p => { const l = Math.hypot(...p); return p.map(c => c / l); }, mid = (a, b) => nm([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2]);
-    let tri = f.map(([i, j, k]) => [nm(v[i]), nm(v[j]), nm(v[k])]);
-    for (let d = 0; d < sub; d++) tri = tri.flatMap(([a, b, c]) => { const ab = mid(a, b), bc = mid(b, c), ca = mid(c, a); return [[a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]]; });
-    return tri.flat();
-  });
-  function cloudParts(w, seed, fine, rot, y, out) {   // w = the cloud's length; about 0.4 w deep, like the old cloud cards seen from above. fine: 320-triangle balls (round outlines up close)
-    const ICO_ = ICO[fine ? 1 : 0];
+  const CLOUD_VBODY = `vec3 pc = (modelMatrix * vec4(position + o, 1.0)).xyz;
+      vec3 rt = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+      float R = aS.x * 1.06 + uCs; vec3 wp = pc + rt * aK.x * R + up * aK.y * R;
+      vWp = wp; vPc = pc; vO = (modelMatrix * vec4(o, 1.0)).xyz; vS = aS; gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);`;
+  const CLOUD_VARY = 'uniform float uCs; attribute vec2 aC, aK, aS; varying vec3 vWp, vPc, vO; varying vec2 vS;';
+  const CLOUD_VERT = `uniform float uDrift, uR; uniform vec2 uCen; ${CLOUD_VARY} void main() {
+      float u = mod(aC.x + uDrift + uR, 2.0 * uR) - uR; vec3 o = vec3(uCen.x + u, 0.0, uCen.y + aC.y);
+      ${CLOUD_VBODY} }`;
+  // Banks around the island: each bank sits at an angle (aC.x, drifting slowly round) and is pushed out (aC.y) from the edge of the land
+  // plus the plots that can be bought next (uHalf = half the bounds + one chunk), so a bank never covers the farm or a buy plus.
+  const RING_VERT = `uniform float uDrift; uniform vec2 uCen, uHalf; ${CLOUD_VARY} void main() {
+      float th = aC.x + uDrift; vec2 dd = vec2(cos(th), sin(th));
+      vec2 c = uCen + dd * (1.0 / max(abs(dd.x) / uHalf.x, abs(dd.y) / uHalf.y) + aC.y); vec3 o = vec3(c.x, 0.0, c.y);
+      ${CLOUD_VBODY} }`;
+  const QK = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]];
+  function cloudParts(w, seed, rot, y, out) {   // w = the cloud's length; about 0.4 w deep. Each puff is a quad (6 vertices): its centre, its corner, its radius and the height of the flat bottom
     let q = seed * 9301 + 49297; const rnd = () => (q = (q * 9301 + 49297) % 233280) / 233280;
-    const puffs = [], nb = 3 + Math.round(rnd() * 2), base = -w * 0.05;
-    for (let i = 0; i < nb; i++) {   // the body: a row of big balls, the middle ones biggest
-      const u = nb === 1 ? 0 : i / (nb - 1) - 0.5, r = w * (0.17 + 0.07 * (1 - Math.abs(u) * 2)) * (0.85 + rnd() * 0.3);
-      puffs.push([u * (w - 2 * r), r * 0.15, (rnd() - 0.5) * w * 0.12, r]);
+    const puffs = [], nb = 4 + Math.round(rnd() * 2), base = -w * 0.05;
+    for (let i = 0; i < nb; i++) {   // the body: a row of round balls on the flat bottom, big in the middle, small at the ends, some in front and some behind
+      const u = i / (nb - 1) - 0.5, r = w * (0.1 + 0.12 * (1 - Math.abs(u) * 2)) * (0.85 + rnd() * 0.3), zz = (i % 2 ? 1 : -1) * w * (0.04 + rnd() * 0.12);
+      puffs.push([u * (w - 2 * r) * 1.0, base + r * 0.62 - w * 0.05 + w * 0.05, zz, r]);
     }
-    for (let i = 0, nt = 1 + Math.round(rnd() * 2); i < nt; i++) {   // one to three smaller balls on top
-      const r = w * (0.11 + rnd() * 0.06); puffs.push([(rnd() - 0.5) * w * 0.45, w * 0.12 + r * 0.3, (rnd() - 0.5) * w * 0.1, r]);
+    for (let i = 0, nt = 2 + Math.round(rnd()); i < nt; i++) {   // two or three domes on top, between the big ones
+      const r = w * (0.09 + rnd() * 0.06); puffs.push([(rnd() - 0.5) * w * 0.5, base + w * 0.16 + r * 0.5, (rnd() - 0.5) * w * 0.14, r]);
     }
     const cs = Math.cos(rot), sn = Math.sin(rot);
-    // the surface: a triangle is dropped when it cannot be seen: its middle lies inside another ball, or it is part of the flat bottom (faces down; the camera is never below the clouds)
-    const inside = (k, x, yy, z) => puffs.some(([px, py, pz, r], j) => { if (j === k) return false; const dx = (x - px) / r, dy = (yy - py) / (r * 0.85), dz = (z - pz) / (r * 1.1); return dx * dx + dy * dy + dz * dz < 0.82; });
-    puffs.forEach(([px, py, pz, r], k) => {
-      for (let i = 0; i < ICO_.length; i += 3) {
-        const tri = [0, 1, 2].map(j => { const p = ICO_[i + j]; return [px + p[0] * r, Math.max(base, py + p[1] * r * 0.85), pz + p[2] * r * 1.1, p]; });
-        if (tri.every(v => v[1] <= base + 1e-6)) continue;
-        if (inside(k, (tri[0][0] + tri[1][0] + tri[2][0]) / 3, (tri[0][1] + tri[1][1] + tri[2][1]) / 3, (tri[0][2] + tri[1][2] + tri[2][2]) / 3)) continue;
-        for (const [x, yy, z, p] of tri) {
-          out.pos.push(x * cs + z * sn, yy + y, -x * sn + z * cs);   // rotation about Y (three's rotation.y)
-          out.nor.push(p[0] * cs + p[2] * sn, p[1], -p[0] * sn + p[2] * cs);
-        }
-      }
-    });
+    for (const [px, py, pz, r] of puffs) for (const k of QK) out.pos.push(px * cs + pz * sn, py + y, -px * sn + pz * cs), out.k.push(k[0], k[1]), out.s.push(r, y + base);
   }
   const clouds = [];   // the three layer meshes
   // [height, count, haze (mix towards the sky), speed, size, tint]: a near layer just under the island, a big one below it, a far soft one. Their colour follows the sky.
   { let gi = 0;
     for (const [y, n, hz, speed, sc, haze] of [[-5.5, 6, 0.04, 0.7, 0.7, 1], [-9.5, 9, 0.12, 0.5, 1, 0.97], [-17, 8, 0.42, 0.3, 1.6, 0.92]]) {
-      const uni = {uColor: {value: new THREE.Color(1, 1, 1)}, uSky: {value: new THREE.Color(0.6, 0.75, 0.95)}, uHaze: {value: hz}, uDrift: {value: 0}, uR: {value: CLOUD_R}, uCen: {value: new THREE.Vector2()}};
-      const mat = new THREE.ShaderMaterial({uniforms: uni, vertexShader: CLOUD_VERT, fragmentShader: CLOUD_FRAG});
+      const uni = {...sunU, uColor: {value: new THREE.Color(1, 1, 1)}, uSky: {value: new THREE.Color(0.6, 0.75, 0.95)}, uHaze: {value: hz}, uDrift: {value: 0}, uR: {value: CLOUD_R}, uCen: {value: new THREE.Vector2()}};
+      const mat = new THREE.ShaderMaterial({uniforms: uni, vertexShader: CLOUD_VERT, fragmentShader: CLOUD_FRAG, side: THREE.DoubleSide});
       mat.color = uni.uColor.value; mat.sky = uni.uSky.value;   // stepSky tints them (one material per layer)
       const list = [];
       for (let i = 0; i < n; i++, gi++) {
@@ -1114,16 +1145,41 @@ export function createView(canvas) {
         list.push({w, rot, u, v, seed: 11 + i * 13 + (-y | 0), cls: gi % 4 === 0 ? 0 : gi % 2 === 0 ? 1 : 2, i});
       }
       list.sort((a, b) => a.cls - b.cls || a.i - b.i);   // the clouds kept by Low (every 4th) come first, then Medium's: a draw range picks the tier
-      const out = {pos: [], nor: []}, ac = [], upTo = [0, 0, 0];
+      const out = {pos: [], k: [], s: []}, ac = [], upTo = [0, 0, 0];
       for (const c of list) {
-        const before = out.pos.length; cloudParts(c.w, c.seed, y > -15, c.rot, y, out);   // the hazy far layer keeps 80-triangle balls
+        const before = out.pos.length; cloudParts(c.w, c.seed, c.rot, y, out);
         for (let k = before; k < out.pos.length; k += 3) ac.push(c.u, c.v);
         for (let k = c.cls; k < 3; k++) upTo[k] = out.pos.length / 3;
       }
       const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(out.pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(out.nor, 3)); g.setAttribute('aC', new THREE.Float32BufferAttribute(ac, 2));
+      g.setAttribute('position', new THREE.Float32BufferAttribute(out.pos, 3)); g.setAttribute('aK', new THREE.Float32BufferAttribute(out.k, 2)); g.setAttribute('aS', new THREE.Float32BufferAttribute(out.s, 2)); g.setAttribute('aC', new THREE.Float32BufferAttribute(ac, 2));
       const m = new THREE.Mesh(g, mat); m.frustumCulled = false;
       m.userData = {speed, haze, t: 0, upTo, counts: [0, 1, 2].map(k => list.filter(c => c.cls <= k).length)};
+      root.add(m); clouds.push(m);
+    }
+  }
+  // Banks round the island (big puffy clouds at island level and a bit below) and far soft banks for depth. One mesh each; Low keeps every 4th, Medium every 2nd.
+  { let gi = 0;
+    for (const [y, n, hz, speed, w0, w1, haze, o0, o1, fine] of [[-2.5, 10, 0.05, 0.0020, 24, 32, 1, 8, 6, true], [-8, 9, 0.14, 0.0014, 28, 38, 0.97, 10, 8, true], [-34, 10, 0.5, 0.0008, 60, 90, 0.9, 12, 40, false]]) {
+      const uni = {...sunU, uColor: {value: new THREE.Color(1, 1, 1)}, uSky: {value: new THREE.Color(0.6, 0.75, 0.95)}, uHaze: {value: hz}, uDrift: {value: 0}, uCen: {value: new THREE.Vector2()}, uHalf: {value: new THREE.Vector2(20, 20)}};
+      const mat = new THREE.ShaderMaterial({uniforms: uni, vertexShader: RING_VERT, fragmentShader: CLOUD_FRAG, side: THREE.DoubleSide});
+      mat.color = uni.uColor.value; mat.sky = uni.uSky.value;
+      const list = [];
+      for (let i = 0; i < n; i++, gi++) {
+        const w = Math.round(w0 + Math.random() * (w1 - w0)), th = (i + (Math.random() - 0.5) * 0.6) / n * Math.PI * 2;   // a bank is laid along the ring
+        list.push({w, th, off: o0 + w * 0.7 + Math.random() * o1, yy: y + (Math.random() - 0.5) * 2.4, seed: 71 + i * 17 + (-y | 0), cls: gi % 4 === 0 ? 0 : gi % 2 === 0 ? 1 : 2, i});
+      }
+      list.sort((a, b) => a.cls - b.cls || a.i - b.i);
+      const out = {pos: [], k: [], s: []}, ac = [], upTo = [0, 0, 0];
+      for (const c of list) {
+        const before = out.pos.length; cloudParts(c.w, c.seed, -(c.th + Math.PI / 2) + (Math.random() - 0.5) * 0.4, c.yy, out);
+        for (let k = before; k < out.pos.length; k += 3) ac.push(c.th, c.off);
+        for (let k = c.cls; k < 3; k++) upTo[k] = out.pos.length / 3;
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(out.pos, 3)); g.setAttribute('aK', new THREE.Float32BufferAttribute(out.k, 2)); g.setAttribute('aS', new THREE.Float32BufferAttribute(out.s, 2)); g.setAttribute('aC', new THREE.Float32BufferAttribute(ac, 2));
+      const m = new THREE.Mesh(g, mat); m.frustumCulled = false;
+      m.userData = {speed, haze, t: 0, upTo, ring: true, far: y < -20, counts: [0, 1, 2].map(k => list.filter(c => c.cls <= k).length)};
       root.add(m); clouds.push(m);
     }
   }
@@ -1134,8 +1190,8 @@ export function createView(canvas) {
     for (let x = 0; x < w; x++) for (let z = 0; z < w; z++) tg.drawImage(E(), (hash(x + 40, z + w) % 4) * 8, 0, 8, 8, x * 8, z * 8, 8, 8);
     const topM = aaMat(new THREE.MeshBasicMaterial({map: aa(new THREE.CanvasTexture(top))}));
     let y = 0;
-    LAYERS.slice(0, 3).forEach(([h], li) => {
-      const ww = w - [0, 0.5, 1.25][li], st = cliffTex(li); st.repeat.x = ww / 4;
+    LAYERS.slice(0, 4).forEach(([h], li) => {
+      const ww = w - [0, 0.25, 0.7, 1.2][li], st = layerTex(li); st.repeat.x = ww / 8;
       const side = k => aaMat(new THREE.MeshBasicMaterial({map: st, alphaTest: 0.5, color: new THREE.Color(k, k, k)}));
       const mats = [side(0.8), side(0.8), li ? side(0.4) : topM, side(0.3), side(1), side(0.62)];
       const b = new THREE.Mesh(new THREE.BoxGeometry(ww, h, ww), mats); b.position.y = y - h / 2; grp.add(b); y -= h;
@@ -1156,66 +1212,91 @@ export function createView(canvas) {
     }
     islets.forEach((g, i) => { const [x, y, z] = g.userData.base || [0, -50, 0]; g.position.set(x, y + Math.sin(now / 1700 + i * 2) * 0.18, z); });
     for (const c of clouds) {   // the whole drift is one number per layer; the vertex shader moves and wraps every cloud
-      const d = c.userData, u = c.material.uniforms; d.t = (d.t + d.speed * dt) % (2 * CLOUD_R);
+      const d = c.userData, u = c.material.uniforms;
+      if (d.ring) { d.t = (d.t + d.speed * dt) % (2 * Math.PI); u.uDrift.value = d.t; u.uCen.value.set((x0 + x1) / 2, (z0 + z1) / 2); const e = (d.far ? 60 : CS); u.uHalf.value.set((x1 - x0) / 2 + e, (z1 - z0) / 2 + e); continue; }   // a ring bank drifts round (radians a second)
+      d.t = (d.t + d.speed * dt) % (2 * CLOUD_R);
       u.uDrift.value = d.t; u.uCen.value.set((x0 + x1) / 2, (z0 + z1) / 2);
     }
   }
   let islandKey = '', islandParts = [];
   const SHADE = {s: 0.78, e: 0.62, w: 0.82, n: 0.55};   // fixed light from the top left: the same numbers as the building models (models.js SIDE)
   const OUT = {s: [0, 1], n: [0, -1], e: [1, 0], w: [-1, 0]};
+  let cliffMat = null;
   function syncIsland(s) {
-    const k = s.chunks.length + ':' + s.chunks[s.chunks.length - 1]; if (k === islandKey) return; islandKey = k;
-    for (const m of islandRoot.children.slice()) { islandRoot.remove(m); m.geometry.dispose(); if (m.material.map) m.material.map.dispose(); m.material.dispose(); }
+    const q = GQ().veg, k = s.chunks.length + ':' + s.chunks[s.chunks.length - 1] + ':' + q; if (k === islandKey) return; islandKey = k;
+    for (const m of islandRoot.children.slice()) { islandRoot.remove(m); m.geometry.dispose(); if (!m.userData.shared) { if (m.material.map) m.material.map.dispose(); m.material.dispose(); } }
     const set = new Set(s.chunks), own = (cx, cz) => set.has(cx + ',' + cz);
-    const rp = [], rc = [], ri = [];   // hanging roots and vines: two crossed 1 px strips each, in one mesh
+    const rp = [], rc = [], ri = [];   // hanging roots: two crossed 1 px strips each, in one mesh
     const addRoot = (x, y, z, len, hex) => {
       const c = new THREE.Color(hex), h = PX / 2, i = rp.length / 3;
       for (const [dx, dz] of [[h, 0], [0, h]]) { rp.push(x - dx, y, z - dz, x + dx, y, z + dz, x + dx, y - len, z + dz, x - dx, y - len, z - dz); for (let q = 0; q < 4; q++) rc.push(c.r * 0.85, c.g * 0.85, c.b * 0.85); ri.push(i + (dx ? 0 : 4), i + (dx ? 1 : 5), i + (dx ? 2 : 6), i + (dx ? 0 : 4), i + (dx ? 2 : 6), i + (dx ? 3 : 7)); }
     };
-    let yT = 0;
-    const parts = [], rootR = new Map();   // per mesh, which vertices belong to which chunk (the land-rise animation lifts them)
+    const at = cliffAtlas(), pos = [], uv = [], col = [], idx = [], ranges = new Map(), rootR = new Map(), ivyR = new Map();   // per mesh, which vertices belong to which chunk (the land-rise animation lifts them)
     const addR = (m, ck, a, b) => { if (b > a) (m.get(ck) || m.set(ck, []).get(ck)).push([a, b]); };
-    LAYERS.forEach(([h, inset], li) => {
-      const yB = yT - h, pos = [], uv = [], col = [], idx = [], ranges = new Map();
-      const quad = (dir, ax, az, bx, bz, u0, u1) => {   // bottom-left, bottom-right (as seen from outside); u runs along the edge in world units / 4
-        const i = pos.length / 3, sh = SHADE[dir] * (1 - li * 0.05);
-        pos.push(ax, yB, az, bx, yB, bz, bx, yT, bz, ax, yT, az); uv.push(u0, 0, u1, 0, u1, 1, u0, 1);
-        for (let q = 0; q < 4; q++) col.push(sh, sh, sh);
-        idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
-      };
-      for (const ck of s.chunks) {
-        const [cx, cz] = ck.split(',').map(Number), v0 = pos.length / 3, r0 = rp.length / 3;
+    featSheet(); const vb = new VB(imgs.feat16.width, imgs.feat16.height, imgs.trees16.height + imgs.wild8.height);
+    const PROB = [0.2, 0.32, 0.46][q];
+    let yT = 0;
+    for (const ck of s.chunks) {
+      const [cx, cz] = ck.split(',').map(Number); yT = 0;
+      LAYERS.forEach(([h, inset], li) => {
+        const yB = yT - h, v0 = pos.length / 3, r0 = rp.length / 3, vT = 1 - at.rows[li] / at.H, vB = 1 - (at.rows[li] + CLIFF[li].h) / at.H, uo = li * 0.31;
+        const quad = (dir, ax, az, bx, bz, u0, u1) => {   // bottom-left, bottom-right (as seen from outside); u runs along the edge in world units / 8
+          const i = pos.length / 3, sh = SHADE[dir] * (1 - li * 0.04), w = li < 2 ? [1.05, 1, 0.92] : [1 - 0.06 * (li - 2), 1 - 0.03 * (li - 2), 1 + 0.02 * (li - 2)];
+          pos.push(ax, yB, az, bx, yB, bz, bx, yT, bz, ax, yT, az); uv.push(u0 + uo, vB, u1 + uo, vB, u1 + uo, vT, u0 + uo, vT);
+          for (let q = 0; q < 4; q++) col.push(sh * w[0], sh * w[1], sh * w[2]);
+          idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
+        };
         const x0 = cx * CS + (own(cx - 1, cz) ? 0 : inset), x1 = cx * CS + CS - (own(cx + 1, cz) ? 0 : inset);
         const z0 = cz * CS + (own(cx, cz - 1) ? 0 : inset), z1 = cz * CS + CS - (own(cx, cz + 1) ? 0 : inset);
-        if (!own(cx, cz + 1)) quad('s', x0, z1, x1, z1, x0 / 4, x1 / 4);   // only the open edges: a wall between two owned chunks is never seen
-        if (!own(cx, cz - 1)) quad('n', x1, z0, x0, z0, -x1 / 4, -x0 / 4);
-        if (!own(cx + 1, cz)) quad('e', x1, z1, x1, z0, -z1 / 4, -z0 / 4);
-        if (!own(cx - 1, cz)) quad('w', x0, z0, x0, z1, z0 / 4, z1 / 4);
-        if (li === 0 || li === 2 || li === 3) {   // roots and vines hang off the bottom of this layer's open edges
+        if (!own(cx, cz + 1)) quad('s', x0, z1, x1, z1, x0 * CLIFF_U, x1 * CLIFF_U);   // only the open edges: a wall between two owned chunks is never seen
+        if (!own(cx, cz - 1)) quad('n', x1, z0, x0, z0, -x1 * CLIFF_U, -x0 * CLIFF_U);
+        if (!own(cx + 1, cz)) quad('e', x1, z1, x1, z0, -z1 * CLIFF_U, -z0 * CLIFF_U);
+        if (!own(cx - 1, cz)) quad('w', x0, z0, x0, z1, z0 * CLIFF_U, z1 * CLIFF_U);
+        if (li === 1 || li === 3 || li === 5) {   // roots hang off the bottom of the dirt and of some rock layers
           for (const [dir, nb, ax, az, bx, bz] of [['s', own(cx, cz + 1), x0, z1, x1, z1], ['n', own(cx, cz - 1), x0, z0, x1, z0], ['e', own(cx + 1, cz), x1, z0, x1, z1], ['w', own(cx - 1, cz), x0, z0, x0, z1]]) {
             if (nb) continue;
             const L = Math.hypot(bx - ax, bz - az), [nx, nz] = OUT[dir];
             for (let u = 0.4; u < L - 0.2; u += 0.9) {
               const x = Math.round((ax + (bx - ax) / L * u + nx * 0.03) / PX) * PX, z = Math.round((az + (bz - az) / L * u + nz * 0.03) / PX) * PX, hh = hash(Math.round(x * 8) + li * 101, Math.round(z * 8));
               if (hh % 3) continue;
-              addRoot(x, yB, z, (li === 0 ? 10 + hh % 9 : 5 + hh % 8) * PX, li === 0 ? (hh & 8 ? '#4e7a30' : '#62a83a') : '#4a2c14');
+              addRoot(x, yB, z, (li === 1 ? 6 + hh % 6 : 4 + hh % 7) * PX, li === 1 ? '#4a2c14' : '#5a4a3a');
             }
           }
         }
         addR(ranges, ck, v0, pos.length / 3); addR(rootR, ck, r0, rp.length / 3);
+        yT = yB;
+      });
+      // ivy: curtains of vines with leaves and tiny flowers hang over the open edges, in clumps of 2 to 3 cards of different lengths (not on every cell)
+      const i0 = vb.n;
+      for (const [dir, nb, ex, ez, tx, tz, nx, nz] of [['s', own(cx, cz + 1), cx * CS, cz * CS + CS, 1, 0, 0, 1], ['n', own(cx, cz - 1), cx * CS, cz * CS, 1, 0, 0, -1], ['e', own(cx + 1, cz), cx * CS + CS, cz * CS, 0, 1, 1, 0], ['w', own(cx - 1, cz), cx * CS, cz * CS, 0, 1, -1, 0]]) {
+        if (nb) continue;
+        for (let j = 0; j < 6; j++) {
+          const hh = hash(Math.round(ex * 3) + j * 97 + (dir.charCodeAt(0) << 4), Math.round(ez * 3) + j * 31), u = 1.0 + j * 1.5 + (hh % 7) / 10;
+          if (hh % 100 >= PROB * 100 || u > CS - 1 || Math.abs(u - 3) < 0.85 || Math.abs(u - 7) < 0.85) continue;
+          const n = 2 + (hh >> 8) % 2;
+          for (let c = 0; c < n; c++) {
+            const hc = hash(hh + c * 13, c * 7 + 5), du = u + (c - (n - 1) / 2) * 0.62 + ((hc >> 4) % 5 - 2) * 0.04, off = 0.06 + c * 0.025;
+            vegIvy(vb, ex + tx * du + nx * off, ez + tz * du + nz * off, tx, tz, nx, nz, -0.18 - (hc % 3) * 0.04, hc % 8, 0.95 + ((hc >> 6) % 3) * 0.06);
+          }
+        }
       }
-      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.setIndex(idx);
-      parts.push({geo, ranges});
-      islandRoot.add(new THREE.Mesh(geo, aaMat(new THREE.MeshBasicMaterial({map: cliffTex(li), alphaTest: 0.5, vertexColors: true}))));   // one mesh per layer: the side shade is a vertex colour
-      yT = yB;
-    });
-    if (ri.length) {
-      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(rp, 3));
-      geo.setAttribute('color', new THREE.Float32BufferAttribute(rc, 3)); geo.setIndex(ri);
-      parts.push({geo, ranges: rootR});
-      islandRoot.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial({vertexColors: true, side: THREE.DoubleSide})));
+      addR(ivyR, ck, i0, vb.n);
     }
+    // the roots mesh and the ivy mesh share the land-rise ranges of their chunks; the layers are one mesh
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.setIndex(idx);
+    const parts = [{geo, ranges}];
+    if (!cliffMat) { const t = aa(new THREE.CanvasTexture(at.cv)); t.wrapS = THREE.RepeatWrapping; cliffMat = aaMat(new THREE.MeshBasicMaterial({map: t, alphaTest: 0.5, vertexColors: true})); }
+    const cm = new THREE.Mesh(geo, cliffMat);   // one mesh for every layer: the side shade is a vertex colour
+    cm.userData.shared = true; islandRoot.add(cm);
+    if (ri.length) {
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(rp, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(rc, 3)); g.setIndex(ri);
+      parts.push({geo: g, ranges: rootR});
+      islandRoot.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({vertexColors: true, side: THREE.DoubleSide})));
+    }
+    const ivyM = vegMesh(vb, 'feat16');
+    if (ivyM) { ivyM.userData.shared = true; ivyM.frustumCulled = false; islandRoot.add(ivyM); parts.push({geo: ivyM.geometry, ranges: ivyR}); }
     islandParts = parts;
   }
 
@@ -1356,8 +1437,8 @@ export function createView(canvas) {
     if (b.kind === 'msign' && b.plant && cropById[b.plant]) {   // a Mastery sign shows the plant it honours
       v.plantSp = makeSprite(produceArt(cropById[b.plant]), undefined, true, UI); v.plantSp.position.set(cx, top + 0.1, b.z + 0.5); v.plantSp.visible = false; root.add(v.plantSp);
     }
-    if (b.kind === 'lamp') { v.glow = makeGlow(3.25, WARM, cx, 0.9, b.z + 0.5, 3); v.bulb = makeGlow(0.5, WARM, cx, 1.45, b.z + 0.5); }
-    if (b.kind === 'pot' || b.kind === 'cauldron') v.glow = makeGlow(2.25, FIRE, cx, 0.35, b.z + b.fd / 2, 3);
+    if (b.kind === 'lamp') { v.glow = makeGlow(1.5, GOLD, cx, 0.9, b.z + 0.5, 3); v.bulb = makeGlow(0.5, GOLD, cx, 1.45, b.z + 0.5); v.glow.visible = v.bulb.visible = false; }
+    if (b.kind === 'pot' || b.kind === 'cauldron') { v.glow = makeGlow(1.4, FIRE, cx, 0.35, b.z + b.fd / 2, 3); v.bulb = makeGlow(0.45, FIRE, cx, 0.55, b.z + b.fd / 2, 2); v.glow.visible = v.bulb.visible = false; }
     return v;
   }
   // fire: drawn frames (models.js FLAME_FRAMES), one shown at a time, never a stretched model; a second flame layer runs a frame apart
@@ -1651,8 +1732,9 @@ export function createView(canvas) {
       }
       if (v.plantSp) show(v.plantSp, !b.build);
       pinBuilding(v, b, h, now);
-      if (b.kind === 'lamp') { const lit = !b.build && nightK > 0.25; an.lit.visible = lit; an.off.visible = !lit; v.glow.material.opacity = lit ? nightK * (0.92 + 0.08 * Math.sin(now / 230 + b.id)) : 0; v.bulb.material.opacity = lit ? nightK * 0.6 : 0; }
-      if (v.glow && b.kind !== 'lamp') v.glow.material.opacity = cooking ? nightK * (0.8 + 0.2 * Math.sin(now / 90)) : 0;
+      v.ok = !sb && !v.dim && v.popT === undefined && !anims.has(v.grp);   // finished and at rest: its windows and chimney light up (stepLights)
+      if (b.kind === 'lamp') { const lit = !b.build && lightK > 0.02; an.lit.visible = lit; an.off.visible = !lit; v.glow.visible = v.bulb.visible = lit; v.glow.material.opacity = lit ? lightK * (0.92 + 0.08 * Math.sin(now / 230 + b.id)) : 0; v.bulb.material.opacity = lit ? lightK * 0.7 : 0; }
+      if (v.glow && b.kind !== 'lamp') { const f = cooking && lightK > 0.02 ? lightK * (0.8 + 0.2 * Math.sin(now / 90)) : 0; v.glow.visible = v.bulb.visible = f > 0; v.glow.material.opacity = f; v.bulb.material.opacity = f * 0.7; }
     }
     for (const [id, v] of bldV) if (!seen.has(id)) {   // cancelled or removed: sinks into the ground in a puff of dust
       bldV.delete(id); burst(v.at[0], 0.1, v.at[1], ['#d8cfae', '#bfb48e', '#a87547'], 12, {up: 1.6, spread: 1.2, life: 0.55});
@@ -1660,6 +1742,161 @@ export function createView(canvas) {
       for (const o of [...(v.icons || []), ...(v.bees || []), v.bar, v.barBg, v.jar, v.plantSp, v.outSp, v.glow, v.bulb]) if (o) show(o, false);
       vanish(v.grp, () => dropBldView(v));
     }
+  }
+  // ---------- warm lights: lit windows, lanterns on the cliffs, glows, chimney smoke ----------
+  // lightK (0..1) follows the sun: it rises as the sun gets low, is full at night and fades at dawn. At 0 nothing here is drawn or updated, except the chimney smoke.
+  // Every batch is ONE mesh with its own small shader (no per-light draw call): the emissive faces (layer 2, drawn over the night tint so it cannot
+  // darken them; every tile with an emit map in models.js gives its lit texels, read from the emissive atlas on the model's own texel grid, depth-tested so
+  // a flower box still covers the sill; fire and embers are the models' own meshes drawn again in this layer), halos (layer 2, additive: a bloom without a
+  // bloom pass), light spill (layer 3: the light map, so the light falls on the ground), chimney smoke (layer 0), and the lantern scenery (layer 0).
+  // The batches are rebuilt only when the set of finished lit buildings (or the owned land) changes.
+  const LU = {uK: {value: 0}, uFog: {value: new THREE.Vector2(1e5, 2e5)}, uT: {value: 0}, uCol: {value: new THREE.Color(1, 1, 1)}, uSpeed: {value: 1}, uFew: {value: 1}};
+  const FOGF = 'varying float vFog; uniform vec2 uFog;';
+  const EA = emitAtlas();   // the emissive atlas (models.js): palette indices laid out like the model atlas, read through the same colour table
+  const EMIT_MAT = new THREE.ShaderMaterial({
+    uniforms: {uK: LU.uK, uFog: LU.uFog, uE: {value: EA.tex}, uLut: {value: EA.lut}, uES: {value: EA.size}}, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    vertexShader: `attribute vec4 aLoc, aTile; varying vec4 vLoc, vTile; ${FOGF}
+      void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0); vLoc = aLoc; vTile = aTile; vFog = smoothstep(uFog.x, uFog.y, -mv.z); gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform float uK; uniform sampler2D uE, uLut; uniform vec2 uES; varying vec4 vLoc, vTile; ${FOGF}
+      void main() {   // whole texels of the emissive map, on the same grid as the model's own art (a local tile: its texel = the face texel, wrapped)
+        vec2 sz = floor(vLoc.zw + 0.5), t = clamp(floor(vLoc.xy), vec2(0.0), sz - 1.0), tsz = floor(abs(vTile.zw) + 0.5), tm = mod(t, tsz);
+        float idx = floor(texture2D(uE, (vec2(floor(vTile.x + 0.5) + tm.x, floor(vTile.y + 0.5) + tsz.y - 1.0 - tm.y) + 0.5) / uES).r * 255.0 + 0.5);
+        float a = uK * (1.0 - vFog); if (idx < 0.5 || a < 0.003) discard;
+        gl_FragColor = vec4(texture2D(uLut, vec2((idx + 0.5) / 256.0, 0.5625)).rgb, a);
+      }`,
+  });
+  const HALO_VS = `attribute vec3 aC, aCol; attribute vec2 aQ; attribute vec4 aP; uniform float uT, uBias; varying vec2 vQ; varying vec3 vCol; varying float vA; ${FOGF}
+    void main() {   // a camera-facing quad of radius aP.x round aC, pulled toward the camera so a wall next to it does not cut the glow; aP.y strength, aP.z flicker, aP.w phase
+      vec4 mv = modelViewMatrix * vec4(aC, 1.0); float fg = smoothstep(uFog.x, uFog.y, -mv.z);
+      mv.xy += aQ * aP.x; mv.z += aP.x * uBias; vQ = aQ; vCol = aCol;
+      vA = aP.y * (1.0 - aP.z * (0.5 + 0.5 * sin(uT * (7.0 + aP.w) + aP.w * 6.3))) * (1.0 - fg); gl_Position = projectionMatrix * mv;
+    }`;
+  const HALO_FS = `uniform float uK; varying vec2 vQ; varying vec3 vCol; varying float vA;
+    void main() { float a = max(0.0, 1.0 - length(vQ)), f = a * a * (3.0 - 2.0 * a), al = f * f * 0.95 * vA * uK; if (al < 0.002) discard; gl_FragColor = vec4(vCol, al); }`;   // the same smooth fall-off as glowTex
+  const mkHalo = (bias, depth) => new THREE.ShaderMaterial({uniforms: {uK: LU.uK, uFog: LU.uFog, uT: LU.uT, uBias: {value: bias}}, vertexShader: HALO_VS, fragmentShader: HALO_FS, transparent: true, depthWrite: false, depthTest: depth, blending: THREE.AdditiveBlending});
+  const SMOKE_MAT = new THREE.ShaderMaterial({
+    uniforms: {uFog: LU.uFog, uT: LU.uT, uCol: LU.uCol, uSpeed: LU.uSpeed, uFew: LU.uFew, uWindT: WIND.time, uWindK: WIND.k}, transparent: true, depthWrite: false,
+    vertexShader: `attribute vec3 aC; attribute vec2 aQ; attribute vec4 aS; uniform float uT, uSpeed, uFew; varying vec2 vQ; varying float vA, vSeed; ${FOGF} ${WIND_GLSL}
+      void main() {   // aS: phase, seed, speed, share (which puffs reduced motion drops). A puff rises, drifts with the wind, swells and thins out.
+        float age = fract(uT * uSpeed * aS.z / 5.5 + aS.x), w = windAmp(aC.xz, uWindT);
+        vec3 p = aC; p.y += age * 1.5; p.xz += WDIR * (w * 0.5 * age * age + 0.04 * age) + vec2(-WDIR.y, WDIR.x) * sin(age * 4.0 + aS.y * 6.0) * 0.06 * age;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0); vFog = smoothstep(uFog.x, uFog.y, -mv.z);
+        mv.xy += aQ * (0.1 + 0.34 * sqrt(age)); vQ = aQ; vSeed = aS.y;
+        vA = smoothstep(0.0, 0.1, age) * pow(1.0 - age, 1.4) * 1.15 * (1.0 - vFog) * step(aS.w, uFew);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `uniform vec3 uCol; varying vec2 vQ; varying float vA, vSeed;
+      void main() {   // a soft puff with an uneven rim, a little lighter on its upper left
+        float q = length(vQ), ang = atan(vQ.y, vQ.x), edge = 0.82 + 0.1 * sin(ang * 3.0 + vSeed * 6.0) + 0.06 * sin(ang * 5.0 - vSeed * 11.0);
+        float f = 1.0 - smoothstep(0.15, 1.0, q / edge), al = f * vA; if (al < 0.002) discard;
+        gl_FragColor = vec4(uCol * (0.9 + 0.12 * clamp(dot(vQ, vec2(-0.5, 0.8)), -1.0, 1.0)), al);
+      }`,
+  });
+  const lightMat = {halo: mkHalo(0.9, true), spill: mkHalo(0, false)};
+  const mkLightMesh = (mat, layer, order) => { const m = new THREE.Mesh(new THREE.BufferGeometry(), mat); m.layers.set(layer); m.frustumCulled = false; m.visible = false; m.renderOrder = order; root.add(m); return m; };
+  const emitM = mkLightMesh(EMIT_MAT, 2, 1), haloM = mkLightMesh(lightMat.halo, 2, 2), spillM = mkLightMesh(lightMat.spill, 3, 0), smokeM = mkLightMesh(SMOKE_MAT, 0, 4);
+  const lanM = {grp: null, emits: [], lamps: [], cnt: -1, last: '', n: 0};   // the lantern scenery
+  const LQ = [[-1, -1], [1, -1], [1, 1], [-1, 1]], SMK = {day: [0.95, 0.95, 0.97], gold: [1, 0.8, 0.58], night: [0.8, 0.84, 0.92]};
+  function setGeo(m, attrs, count) {   // attrs: [[name, floats per vertex, array]]; every quad is 4 vertices and 6 indices
+    const g = new THREE.BufferGeometry(), idx = [];
+    for (const [nm, sz, arr] of attrs) g.setAttribute(nm, new THREE.BufferAttribute(new Float32Array(arr), sz));
+    for (let i = 0; i < count; i++) idx.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3);
+    g.setIndex(idx); m.geometry.dispose(); m.geometry = g; m.visible = count > 0;
+  }
+  function bbGeo(m, list) {   // list: [x, y, z, radius, strength, flicker, phase, r, g, b]
+    const c = [], q = [], p = [], col = [];
+    for (const s of list) for (let k = 0; k < 4; k++) { c.push(s[0], s[1], s[2]); q.push(LQ[k][0], LQ[k][1]); p.push(s[3], s[4], s[5], s[6]); col.push(s[7], s[8], s[9]); }
+    setGeo(m, [['position', 3, c], ['aC', 3, c], ['aQ', 2, q], ['aP', 4, p], ['aCol', 3, col]], list.length);
+  }
+  let lightSig = 0, lightBuilt = false, smokeKey = '';
+  function lightsSig() {   // what the batches depend on: each finished lit building (its place and turn) and the lantern set
+    let h = lanM.n;
+    for (const [id, v] of bldV) {
+      const u = v.model.userData;
+      if (!v.ok || !((u.emits && u.emits.length) || (u.smoke && u.smoke.length))) continue;
+      h = (Math.imul(h, 31) + id * 7 + v.px * 13 + v.pz * 17 + v.pr * 5 + 1) | 0;
+    }
+    return h;
+  }
+  const eV = new THREE.Vector3(), eN = new THREE.Vector3();
+  function rebuildLights() {   // the emissive faces, halos and spill for every finished lit building and every lantern
+    const pos = [], loc = [], til = [], halo = [], spill = [], WC = [1, 0.76, 0.4];
+    const addEmit = (e, M) => {   // one part's light faces: world positions, each pushed a hair out along its normal so they sit in front of the glass
+      for (let i = 0; i < e.pos.length; i += 3) {
+        eV.set(e.pos[i], e.pos[i + 1], e.pos[i + 2]); eN.set(e.nor[i], e.nor[i + 1], e.nor[i + 2]);
+        if (M) { eV.applyMatrix4(M); eN.transformDirection(M); }
+        pos.push(eV.x + eN.x * LIGHT_OFF, eV.y + eN.y * LIGHT_OFF, eV.z + eN.z * LIGHT_OFF);
+        const k = i / 3 * 4; loc.push(e.fpx[k], e.fpx[k + 1], e.fpx[k + 2], e.fpx[k + 3]); til.push(e.ftile[k], e.ftile[k + 1], e.ftile[k + 2], e.ftile[k + 3]);
+      }
+    };
+    for (const v of bldV.values()) {
+      const u = v.model.userData; if (!v.ok || !u.emits || !u.emits.length) continue;
+      v.model.updateWorldMatrix(true, false); const M = v.model.matrixWorld;
+      for (const e of u.emits) addEmit(e, M);
+      for (const q of u.lights) {   // a halo on the light and a pool of light on the ground in front of it
+        eV.set(q.c[0] * PX, q.c[1] * PX, q.c[2] * PX).applyMatrix4(M); eN.set(q.n[0], 0, q.n[1]).transformDirection(M);
+        const sp = q.spill || [0.8, 0.3], col = q.col || WC;
+        halo.push([eV.x + eN.x * 0.08, eV.y, eV.z + eN.z * 0.08, q.r || 0.5, q.s || 0.5, 0, 0, col[0], col[1], col[2]]);
+        spill.push([eV.x + eN.x * 0.4, eV.y - 0.2, eV.z + eN.z * 0.4, sp[0], sp[1], 0, 0, col[0], col[1] * 0.8, col[2] * 0.5]);
+      }
+    }
+    for (const e of lanM.emits) addEmit(e, null);
+    lanM.lamps.forEach(([x, y, z, ox, oz], i) => {   // each lantern: a halo on the bulb and light on the ground below
+      halo.push([x * PX + ox * 0.14, y * PX, z * PX + oz * 0.14, 0.85, 0.95, 0.07, i * 1.7 + 1, 1, 0.74, 0.36]);
+      if (oz >= 0) spill.push([x * PX + ox * 0.5, y * PX - 0.2, z * PX + oz * 0.5, 1.3, 0.55, 0.07, i * 1.7 + 1, 1, 0.58, 0.18]);
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3)); g.setAttribute('aLoc', new THREE.BufferAttribute(new Float32Array(loc), 4)); g.setAttribute('aTile', new THREE.BufferAttribute(new Float32Array(til), 4));
+    emitM.geometry.dispose(); emitM.geometry = g; emitM.visible = pos.length > 0;
+    bbGeo(haloM, halo); bbGeo(spillM, spill);
+  }
+  function rebuildSmoke(per) {   // per: puffs per chimney (0 = none)
+    const c = [], q = [], sp = [], p = new THREE.Vector3(); let n = 0;
+    if (per) for (const [id, v] of bldV) {
+      const u = v.model.userData; if (!v.ok || !u.smoke || !u.smoke.length) continue;
+      v.model.updateWorldMatrix(true, false);
+      for (const [x, y, z] of u.smoke) {
+        p.set(x * PX, y * PX, z * PX).applyMatrix4(v.model.matrixWorld);
+        for (let i = 0; i < per; i++, n++) {
+          const sd = ((id * 53 + i * 31 + x * 7) % 97) / 97, ph = (i + sd * 0.4) / per;
+          for (let k = 0; k < 4; k++) { c.push(p.x, p.y, p.z); q.push(LQ[k][0], LQ[k][1]); sp.push(ph % 1, sd, 0.88 + 0.24 * sd, ((i * 5) % per) / per); }
+        }
+      }
+    }
+    setGeo(smokeM, [['position', 3, c], ['aC', 3, c], ['aQ', 2, q], ['aS', 4, sp]], n);
+  }
+  // the lantern scenery: on the outer face of the owned land's top layer, two on each open side (never at the middle, where the buy plus sits)
+  // and one near each outer corner. It waits until a bought chunk has finished rising.
+  function syncLanterns(s) {
+    const ch = s.chunks, last = ch[ch.length - 1];
+    if ((ch.length === lanM.cnt && last === lanM.last) || landAnims.length) return;
+    lanM.cnt = ch.length; lanM.last = last;
+    const set = new Set(ch), own = (cx, cz) => set.has(cx + ',' + cz), list = [];
+    for (const ck of ch) {
+      const [cx, cz] = ck.split(',').map(Number), x0 = cx * CS, z0 = cz * CS;
+      for (const [dz, z] of [[1, z0 + CS], [-1, z0]]) if (!own(cx, cz + dz)) {
+        for (const u of [3, 7]) list.push({x: x0 + u, z, dir: dz > 0 ? 's' : 'n'});
+        if (!own(cx - 1, cz)) list.push({x: x0 + 0.6, z, dir: dz > 0 ? 's' : 'n'});
+        if (!own(cx + 1, cz)) list.push({x: x0 + CS - 0.6, z, dir: dz > 0 ? 's' : 'n'});
+      }
+      if (!own(cx + 1, cz)) for (const u of [3, 7]) list.push({x: x0 + CS, z: z0 + u, dir: 'e'});
+      if (!own(cx - 1, cz)) for (const u of [3, 7]) list.push({x: x0, z: z0 + u, dir: 'w'});
+    }
+    if (lanM.grp) { root.remove(lanM.grp); disposeModel(lanM.grp); lanM.grp = null; }
+    lanM.emits = []; lanM.lamps = []; lanM.n++;
+    if (list.length) { const r = buildLanterns(list); lanM.grp = r.grp; lanM.emits = r.emits; lanM.lamps = r.lamps; root.add(r.grp); }
+  }
+  const sstep = (a, b, x) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+  function stepLights(s, now) {   // every drawn frame: uniforms only, unless the set of lights changed
+    syncLanterns(s);
+    const per = GQ().smoke, calm = calmMQ.matches, sig = lightsSig(), on = lightK > 0.003;
+    if (on) { if (!lightBuilt || sig !== lightSig) { lightSig = sig; lightBuilt = true; rebuildLights(); } }
+    else if (lightBuilt) { lightBuilt = false; emitM.visible = haloM.visible = spillM.visible = false; }
+    const key = sig + ':' + per + ':' + calm;
+    if (key !== smokeKey) { smokeKey = key; rebuildSmoke(per ? (calm ? Math.max(2, per >> 1) : per) : 0); }
+    LU.uK.value = lightK; LU.uT.value = now / 1000; LU.uSpeed.value = calm ? 0.4 : 1; LU.uFew.value = calm ? 0.55 : 1;
+    LU.uFog.value.set(scene.fog.near, scene.fog.far);
+    const g = sstep(0.1, 0.9, sGold); LU.uCol.value.setRGB(...SMK.day.map((d, i) => lerpN(lerpN(d, SMK.gold[i], g), SMK.night[i], nightK)));
   }
   // per-tile crop sprites
   const cropSp = new Map(), signSp = new Map(), dropSp = new Map(), gemSp = new Map(), needSp = new Map();
@@ -1901,7 +2138,28 @@ vec4 cropFx() {
     wantP.length = 0; for (const k of want) { const l = plotPer.get(k); if (l) for (const t of l) wantP.push(t); }
     return wantP;
   }
+  // Orchard plants get the same soft round ground shadow as wild trees (Binaya, 2026-11-29: "our orchard trees are missing
+  // that base fake shadow"): one merged mesh for all of them in sight, rebuilt only when a plant, its stage or the view's chunks change.
+  const ORCH_SH = [0.6, 1.0, 1.45, 1.45];   // shadow width (world units) by stage: sapling, young, mature, fruiting
+  const orchShL = []; let orchShMesh = null, orchShSig = -1;
+  function orchShadows(bx, bz) {   // bx, bz: the camera's forward on the ground; the plants stand 0.3 toward the camera, so the shadow follows by moving the mesh (no rebuild)
+    if (orchShMesh) orchShMesh.position.set(-bx * 0.3, 0, -bz * 0.3);
+    let sig = orchShL.length;
+    for (let j = 0; j < orchShL.length; j++) sig = (sig * 31 + Math.round(orchShL[j] * 64)) % 2147483647;
+    if (sig === orchShSig) return; orchShSig = sig;
+    if (orchShMesh) { root.remove(orchShMesh); orchShMesh.geometry.dispose(); orchShMesh = null; }
+    if (!orchShL.length) return;
+    const pos = [], uv = [], idx = [];
+    for (let j = 0; j < orchShL.length; j += 3) {
+      const cx = orchShL[j], cz = orchShL[j + 1], r = orchShL[j + 2] / 2, n = pos.length / 3;
+      pos.push(cx - r, 0.012, cz - r, cx + r, 0.012, cz - r, cx + r, 0.012, cz + r, cx - r, 0.012, cz + r); uv.push(0, 0, 1, 0, 1, 1, 0, 1);
+      idx.push(n, n + 2, n + 1, n, n + 3, n + 2);
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+    orchShMesh = new THREE.Mesh(g, featShMat || (featShMat = new THREE.MeshBasicMaterial({map: featShadowTex(), transparent: true, depthWrite: false}))); orchShMesh.renderOrder = 1; orchShMesh.position.set(-bx * 0.3, 0, -bz * 0.3); root.add(orchShMesh);
+  }
   function syncTiles(s, now) {
+    orchShL.length = 0;
     const seen = new Set(), yr = view.yaw * Math.PI / 180, bx = -Math.sin(yr), bz = -Math.cos(yr);   // bx, bz: the camera's real forward on the ground (continuous, no quarter-turn steps)
     camUp.setFromMatrixColumn(camera.matrixWorld, 1);
     cropFxT.value = calmMQ.matches ? 2.5 : now / 1000; cropFxNight.value = nightK; poolN = 0; poolSig = 0;   // the view clock (virtual in tests), never the wall clock; reduced motion: the effects stand still
@@ -1919,7 +2177,9 @@ vec4 cropFx() {
       let sp = cropSp.get(i), sg = signSp.get(i);
       if (c) {
         const crop = cropById[c.id], orch = !!crop.orchard, ripe = c.g >= 1 && (!orch || c.f >= 1);   // an orchard plant is ripe when its fruit is
-        const art = cropStage(crop, orch ? (ripe ? 3 : c.g >= 1 ? 2 : c.g < 0.4 ? 0 : 1) : ripe ? 3 : c.g < 0.2 ? 0 : c.g < 0.55 ? 1 : 2);   // orchard: sapling, young, mature (blossoms), fruiting
+        const ost = ripe ? 3 : c.g >= 1 ? 2 : c.g < 0.4 ? 0 : 1;
+        const art = cropStage(crop, orch ? ost : ripe ? 3 : c.g < 0.2 ? 0 : c.g < 0.55 ? 1 : 2);   // orchard: sapling, young, mature (blossoms), fruiting
+        if (orch) orchShL.push(t.x + 1, t.z + 1, ORCH_SH[ost]);   // under the trunk, the middle of the 2x2 plot
         if (!sp) { sp = makeSprite(art, undefined, false, PX, true); root.add(sp); cropSp.set(i, sp); }
         swapArt(sp, art); cropFxApply(sp, c, i, cx, cz); show(sp, true, false);   // v1.3: a new stage pops (planting pops below)
         sp.position.set(cx, 0, cz);
@@ -1963,6 +2223,7 @@ vec4 cropFx() {
       } else show(sp, false);
     }
     for (const i of tileWas.keys()) if (!seen.has(i)) tileWas.delete(i);
+    orchShadows(bx, bz);
     poolFlush();
   }
   const barSprite = (color, op) => { const sp = new THREE.Sprite(screenMat(new THREE.SpriteMaterial({color, transparent: true, opacity: op, depthTest: false}))); sp.renderOrder = 10; sp.layers.set(1); sp.userData.am = 'fade'; return sp; };   // screen space: scale = art pixels   // fades: its width is the progress
@@ -2179,8 +2440,9 @@ vec4 cropFx() {
   // ---------- the sky behind the see-through canvas: a CSS gradient by time of day, and sparse pixel stars at night ----------
   // Our own layer sits just under #desk (which is made see-through), so the page's night dimming of #desk cannot crush it. The
   // gradient string is rebuilt only when the time of day moved by 1/240 (under one colour step); the stars are redrawn every frame, only at night.
-  const SKY = {day: [[96, 168, 232], [168, 212, 242], [252, 238, 214]], dusk: [[108, 104, 184], [236, 146, 168], [255, 196, 142]], night: [[22, 28, 80], [38, 44, 110], [76, 70, 138]]};
-  const CLOUDC = {day: [255, 255, 255], dusk: [255, 212, 204], night: [118, 130, 184]};
+  // Warm, saturated grade (Binaya, 2026-11-29: a sunset sky island): day a little warmer; dawn and dusk a golden hour (purple-blue top, pink middle, gold-orange horizon).
+  const SKY = {day: [[98, 170, 234], [184, 218, 238], [255, 236, 206]], dusk: [[92, 84, 176], [238, 124, 162], [255, 172, 92]], night: [[22, 28, 80], [38, 44, 110], [76, 70, 138]]};
+  const CLOUDC = {day: [255, 255, 255], dusk: [255, 240, 234], night: [118, 130, 184]};
   const deskEl = document.getElementById('desk');
   let skyEl = null, starC = null, starG = null, skyQ = -1, starT = -1e9, starW = 0, starH = 0, stars = null;
   if (deskEl && deskEl.parentNode) {
@@ -2205,20 +2467,104 @@ vec4 cropFx() {
       starG.fillStyle = 'rgba(' + Math.round(200 + 55 * k) + ',' + Math.round(208 + 47 * k) + ',255,' + a.toFixed(3) + ')'; starG.fillRect(x, y, 2, 2);
     }
   }
-  function stepSky(n, now) {
+  // ---------- the sun: a disc and halo, and god rays, in the sky layer (behind the canvas, so the island and clouds hide them) ----------
+  // Cheapest way that looks right (brain: god rays and light shafts by cost): no raymarch and no extra 3D pass. The rays are two small (256 px)
+  // canvases with soft conic stripes, drawn when the sun's colour changes (a few times a minute) and stretched over the screen by the
+  // compositor; they sway by CSS animation (no JS per frame). The sun's place moves with the time of day and the camera yaw and pitch:
+  // a stylised projection (the real camera looks down, so the real horizon is never on screen), set only when it moved 0.3 px.
+  const wrap180 = a => ((a % 360) + 540) % 360 - 180, clamp01 = x => x < 0 ? 0 : x > 1 ? 1 : x, lerpN = (a, b, t) => a + (b - a) * t;
+  const SKYSTYLE = '@keyframes ppRayA{from{transform:translate(-50%,-50%) rotate(-3.5deg);opacity:.7}to{transform:translate(-50%,-50%) rotate(3.5deg);opacity:1}}' +
+    '@keyframes ppRayB{from{transform:translate(-50%,-50%) rotate(4.5deg);opacity:1}to{transform:translate(-50%,-50%) rotate(-4.5deg);opacity:.62}}@media (prefers-reduced-motion:reduce){.ppRay{animation:none!important}}';
+  let sunG = null, haloC = null, discEl = null; const rayW = [null, null], rayC = [null, null];
+  const RAYMASK = (m => '-webkit-mask-image:' + m + ';mask-image:' + m + ';')('radial-gradient(circle closest-side,#000 0%,rgba(0,0,0,.8) 18%,rgba(0,0,0,.3) 50%,rgba(0,0,0,.08) 78%,transparent 100%)');
+  if (skyEl) {
+    const st = document.createElement('style'); st.textContent = SKYSTYLE; document.head.appendChild(st);
+    const mk = (tag, css) => { const e = document.createElement(tag); e.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;' + css; return e; };
+    sunG = mk('div', 'width:0;height:0;display:none;will-change:transform'); skyEl.appendChild(sunG);
+    haloC = mk('div', 'transform:translate(-50%,-50%)'); sunG.appendChild(haloC);   // CSS gradients, drawn at the screen's resolution (a stretched small canvas showed blocky steps)
+    for (let i = 0; i < 2; i++) {
+      rayW[i] = mk('div', 'width:0;height:0;display:none'); sunG.appendChild(rayW[i]);
+      rayC[i] = mk('div', 'transform:translate(-50%,-50%);will-change:transform,opacity;' + RAYMASK); rayC[i].className = 'ppRay'; rayW[i].appendChild(rayC[i]);
+    }
+    discEl = mk('div', 'transform:translate(-50%,-50%)'); sunG.appendChild(discEl);
+  }
+  let sunQ = -1, sEl = -10, sDelta = 0, sRays = 0, sHalo = 0, sVisEl = 0, sx = -1e9, sy = -1e9, sOp = 0, sW = 0, sH = 0, rayMode = -1, rayPause = null;
+  const sCol = [255, 240, 210], rOp = ['', ''];
+  // the rays: soft conic stripes (a CSS conic gradient) that fade out with the distance from the sun (a radial mask)
+  function drawRays(c, seed, col) {
+    const N = 22; let q = seed * 9301 + 49297; const rnd = () => (q = (q * 9301 + 49297) % 233280) / 233280;
+    const rgb = col[0] + ',' + col[1] + ',' + col[2], at = (a, p) => 'rgba(' + rgb + ',' + a.toFixed(3) + ') ' + (p * 100).toFixed(3) + '%', st = [at(0, 0)];
+    for (let i = 0; i < N; i++) {
+      const t = (i + 0.5 + (rnd() - 0.5) * 0.7) / N, hw = (0.003 + rnd() * 0.011) * (22 / N), a = 0.3 + rnd() * 0.7;
+      st.push(at(0, Math.max(0.0001, t - hw)), at(a * 0.3, t - hw * 0.5), at(a, t), at(a * 0.3, t + hw * 0.5), at(0, Math.min(0.9999, t + hw)));
+    }
+    st.push(at(0, 1)); c.style.background = 'conic-gradient(' + st.join(',') + ')';
+  }
+  function sunLook(nn, w) {   // the sun's colour, the cloud light, and the sun's pictures: runs when the time of day moved a little
+    const el = sEl, k = Math.pow(clamp01(1 - el / 32), 1.3), sunVis = clamp01((el + 2) / 8), g = clamp01(1 - el / 30) * sunVis;
+    sCol[0] = 255; sCol[1] = Math.round(lerpN(248, 142, k)); sCol[2] = Math.round(lerpN(228, 72, k));
+    sVisEl = clamp01((el + 1) / 5); sGold = clamp01(1 - el / 42) * sunVis;
+    sRays = sVisEl * (0.12 + 0.6 * Math.pow(clamp01(1 - el / 40), 1.4) + 0.28 * w); sHalo = 0.5 + 0.5 * g;
+    // cloud light: the sun's direction (lifted, so a low sun still lights the tops), white-gold by day, pink-peach at dawn and dusk, a lilac belly
+    const ce = Math.cos(el * Math.PI / 180), sa = (180 + sDelta) * Math.PI / 180, sx_ = Math.sin(sa) * ce, sy_ = Math.sin(el * Math.PI / 180), sz_ = Math.cos(sa) * ce;
+    sunU.uSunDir.value.set(sx_, sy_, sz_);
+    const lx = sx_, ly = Math.max(sy_, 0) + 0.7, lz = sz_, ll = Math.hypot(lx, ly, lz);
+    sunU.uL.value.set(lerpN(-0.5, lx / ll, sunVis), lerpN(1, ly / ll, sunVis), lerpN(0.45, lz / ll, sunVis));
+    const L = sunU.uLit.value, S = sunU.uShade.value;
+    L.setRGB(1, lerpN(0.99, 0.84, g * 0.9), lerpN(0.96, 0.58, g * 0.9)); L.g = lerpN(L.g, 0.74, w * 0.8); L.b = lerpN(L.b, 0.7, w * 0.8);
+    S.setRGB(lerpN(0.5, 0.66, g * 0.6), lerpN(0.6, 0.58, g * 0.6), lerpN(0.82, 0.82, g * 0.6)); S.r = lerpN(S.r, 0.56, w * 0.85); S.g = lerpN(S.g, 0.44, w * 0.85); S.b = lerpN(S.b, 0.76, w * 0.85);
+    sunU.uNt.value = Math.min(1, nn * 1.4);
+    sunU.uSun.value.setRGB(sCol[0] / 255, sCol[1] / 255, sCol[2] / 255); sunU.uSil.value = sunVis * (0.5 + 0.5 * g) * (1 - nn);
+    if (sVisEl <= 0) return;   // the pictures only while the sun is up
+    const c = sCol, rgb = c[0] + ',' + c[1] + ',' + c[2];
+    haloC.style.background = 'radial-gradient(circle closest-side,' + [[0.95, 0], [0.84, 4], [0.7, 8], [0.5, 14], [0.3, 22], [0.17, 33], [0.09, 50], [0.035, 70], [0.01, 86], [0, 100]].map(([a, p]) => 'rgba(' + rgb + ',' + a + ') ' + p + '%').join(',') + ')';   // more stops: a smooth falloff with no kinks
+    const rc = [255, Math.round(lerpN(c[1], 255, 0.5)), Math.round(lerpN(c[2], 255, 0.35))];
+    drawRays(rayC[0], 3, rc); if (rayMode >= 2) drawRays(rayC[1], 11, rc);
+    const dw = Math.round(Math.max(40, Math.min(sW, sH) * 0.075) * (1 + 0.35 * g)), dc = 'rgb(' + Math.round(lerpN(c[0], 255, 0.7)) + ',' + Math.round(lerpN(c[1], 255, 0.7)) + ',' + Math.round(lerpN(c[2], 255, 0.7)) + ')';
+    discEl.style.width = discEl.style.height = dw + 'px'; discEl.style.background = 'radial-gradient(circle closest-side,' + dc + ' 0%,' + dc + ' 68%,rgba(' + rgb + ',0) 100%)';
+  }
+  function sunMove() {   // every drawn frame: only numbers (a style is written when something moved)
+    const W = Math.round(innerWidth / (window.uiZ || 1)), H = Math.round(innerHeight / (window.uiZ || 1)), M = Math.max(W, H);
+    if (W !== sW || H !== sH) {
+      sW = W; sH = H; haloC.style.width = haloC.style.height = Math.round(M * 1.5) + 'px'; for (const c of rayC) c.style.width = c.style.height = Math.round(M * 2.4) + 'px'; sx = -1e9;
+    }
+    const R = GQ().rays;
+    if (R !== rayMode) {   // quality tier: Low = one still layer; Medium and High = two layers that sway
+      rayMode = R; rayW[1].style.display = R >= 2 ? '' : 'none'; rayPause = null; sunQ = -1; rOp[0] = rOp[1] = '';
+      rayC[0].style.animation = R >= 2 ? 'ppRayA 43s ease-in-out infinite alternate' : 'none'; rayC[1].style.animation = R >= 2 ? 'ppRayB 59s ease-in-out infinite alternate' : 'none';
+    }
+    const paused = clockLock !== null; if (paused !== rayPause) { rayPause = paused; rayC[0].style.animationPlayState = rayC[1].style.animationPlayState = paused ? 'paused' : 'running'; }
+    const rel = wrap180(view.yaw - sDelta), vis = sVisEl * (1 - clamp01((Math.abs(rel) - 62) / 38));
+    if (vis < 0.004) { if (sOp !== 0) { sOp = 0; sunG.style.display = 'none'; } return; }
+    const px = W * (0.5 + rel / 90), horizon = 0.4 - (view.pitch - 25) * 0.0065, py = H * (horizon - sEl / 80);
+    if (sOp === 0) { sunG.style.display = ''; sOp = -1; sx = -1e9; }
+    if (Math.abs(px - sx) > 0.3 || Math.abs(py - sy) > 0.3) { sx = px; sy = py; sunG.style.transform = 'translate3d(' + px.toFixed(1) + 'px,' + py.toFixed(1) + 'px,0)'; }
+    const op = Math.round(vis * 50);
+    if (op !== sOp) {
+      sOp = op; const v = op / 50; haloC.style.opacity = (sHalo * v).toFixed(2); discEl.style.opacity = Math.min(1, v * 1.4).toFixed(2);
+      for (let i = 0; i < 2; i++) { const o = (sRays * v * (i ? 0.8 : 1)).toFixed(2); if (o !== rOp[i]) { rOp[i] = o; rayW[i].style.opacity = o; rayW[i].style.display = +o < 0.01 || (i && rayMode < 2) ? 'none' : ''; } }
+    }
+  }
+  function stepSky(n, now, p) {   // p: the time of day, 0..1 of a day
     if (!skyEl) return;
-    const q = Math.round(n * 240);
+    const q = Math.round(n * 240); let dirty = false;
     if (q !== skyQ) {
-      skyQ = q; const nn = q / 240, w = Math.sin(Math.min(1, nn) * Math.PI);
+      skyQ = q; const nn = q / 240, w = Math.sin(Math.min(1, nn) * Math.PI); dirty = true;
       for (let r = 0; r < 3; r++) for (let k = 0; k < 3; k++) rgbs[r * 3 + k] = skyMix(SKY.day[r], SKY.night[r], SKY.dusk[r], nn, w, k);
       skyEl.style.background = `linear-gradient(rgb(${rgbs[0]},${rgbs[1]},${rgbs[2]}),rgb(${rgbs[3]},${rgbs[4]},${rgbs[5]}) 55%,rgb(${rgbs[6]},${rgbs[7]},${rgbs[8]}))`;
       starC.style.opacity = Math.max(0, Math.min(1, (nn - 0.3) / 0.5)).toFixed(2);
-      for (const c of clouds) {   // clouds: white by day, peach at dusk, blue-grey at night (the far layer a bit hazier)
+      for (const c of clouds) {   // clouds: white by day, peach at dusk, blue-grey at night (the far layers a bit hazier)
         const hz = c.userData.haze, m = c.material.color;
         m.setRGB(skyMix(CLOUDC.day, CLOUDC.night, CLOUDC.dusk, nn, w, 0) / 255 * hz, skyMix(CLOUDC.day, CLOUDC.night, CLOUDC.dusk, nn, w, 1) / 255 * hz, skyMix(CLOUDC.day, CLOUDC.night, CLOUDC.dusk, nn, w, 2) / 255 * Math.min(1, hz + 0.04));
         c.material.sky.setRGB(rgbs[3] / 255, rgbs[4] / 255, rgbs[5] / 255);   // far clouds fade into the sky's middle colour
       }
     }
+    const sq = Math.round(p * 480);
+    if (sq !== sunQ) {   // the sun: up from p 0.94 to 0.64 (a day of 0.70), highest at noon; from a dawn side to a dusk side 68 degrees apart round the home view
+      sunQ = sq; const d = ((p - 0.94 + 1) % 1) / 0.7, t = d > 1 ? 1 : d; sEl = d > 1 ? -8 : 52 * Math.sin(Math.PI * t); sDelta = 34 * (1 - 2 * t); dirty = true;
+    }
+    if (dirty) sunLook(skyQ / 240, Math.sin(Math.min(1, skyQ / 240) * Math.PI));
+    sunMove();
     if (n > 0.3 && now !== starT && now - starT >= (GQ().stars ? 1000 / GQ().stars : 0)) { starT = now; drawStars(now); }   // High: every drawn frame (about 170 two-pixel rects), so the twinkle is continuous; Low and Medium redraw 10 and 30 times a second
   }
 
@@ -2227,19 +2573,19 @@ vec4 cropFx() {
   // into a screen-sized texture. Light can only brighten what is there, so the see-through sky stays dark. Then the
   // firefly glows are added on top (layer 2), then the pixel text (layer 1).
   // nightK: 0 by day, 1 at night (0 always when the player turned the look off).
-  let nightK = 0, nightOn = true, lightRT = null, lightKey = '';
+  let nightK = 0, lightK = 0, nightOn = true, lightRT = null, lightKey = '';
   const tintScene = new THREE.Scene(), tintCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const tintMat = new THREE.MeshBasicMaterial({color: 0xffffff, blending: THREE.MultiplyBlending, transparent: true, depthTest: false, depthWrite: false});
   tintScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), tintMat));
   // Low: the simple night look, one multiply by the sky tint (no light map, no lamp pass)
   const flatScene = new THREE.Scene(), flatMat = new THREE.MeshBasicMaterial({color: 0xffffff, blending: THREE.MultiplyBlending, transparent: true, depthTest: false, depthWrite: false});
   flatScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), flatMat));
-  const NIGHT = new THREE.Color(0.5, 0.55, 0.84), DUSK = new THREE.Color(1, 0.8, 0.66), WHITE = new THREE.Color(1, 1, 1), tmpC = new THREE.Color();
+  const NIGHT = new THREE.Color(0.5, 0.55, 0.84), DUSK = new THREE.Color(1, 0.84, 0.7), WHITE = new THREE.Color(1, 1, 1), tmpC = new THREE.Color();
   const sky = new THREE.Color(), bufSize = new THREE.Vector2();
-  function tintFor(n) {
-    sky.copy(WHITE).lerp(NIGHT, n);
-    const w = Math.sin(Math.min(1, n) * Math.PI) * 0.55;   // warm at dusk and dawn
-    sky.multiply(tmpC.copy(WHITE).lerp(DUSK, w));
+  let sGold = 0;   // 0..1: how low and golden the sun is (set by sunLook); the warm tint follows it, so the evening is golden before the night dimming starts
+  function tintFor(n) {   // golden hour: warm and light (grass turns yellow-green, not dull); the darkening into night comes later, after dusk
+    const nk = Math.min(1, Math.max(0, (n - 0.4) / 0.6)); sky.copy(WHITE).lerp(NIGHT, nk * nk * (3 - 2 * nk));
+    sky.multiply(tmpC.copy(WHITE).lerp(DUSK, Math.max(Math.sin(Math.min(1, n) * Math.PI), sGold)));
   }
   function drawNight() {
     tintFor(nightK); renderer.getDrawingBufferSize(bufSize);
@@ -2464,12 +2810,12 @@ vec4 cropFx() {
       [[X, Z + e, X + 1, Z + e], [X + 1 - e, Z, X + 1 - e, Z + 1], [X + 1, Z + 1 - e, X, Z + 1 - e], [X + e, Z + 1, X + e, Z]].forEach(([ax, az, bx, bz], w) => {
         const j = ((tx * CS + tz) * 4 + w) * 4;
         sp.set([ax, 0, az, bx, 0, bz, bx, 0, bz, ax, 0, az], j * 3);
-        su.set([(ax + az) / 4, 0, (bx + bz) / 4, 0, (bx + bz) / 4, 4, (ax + az) / 4, 4], j * 2);
+        su.set([(ax + az) / 8, 0, (bx + bz) / 8, 0, (bx + bz) / 8, 4, (ax + az) / 8, 4], j * 2);
         si.push(j, j + 1, j + 2, j, j + 2, j + 3);
       });
     }
     const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(sp, 3)); sg.setAttribute('uv', new THREE.BufferAttribute(su, 2)); sg.setIndex(si);
-    const stex = cliffTex(1); stex.wrapT = THREE.RepeatWrapping;
+    const stex = layerTex(1); stex.wrapT = THREE.RepeatWrapping;
     const skirt = new THREE.Mesh(sg, aaMat(new THREE.MeshBasicMaterial({map: stex, side: THREE.DoubleSide}))); skirt.frustumCulled = false; root.add(skirt);
     const an = {cx, cz, x0, z0, c, mesh, skirt: sg, skirtMesh: skirt, del, t: 0, cues: []};
     for (let d = 0; d < CS; d += 2) {   // dust and a rising pluck where a row lands (one tile per row, every other row)
@@ -2600,7 +2946,8 @@ vec4 cropFx() {
     const w6 = makeSprite(['crops8', 8, 3, 0]), w7 = new THREE.Sprite(new THREE.SpriteMaterial({transparent: true, depthWrite: false})), w8 = makeGlow(1, WARM, 0, 0, 0, 2), w9 = makeGlow(1, WARM, 0, 0, 0, 3);
     root.add(w3, w4, w5, w6, w7); updScreen(); const rangeWas = rangeMesh.visible; rangeMesh.visible = true;   // (the range overlay's program too)
     const rt0 = new THREE.WebGLRenderTarget(4, 4, {depthBuffer: false}); tintMat.map = rt0.texture;
-    renderer.compile(scene, camera); renderer.compile(tintScene, tintCam); renderer.compile(flatScene, tintCam); tintMat.map = null; rt0.dispose(); rangeMesh.visible = rangeWas;
+    const lightMs = [emitM, haloM, spillM, smokeM]; for (const m of lightMs) m.visible = true; if (renderer.initTexture) { renderer.initTexture(EA.tex); renderer.initTexture(EA.lut); }   // the warm-light batches' programs too (they first show at golden hour)
+    renderer.compile(scene, camera); renderer.compile(tintScene, tintCam); renderer.compile(flatScene, tintCam); tintMat.map = null; rt0.dispose(); rangeMesh.visible = rangeWas; for (const m of lightMs) m.visible = false;
     // The warm-up sprites leave the scene but their materials are NOT disposed: disposing a material releases its program (three frees a
     // program when its last material goes), which would throw the warm-up away. They stay referenced here for the whole session.
     warmKeep = [w, w2, w3, w4, w5, w6, w7, w8, w9]; root.remove(...warmKeep);
@@ -2612,6 +2959,7 @@ vec4 cropFx() {
     trailMesh.geometry.setDrawRange(0, G.trails * TR_S * 6);
     while (parts.length > G.parts) { const p = parts.pop(); if (p.fm) fadePool.push(p.fm); root.remove(p.sp); partPool.push(p.sp); }
     if (lightRT) { lightRT.dispose(); lightRT = null; lightKey = ''; }
+    if (veg !== G.veg) { veg = G.veg; for (const [k, c] of chunkV) { c.decoDirty = true; featDirty.add(k); } islandKey = ''; }   // vegetation detail changed: build it again
     resize();
   }
   applyGfx();
@@ -2693,16 +3041,17 @@ vec4 cropFx() {
       markEvents(s.events); sweep(); flushGround(); syncFeatures(s, now);
       s.events.length = 0; renderer.info.reset();
       syncSale(s); syncIsland(s); syncAreas(s); syncSky(s, now, dt); stepPlus();
-      spriteTilt.value = Math.tan(view.pitch * Math.PI / 180);      nightK = nightOn ? nightness(s.time) : 0; stepSky(nightK, now); stepWind(now); groundU.cloud.value = calmMQ.matches || !GQ().cloudShadow ? 0 : Math.max(0, 1 - nightK * 1.6);
+      spriteTilt.value = Math.tan(view.pitch * Math.PI / 180);      nightK = nightOn ? nightness(s.time) : 0; stepSky(nightK, now, nightOn ? (s.time % DAY) / DAY : 0.25); stepWind(now); lightK = Math.max(sstep(0.3, 0.9, sGold), sstep(0, 0.55, nightK)); groundU.cloud.value = calmMQ.matches || !GQ().cloudShadow ? 0 : Math.max(0, 1 - nightK * 1.6);
       {   // the haze is the sky's top colour; the night multiply darkens the drawing, so the haze starts brighter by the same factor and lands on the sky
         tintFor(nightK); const c = skyEl ? rgbs : SKY.day[0], n = nightK > 0.002;
         scene.fog.color.setRGB(Math.min(1, c[0] / 255 / (n ? sky.r : 1)), Math.min(1, c[1] / 255 / (n ? sky.g : 1)), Math.min(1, c[2] / 255 / (n ? sky.b : 1)));
       }
-      syncTiles(s, now); syncBuildings(s, now, dt); syncEggs(s, now); syncAgents(s, now, selected); syncCritters(s, now, dt); stepBees(s, now, dt); stepMarks(now); declutter(); stepFloats(dt); stepParts(dt); stepAnims(now); stepLand(dt); warm = true;
+      syncTiles(s, now); syncBuildings(s, now, dt); stepLights(s, now); syncEggs(s, now); syncAgents(s, now, selected); syncCritters(s, now, dt); stepBees(s, now, dt); stepMarks(now); declutter(); stepFloats(dt); stepParts(dt); stepAnims(now); stepLand(dt); warm = true;
       if (!draw) return;   // test mode steps many frames and draws only the last
-      renderer.autoClear = false; renderer.clear();
+      renderer.autoClear = false;
+      renderer.clear();
       camera.layers.set(0); renderer.render(scene, camera);
-      if (nightK > 0.002) drawNight();
+      if (nightK > 0.002 || sGold > 0.01) drawNight();
       camera.layers.set(1); renderer.render(scene, camera); camera.layers.set(0);
     },
   };

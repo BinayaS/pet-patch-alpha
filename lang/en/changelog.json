@@ -1,4 +1,11 @@
 {
+  "changelog.1_31_0.title": "Sunsets, lights and clouds",
+  "changelog.1_31_0.1": "A new sky: the sun sets with rays of light, and evenings turn warm and golden.",
+  "changelog.1_31_0.2": "At night, windows glow, lanterns hang from the cliffs and chimneys smoke.",
+  "changelog.1_31_0.3": "Round 3D pixel clouds, and lusher island sides with ivy, ferns, bushes and fuller trees.",
+  "changelog.1_31_0.4": "Walking over fields is now as fast as walking on a path.",
+  "changelog.1_31_0.5": "The farmer works near the house, the same as pets work near their homes.",
+  "changelog.1_31_0.6": "Buildings follow the pointer when you place them. Curlfern unlocks after 10 Redcap picks.",
   "changelog.1_30_0.title": "Flee, nests and saves",
   "changelog.1_30_0.1": "Battles have a FLEE button. Fleeing counts as a loss, with no XP or loot.",
   "changelog.1_30_0.2": "Pick a pet and its nest lights up pink.",

@@ -30,7 +30,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.30.0';
+const VERSION = 'v1.31.0';
 const VER_LABEL = t('ui.ver', {v: VERSION});   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -175,7 +175,7 @@ function syncAreas() {   // the work areas the world shows: the open pet's, ever
   if (!s) return;
   const rects = [], seen = new Set(), add = h => { if (!h) return; const r = S.zoneRect(h), k = r.join(); if (!seen.has(k)) { seen.add(k); rects.push(r); } };
   const pid = menuOpen && tab === 'pets' ? (selCard && selCard.startsWith('pet:') ? +selCard.slice(4) : null) : selected;
-  const pa = pid != null ? s.agents.find(a => a.id === pid && a.kind !== 'farmer') : null; if (pa) add(S.homeOf(s, pa));
+  const pa = pid != null ? s.agents.find(a => a.id === pid) : null; if (pa) add(S.homeOf(s, pa));
   const hb = pa && S.homeOf(s, pa); view.setHomeMark(hb && hb.kind !== 'house' ? hb : null);   // the selected pet's nest (or bed) is marked like a hovered building
   if (areasOn) for (const h of S.areaHomes(s)) add(h);
   const k = areasOn + '|' + rects.join(';'); if (k === areasKey) return; areasKey = k; view.setAreas(rects, areasOn);
@@ -428,6 +428,11 @@ const buildKind = t => t && t.startsWith('build:') ? t.slice(6) : null;
 // every building snaps to single cells (v1.29.2, Binaya 2026-11-28: "We want everything to snap to increments of 1x1");
 // the sprinkler no longer sits on the even plot grid, so nothing snaps by 2 cells any more
 const snapTile = (kind, tile) => tile;
+// Placement is centred on the pointer (Binaya, 2026-11-29: "Make the placement position be based off of the center and not the top
+// left corner"): a w x d footprint goes where its centre is nearest the ground point under the pointer, so a 2x2 lands on the grid
+// corner nearest the pointer. Without a ground point the hovered cell is the centre cell. Returns the footprint's north-west cell.
+const centred = (tile, pt, w, d) => !tile ? null : pt ? {x: Math.round(pt.x - w / 2), z: Math.round(pt.z - d / 2)} : {x: tile.x - ((w - 1) >> 1), z: tile.z - ((d - 1) >> 1)};
+const placeAt = (kind, tile, pt, r) => { if (!tile) return null; const [w, d] = S.footprint(kind, r); return snapTile(kind, centred(tile, pt, w, d)); };
 const useKind = t => t && t.startsWith('use:') ? t.slice(4) : null;
 // 'move:<building id>': a building picked up with MOVE, held until you put it down on a free spot (STOP / Esc / right-click: it stays)
 const moveId = t => t && t.startsWith('move:') ? +t.slice(5) : null;
@@ -509,7 +514,7 @@ let lastHover = null;
 function rotateHeld() {
   const bk = buildKind(tool);
   if (bk) buildRot[bk] = ((buildRot[bk] || 0) + 1) % 4; else if (movingB(tool)) moveR = (moveR + 1) % 4; else return;
-  A.ui('click'); if (lastHover) hoverCell(lastHover.tile, lastHover.building); else view.setGhost(null);
+  A.ui('click'); if (lastHover) hoverCell(lastHover.tile, lastHover.building, lastHover.pt); else view.setGhost(null);
 }
 
 // ---------- menu: a hotbar at the bottom, a drawer above it ----------
@@ -2221,12 +2226,12 @@ function buildingTip(b) {
   if (b.kind === 'fishpond') return t('ui.tip.fishing', {name: d.label});
   return d.label;
 }
-function tileInfo(tile, tl) {
+function tileInfo(tile, tl, pt) {
   if (!tile) return '';
   if (!tl) return '';
   const bk = buildKind(tool), mb = movingB(tool);
-  if (bk) { const g = snapTile(bk, tl), why = S.placeProblem(s, bk, g.x, g.z, heldRot(tool)); return why ? placeText(bk, why) : t('ui.tip.freeSpot', {name: BUILDINGS[bk].label.toLowerCase()}); }
-  if (mb) { const why = S.moveProblem(s, mb, tl.x, tl.z, moveR); return why ? placeText(mb.kind, why) : t('ui.tip.freeSpot', {name: BUILDINGS[mb.kind].label.toLowerCase()}); }
+  if (bk) { const g = placeAt(bk, tl, pt, heldRot(tool)), why = S.placeProblem(s, bk, g.x, g.z, heldRot(tool)); return why ? placeText(bk, why) : t('ui.tip.freeSpot', {name: BUILDINGS[bk].label.toLowerCase()}); }
+  if (mb) { const g = placeAt(mb.kind, tl, pt, moveR), why = S.moveProblem(s, mb, g.x, g.z, moveR); return why ? placeText(mb.kind, why) : t('ui.tip.freeSpot', {name: BUILDINGS[mb.kind].label.toLowerCase()}); }
   const b = S.buildingAt(s, tl.x, tl.z);
   if (b) return buildingTip(b);
   if (tl.n) return featText(tl);
@@ -2271,8 +2276,11 @@ const warnOnce = msg => { if (warned !== msg) { warned = msg; toast(msg); } };
 let placedRun = null;   // buildings placed in this press, for one combined toast
 function paintAt(e) {
   if (!tool || look()) return;
-  const picked = view.pick(e.clientX, e.clientY).tile; if (!picked) return;
-  const tile = snapTile((buildKind(tool) || (movingB(tool) || {}).kind), picked);
+  const {tile: picked, pt} = view.pick(e.clientX, e.clientY); if (!picked) return;
+  const pk = buildKind(tool) || (movingB(tool) || {}).kind, ht = S.tileAt(s, picked.x, picked.z);
+  const oc = S.cropById[tool] && S.cropById[tool].orchard;
+  // a footprint (a building, or a new 2x2 patch of the hoe or an orchard plant on grass) is centred on the pointer
+  const tile = pk ? placeAt(pk, picked, pt, movingB(tool) ? moveR : heldRot(tool)) : ht && !ht.soil && (tool === 'hoe' || oc) ? centred(picked, pt, 2, 2) : picked;
   const tl = S.tileAt(s, tile.x, tile.z), bk = buildKind(tool);
   // seeds, clear, fertilizer and tonic act on a whole plot: once per plot in a drag, like one cell before (the hoe starts a new plot on each free cell)
   const po = plotTool(tl) && S.plotAt(s, tile.x, tile.z), k = po ? 'p' + po.x + ',' + po.z : tile.x + ',' + tile.z; if (painted.has(k)) return; painted.add(k);
@@ -2355,7 +2363,7 @@ const TAP_PX = {mouse: 6, touch: 14};   // how far a press may wander and still 
 const pinchInfo = () => { const [a, b] = [...pts.values()]; return {d: Math.hypot(a.x - b.x, a.y - b.y), a: Math.atan2(b.y - a.y, b.x - a.x), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2}; };
 const isTap = d => d && d.far < (d.touch ? TAP_PX.touch : TAP_PX.mouse);
 // the cell under a finger: highlight it (and the building in your hand) while the finger is down
-function aimAt(e) { const {tile, building} = view.pick(e.clientX, e.clientY); hoverCell(tile, building); }
+function aimAt(e) { const {tile, building, pt} = view.pick(e.clientX, e.clientY); hoverCell(tile, building, pt); }
 cv.addEventListener('pointerdown', e => {
   if (!view) return;
   cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, {x: e.clientX, y: e.clientY});
@@ -2408,10 +2416,10 @@ cv.addEventListener('pointermove', e => {
     showUI(tip, false); view.setCursor(null); return;
   }
   if (e.pointerType === 'touch') return;   // a mouse or a hovering pen shows hover tips
-  const {tile, building} = view.pick(e.clientX, e.clientY);
-  hoverCell(tile, building);
+  const {tile, building, pt} = view.pick(e.clientX, e.clientY);
+  hoverCell(tile, building, pt);
   const pl = view.plusAt(e.clientX, e.clientY, 20);   // resting on a land plus: the price shows above it
-  if (pl) { if (!landSel || landSel.cx !== pl.cx || landSel.cz !== pl.cz) landShow(pl); return; }
+  if (pl) { if (!landSel || landSel.cx !== pl.cx || landSel.cz !== pl.cz || landSel.sd !== pl.sd) landShow(pl); return; }
   landClear();
   if (!look()) { showUI(tip, false); return; }   // popup text comes only from the magnifier
   const text = say(tipText(e));
@@ -2420,17 +2428,17 @@ cv.addEventListener('pointermove', e => {
 });
 // what's under the pointer, in words
 function tipText(e) {
-  const {tile, agent, building, critter} = view.pick(e.clientX, e.clientY), tl = tile && S.tileAt(s, tile.x, tile.z);
+  const {tile, agent, building, critter, pt} = view.pick(e.clientX, e.clientY), tl = tile && S.tileAt(s, tile.x, tile.z);
   const cr = critter ? S.crittersOf(s).find(c => c.id === critter) : tool === 'net' || coarse ? S.crittersOf(s).find(c => c.id === critterNear(e)) : null;
   if (cr) { const C = CRITTERS[cr.k]; return s._net === cr.id ? t('ui.tip.netGo', {name: C.name}) : tool === 'net' ? t('ui.tip.netCan', {name: C.name}) : t('ui.tip.flutter', {name: C.name}); }
   if (agent) { const a = s.agents.find(a => a.id === agent); if (a) return a.kind === 'farmer' ? t('ui.pets.youTip') : t('ui.tip.pet', {name: a.name, kind: PETS[a.kind].name.toLowerCase(), status: statusOf(a)}); }
   if (building && idle()) { const b = s.buildings.find(b => b.id === building); if (b) return buildingTip(b); }
-  return tileInfo(tile, tl);
+  return tileInfo(tile, tl, pt);
 }
 // touch: a tap shows what's under the finger for a moment, above the finger so it isn't hidden
 function tapTip(e) {
   const text = say(tipText(e)); if (!text) return;
-  const {tile, building} = view.pick(e.clientX, e.clientY); hoverCell(tile, building);
+  const {tile, building, pt} = view.pick(e.clientX, e.clientY); hoverCell(tile, building, pt);
   tip.textContent = text; showUI(tip, true); tip.style.whiteSpace = 'normal'; tip.style.maxWidth = (scrW() - 16) + 'px';
   tip.style.left = g2(Math.max(8, Math.min(scrW() - tip.offsetWidth - 8, e.clientX / uiZ() - tip.offsetWidth / 2))) + 'px';
   tip.style.top = g2(Math.max(8, e.clientY / uiZ() - tip.offsetHeight - 44)) + 'px';
@@ -2440,8 +2448,8 @@ function hideTip() { clearTimeout(tipT); showUI(tip, false); tip.style.whiteSpac
 // ---------- land for sale: the plus on the edge of a chunk (drawn by the view, see view.js plusAt) ----------
 // Hover (mouse) or a first tap (phone) shows the price above the plus; a click, or a second tap on the same plus, buys the chunk. The tip is
 // patched only when the price or the plus's place on screen changes.
-let landSel = null, landKey = '';   // landSel: {cx, cz}, the plus whose price is showing
-function landShow(pl) { landSel = {cx: pl.cx, cz: pl.cz}; landKey = ''; view.setPlusHot(pl.cx, pl.cz); landTip(pl); }
+let landSel = null, landKey = '';   // landSel: {cx, cz, sd}, the plus whose price is showing (sd: which edge of the plot)
+function landShow(pl) { landSel = {cx: pl.cx, cz: pl.cz, sd: pl.sd}; landKey = ''; view.setPlusHot(pl.cx, pl.cz); landTip(pl); }
 function landClear() { if (!landSel) return; landSel = null; landKey = ''; view.setPlusHot(null, null); showUI(tip, false); }
 function landTip(pl) {
   const c = S.chunkCost(s), k = c.coins + ':' + S.canPay(s, c) + ':' + g2(pl.x) + ':' + g2(pl.y) + ':' + uiZ();
@@ -2449,7 +2457,7 @@ function landTip(pl) {
   tip.innerHTML = `<span class="land"><span>${t('ui.land.new')}</span>${priceSub(c)}</span>`;
   tip.style.whiteSpace = ''; tip.style.maxWidth = ''; showUI(tip, true);
   // the tip keeps 10 css px clear of the badge and 6 clear of every other plus: above, else below, else beside it
-  const z = uiZ(), wc = tip.offsetWidth * z, hc = tip.offsetHeight * z, G = 10, M = 8, W = innerWidth, H = innerHeight, others = view.plusOthers(pl.cx, pl.cz), hb = pl.half + 6;
+  const z = uiZ(), wc = tip.offsetWidth * z, hc = tip.offsetHeight * z, G = 10, M = 8, W = innerWidth, H = innerHeight, others = view.plusOthers(pl.cx, pl.cz, pl.sd), hb = pl.half + 6;
   const cl = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const spots = [[cl(pl.x - wc / 2, M, W - wc - M), pl.y - pl.half - G - hc], [cl(pl.x - wc / 2, M, W - wc - M), pl.y + pl.half + G], [pl.x + pl.half + G, pl.y - hc / 2], [pl.x - pl.half - G - wc, pl.y - hc / 2]];
   const free = ([x, y]) => x >= M && y >= M && x + wc <= W - M && y + hc <= H - M && others.every(([ox, oy]) => ox + hb < x || ox - hb > x + wc || oy + hb < y || oy - hb > y + hc);
@@ -2458,7 +2466,7 @@ function landTip(pl) {
 }
 function landTick() {   // each frame while a price shows: follow the plus; drop it when the chunk is bought or the plus is hidden (far camera, off screen)
   if (!landSel) return;
-  const pos = !S.ownsChunk(s, landSel.cx, landSel.cz) && view.plusPos(landSel.cx, landSel.cz);
+  const pos = !S.ownsChunk(s, landSel.cx, landSel.cz) && view.plusPos(landSel.cx, landSel.cz, landSel.sd);
   if (pos) landTip(pos); else landClear();
 }
 function landBuy(cx, cz) {
@@ -2469,29 +2477,30 @@ function landBuy(cx, cz) {
 }
 cv.addEventListener('pointerleave', e => { if (e.pointerType === 'touch') return; showUI(tip, false); if (view) { view.setCursor(null); view.setGhost(null); landClear(); hoverRange = null; syncRange(); } });
 // what the cell under the pointer would do with what's in your hand
-function hoverCell(tile, building) {   // (a building that sits on the plot grid snaps to it: snapTile)
-  lastHover = {tile, building};
+function hoverCell(tile, building, pt) {   // (a footprint is centred on the pointer: placeAt; pt = the ground point under it)
+  lastHover = {tile, building, pt};
   const t = tile && S.tileAt(s, tile.x, tile.z), bk = buildKind(tool);
-  { const gk = ghostKind(tool); hoverRange = gk && tile ? rangeFor(gk, tile.x, tile.z, heldRot(tool)) : null; syncRange(); }
-  if (bk) { const r = heldRot(tool), [fw, fd] = S.footprint(bk, r), g = snapTile(bk, tile), ok = !!g && S.canPlace(s, bk, g.x, g.z, r); view.setGhost(bk, g, ok, r); view.setCursor(g, ok, fw, fd); return; }
+  { const gk = ghostKind(tool), gr = movingB(tool) ? moveR : heldRot(tool), ga = gk && placeAt(gk, tile, pt, gr); hoverRange = ga ? rangeFor(gk, ga.x, ga.z, gr) : null; syncRange(); }
+  if (bk) { const r = heldRot(tool), [fw, fd] = S.footprint(bk, r), g = placeAt(bk, tile, pt, r), ok = !!g && S.canPlace(s, bk, g.x, g.z, r); view.setGhost(bk, g, ok, r); view.setCursor(g, ok, fw, fd); return; }
   const mb = movingB(tool);
-  if (mb) { const [fw, fd] = S.footprint(mb.kind, moveR), g = snapTile(mb.kind, tile), ok = !!g && !S.moveProblem(s, mb, g.x, g.z, moveR); view.setGhost(mb.kind, g, ok, moveR); view.setCursor(g, ok, fw, fd); return; }
+  if (mb) { const [fw, fd] = S.footprint(mb.kind, moveR), g = placeAt(mb.kind, tile, pt, moveR), ok = !!g && !S.moveProblem(s, mb, g.x, g.z, moveR); view.setGhost(mb.kind, g, ok, moveR); view.setCursor(g, ok, fw, fd); return; }
   view.setGhost(null);
   if (idle() && building) { const b = s.buildings.find(b => b.id === building); if (b) { view.setCursor({x: b.x, z: b.z}, true, b.fw, b.fd); return; } }
   if (!t) { view.setCursor(null); return; }
   const uk = useKind(tool), p = S.plotAt(s, t.x, t.z), oc = S.cropById[tool] && S.cropById[tool].orchard;
   const empty = !t.soil && !t.b && !t.n && !t.road;
-  const ok = idle() ? true : tool === 'hoe' ? S.canTill(s, t.x, t.z) : tool === 'road' ? empty : tool === 'clear' ? !!p || !!t.road || !!t.n
+  const nw = !t.soil && (tool === 'hoe' || oc) ? centred(tile, pt, 2, 2) : null;   // a new 2x2 patch on grass, centred on the pointer
+  const ok = idle() ? true : nw ? (tool === 'hoe' ? S.canTill(s, nw.x, nw.z) : orchardRoom(nw)) : tool === 'hoe' ? S.canTill(s, t.x, t.z) : tool === 'road' ? empty : tool === 'clear' ? !!p || !!t.road || !!t.n
     : tool === 'axe' ? !!t.n && t.n.k === 'tree' : tool === 'pick' ? !!t.n && t.n.k === 'rock'
     : uk === 'fertilizer' ? !!p && !(p.fert >= USES.fertilizer.fert) : uk === 'tonic' ? !!(p && p.crop && p.crop.g < 1) || !!(t.n && t.n.k === 'tree' && t.n.g < 1)
     : uk === 'sapling' || tool === 'sapling' || (tool && tool.startsWith('bush:')) || tool === 'flower' ? empty : tool === 'net' ? true : oc ? orchardRoom(t) : !!p && !p.crop;
   // a plot tool (or no tool over soil) outlines the whole 2x2 plot the click would act on; the hoe and an orchard plant over grass
-  // outline the new 2x2 patch with the hovered cell as its north-west corner
+  // outline the new 2x2 patch centred on the pointer
   if (p && (plotTool(t) || idle())) view.setCursor({x: p.x, z: p.z}, ok, 2, 2);
-  else if (!t.soil && (tool === 'hoe' || oc)) view.setCursor({x: t.x, z: t.z}, ok, 2, 2);
+  else if (nw) view.setCursor(nw, ok, 2, 2);
   else view.setCursor(tool ? tile : null, ok);
 }
-// an orchard plant stands on a free 2x2 of grass (no plot under it), the hovered cell is its north-west corner
+// an orchard plant stands on a free 2x2 of grass (no plot under it); t is its north-west cell
 const orchardRoom = t => S.plotCells(s, t.x, t.z).every(c => c && !c.soil && !c.b && !c.n && !c.road);
 // tools that act on the plot holding the cell: the hoe and seeds always, clear, fertilizer and tonic on soil
 const plotTool = t => tool === 'hoe' || !!S.cropById[tool] || (!!t && t.soil && (tool === 'clear' || useKind(tool) === 'fertilizer' || useKind(tool) === 'tonic'));

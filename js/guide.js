@@ -47,8 +47,6 @@ export function initGuide(ctx) {
       else if (b.facts && b.facts.length) { const id = ++gid; b.facts.forEach((f, i) => A.push({pre: i ? '' : pre, grp: id, open: '<div class="gfacts">', close: '</div>', html: pair(f)})); pre = ''; }
       else if (b.rows && b.rows.length) { const id = ++gid; b.rows.forEach((r, i) => A.push({pre: i ? '' : pre, grp: id, open: '<div class="grows">', close: '</div>', html: row(G, r)})); pre = ''; }
     }
-    const see = (e.see || []).filter(id => BY_ID[id] && open_(G, BY_ID[id]));
-    if (see.length) A.push({html: `<h4>${t('guide.seealso')}</h4><div class="gsee">` + see.map(id => `<button class="gchip" data-gl="${id}">${esc(BY_ID[id].title.toUpperCase())}</button>`).join('') + '</div>'});
     return A;
   }
   // fill pages from atoms: head = html of the first page, cont(n) = the top of page n; returns one html string per page

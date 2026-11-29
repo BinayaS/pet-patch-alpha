@@ -325,7 +325,7 @@ export function startDev(pp) {
     'camSet({x,z,yaw,pitch,dist})': 'set the camera exactly (pitch 25-85, dist 6 up to maxDist: 36-100, grows with owned land)',
     'focus(x,z)': 'move the camera to a cell', 'cine(on)': 'slow cinematic orbit on/off (title menu and in play; test pages orbit only after cine(true), on stepped time)', 'ui(on)': 'show/hide the HUD (for clean screenshots)', 'grid(on)': 'grid lines',
     'pxgrid()': 'list the visible UI and cabinet art (img, canvas, svg) that is off the device-pixel grid; [] when all is on it',
-    'menu(tab)': 'open the menu on a tab (crops, storage, skills, eggs, pets, farm, settings); no tab closes it',
+    'menu(tab)': 'open the menu on a tab (crops, storage, skills, pets, farm, ledger, log, settings); no tab closes it',
     'time(part)': 'jump forward to ' + Object.keys(TIMES).join(', '), 'run(seconds)': 'run the sim that many seconds now',
     'speed(n)': 'keep the game running n times as fast (1 = normal)',
     'music(name?)': 'promise of the farm music now {name, loop, passes, left, gain}; with a track name ("~seed-song" = a loop track) it ends the current one and plays that now',

@@ -486,6 +486,19 @@ function frame(dt, draw) {
 function pct(v) { return (Math.round(v * 10) / 10) + '%'; }
 // whole UI pixels: every position and bar length of the battle UI is a multiple of 2 CSS px (one UI pixel), so text and icons never sit on half pixels
 const g2 = v => Math.round(v / 2) * 2;
+// an intent chip must not sit on a plate (text on text): step it aside, to the left, the right or under the plate, whichever fits first
+function clearOfPlates(fld, x, y, w, h) {
+  const o = fld.getBoundingClientRect(), M = 8;   // plate outline 4 px + a 4 px gap
+  const rs = [...document.querySelectorAll('.bt-foes .bt-plate, .bt-allies .bt-plate')].map(e => { const r = e.getBoundingClientRect(); return {l: r.left - o.left - M, t: r.top - o.top - M, r: r.right - o.left + M, b: r.bottom - o.top + M + 6}; });
+  const hit = (cx, cy) => rs.find(r => cx < r.r && cx + w > r.l && cy < r.b && cy + h > r.t);
+  let p = hit(x, y), n = 0;
+  while (p && n++ < rs.length + 1) {
+    const c = [[p.l - w, y], [p.r, y], [x, p.b]].map(([cx, cy]) => [g2(cx), g2(cy)]).find(([cx, cy]) => cx >= 0 && cx + w <= fld.clientWidth && cy >= 0 && cy + h <= fld.clientHeight && !hit(cx, cy));
+    if (!c) break;
+    [x, y] = c; p = hit(x, y);
+  }
+  return {x, y};
+}
 // the fill of a bar as whole CSS px (a measured track, re-measured after a resize); % only while the track has no size yet
 function barW(p, key, track, frac) {
   const tw = track.clientWidth;   // measured each frame: plates change width
@@ -511,7 +524,7 @@ function layout(dt) {
     const tag = Tag.get(a.id);
     if (tag && !tag.el.hidden) {   // the chip sits above the anchor: left/top in whole px from its measured size (no translate(-50%))
       const an = arena.anchor(a.id), fw = fld.clientWidth, fh = fld.clientHeight, kk = g2(an.x * fw) + ',' + g2(an.y * fh) + ',' + fw + ',' + fh;
-      if (tag.pk !== kk) { if (tag.pk === '') { tag.w = tag.el.offsetWidth; tag.h = tag.el.offsetHeight; } tag.pk = kk; tag.el.style.left = g2(an.x * fw - tag.w / 2) + 'px'; tag.el.style.top = (g2(an.y * fh) - tag.h) + 'px'; }
+      if (tag.pk !== kk) { if (tag.pk === '') { tag.w = tag.el.offsetWidth; tag.h = tag.el.offsetHeight; } tag.pk = kk; const pos = clearOfPlates(fld, g2(an.x * fw - tag.w / 2), g2(an.y * fh) - tag.h, tag.w, tag.h); tag.el.style.left = pos.x + 'px'; tag.el.style.top = pos.y + 'px'; }
     }
   }
   if (sayT > 0 && (sayT -= dt) <= 0) $('.bt-say').hidden = true;
