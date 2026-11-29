@@ -6,34 +6,37 @@
 // Extremes) go into the deck, Thin the deck and the shop's remove take cards out; charms change the rules.
 // All rolls use the `rand` passed in; the floor state `g` is plain JSON. A guess is decided at once; the card flip is only animation
 // (g.fl counts down), and the floor is not done until the last flip has finished.
-export const id = 'cab_hilo', name = 'High or Low', ready = true;
-export const targets = [7, 11, 20, 36, 66, 115, 250, 560];   // tuned with tests/bots-cards.mjs
-export const packs = ['Gambler', 'Collector', 'Showman'];
+import {t} from './text.js';
+export const id = 'cab_hilo', name = t('arcade.cab.cab_hilo'), ready = true;
+export const targets = [7, 11, 17, 26, 42, 64, 105, 210];   // tuned with tests/bots-cards.mjs (2026-11-28: a new casual player clears the run about 10%, a full-unlock expert returns 0.88-0.98)
+export const pay = [0, 0, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 1.0];   // coins back as a multiple of the run cost by floors cleared (a full clear pays 0.9x)
+export const packs = [1, 2, 3].map(n => t(`arcade.cards.pack.${n}`));
 export const bosses = [
-  {id: 'facedown', name: 'Face down', text: 'One card in three shows no rank.'},
-  {id: 'short', name: 'Short deck', text: 'The deck is much smaller.'},
-  {id: 'greedy', name: 'Greedy', text: 'A bank costs 1 guess.'},
+  {id: 'facedown'},
+  {id: 'short'},
+  {id: 'greedy'},
 ];
 export const items = [
-  {id: 'hot', name: 'Hot hand', text: 'The streak starts at 2, so every right guess pays more.', rar: 'common', pack: 0, kind: 'charm'},
-  {id: 'safe', name: 'Safe bank', text: 'Banking gives +20%.', rar: 'common', pack: 0, kind: 'charm', stack: true},
-  {id: 'steady', name: 'Spare guess', text: '+1 guess every floor.', rar: 'common', pack: 0, kind: 'charm', stack: true},
-  {id: 'peek', name: 'Peek', text: 'See the next card once every floor.', rar: 'common', pack: 0, kind: 'charm', stack: true},
-  {id: 'wild', name: 'Wild card', text: 'A Wild card joins the deck: any guess on it is right.', rar: 'common', pack: 0, kind: 'piece', stack: true},
-  {id: 'thin', name: 'Thin the deck', text: 'Two middle cards leave the deck.', rar: 'common', pack: 0, kind: 'piece', stack: true},
-  {id: 'double', name: 'Double down', text: 'The first bank of every floor pays x2.', rar: 'rare', pack: 0, kind: 'charm'},
-  {id: 'twin', name: 'Twin', text: 'A tie counts as a right guess.', rar: 'rare', pack: 0, kind: 'charm'},
-  {id: 'second', name: 'Second chance', text: 'The first wrong guess of every floor keeps your pot.', rar: 'legendary', pack: 0, kind: 'charm'},
-  {id: 'nerve', name: 'Nerve', text: 'From the 3rd right guess in a row, each one gives +3.', rar: 'common', pack: 1, kind: 'charm'},
-  {id: 'longshot', name: 'Longshot', text: 'A right guess with odds under 40% pays x2.', rar: 'rare', pack: 1, kind: 'charm'},
-  {id: 'allin', name: 'All in', text: 'Banking after 4 right guesses in a row pays x1.5.', rar: 'rare', pack: 1, kind: 'charm'},
-  {id: 'gold', name: 'Gold card', text: 'A gold 7 joins the deck. It pays x2 when guessed right.', rar: 'common', pack: 2, kind: 'piece', stack: true},
-  {id: 'extreme', name: 'Extremes', text: 'A 1 and a 10 join the deck: easy guesses.', rar: 'common', pack: 2, kind: 'piece', stack: true},
-  {id: 'basket', name: 'Full basket', text: 'Right guesses on 4 different crops in a floor give +12.', rar: 'rare', pack: 2, kind: 'charm'},
-  {id: 'spot', name: 'Spotlight', text: 'Every 3rd right guess in a row pays x2.', rar: 'common', pack: 3, kind: 'charm'},
-  {id: 'encore', name: 'Encore', text: 'The last guess of every floor pays x2.', rar: 'rare', pack: 3, kind: 'charm'},
-  {id: 'jackpot', name: 'Jackpot', text: 'A bank of 30 or more pays x1.5.', rar: 'legendary', pack: 3, kind: 'charm'},
+  {id: 'hot', rar: 'common', pack: 0, kind: 'charm'},
+  {id: 'safe', rar: 'common', pack: 0, kind: 'charm', stack: true},
+  {id: 'steady', rar: 'common', pack: 0, kind: 'charm', stack: true},
+  {id: 'peek', rar: 'common', pack: 0, kind: 'charm', stack: true},
+  {id: 'wild', rar: 'common', pack: 0, kind: 'piece', stack: true},
+  {id: 'thin', rar: 'common', pack: 0, kind: 'piece', stack: true},
+  {id: 'double', rar: 'rare', pack: 0, kind: 'charm'},
+  {id: 'twin', rar: 'rare', pack: 0, kind: 'charm'},
+  {id: 'second', rar: 'legendary', pack: 0, kind: 'charm'},
+  {id: 'nerve', rar: 'common', pack: 1, kind: 'charm'},
+  {id: 'longshot', rar: 'rare', pack: 1, kind: 'charm'},
+  {id: 'allin', rar: 'rare', pack: 1, kind: 'charm'},
+  {id: 'gold', rar: 'common', pack: 2, kind: 'piece', stack: true},
+  {id: 'extreme', rar: 'common', pack: 2, kind: 'piece', stack: true},
+  {id: 'basket', rar: 'rare', pack: 2, kind: 'charm'},
+  {id: 'spot', rar: 'common', pack: 3, kind: 'charm'},
+  {id: 'encore', rar: 'rare', pack: 3, kind: 'charm'},
+  {id: 'jackpot', rar: 'legendary', pack: 3, kind: 'charm'},
 ];
+for (const o of bosses.concat(items)) { const k = `arcade.cards.${o.rar ? 'item' : 'boss'}.${o.id}`; o.name = t(k + '.name'); o.text = t(k + '.text'); }
 export const kits = ['hot', 'peek', 'steady'];
 
 const COPIES = 3, GUESSES = 10, SHORT = 10, FLIP = 0.5, FLIPT = 0.2, MID = [5, 6, 4, 7, 3, 8], FD = 1 / 3;
@@ -41,6 +44,7 @@ export const GEO = {COPIES, GUESSES, SHORT, FLIP, FLIPT};
 const count = (list, id) => list.filter(x => x === id).length;
 const rankId = r => 'Rank ' + r;
 // the shop's remove: one middle card of the deck (the hard ones) for good
+export const removeName = id => t('arcade.cards.rank', {n: id.slice(5)});   // the shop's text for a removable card id ('Rank 5')
 export const removable = c => { const out = []; for (let r = 3; r <= 8; r++) if (count(c.removed, rankId(r)) < COPIES) out.push(rankId(r)); return out; };
 
 function mods(list) {
@@ -138,11 +142,11 @@ export function step(g, c, dt, rand) {
 export const pad = g => {
   const off = g.over || g.fl > 0 || !g.deck.length;
   const out = [
-    {id: 'higher', label: 'HIGHER', kind: 'big', keys: ['arrowup', 'w'], disabled: off},
-    {id: 'lower', label: 'LOWER', kind: 'big', keys: ['arrowdown', 's'], disabled: off},
-    {id: 'bank', label: 'BANK', kind: 'go', primary: true, keys: ['b'], disabled: g.over || g.fl > 0 || g.pot <= 0},
+    {id: 'higher', label: t('arcade.cards.pad.higher'), kind: 'big', keys: ['arrowup', 'w'], disabled: off},
+    {id: 'lower', label: t('arcade.cards.pad.lower'), kind: 'big', keys: ['arrowdown', 's'], disabled: off},
+    {id: 'bank', label: t('arcade.cards.pad.bank'), kind: 'go', primary: true, keys: ['b'], disabled: g.over || g.fl > 0 || g.pot <= 0},
   ];
-  if (g.m.peek) out.push({id: 'peek', label: g.peeks > 0 ? 'PEEK' : 'NO PEEK', keys: ['p'], disabled: off || g.peeks <= 0 || g.pk});
+  if (g.m.peek) out.push({id: 'peek', label: t(g.peeks > 0 ? 'arcade.cards.pad.peek' : 'arcade.cards.pad.no_peek'), keys: ['p'], disabled: off || g.peeks <= 0 || g.pk});
   return out;
 };
 
@@ -155,7 +159,7 @@ const LIFT = 0.08, REV = 0.26, SLIDE = 0.38, GAP = 80, RES_Y = 52, POT = [40, 98
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 function face(g2, K, x, y, cd, hidden) {
   if (hidden || !cd) return K.card(g2, x, y, null);
-  if (cd.f === 1) return K.card(g2, x, y, {r: 'W', k: 6}, K.C.gold);
+  if (cd.f === 1) return K.card(g2, x, y, {r: t('arcade.card.wild'), k: 6}, K.C.gold);
   return K.card(g2, x, y, cd, cd.f === 2 ? K.C.gold : null);
 }
 function flipDraw(g2, K, x, y, fc, hid, t) {   // t 0..1: the card closes like a door and opens on its face (cropped, never scaled: the pixels stay crisp)
@@ -186,10 +190,10 @@ export function juice(g, c, info, K) {
       fx.burst(GAP, RES_Y - 6, 4 + Math.min(8, st * 2), ['#ffffff', '#ffd166', '#e8872b'], {speed: 40, life: 0.4, up: true});
       if (st > 1) v.sp = fx.t;
       if (st >= 3) fx.confetti(GAP, RES_Y - 8, 6 + st);
-    } else if (r.kept) { K.snd('pp_arc_ding', 0.7, 0.8); fx.pop(GAP, RES_Y, 'SAVED', 'gold', false, {rise: 6, dur: 0.5}); fx.shake(0.2); }
+    } else if (r.kept) { K.snd('pp_arc_ding', 0.7, 0.8); fx.pop(GAP, RES_Y, t('arcade.cards.saved'), 'gold', false, {rise: 6, dur: 0.5}); fx.shake(0.2); }
     else {
       K.snd('deny', 0.9, 1); K.snd('pp_arc_clunk', 0.8, 0.7); fx.shake(0.5); fx.hitstop(0.06); fx.flash(0.25); v.lostT = fx.t;
-      fx.pop(GAP, RES_Y, r.tie ? 'TIE' : 'LOST', 'red', false, {rise: 6, dur: 0.5});
+      fx.pop(GAP, RES_Y, t(r.tie ? 'arcade.cards.tie' : 'arcade.cards.lost'), 'red', false, {rise: 6, dur: 0.5});
       if (pr > 0) { fx.burst(POT[0], POT[1] - 6, Math.min(18, 4 + (pr / 3 | 0)), ['#ffd166', '#e8a93a', '#8a5a35'], {speed: 55, up: true, life: 0.55}); fx.pop(POT[0], POP_Y, '-' + pr, 'red', true, {rise: 0}); }
       fx.burst(154 - g.left * tot.step, 6, 8, ['#ff8fb8', '#e0605a', '#a8323f'], {speed: 36, life: 0.4});   // a guess ball breaks
     }
@@ -226,11 +230,11 @@ export function draw(g2, g, c, info, K) {
   if (!animating) { const nudge = Math.floor(now * 2) % 2; TC(g2, '>', GAP + nudge, RES_Y, C.line); }   // the arrow between the cards pulses
   // the pot and the streak, each under its card
   const lost = now - (v.lostT === undefined ? -9 : v.lostT) < 0.3, bump = now - (v.sp === undefined ? -9 : v.sp);
-  TC(g2, 'POT ' + pot, POT[0], POT[1], lost ? C.red : pot ? C.gold : C.dim, 'body');
-  TC(g2, 'STREAK x' + (streak + 1 + g.m.hot), STK[0], STK[1] - (bump < 0.1 ? 1 : 0), streak ? (bump < 0.35 ? C.gold : C.ink) : C.dim, 'body');
+  TC(g2, t('arcade.cards.pot', {n: pot}), POT[0], POT[1], lost ? C.red : pot ? C.gold : C.dim, 'body');
+  TC(g2, t('arcade.cards.streak', {n: streak + 1 + g.m.hot}), STK[0], STK[1] - (bump < 0.1 ? 1 : 0), streak ? (bump < 0.35 ? C.gold : C.ink) : C.dim, 'body');
   // the odds: the deck, and how many of the cards left are higher / lower than the card shown
   const o = pv ? g.pv.o : odds(g), blind = g.hid && !pv;
-  TC(g2, 'DECK ' + o.n, 28, 108, C.dim); TC(g2, 'HIGHER ' + (blind ? '?' : o.hi + o.wild), 80, 108, C.green); TC(g2, 'LOWER ' + (blind ? '?' : o.lo + o.wild), 132, 108, C.blue);
+  TC(g2, t('arcade.cards.deck', {n: o.n}), 28, 108, C.dim); TC(g2, t('arcade.cards.higher', {n: blind ? '?' : o.hi + o.wild}), 80, 108, C.green); TC(g2, t('arcade.cards.lower', {n: blind ? '?' : o.lo + o.wild}), 132, 108, C.blue);
   R(g2, C.line, 20, 110, 120, 2);   // 2 px tall: 2 px clear of the odds text above and of NEED / GUESSES below
   if (!blind && o.n) {
     const a = Math.round(120 * (o.hi + o.wild) / o.n), b = Math.round(120 * (o.lo + o.wild) / o.n);
@@ -239,6 +243,6 @@ export function draw(g2, g, c, info, K) {
   }
   // the bottom row: what the floor still needs and how many guesses are left (the boss name stays in the middle)
   const need = Math.max(0, c.target - Math.floor(fx.val('score', g.score)));
-  T(g2, need ? 'NEED ' + need : 'TARGET MET', 20, 119, need ? C.ink : C.green); TR(g2, 'GUESSES ' + left, 140, 119, C.dim);
+  T(g2, need ? t('arcade.ui.need', {n: need}) : t('arcade.ui.target_met'), 20, 119, need ? C.ink : C.green); TR(g2, t('arcade.cards.guesses', {n: left}), 140, 119, C.dim);
   if (c.bosses.length) TC(g2, c.bosses.map(b => bosses.find(x => x.id === b).name.toUpperCase()).join(' + '), 80, 119, C.red);
 }

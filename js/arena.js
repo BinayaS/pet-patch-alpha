@@ -16,13 +16,18 @@ const UP = 1;       // texture pixels per art pixel (as view.js)
 const damp = (k, dt) => 1 - Math.exp(-k * dt);
 const hash = (x, z) => (Math.imul(x + 9001, 73856093) ^ Math.imul(z + 7001, 19349663)) >>> 0;
 
-// sprite rows: battle16 rows 0-5 are our pets, 6-15 the Route 1 creatures; battle32 row 0 is the Keeper
+// sprite rows: battle16 rows 0-5 are our pets, 6-59 the creatures of Routes 1-8; battle32 rows 0-7 are the Keepers
 export const ROW = {frog: 0, raccoon: 1, hedgehog: 2, snail: 3, mole: 4, beetle: 5, puffcap: 6, thornet: 7, pebblit: 8, dustmouse: 9,
   glimmoth: 10, sprigling: 11, snapvine: 12, dewdrop: 13, acornut: 14, crowlet: 15,
   shellbit: 16, puddlefin: 17, barnaclump: 18, geodette: 19, kelpkin: 20, pufferpod: 21, skipstone: 22, coralcap: 23,
   emberling: 24, cinderhog: 25, ashworm: 26, kilnbat: 27, magmite: 28, dunebug: 29, scorchroot: 30, flintkit: 31, sparrow: 32, salamander: 33,
-  mossback: 0, tideclam: 1, kilngolem: 2};   // the last three are battle32 rows (the Keepers)
-const KEEPERS = ['mossback', 'tideclam', 'kilngolem'];
+  cumulet: 34, kiteray: 35, pixling: 36, glintfox: 37,
+  windwisp: 38, swanlet: 39, gearling: 40, rivetcrab: 41, chiselark: 42, anvilump: 43, boltmite: 44,
+  dandelo: 45, thistlet: 46, dewfawn: 47, gladewing: 48, clovert: 49,
+  gloomoth: 50, gloamhound: 51, silkspinner: 52, hollowl: 53, glowgrub: 54, grubmaw: 55,
+  tunnelpede: 56, umbermole: 57, rootwraith: 58, echobat: 59,
+  mossback: 0, tideclam: 1, kilngolem: 2, cloudwhale: 3, ironclad: 4, ringqueen: 5, moonweaver: 6, rootmaw: 7};   // the Keepers are battle32 rows
+const KEEPERS = ['mossback', 'tideclam', 'kilngolem', 'cloudwhale', 'ironclad', 'ringqueen', 'moonweaver', 'rootmaw'];
 export const sheetOf = (kind, boss) => boss || KEEPERS.includes(kind) ? ['battle32', 32] : ['battle16', 16];
 export const FRAME = {idleA: 0, idleB: 1, attack: 2, hurt: 3, ko: 4};
 
@@ -113,9 +118,49 @@ export function createArena(renderer) {
     for (const y of lines) fillPx(g, alts[0], 0, y, 32, 1);
     return c;
   }
+  // Routes 4-8: each islet is one base colour with specks plus a few hand-placed marks (all 8 px per cell pixel art, rim darker like the others)
+  const rimShade = (g, c1, c2) => { for (let z = 0; z < D * 8; z++) for (let x = 0; x < W * 8; x++) { const e = Math.min(x, z, W * 8 - 1 - x, D * 8 - 1 - z); if (e < 4) fillPx(g, e < 2 ? c1 : c2, x, z); } };
+  function cloudTexture() {   // pale cloud-top: soft white puffs on blue-white, a blue shadow rim
+    const c = canvas(W * 8, D * 8), g = c.getContext('2d'); noisy(g, '#dbe9f4', ['#e9f3fa', '#c9dcec', '#f6fbff'], 31);
+    for (let i = 0; i < 14; i++) { const h = hash(i, 41), x = 6 + h % (W * 8 - 22), z = 6 + (h >>> 8) % (D * 8 - 18); fillPx(g, '#f6fbff', x, z, 10, 3); fillPx(g, '#f6fbff', x + 2, z - 2, 6, 2); fillPx(g, '#b9cfe2', x + 1, z + 3, 9, 1); }
+    rimShade(g, '#9fb8d0', '#b9cfe2'); return c;
+  }
+  function foundryTexture() {   // riveted steel plates, 2 x 2 cells each, an orange-lit rim
+    const c = canvas(W * 8, D * 8), g = c.getContext('2d'); noisy(g, '#5d636c', ['#6a7079', '#50565f', '#767d86'], 37);
+    for (let z = 0; z < D * 8; z++) for (let x = 0; x < W * 8; x++) {
+      if (x % 16 === 0 || z % 16 === 0) fillPx(g, '#3a3e45', x, z); else if (x % 16 === 1 || z % 16 === 1) fillPx(g, '#7e858e', x, z);
+      if ((x % 16 === 3 || x % 16 === 12) && (z % 16 === 3 || z % 16 === 12)) fillPx(g, '#9aa1aa', x, z);
+    }
+    for (const [x, z] of [[40, 24], [88, 60], [20, 70]]) { fillPx(g, '#d36a2a', x, z, 8, 2); fillPx(g, '#f0a04a', x + 1, z, 5, 1); }   // soot and ember streaks
+    rimShade(g, '#2a2d33', '#3a3e45'); return c;
+  }
+  function fairyTexture() {   // lush deep-green grass with pink and lilac flowers and a few toadstools
+    const c = canvas(W * 8, D * 8), g = c.getContext('2d'); noisy(g, '#5a9a58', ['#4a8649', '#6bae66', '#7cc274'], 43);
+    for (let i = 0; i < 34; i++) { const h = hash(i, 47), x = 5 + h % (W * 8 - 10), z = 5 + (h >>> 8) % (D * 8 - 10), cols = ['#f4a8cc', '#d9b8f2', '#fff0a8']; fillPx(g, cols[i % 3], x, z, 2, 1); fillPx(g, cols[i % 3], x, z + 1, 1, 1); fillPx(g, '#fff6d8', x + 1, z + 1, 1, 1); }
+    for (const [x, z] of [[20, 20], [100, 24], [60, 76], [112, 70]]) { fillPx(g, '#e8d8c0', x + 1, z + 2, 2, 2); fillPx(g, '#d85a78', x - 1, z, 6, 2); fillPx(g, '#f6e8ee', x + 1, z, 1, 1); fillPx(g, '#f6e8ee', x + 3, z + 1, 1, 1); }
+    rimShade(g, '#2f5a30', '#3d7040'); return c;
+  }
+  function nightTexture() {   // dark blue-green forest floor with fallen leaves and a few glowing spores
+    const c = canvas(W * 8, D * 8), g = c.getContext('2d'); noisy(g, '#2b3a44', ['#223038', '#34464f', '#3a2f4a'], 53);
+    for (let i = 0; i < 16; i++) { const h = hash(i, 59), x = 4 + h % (W * 8 - 8), z = 4 + (h >>> 8) % (D * 8 - 8); fillPx(g, '#46365a', x, z, 3, 2); fillPx(g, '#5a4672', x, z, 1, 1); }
+    for (let i = 0; i < 12; i++) { const h = hash(i, 61), x = 6 + h % (W * 8 - 12), z = 6 + (h >>> 8) % (D * 8 - 12); fillPx(g, i % 2 ? '#7fe0c8' : '#c8a8ff', x, z); fillPx(g, i % 2 ? '#3a7a74' : '#6a5a9a', x + 1, z); fillPx(g, i % 2 ? '#3a7a74' : '#6a5a9a', x, z + 1); }
+    rimShade(g, '#161e24', '#1f2a31'); return c;
+  }
+  function burrowTexture() {   // packed brown earth with pebbles, root lines and dark tunnel holes
+    const c = canvas(W * 8, D * 8), g = c.getContext('2d'); noisy(g, '#6d4c32', ['#5c3f29', '#7d5a3c', '#8a6847'], 67);
+    for (let i = 0; i < 22; i++) { const h = hash(i, 71), x = 5 + h % (W * 8 - 10), z = 5 + (h >>> 8) % (D * 8 - 10); fillPx(g, '#9a8a78', x, z, 2, 1); fillPx(g, '#6e6458', x, z + 1, 2, 1); }
+    for (const [x, z, l] of [[10, 20, 14], [70, 40, 18], [30, 76, 12], [100, 70, 14]]) for (let k = 0; k < l; k++) { fillPx(g, '#a08050', x + k, z + (k >> 2), 1, 1); fillPx(g, '#4a3220', x + k, z + (k >> 2) + 1, 1, 1); }
+    for (const [x, z] of [[24, 40], [92, 22], [60, 84]]) { fillPx(g, '#2a1a10', x, z, 8, 4); fillPx(g, '#1a1008', x + 1, z + 1, 6, 2); fillPx(g, '#8a6847', x, z - 1, 8, 1); }
+    rimShade(g, '#3a2818', '#4a3220'); return c;
+  }
   const LOOKS = {
     tidepool: {top: sandTexture, side: () => sideTexture('#b39b62', ['#9d8650', '#c4ad78'], [7, 20]), sky: ['#7cc4ea', '#b8e2ee', '#f3eed8'], paths: ['#a8925c', '#bfa874', '#c9b482', '#d3c08f']},
     ember: {top: ashTexture, side: () => sideTexture('#2b2930', ['#1e1c22', '#3a3740'], [9, 22]), sky: ['#4a3446', '#a85a48', '#e8a468'], paths: ['#2a272e', '#34313a', '#3c3a41', '#47444c'], lava: true},
+    cloudtop: {top: cloudTexture, side: () => sideTexture('#c3d6e8', ['#aac2da', '#d8e6f2'], [8, 21]), sky: ['#4f9ae6', '#9ccdf4', '#f4f9ff'], paths: ['#b4c9de', '#c6d8ea', '#d2e2f0', '#e0ecf6']},
+    foundry: {top: foundryTexture, side: () => sideTexture('#454a52', ['#363a41', '#565c65'], [9, 22]), sky: ['#2f2a2c', '#7a4a38', '#d88a48'], paths: ['#3a3e45', '#4a4f57', '#555b64', '#656c75']},
+    fairyring: {top: fairyTexture, side: () => sideTexture('#6a5238', ['#574229', '#7c6244'], [8, 20]), sky: ['#9a7ad8', '#e0a8e0', '#fbe2ea'], trees: true, paths: ['#9a8660', '#b09a70', '#bca67c', '#c8b488']},
+    nightwood: {top: nightTexture, side: () => sideTexture('#2a2c3a', ['#1f2130', '#383a4c'], [9, 22]), sky: ['#0e1430', '#242e58', '#4a5a86'], trees: true, paths: ['#3a3446', '#463f54', '#524a62', '#5e5670']},
+    burrow: {top: burrowTexture, side: () => sideTexture('#4e3622', ['#3c2818', '#5f4630'], [7, 20]), sky: ['#2a2420', '#5a4636', '#8e6c4a'], paths: ['#4a3220', '#5a402a', '#664a30', '#745638']},
   };
   // the glow of the lava cracks: Voronoi cell edges, kept in patches, pulsing smoothly; additive, screen resolution (not stepped to the art grid)
   const LAVA_VS = 'varying vec2 vP; void main() { vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }';
@@ -201,7 +246,7 @@ export function createArena(renderer) {
     for (const [x, y, z, w, d] of [[-12, -2.5, -9, 6, 4], [13, -4, -12, 7, 4]]) addIslet(x, y, z, w, d, grass, dirt, 0.82, [[0.9, 0], [0.8, 0.8], [0.7, 1.8]]);
     // trees and rocks from the farm's own models, round the back and the sides of the islet (cells)
     if (look && look.lava) addLava();
-    const props = buildFeatures(look ? [{k: 'rock', stage: 1, x: -2, z: -5, v: 'stone', j: 0}, {k: 'rock', stage: 0, x: 7, z: 3, j: 1}, {k: 'rock', stage: 0, x: -8, z: 4, j: 2}, {k: 'rock', stage: 1, x: 6, z: -5, v: 'stone', j: 3}] : [{k: 'tree', stage: 3, x: -8, z: -6, j: 0}, {k: 'tree', stage: 2, x: -5, z: -5, j: 1}, {k: 'tree', stage: 3, x: 6, z: -6, j: 2},
+    const props = buildFeatures(look && !look.trees ? [{k: 'rock', stage: 1, x: -2, z: -5, v: 'stone', j: 0}, {k: 'rock', stage: 0, x: 7, z: 3, j: 1}, {k: 'rock', stage: 0, x: -8, z: 4, j: 2}, {k: 'rock', stage: 1, x: 6, z: -5, v: 'stone', j: 3}] : [{k: 'tree', stage: 3, x: -8, z: -6, j: 0}, {k: 'tree', stage: 2, x: -5, z: -5, j: 1}, {k: 'tree', stage: 3, x: 6, z: -6, j: 2},
       {k: 'rock', stage: 1, x: -2, z: -5, v: 'stone', j: 0}, {k: 'rock', stage: 0, x: 7, z: 3, j: 1}, {k: 'rock', stage: 0, x: -8, z: 4, j: 2}, {k: 'tree', stage: 1, x: 3, z: -6, j: 1}]);
     props.position.set(0, 0, 0); root.add(props);
     props.traverse(o => { if (o.isMesh) { geos.push(o.geometry); mats.push(o.material); if (o.material.map) texs.push(o.material.map); } });
@@ -250,6 +295,7 @@ export function createArena(renderer) {
   function bounce(id) { const b = get(id); if (b) b.bounce = 0.35; }
   // the UI tells the arena what the engine says: KO (toppled, grey, stays so) and Broken (slumped in the hurt frame, until the shield regrows)
   function mark(id, isKo, isBk) { const b = get(id); if (!b) return; if (isKo && !b.ko) ko(id); else if (!isKo && b.ko) revive(id); b.bk = !!isBk && !isKo; }
+  function hide(id, on) { const b = get(id); if (b) b.hid = !!on; }   // a burrowed foe: nearly gone until it comes up
   function setActive(id) { T.active = id; }
 
   function update(dt) {
@@ -270,7 +316,7 @@ export function createArena(renderer) {
       if (m.rotation !== rot) m.rotation = rot; if (b.dim !== dim) { b.dim = dim; m.color.setRGB(dim, dim, dim); }
       const lying = b.ko ? 1 : 0; if (b.lying !== lying) { b.lying = lying; b.sp.center.set(0.5, lying ? 0.5 : 2 / (b.cell + 4)); }   // KO: turns about its middle and lies on the ground
       // a beaten foe fades away; a hurt one blinks
-      const fade = b.ko && !b.pet && b.koT > 0.5 ? 0 : 1; b.alpha += (fade - b.alpha) * damp(7, dt);
+      const fade = b.ko && !b.pet && b.koT > 0.5 ? 0 : b.hid ? 0.18 : 1; b.alpha += (fade - b.alpha) * damp(7, dt);
       b.sp.material.opacity = b.alpha * (b.hurt > 0 && !b.ko ? 0.55 + 0.45 * Math.cos(b.hurt * 50) ** 2 : 1);
       b.sh.material.opacity = b.alpha; b.sp.visible = b.sh.visible = b.alpha > 0.02;
       const x = b.hx + b.ox, z = b.hz + b.oz; b.sp.position.set(x, b.oy + (b.ko ? b.cell * PX * 0.3 : 0), z); b.sh.position.set(x, 0.02, z);
@@ -288,6 +334,6 @@ export function createArena(renderer) {
     const x = b.hx + b.ox, z = b.hz + b.oz, hw = b.cell * PX * 0.5, h = b.cell * PX * 0.8, f = norm(x, b.oy, z), t = norm(x, b.oy + h, z), l = norm(x - hw, b.oy, z), r = norm(x + hw, b.oy, z);
     return {x: l.x, y: t.y, w: r.x - l.x, h: f.y - t.y};
   }
-  return {open, close, update, render, anchor, box, lunge, hurt, ko, revive, mark, bounce, setActive, get on() { return T.on; }, ready,
+  return {open, close, update, render, anchor, box, lunge, hurt, ko, revive, mark, bounce, hide, setActive, get on() { return T.on; }, ready,
     get calls() { return renderer.info.render.calls; }, get triangles() { return renderer.info.render.triangles; }};
 }

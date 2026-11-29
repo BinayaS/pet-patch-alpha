@@ -13,9 +13,14 @@
 //   heat {id, heat, max, why: turn|burst|break} (Kiln Golem), reaction {kind: steam|sap|drink, id (the target), from?} (type reactions, design 6.6),
 //   blind {id, turns} (turns 0 = it ended). Keeper gimmicks (CREATURES.gimmick): regrow (shield pips), wave (a forced move every Nth turn),
 //   heat (a counter that forces a move at max, reset by a Break). A forced move shows as the intent and costs no Pep.
+//   Routes 4-8: rise {stat, every} (Cloud Whale: a stage up every Nth turn, a Break resets it; event stage), shift {every, forms} (Ring Queen: types
+//   change, event shift {id, types, revealed}), a Moon Veil mirror (event mirror {id, on, turns}; the next Strike on the owner hurts the attacker
+//   for half the damage, event reflect {from, to, dmg, hp}; Knacks pass through), dig {every, hide, move} (Rootmaw: hide = a dug-in turn nothing can
+//   target, event hide {id, on}; then the forced move on the Nth turn). A Break strips a Keeper's ward and mirror (ward event with pct 0).
+import {t, has} from './text.js';
 import {CHART, TYPES, STATUS, REACT, MOOD, WAIT, HELD, MOVES, PET_BATTLE, CREATURES, STAB, BREAK_BONUS, STAGE, eff as typeEff, isWeak, movesAt} from './battle-data.js';
 
-export const PEP_MAX = 10, PEP_START = 6, PEP_TURN = 2, STAGE_MAX = 3;
+export const PEP_MAX = 10, PEP_START = 6, PEP_TURN = 2, STAGE_MAX = 3, MIRROR_SHARE = 0.5;
 
 // ---- rng ---------------------------------------------------------------------------------------------------------
 function rnd(B) {
@@ -27,7 +32,7 @@ function rnd(B) {
 // ---- helpers -----------------------------------------------------------------------------------------------------
 const get = (B, id) => B.actors.find(a => a.id === id);
 const alive = a => a.hp > 0;
-const foesOf = (B, a) => B.actors.filter(x => x.side !== a.side && alive(x));
+const foesOf = (B, a) => B.actors.filter(x => x.side !== a.side && alive(x) && !x.hidden);   // a dug-in Keeper cannot be hit
 const friendsOf = (B, a) => B.actors.filter(x => x.side === a.side && alive(x));
 const stageMul = n => n >= 0 ? 1 + STAGE * n : 1 / (1 + STAGE * -n);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -73,12 +78,12 @@ function makeActor(B, side, idx, spec) {
   };
   const a = {
     id: String(pet && spec.id != null ? spec.id : (pet ? 'a' : 'f') + idx), side, idx, kind: spec.kind, level: L,
-    name: spec.name || (pet ? spec.kind[0].toUpperCase() + spec.kind.slice(1) : def.name),
+    name: spec.name || (pet ? (has(`battle.pet.${spec.kind}.name`) ? t(`battle.pet.${spec.kind}.name`) : spec.kind) : def.name),
     types: def.types || pet && def.types, base, maxhp: base.hp, hp: base.hp, pep: PEP_START,
     st: {power: 0, guard: 0, spirit: 0, speed: 0}, status: null, ward: null, next: 0, turnNo: 0,
     moves: pet ? (spec.moves && spec.moves.length ? spec.moves.slice() : movesAt(spec.kind, L)) : def.moves.slice(),
     hold: pet ? spec.hold || null : null, traits, mood: spec.mood || 'okay', used: {},
-    pips: 0, pipsMax: 0, broken: false, revealed: [], intent: null, boss: !!def.boss, blind: 0, heat: 0,
+    pips: 0, pipsMax: 0, broken: false, revealed: [], intent: null, boss: !!def.boss, blind: 0, heat: 0, mirror: 0, hidden: false, form: 0,
     mul: {dmg: mods.dmg || 1, take: mods.take || 1}, ai: pet ? null : def.ai, gimmick: pet ? null : def.gimmick || null,
   };
   if (pet) {
@@ -164,7 +169,9 @@ export function preview(B, actorId, moveId, targetId) {
   const e = mv.power > 0 ? typeEff(mv.type, t.types) : 1;
   const hits = mv.power > 0 ? hitList(B, a, mv, t) : [];
   const ef = mv.effect || {};
+  const mirrored = !!t.mirror && mv.kind === 'strike' && mv.power > 0;   // Moonweaver's mirror: a Strike hurts the attacker too
   return {
+    mirrored, reflect: mirrored && hits.length ? Math.max(1, Math.ceil(MIRROR_SHARE * hits[0].dmg)) : 0,
     dmg: hits.length ? hits[0].dmg : 0, hits: hits.length, total: hits.reduce((s, h) => s + h.dmg, 0), eff: e,
     pips: hits.reduce((s, h) => s + h.pips, 0), chance: ef.status || ef.stage ? (ef.chance == null ? 100 : ef.chance) : 0,
     heal: ef.heal ? Math.ceil(ef.heal * t.maxhp) : 0, kills: hits.reduce((s, h) => s + h.dmg, 0) >= t.hp,
@@ -174,7 +181,7 @@ export function preview(B, actorId, moveId, targetId) {
 
 // ---- effects -----------------------------------------------------------------------------------------------------
 function koActor(B, a, ev) {
-  a.hp = 0; a.status = null; a.ward = null; a.intent = null; a.broken = false;
+  a.hp = 0; a.status = null; a.ward = null; a.intent = null; a.broken = false; a.mirror = 0; a.hidden = false;
   ev.push({type: 'ko', id: a.id});
 }
 function setStage(B, t, k, n, ev) {
@@ -208,6 +215,8 @@ function applyEffect(B, user, t, e, ev, healMul = 1) {
   if (e.heal && alive(t)) healActor(B, t, Math.ceil(e.heal * t.maxhp * healMul), ev);
   if (e.pep && alive(t)) gainPep(t, e.pep, ev);
   if (e.ward && alive(t)) { t.ward = {pct: e.ward[0], turns: e.ward[1]}; ev.push({type: 'ward', id: t.id, pct: e.ward[0], turns: e.ward[1]}); }
+  if (e.mirror && alive(t)) { t.mirror = e.mirror; ev.push({type: 'mirror', id: t.id, on: true, turns: e.mirror}); }
+  if (e.hide && alive(t)) { t.hidden = true; ev.push({type: 'hide', id: t.id, on: true}); }
   if (e.cure && alive(t)) clearStatus(B, t, ev, 'cure');
   const roll = () => e.chance == null || e.chance >= 100 || rnd(B) < e.chance / 100;
   if (e.stage && alive(t) && roll()) setStage(B, t, e.stage[0], e.stage[1], ev);
@@ -228,6 +237,7 @@ function react(B, atk, mv, t, dmg, ev) {
 function hitTargets(B, a, mv, targets, ev, healMul) {
   let dealt = 0, landed = false;
   for (const t of targets) {
+    if (!alive(a)) break;   // a reflected hit can KO the attacker
     if (!alive(t) && !mv.revive) continue;
     const acc = accOf(a, mv, t);
     if (acc < 100 && rnd(B) >= acc / 100) { ev.push({type: 'miss', from: a.id, to: t.id}); continue; }
@@ -243,8 +253,18 @@ function hitTargets(B, a, mv, targets, ev, healMul) {
         if (h.broke) {
           t.broken = true; t.intent = null; ev.push({type: 'break', id: t.id});
           if (t.gimmick && t.gimmick.heat && t.heat) { t.heat = 0; ev.push({type: 'heat', id: t.id, heat: 0, max: t.gimmick.heat.max, why: 'break'}); }
+          if (t.ward) { t.ward = null; ev.push({type: 'ward', id: t.id, pct: 0, turns: 0}); }   // a Break strips a Keeper's iron and mirror, and calms its wind
+          if (t.mirror) { t.mirror = 0; ev.push({type: 'mirror', id: t.id, on: false}); }
+          const rg = t.gimmick && t.gimmick.rise;
+          if (rg && t.st[rg.stat] > 0) setStage(B, t, rg.stat, -t.st[rg.stat], ev);
         }
         if (t.hp <= 0) { koActor(B, t, ev); break; }
+        if (t.mirror && mv.kind === 'strike' && mv.power > 0 && h.dmg > 0) {   // Moon Veil throws half of the next Strike back
+          t.mirror = 0; ev.push({type: 'mirror', id: t.id, on: false});
+          const back = Math.max(1, Math.ceil(MIRROR_SHARE * h.dmg));
+          a.hp = Math.max(0, a.hp - back); ev.push({type: 'reflect', from: t.id, to: a.id, dmg: back, hp: a.hp});
+          if (a.hp <= 0) { koActor(B, a, ev); break; }
+        }
         if (t.status && t.status.id === 'sleep') clearStatus(B, t, ev, 'wake');
         if (t.status && t.status.id === 'soak') react(B, a, mv, t, h.dmg, ev);
         const crop = heldDef(t).crop;
@@ -253,8 +273,8 @@ function hitTargets(B, a, mv, targets, ev, healMul) {
     }
     if (mv.effect) applyEffect(B, a, t, mv.effect, ev, healMul);
   }
-  if (mv.effect && mv.effect.drain && dealt > 0) healActor(B, a, Math.ceil(mv.effect.drain * dealt), ev);
-  if (mv.effect && mv.effect.self && landed) applyEffect(B, a, a, {...mv.effect, self: false, drain: 0, heal: 0}, ev);
+  if (mv.effect && mv.effect.drain && dealt > 0 && alive(a)) healActor(B, a, Math.ceil(mv.effect.drain * dealt), ev);
+  if (mv.effect && mv.effect.self && landed && alive(a)) applyEffect(B, a, a, {...mv.effect, self: false, drain: 0, heal: 0}, ev);
 }
 
 // who a move hits; null when the target is not valid
@@ -264,7 +284,7 @@ function resolve(B, a, mv, targetId) {
     case 'self': return [a];
     case 'foes': return foes.length ? foes : null;
     case 'allies': return friends.length ? friends : null;
-    case 'foe': { const t = get(B, targetId); return t && alive(t) && t.side !== a.side ? [t] : null; }
+    case 'foe': { const t = get(B, targetId); return t && alive(t) && !t.hidden && t.side !== a.side ? [t] : null; }
     case 'ally': { const t = get(B, targetId); return t && alive(t) && t.side === a.side ? [t] : null; }
   }
   return null;
@@ -293,6 +313,16 @@ function finishTurn(B, a, weight, ev, skipped) {
   if (alive(a)) {
     if (a.status && a.status.id !== 'sleep' && --a.status.turns <= 0) clearStatus(B, a, ev);
     if (a.ward && --a.ward.turns <= 0) a.ward = null;
+    if (a.mirror && --a.mirror <= 0) { a.mirror = 0; ev.push({type: 'mirror', id: a.id, on: false}); }
+    const gm = a.gimmick;
+    if (gm && !skipped && a.side === 'foe') {
+      if (gm.rise && a.turnNo % gm.rise.every === 0 && a.st[gm.rise.stat] < (gm.rise.max || STAGE_MAX)) setStage(B, a, gm.rise.stat, 1, ev);   // Cloud Whale: the wind keeps rising
+      if (gm.shift && a.turnNo % gm.shift.every === 0) {                                       // Ring Queen: her glamour changes her types
+        a.form = (a.form + 1) % gm.shift.forms.length; a.types = gm.shift.forms[a.form].slice();
+        a.revealed = a.revealed.filter(t => isWeak(typeEff(t, a.types)));
+        ev.push({type: 'shift', id: a.id, types: a.types.slice(), revealed: a.revealed.slice()});
+      }
+    }
     if (a.blind > 0 && --a.blind === 0) ev.push({type: 'blind', id: a.id, turns: 0});
     const g = a.gimmick && a.gimmick.regrow;
     if (g && !skipped && a.turnNo % g.every === 0 && !(a.status && a.status.id === g.unless) && a.pips < a.pipsMax) {
@@ -310,6 +340,7 @@ function advance(B, ev) {
     let a = null;
     for (const x of B.actors) if (alive(x) && (!a || x.next < a.next)) a = x;
     B.time = a.next; a.turnNo++; a.pep = Math.min(PEP_MAX, a.pep + PEP_TURN + (a.side === 'ally' && B.opts.pepGain || 0));
+    if (a.hidden) { a.hidden = false; ev.push({type: 'hide', id: a.id, on: false}); }
     const s = a.status;
     if (s && (s.id === 'burn' || s.id === 'sting')) {
       const share = s.id === 'burn' ? STATUS.burn.tick : STATUS.sting.ticks[Math.min(s.n, 2)];
@@ -367,6 +398,10 @@ function forcedMove(a, turnNo) {
   if (!g) return null;
   if (g.heat && a.heat >= g.heat.max) return g.heat.move;
   if (g.wave && turnNo % g.wave.every === 0) return g.wave.move;
+  if (g.dig) {   // Rootmaw: it digs in the turn before every Nth turn, and erupts under the party on the Nth
+    if (turnNo % g.dig.every === 0) return g.dig.move;
+    if (turnNo % g.dig.every === g.dig.every - 1) return g.dig.hide;
+  }
   return null;
 }
 function planIntent(B, a) {
@@ -386,6 +421,7 @@ function planIntent(B, a) {
 
 export function foeTurn(B) {
   const a = current(B), ev = [];
+  if (B.res) return [{type: 'error', why: 'over'}];
   if (!a || a.side !== 'foe') return [{type: 'error', why: 'notfoe'}];
   const forced = !!a.intent.forced;
   let mv = MOVES[a.intent.move];
@@ -453,9 +489,17 @@ export function act(B, action) {
   return ev;
 }
 
+// Flee: the player leaves a fight that is still running. It ends as a loss with no XP and no loot, and nothing else is taken.
+export function flee(B) {
+  if (B.res) return [{type: 'error', why: 'over'}];
+  B.res = 'lose'; B.fled = true;
+  return [{type: 'flee'}, {type: 'lose'}];
+}
+
 // ---- rewards -----------------------------------------------------------------------------------------------------
 // XP per ally from the foes beaten so far (a foe gives CREATURES xp x level / 6); KO pets get half
 export function xpFor(B) {
+  if (B.fled) return Object.fromEntries(B.actors.filter(a => a.side === 'ally').map(a => [a.id, 0]));   // a fled fight pays nothing
   let sum = 0;
   for (const f of B.actors) if (f.side === 'foe' && !alive(f)) sum += CREATURES[f.kind].xp * f.level / 6;
   const out = {};
@@ -463,6 +507,7 @@ export function xpFor(B) {
   return out;
 }
 export function loot(B) {
+  if (B.fled) return {acorns: 0};
   let acorns = 0;
   for (const f of B.actors) if (f.side === 'foe' && !alive(f)) acorns += CREATURES[f.kind].acorns;
   return {acorns};

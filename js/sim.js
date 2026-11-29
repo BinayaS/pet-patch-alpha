@@ -7,13 +7,14 @@ import {CHUNK, PET_ZONE, HOE_COST, BUILDINGS, CROPS, ORCHARD, FISH, ITEMS, RECIP
   FOOD_PRICE, UPGRADES, FISHING, SELL_RATE, LANDS, SCATTER, NEEDS, QUARRY, BUSH_PLANT, SAPLING_COST, FEATURES, TREE_STAGE, TREE_YIELD, BUSHES, ORES,
   ROCK_STONE, TOOL_ORDER, TIERS, STATIONS, recipesFor, USES, ORDERS, EXPEDITIONS, MAX_CREW, PET_LV, HIT_TIME, CHARM, HIVE,
   CRITTERS, CRITTER_ORDER, CATCH, FLOWER_COST, CLEAR_COST,ROAD, isNight, PLOT_YIELD, UNLOCKS, FARM_XP,
-  REGROW_G, NIGHT_GROW, DAY_GROW, BEE_PER, BEE_MAX, LUCKY_MUL,
+  REGROW_G, NIGHT_GROW, DAY_GROW, BEE_PER, BEE_MAX, LUCKY_MUL, STREAK, PET_BITE, pickN,
   GRADES, LUCK, MUTATION, MUTATIONS, MUTATION_ORDER, GREENHOUSE, QUICK_GROW, HARDY_WET, TWIN_G, GIANT_N, HEARTY_FOOD, GOLDEN_MUL, GLOW_XP,
   STAT_ORDER, STATS, MOOD, PLAY, TRAITS, TRAIT_POOL, SOIL,
-  MASTERY, masteryNeeds, MASTERY_MARKS, WS_MADE, WS_MAX, wsSlots, wsSpeed, wsUpgrade, TRADE, TRADE_BY_ID, WAGON, WAGON_DECOR, WAGON_PARTS} from './data.js';
+  MASTERY, masteryNeeds, MASTERY_MARKS, WS_MADE, WS_MAX, wsSlots, wsSpeed, wsUpgrade, TRADE, TRADE_BY_ID, WAGON, WAGON_DECOR, WAGON_PARTS, LANDMARKS} from './data.js';
 import {CABS, CAB, ARCADE_BONUS, newArcade, normalizeArcade, playCost, startRun, act as arcAct, step as arcStep} from './arcade.js';
 import {PET_BATTLE, MOVES, HELD, movesAt} from './battle-data.js';
 import {RIBBON_STALL} from './route-data.js';
+import {t} from './text.js';
 import {mods as badgeMods, newBattleSave, normalizeBattleSave, validMoves} from './voyage.js';   // voyage.js also imports sim.js: only functions, used after both have loaded
 
 export const SAVE_VERSION = 33;
@@ -57,6 +58,11 @@ export const SYSTEMS = ['time', 'crops', 'features', 'builds', 'stations', 'hive
 const gradeNum = v => { const i = typeof v === 'number' ? v : GRADES.findIndex(g => g.id === v); if (!(i >= 0 && i < GRADES.length)) throw new Error('grade: ' + GRADES.map(g => g.id).join(', ')); return i; };
 const oneOf = (what, list) => v => { if (!list.includes(v)) throw new Error(what + ': ' + list.join(', ')); return v; };
 const itemId = v => { if (v === 'coins' || ITEMS[v] || /^(seed|egg):/.test(v)) return v; throw new Error('loot: an item id, coins, seed:<crop> or egg:<kind>'); };
+// text for scopes where a local variable t (a tile) hides the text function t()
+const yumText = () => t('sim.float.yum');
+const mutationText = name => t('sim.float.mutation', {name});
+const luckName = (key, vars) => t(`sim.luck.${key}`, vars);
+
 export const ROLLS = {   // name: [check/convert the value, what the next roll does]
   grade: [gradeNum, 'grade of the next planted crop: common, uncommon, rare, special (or 0-3); never above what the Farm level opens'],
   mutation: [oneOf('mutation', ['none', ...MUTATION_ORDER]), 'next mutation slot: a mutation id (it always lands) or none (it fails)'],
@@ -459,7 +465,7 @@ export const TOOL_UNLOCK = {road: 'tool:path', clear: 'tool:clear', axe: 'tool:a
 export const toolUnlocked = (s, tool) => !TOOL_UNLOCK[tool] || isUnlocked(s, TOOL_UNLOCK[tool]);
 export function addXP(s, skill, n, a) {
   const before = levelOf(s, skill), flBefore = farmLevel(s);
-  s.skills[skill].xp += n * (a && a.kind !== 'farmer' ? PET_XP : 1);
+  s.skills[skill].xp += n * (a && a.kind !== 'farmer' ? PET_XP : 1) * (1 + landmarkBuff(s, 'xp'));   // landmarks: more Farm XP from every source
   const after = levelOf(s, skill);
   if (after > before) {
     const f = s.agents.find(b => b.kind === 'farmer');
@@ -479,11 +485,12 @@ function storeItems(s, ids, a, gathered = false) {
 const takeItem = (s, id, n = 1) => { s.items[id] -= n; if (s.items[id] <= 0) delete s.items[id]; };
 const logItem = (s, id, n = 1) => { if (!s.log[id]) ev(s, {type: 'new', id}); s.log[id] = (s.log[id] || 0) + n; };
 const storages = s => s.buildings.filter(b => built(b) && BUILDINGS[b.kind].store);   // a rebuilding crate still stores
-export const sellPrice = id => Math.max(1, Math.round(ITEMS[id].value * SELL_RATE));
+// Pet food is not in s.items: it stays the number s.food (pets eat it, the HUD shows it) but Storage lists it as the item 'food' and sells it here like any other.
+export const sellPrice = id => id === 'food' ? FOOD_PRICE : Math.max(1, Math.round(ITEMS[id].value * SELL_RATE));
 export function sellItem(s, id, n) {
-  const it = ITEMS[id]; n = Math.min(n, s.items[id] || 0); if (!it || n <= 0) return 0;
+  const food = id === 'food', it = food || ITEMS[id]; n = Math.min(n, food ? Math.floor(s.food) : s.items[id] || 0); if (!it || n <= 0) return 0;
   const each = sellPrice(id);
-  takeItem(s, id, n);
+  if (food) s.food -= n; else takeItem(s, id, n);
   s.coins += each * n; s.stats.earned += each * n; s.stats.sold = (s.stats.sold || 0) + n; return each * n;
 }
 // "don't keep": gathered items of this kind are sold when picked instead of filling storage
@@ -790,14 +797,14 @@ export function updateMood(s, a) {
 }
 // What the pet sheet lists: every bonus the pet has right now, with where it comes from
 export function petBonuses(s, a) {
-  const out = [], t = a._mt && MOOD.tiers[a._mt];
-  if (t && t.speed) out.push({text: 'Speed +' + Math.round(t.speed * 100) + '%', src: t.label + ' mood'});
-  if (t && t.xp) out.push({text: 'Pet XP +' + Math.round(t.xp * 100) + '%', src: t.label + ' mood'});
-  if (t && t.item) out.push({text: Math.round(t.item * 100) + '% chance of +1 item on a gathering trip', src: t.label + ' mood'});
-  if (a._mt === 'glum') out.push({text: '1 fewer trip before a meal (at least ' + MOOD.minCycles + ')', src: 'Glum mood'});
-  if (hasTrait(s, a, 'tireless')) out.push({text: '+1 trip before a meal', src: 'Tireless trait'});
-  if (hasTrait(s, a, 'sunny')) out.push({text: 'Mood never under ' + MOOD.sunnyFloor, src: 'Sunny trait'});
-  if (arcadeXpBonus(s) && a.kind !== 'farmer') out.push({text: 'Pet XP +' + Math.round(arcadeXpBonus(s) * 100) + '%', src: ARCADE_BONUS.cab_hilo.part});
+  const out = [], tier = a._mt && MOOD.tiers[a._mt];
+  if (tier && tier.speed) out.push({text: t('sim.bonus.speed', {n: Math.round(tier.speed * 100)}), src: t('sim.bonus.src.mood', {label: tier.label})});
+  if (tier && tier.xp) out.push({text: t('sim.bonus.xp', {n: Math.round(tier.xp * 100)}), src: t('sim.bonus.src.mood', {label: tier.label})});
+  if (tier && tier.item) out.push({text: t('sim.bonus.item', {n: Math.round(tier.item * 100)}), src: t('sim.bonus.src.mood', {label: tier.label})});
+  if (a._mt === 'glum') out.push({text: t('sim.bonus.glum', {n: MOOD.minCycles}), src: t('sim.bonus.src.glum')});
+  if (hasTrait(s, a, 'tireless')) out.push({text: t('sim.bonus.tireless'), src: t('sim.bonus.src.tireless')});
+  if (hasTrait(s, a, 'sunny')) out.push({text: t('sim.bonus.sunny', {n: MOOD.sunnyFloor}), src: t('sim.bonus.src.sunny')});
+  if (arcadeXpBonus(s) && a.kind !== 'farmer') out.push({text: t('sim.bonus.xp', {n: Math.round(arcadeXpBonus(s) * 100)}), src: ARCADE_BONUS.cab_hilo.part});
   return out;
 }
 const gatherJobs = new Set(['harvest', 'forage', 'honey', 'chop', 'mine', 'quarry', 'fish']);
@@ -856,7 +863,7 @@ const petPerk = (a, i) => petLevel(a) >= PET_LV.perks[i][0];
 function petXP(s, a, n) {
   if (a.kind === 'farmer') return;
   const before = petLevel(a); a.xp = (a.xp || 0) + n * (1 + (a._mt ? MOOD.tiers[a._mt].xp : 0) + arcadeXpBonus(s));
-  if (petLevel(a) > before) ev(s, {type: 'float', x: a.x, z: a.z, text: 'LV ' + petLevel(a) + '!', color: '#9be564'});
+  if (petLevel(a) > before) ev(s, {type: 'float', x: a.x, z: a.z, text: t('sim.float.level', {n: petLevel(a)}), color: '#9be564'});
   if (petLevel(a) >= 10 && a.traits && a.traits.length < 2) a.traits.push(rollTrait(s, a.traits));   // a second trait at pet level 10
 }
 // battle XP: only a.cxp (the same mood and arcade bonuses as farm XP). Returns the combat level it reached.
@@ -880,6 +887,15 @@ export const cyclesOf = (a, s) => {
   const base = PETS[a.kind].cycles + (petPerk(a, 2) ? 2 : 0) + (s ? charmBonus(s) : 0) + (s && hasTrait(s, a, 'tireless') ? 1 : 0);
   return a._mt === 'glum' ? Math.min(base, Math.max(MOOD.minCycles, base - MOOD.glumCycles)) : base;   // Glum: 1 trip fewer, never under 2
 };
+// Landmarks (data.js LANDMARKS): the summed buff of every finished one, kind = 'xp' or 'walk'. Worked out once per sim step (time and building count) for the farm it is asked about.
+let lmMemo = {s: null, t: -1, n: -1, xp: 0, walk: 0};
+export function landmarkBuff(s, kind) {
+  if (lmMemo.s !== s || lmMemo.t !== s.time || lmMemo.n !== s.buildings.length) {
+    lmMemo = {s, t: s.time, n: s.buildings.length, xp: 0, walk: 0};
+    for (const b of s.buildings) { const L = LANDMARKS[b.kind]; if (L && built(b)) { lmMemo.xp += L.xp || 0; lmMemo.walk += L.walk || 0; } }
+  }
+  return lmMemo[kind];
+}
 export const charmOf = s => s.buildings.reduce((n, b) => n + (built(b) && BUILDINGS[b.kind].decor || 0), 0);
 export const charmBonus = s => Math.min(CHARM.max, Math.floor(charmOf(s) / CHARM.per));
 const waterCap = (s, a) => (a.kind === 'farmer' ? FARMER.water : capOf(a)) + 2 * s.tools.can;
@@ -995,7 +1011,7 @@ export function plantBush(s, t, v) {
   t.n = {k: 'bush', g: 0, v, mark: false}; s._feat = null;
   ev(s, {type: 'feat', x: t.x, z: t.z}); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'item'}); return true;
 }
-// use an item from storage on a cell (Tools tab). true, false (not here) or 'none' (you have none)
+// use an item from storage on a cell (Build tab, TOOLS). true, false (not here) or 'none' (you have none)
 export function useItem(s, id, t) {
   if (!USES[id] || !t || t.b || !isUnlocked(s, 'item:' + id)) return false;
   if (!(s.items[id] > 0)) return 'none';
@@ -1037,7 +1053,7 @@ export function train(s, a, stat) {
   const lv = stat === 'speed' ? a.speedLv : a.carryLv;
   if (a.mode === 'away' || lv >= TRAIN.max || !pay(s, trainCost(lv))) return false;
   if (stat === 'speed') a.speedLv++; else a.carryLv++;
-  ev(s, {type: 'float', x: a.x, z: a.z, text: stat === 'speed' ? 'faster!' : 'stronger!', color: '#ffd166'});
+  ev(s, {type: 'float', x: a.x, z: a.z, text: t(stat === 'speed' ? 'sim.float.faster' : 'sim.float.stronger'), color: '#ffd166'});
   return true;
 }
 export function buyUpgrade(s, id) {
@@ -1110,11 +1126,6 @@ export const plantsFound = s => CROPS.filter(c => s.cropsFound[c.id]).length;
 export function unlockCrop(s, id) {
   const c = cropById[id]; if (!c || s.crops.includes(id) || !cropAvailable(s, c).ok || !pay(s, {coins: c.unlock})) return false;
   s.crops.push(id); return true;
-}
-// Sell spare pet food for coins (the bottom-bar convert button).
-export function sellFood(s, n) {
-  n = Math.min(n, Math.floor(s.food)); if (n <= 0) return 0;
-  s.food -= n; s.coins += n * FOOD_PRICE; s.stats.earned += n * FOOD_PRICE; return n;
 }
 // A tool recipe is only offered for the next tier, and only at one bench at a time (so materials aren't used twice).
 export function toolRecipeOk(s, r, b) {
@@ -1266,13 +1277,13 @@ function stepStation(s, b, dt) {
     const mixed = r.mixed && new Set(b.items).size >= 3 ? r.mixed : 0;   // 3 different crops
     const made = Math.floor(1.5 * b.items.reduce((n, id) => n + (ITEMS[id] ? ITEMS[id].food : 1), 0)) + r.out.food + mixed + (hasPerk(s, 'cooking', 0) ? 1 : 0);
     s.food += made; s.stats.cooked += made;
-    ev(s, {type: 'float', ...at, text: '+' + made + ' food', color: '#f4a261'});
+    ev(s, {type: 'float', ...at, text: t('sim.float.food_gain', {n: made}), color: '#f4a261'});
   } else if (r.out.items) {
     for (const [id, n0] of Object.entries(r.out.items)) {
       const n = n0 + (r.station === 'crafting' && id === 'plank' && hasPerk(s, 'crafting', 1) ? 2 : 0) + (r.station === 'brewing' && hasPerk(s, 'brewing', 1) ? 1 : 0);
       for (let i = 0; i < n; i++) b.out.push(id); logItem(s, id, n);   // a pet carries it to storage (the collect job)
       s.stats[r.station === 'brewing' ? 'brewed' : 'crafted'] = (s.stats[r.station === 'brewing' ? 'brewed' : 'crafted'] || 0) + n;
-      ev(s, {type: 'float', ...at, text: '+' + n + ' ' + ITEMS[id].name.toLowerCase(), color: '#9be564'});
+      ev(s, {type: 'float', ...at, text: t('sim.float.item_gain', {n, item: ITEMS[id].name.toLowerCase()}), color: '#9be564'});
     }
   } else if (r.out.tool) {
     const [tool, k] = r.out.tool;
@@ -1423,7 +1434,7 @@ export const masteryStars = (s, id) => { if (!cropById[id]) return 0; const n = 
 export const MASTERY_TOTAL = Object.keys(cropById).length * 3;   // 174
 export const masteryTotal = s => { let n = 0; for (const id in cropById) n += masteryStars(s, id); return n; };
 export const masteryPerk = (s, perk) => { const m = MASTERY_MARKS.find(m => m.perk === perk); return !!m && masteryTotal(s) >= m.n; };
-export const masteryTitle = s => masteryPerk(s, 'title') ? 'Master Farmer' : '';
+export const masteryTitle = s => masteryPerk(s, 'title') ? t('sim.mastery.title') : '';
 // the plant the next Mastery sign shows: a 3-star plant that has no sign yet
 export const nextSignPlant = s => { const used = new Set(s.buildings.filter(b => b.kind === 'msign').map(b => b.plant)); return Object.keys(cropById).find(id => masteryStars(s, id) >= 3 && !used.has(id)) || null; };
 export function masteryCheck(s, quiet = false, only = null) {
@@ -1487,7 +1498,7 @@ function stepWorkshop(s, b, r, dt) {
   if (b.t < r.time) return;
   if (b.out.length >= OUT_CAP) { b.t = r.time; return; }   // the out box is full: wait for a pet to carry it away
   const at = {x: b.x + b.fw / 2, z: b.z + b.fd / 2};
-  for (const [id, n] of Object.entries(r.out.items)) { for (let i = 0; i < n; i++) b.out.push(id); logItem(s, id, n); ev(s, {type: 'float', ...at, text: '+' + n + ' ' + ITEMS[id].name.toLowerCase(), color: '#9be564'}); }
+  for (const [id, n] of Object.entries(r.out.items)) { for (let i = 0; i < n; i++) b.out.push(id); logItem(s, id, n); ev(s, {type: 'float', ...at, text: t('sim.float.item_gain', {n, item: ITEMS[id].name.toLowerCase()}), color: '#9be564'}); }
   s.stats.goods = (s.stats.goods || 0) + 1; b.made++;
   addXP(s, 'crafting', r.xp, null);
   b.items = []; b.t = 0;
@@ -1681,7 +1692,7 @@ function reelIn(s, a, lv) {
   const fq = forced(s, 'fish');
   if (fq === 'treasure' || (fq === undefined && hasPerk(s, 'fishing', 1) && rand(s) < FISHING.treasure)) {
     const c = FISHING.treasureCoins(lv); s.coins += c; s.stats.earned += c; addXP(s, 'fishing', 5, a);
-    ev(s, {type: 'float', x: a.x, z: a.z, text: 'treasure +' + c, color: '#ffd166'}); ev(s, {type: 'catch', id: a.id, item: null});
+    ev(s, {type: 'float', x: a.x, z: a.z, text: t('sim.float.treasure', {n: c}), color: '#ffd166'}); ev(s, {type: 'catch', id: a.id, item: null});
     return;
   }
   const f = fq !== undefined ? fishById[fq] : pickW(s, FISH.filter(f => f.lvl <= lv), f => f.w);
@@ -1743,6 +1754,10 @@ const loading = x => x.h.reserved.length > 0 && !x.h.hauler;
 const wants = (s, x) => x.h === x.b && RECIPES[x.b.recipe] && !x.b.items.length && !x.b.reserved.length && toolRecipeOk(s, RECIPES[x.b.recipe], x.b) && recipePick(s, RECIPES[x.b.recipe]);
 const freePond = (s, a) => zB(s, a, readyOf(s, 'fishpond')).filter(d => (!d.res || d.res === a.id) && (a.kind !== 'farmer' || d.farmer !== false));
 const fast = (s, skill, i) => hasPerk(s, skill, i) ? 0.75 : 1;
+// Speed training also speeds the work itself (a swing, a pick, a quarry load), not only the walk: a mole or beetle spends most of a trip hitting, so the walk alone gave it almost nothing (2026-11-28)
+const trainFast = a => a.kind === 'farmer' ? 1 : 1 / (1 + TRAIN.speedStep * (a.speedLv || 0));
+// Carry training adds yield to a chopped tree or broken rock (the pet's capStep per level): those jobs take one tree or rock a trip, so a bigger carry did nothing
+const trainYield = a => a.kind === 'farmer' ? 0 : PETS[a.kind].capStep * (a.carryLv || 0);
 // ---------- pet work zones (v32) ----------
 // A pet looks for work only in its zone: the chunks within PET_ZONE chunks (each way, a square) of the chunk of its home building. The
 // farmer has no zone. zoneOf gives the zone as [cx0, cz0, cx1, cz1] in chunks, or null when there is no filtering to do (the farmer, or
@@ -1811,7 +1826,8 @@ const JOBS = {
             s.coins += v.coins + pc; s.food += v.food; s.stats.harvested += n; s.stats.earned += v.coins + pc; logItem(s, c.id, n);
             if (v.treats) logItem(s, 'treat', v.treats);
             const al = almanacOf(s, c.id); al.n += n; al.q = Math.max(al.q, cr.q | 0); s.stats.bestGrade = Math.max(s.stats.bestGrade || 0, cr.q | 0);
-            addXP(s, 'farming', v.xp, a); masteryCheck(s, false, c.id);
+            if (c.trait === 'pet' && a.kind !== 'farmer' && a.st) { a.st.belly = Math.min(100, a.st.belly + PET_BITE); ev(s, {type: 'float', x: a.x, z: a.z - 0.4, text: yumText(), color: '#ffd166'}); }   // Pet snack: the picker eats a bite
+            addXP(s, 'farming', Math.round(v.xp * streakMul(s, c)), a); masteryCheck(s, false, c.id);
             ev(s, {type: 'tile', x: t.x, z: t.z, what: 'pick'}); ev(s, {type: 'float', x: t.x + 1, z: t.z + 1, text: '+' + v.coins, color: '#ffd166'});
           }, 'pick');
           return true;
@@ -1864,7 +1880,7 @@ const JOBS = {
         const t = near(a, zFeats(s, a).filter(t => forageable(s, t) && canReach(s, a, t.x + 0.5, t.z + 0.5)));
         if (t) {
           reserve(s, t, a); go(a, t.x + 0.5, t.z + 0.5); this.picked++;
-          act(a, 0.6 * fast(s, 'foraging', 0), () => {
+          act(a, 0.6 * fast(s, 'foraging', 0) * trainFast(a), () => {
             t.res = null; if (!t.n || t.n.k !== 'bush' || t.n.g < 1) return;
             const B = BUSHES[t.n.v], rare = t.n.o && B.rare && B.rare.item === t.n.o;
             gain(s, a, rare ? B.rare.item : B.item, rare ? 1 : B.n, 'foraging', rare ? B.rare.xp : B.xp, [t.x + 0.5, t.z + 0.5]);
@@ -1908,7 +1924,7 @@ const JOBS = {
       const b = nearestB(a, zB(s, a, readyOf(s, 'quarry')).filter(b => b.ore >= 1 && !b.res && canReach(s, a, ...useCell(s, b, a))));
       if (!b) return false;
       b.res = a.id; this.quarry = b; this.phase = 1; goUse(s, a, b);
-      act(a, 1.2, () => {
+      act(a, 1.2 * trainFast(a), () => {
         if (b.res === a.id) b.res = null;
         const n = Math.min(Math.floor(b.ore), Math.max(1, carryCap(a) - a.carry.length));
         if (n <= 0 || !s.buildings.includes(b)) return;
@@ -2064,7 +2080,7 @@ function hitJob(kind, cat, ok) {
       reserve(s, t, a); go(a, spot[0], spot[1]); this.phase = 1;
       const F = FEATURES[t.n.k], tier = kind === 'chop' ? s.tools.axe : s.tools.pick;
       const hits = Math.max(1, F.hits - tier - (kind === 'mine' && hasPerk(s, 'mining', 0) ? 1 : 0));
-      const dur = HIT_TIME * (kind === 'chop' ? fast(s, 'foraging', 0) : 1);
+      const dur = HIT_TIME * (kind === 'chop' ? fast(s, 'foraging', 0) : 1) * trainFast(a);
       for (let i = 0; i < hits; i++) act(a, dur, () => {
         if (t.x + 0.5 !== a.x) a.facing = t.x + 0.5 > a.x ? 1 : -1;
         ev(s, {type: 'hit', x: t.x, z: t.z, k: t.n ? t.n.k : kind, last: i === hits - 1});
@@ -2072,12 +2088,12 @@ function hitJob(kind, cat, ok) {
         t.res = null; if (!t.n || !ok({...t, res: null})) return;
         const at = [t.x + 0.5, t.z + 0.5];
         if (kind === 'chop') {
-          gain(s, a, 'wood', TREE_YIELD.wood + (hasPerk(s, 'foraging', 1) ? 1 : 0), 'foraging', F.xp, at);
+          gain(s, a, 'wood', TREE_YIELD.wood + (hasPerk(s, 'foraging', 1) ? 1 : 0) + trainYield(a), 'foraging', F.xp, at);
           if (rand(s) < TREE_YIELD.sapling) gain(s, a, 'sapling', 1, 'foraging', 0, at);
           s.stats.chopped = (s.stats.chopped || 0) + 1;
         } else {
           const ore = ORES.find(o => o.id === t.n.v) || ORES[0];
-          gain(s, a, 'stone', ROCK_STONE + (ore.id === 'stone' ? 1 : 0), 'mining', ore.xp, at);
+          gain(s, a, 'stone', ROCK_STONE + (ore.id === 'stone' ? 1 : 0) + trainYield(a), 'mining', ore.xp, at);
           if (ore.id !== 'stone') gain(s, a, ore.id, 1, 'mining', 0, at);
           const bonus = badgeMods(s).mineBonus;   // the Anvil Badge: +1 item some of the time
           if (bonus > 0 && rand(s) < bonus) gain(s, a, ore.id, 1, 'mining', 0, at);
@@ -2127,11 +2143,11 @@ function finishTrip(s, a) {
   const j = a.job; a.job = null; a._doing = null;
   if (a.kind === 'farmer' || (j && j.kind === 'play')) return;   // playing is not a work trip: no energy, no XP
   a.trips++; petXP(s, a, 1);
-  if (a.baby && a.trips >= BABY_TRIPS) { a.baby = false; ev(s, {type: 'float', x: a.x, z: a.z, text: 'grew up!', color: '#9be564'}); }
+  if (a.baby && a.trips >= BABY_TRIPS) { a.baby = false; ev(s, {type: 'float', x: a.x, z: a.z, text: t('sim.float.grew_up'), color: '#9be564'}); }
   // Joyful: a chance of 1 more of what the last gathering trip picked up (harvest, forage, honey, chop, mine, fish)
   if (a._mt === 'joyful' && j && gatherJobs.has(j.kind) && a._last && ITEMS[a._last] && rand(s) < MOOD.tiers.joyful.item) {
     const v = ITEMS[a._last].value; storeItems(s, [a._last], a, true); s.coins += v; s.stats.earned += v;
-    ev(s, {type: 'float', x: a.x, z: a.z, text: '+1 ' + ITEMS[a._last].name, color: '#ffd166'});
+    ev(s, {type: 'float', x: a.x, z: a.z, text: t('sim.float.item_one', {item: ITEMS[a._last].name}), color: '#ffd166'});
   }
   if (a._mt === 'glum') a.energy = Math.min(a.energy, cyclesOf(a, s));   // Glum: the meal comes 1 trip sooner
   a.energy--;
@@ -2290,9 +2306,9 @@ function stepAgent(s, a, dt) {
       if (s.food >= upkeepOf(a)) {
         s.food -= upkeepOf(a);
         if (a.st) {
-          if (a.st.belly < MOOD.treatBelow && (s.items.treat || 0) > 0) { takeItem(s, 'treat'); a.st.belly = Math.min(100, a.st.belly + (hasTrait(s, a, 'foodie') ? MOOD.treatFoodie : MOOD.treat)); ev(s, {type: 'float', x: a.x, z: a.z - 0.4, text: 'Treat!', color: '#ffd166'}); }
+          if (a.st.belly < MOOD.treatBelow && (s.items.treat || 0) > 0) { takeItem(s, 'treat'); a.st.belly = Math.min(100, a.st.belly + (hasTrait(s, a, 'foodie') ? MOOD.treatFoodie : MOOD.treat)); ev(s, {type: 'float', x: a.x, z: a.z - 0.4, text: t('sim.float.treat'), color: '#ffd166'}); }
           a.st.belly = Math.min(100, a.st.belly + MOOD.meal);
-        } a.mode = 'rest'; a.restT = REST_TIME; ev(s, {type: 'float', x: a.x, z: a.z, text: '-' + upkeepOf(a) + ' food', color: '#f4a261'}); }
+        } a.mode = 'rest'; a.restT = REST_TIME; ev(s, {type: 'float', x: a.x, z: a.z, text: t('sim.float.food_cost', {n: upkeepOf(a)}), color: '#f4a261'}); }
       else a.restT = 2;
       return;
     }
@@ -2316,7 +2332,7 @@ function stepAgent(s, a, dt) {
       // a quarter cell at a time, at the speed of the cell underfoot (quicker on a path)
       const [tx, tz] = st.path[0], dx = tx - a.x, dz = tz - a.z, d = Math.hypot(dx, dz), piece = Math.min(d, 0.25), m = d ? piece / 2 / d : 0;
       // the speed of the cell in the middle of this quarter cell, so a step onto a path is quick from the edge on
-      const v = speedOf(a) * roadSpeedAt(s, a.x + dx * m, a.z + dz * m) * (a.kind === 'farmer' ? 1 : badgeMods(s).walkMul), sp = v * budget;   // the Gust Badge: pets walk 10% faster
+      const v = speedOf(a) * roadSpeedAt(s, a.x + dx * m, a.z + dz * m) * (a.kind === 'farmer' ? 1 : badgeMods(s).walkMul * (1 + landmarkBuff(s, 'walk'))), sp = v * budget;   // the Gust Badge: pets walk 10% faster
       if (Math.abs(dx) > 0.02) a.facing = dx > 0 ? 1 : -1;
       a.anim = 'walk';
       if (piece <= sp) {
@@ -2368,27 +2384,29 @@ export const gradeOpen = (s, t, q) => q <= 0 || (q === 3 ? greenhouseNear(s, t) 
 export const bestGrade = (s, t) => { let q = 0; for (let i = 1; i < 4; i++) if (gradeOpen(s, t, i)) q = i; return q; };
 // luck L of a plot and its parts [label, value]
 // `a` = the pet that plants (omit for the plot's own luck): a Joyful pet and the Green paw trait add luck at planting
-export function luckOf(s, t, a) {
-  const lin = canReplant(s) ? t.lg || 0 : 0, fl = levelOf(s, 'farming'), parts = [['Farming ' + fl, LUCK.perLevel * fl]];
-  if (t.fert > 0) parts.push(['Fertilizer', LUCK.fert]);
-  if (greenhouseNear(s, t)) parts.push(['Greenhouse', GREENHOUSE.luck]);
+// `c` = the plant (omit for the plot's own luck): a Lucky plant adds LUCK.lucky to the luck of its own planting
+export function luckOf(s, t, a, c) {
+  const lin = canReplant(s) ? t.lg || 0 : 0, fl = levelOf(s, 'farming'), parts = [[luckName('farming', {n: fl}), LUCK.perLevel * fl]];
+  if (t.fert > 0) parts.push([luckName('fertilizer'), LUCK.fert]);
+  if (greenhouseNear(s, t)) parts.push([luckName('greenhouse'), GREENHOUSE.luck]);
   if (s.arcade.beat.cab_drop) parts.push([ARCADE_BONUS.cab_drop.part, ARCADE_BONUS.cab_drop.luck]);   // arcade: beaten once, for good
-  if (soilOf(t)) parts.push(['Soil ' + soilOf(t), SOIL.luck * soilOf(t)]);
-  if (lin) parts.push(['Lineage ' + GRADES[lin].name, LUCK.lineage * lin]);
-  if (badgeMods(s).nightLuck && isNight(s.time)) parts.push(['Moon Badge', badgeMods(s).nightLuck]);   // night crops
-  if (a && a._mt === 'joyful') parts.push(['Joyful pet', MOOD.joyfulLuck]);
-  if (a && hasTrait(s, a, 'greenpaw')) parts.push(['Green paw', TRAITS.greenpaw.luck]);
+  if (soilOf(t)) parts.push([luckName('soil', {n: soilOf(t)}), SOIL.luck * soilOf(t)]);
+  if (lin) parts.push([luckName('lineage', {grade: GRADES[lin].name}), LUCK.lineage * lin]);
+  if (badgeMods(s).nightLuck && isNight(s.time)) parts.push([luckName('moon'), badgeMods(s).nightLuck]);   // night crops
+  if (a && a._mt === 'joyful') parts.push([luckName('joyful'), MOOD.joyfulLuck]);
+  if (a && hasTrait(s, a, 'greenpaw')) parts.push([luckName('greenpaw'), TRAITS.greenpaw.luck]);
+  if (c && c.trait === 'lucky') parts.push([luckName('lucky'), LUCK.lucky]);
   return {total: 1 + parts.reduce((n, p) => n + p[1], 0), parts};
 }
 // P(Special) = .01 L, P(Rare) = .03 L, P(Uncommon) = .10 L; a grade that is not open counts as the best open one
-function rollGrade(s, t, a) {
+function rollGrade(s, t, a, c) {
   const best = bestGrade(s, t); if (best <= 0) return 0;   // no roll (and no random number used) until Uncommon opens
   const fq = forced(s, 'grade'); if (fq !== undefined) return Math.min(fq, best);
-  const L = luckOf(s, t, a).total, r = rand(s), p3 = GRADES[3].p, p2 = p3 + GRADES[2].p, p1 = p2 + GRADES[1].p;
+  const L = luckOf(s, t, a, c).total, r = rand(s), p3 = GRADES[3].p, p2 = p3 + GRADES[2].p, p1 = p2 + GRADES[1].p;
   return Math.min(r < p3 * L ? 3 : r < p2 * L ? 2 : r < p1 * L ? 1 : 0, best);
 }
 // an orchard plant has no grade or mutations (q 0) and `f` = its fruit timer 0..1 (ripe at 1, once it is mature)
-const newCrop = (s, t, c, a) => c.orchard ? {id: c.id, g: 0, wet: 0, q: 0, m: [], r: 0, f: 0} : {id: c.id, g: 0, wet: 0, q: rollGrade(s, t, a), m: [], r: 0};
+const newCrop = (s, t, c, a) => c.orchard ? {id: c.id, g: 0, wet: 0, q: 0, m: [], r: 0, f: 0} : {id: c.id, g: 0, wet: 0, q: rollGrade(s, t, a, c), m: [], r: 0};
 // how long a watering lasts; the Ripple Badge's wetMul applies here (s is optional: the dev tools call it with the crop only)
 export const wetFor = (c, s) => cropById[c.id].grow * WET_FOR * (cropById[c.id].wetMul ?? 1) *(hasMut(c, 'hardy') ? HARDY_WET : 1) * (s ? badgeMods(s).wetMul : 1);
 // the 25% / 50% / 75% rolls: each checkpoint once, each empty slot rolls once
@@ -2405,7 +2423,7 @@ function rollMutations(s, t, c) {
       const m = fq !== undefined ? fq : pickW(s, left, id => MUTATIONS[id].w * (id === lucky ? LUCKY_MUL : 1));
       c.m.push(m); const al = almanacOf(s, c.id); if (!al.m.includes(m)) al.m.push(m);
       s.stats.mutated = (s.stats.mutated || 0) + 1;
-      ev(s, {type: 'float', x: t.x + 1, z: t.z + 1, text: MUTATIONS[m].name + '!', color: GRADES[c.q].col}); ev(s, {type: 'mutation', x: t.x, z: t.z, id: m});
+      ev(s, {type: 'float', x: t.x + 1, z: t.z + 1, text: mutationText(MUTATIONS[m].name), color: GRADES[c.q].col}); ev(s, {type: 'mutation', x: t.x, z: t.z, id: m});
     }
   });
 }
@@ -2415,8 +2433,15 @@ export const almanacDone = (s, id) => !!s.almanac[id] && s.almanac[id].m.length 
 export function harvestValue(s, t) {
   const c = t.crop, C = cropById[c.id], q = clampQ(c.q), has = id => hasMut(c, id);
   const stars = masteryStars(s, c.id);   // Plant Mastery: star 1 = +10% XP from this plant, star 2 = +10% coins
-  const items = PLOT_YIELD + (has('giant') ? GIANT_N : 0), am = almanacDone(s, c.id) ? MOOD.almanacMul : 1, gm = GRADES[q].coin * (has('golden') ? GOLDEN_MUL : 1) * am * (1 + SOIL.coin * soilOf(t)) * arcadeCoinMul(s) * (stars >= 2 ? 1 + MASTERY.coin : 1), xm = GRADES[q].xp * (has('glowing') ? GLOW_XP : 1) * (stars >= 1 ? 1 + MASTERY.xp : 1);
+  const items = pickN(C) + (has('giant') ? GIANT_N : 0), am = almanacDone(s, c.id) ? MOOD.almanacMul : 1, gm = GRADES[q].coin * (has('golden') ? GOLDEN_MUL : 1) * am * (1 + SOIL.coin * soilOf(t)) * arcadeCoinMul(s) * (stars >= 2 ? 1 + MASTERY.coin : 1), xm = GRADES[q].xp * (has('glowing') ? GLOW_XP : 1) * (stars >= 1 ? 1 + MASTERY.xp : 1);
   return {items, coins: Math.round(C.sell * items * gm), xp: Math.round(C.xp * items * xm), food: has('hearty') ? HEARTY_FOOD : 0, treats: has('sweet') ? 1 : 0, coinMul: gm, xpMul: xm, almanacMul: am, soilMul: 1 + SOIL.coin * soilOf(t)};
+}
+// Hot streak (Fast crops): the XP of a pick x (1 + STREAK.per for each Fast pick in a row, up to +STREAK.max); a row breaks after STREAK.gap s.
+// s._streak is play state only, never saved. Other crops return 1 and leave the streak alone.
+export function streakMul(s, C) {
+  if (C.trait !== 'fast') return 1;
+  const st = s._streak, n = st && s.time - st.t <= STREAK.gap ? st.n + 1 : 0;
+  s._streak = {t: s.time, n}; return 1 + Math.min(STREAK.max, STREAK.per * n);
 }
 // crop growth speed from the Farming perk and the badges (the one place the Sprout Badge's growMul applies)
 const growRate = s => (hasPerk(s, 'farming', 1) ? 1.15 : 1) * badgeMods(s).growMul;
@@ -2474,7 +2499,7 @@ export function step(s, dt) {
       const nest = s.buildings.find(b => b.id === e.nest && b.kind === 'nest') || freeNests(s)[0] || builtOf(s, 'nest')[0] || s.buildings.find(b => b.kind === 'house');
       const [fx, fz] = useCell(s, nest), a = makeAgent(s, e.kind, {baby: true, x: fx, z: fz, work: firstWork(s, e.kind)});
       a.nest = nest.kind === 'nest' && !s.agents.some(o => o.nest === nest.id) ? nest.id : null;   // the pet keeps the nest it hatched in
-      s.agents.push(a); logItem(s, 'p:' + e.kind); ev(s, {type: 'hatch', id: a.id, x: e.x, z: e.z, text: a.name + ' hatched!'});
+      s.agents.push(a); logItem(s, 'p:' + e.kind); ev(s, {type: 'hatch', id: a.id, x: e.x, z: e.z, text: t('sim.hatched', {name: a.name})});
     }
   }
   if (on('agents')) for (const a of s.agents) stepAgent(s, a, dt);
@@ -2489,17 +2514,17 @@ export const arcadeCoinMul = s => 1 + (s.arcade.beat.cab_reels ? ARCADE_BONUS.ca
 export const arcadeXpBonus = s => s.arcade.beat.cab_hilo ? ARCADE_BONUS.cab_hilo.xp : 0;   // High or Low cleared: pet XP +10%
 // null if the cabinet can be opened now, else why not
 export function arcadeProblem(s, kind) {
-  if (!CABS.includes(kind)) return 'No such cabinet';
-  if (!readyOf(s, kind)[0]) return 'Build the cabinet first';
-  if (!CAB[kind].ready) return 'This cabinet is under repair';
+  if (!CABS.includes(kind)) return t('sim.arcade.no_cabinet');
+  if (!readyOf(s, kind)[0]) return t('sim.arcade.build_first');
+  if (!CAB[kind].ready) return t('sim.arcade.repair');
   const run = s.arcade.run;
-  return run && run.cab !== kind ? 'Finish your other run first' : null;
+  return run && run.cab !== kind ? t('sim.arcade.other_run') : null;
 }
 // pays the price and starts a run at `heat` (at most the Heat you have unlocked on that cabinet); null if it started, else why not
 export function arcadeStart(s, kind, heat = 0) {
   const bad = arcadeProblem(s, kind); if (bad) return bad;
-  if (s.arcade.run) return 'A run is already going';
-  const cost = arcadeCost(s); if (s.coins < cost) return 'Not enough coins';
+  if (s.arcade.run) return t('sim.arcade.run_going');
+  const cost = arcadeCost(s); if (s.coins < cost) return t('sim.arcade.no_coins');
   s.coins -= cost; startRun(s.arcade, kind, heat, cost, arcRand(s));
   ev(s, {type: 'arcade', what: 'start', cab: kind}); return null;
 }
@@ -2664,7 +2689,7 @@ export const MIGRATIONS = {
     if ((s.buildings || []).some(b => b && b.kind === 'hive')) {
       s.crops = Array.isArray(s.crops) ? s.crops : [];
       if (!s.crops.includes('dewberry')) s.crops.push('dewberry');
-      s._news = ['Bees now need orchard plants: Dewberry bush is yours.'];
+      s._news = [t('sim.news.dewberry')];
     }
     s.v = 26;
   },

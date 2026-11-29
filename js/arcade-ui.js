@@ -4,6 +4,7 @@
 // and panes are rebuilt only when their state key changes and patched in place while values tick, so a click is never lost.
 // No hint lines on screen (owner, 2026-11-27): the buttons say what to do.
 import {drawText, measure, FONT} from './font.js';
+import {t} from './text.js';
 import {CAB, ARCADE, PRIZES, ARCADE_BONUS, ctxOfRun, itemOf, targetOf} from './arcade.js';
 
 let W = 160, H = 120;   // the size of the canvas now drawn: 160 x 120, or a cabinet's own `size` (Pebble Drop 320 x 240)
@@ -55,7 +56,7 @@ export function drawSymbol(g, id, cx, cy) {
     r(7, 6, 2, 9, '#3f7a2c'); r(3, 3, 2, 8, '#4f9a2c'); r(11, 3, 2, 8, '#4f9a2c'); r(5, 8, 2, 6, '#6fae4a'); r(9, 8, 2, 6, '#6fae4a'); r(2, 1, 2, 3, '#6fae4a'); r(12, 1, 2, 3, '#6fae4a'); r(6, 13, 4, 2, '#6b4129');
   }
 }
-const RANK = r => r === 1 ? 'A' : r === 11 ? 'J' : r === 12 ? 'Q' : r === 13 ? 'K' : String(r);
+const RANK = r => r === 1 || r === 11 || r === 12 || r === 13 ? t(`arcade.card.rank.${r}`) : String(r);
 export const CARD = {w: 48, h: 64};   // a playing card in art pixels; the face symbol is native 32 x 32 art, the back a 1 px pattern (nothing is scaled)
 const ell = (g, c, cx, cy, rx, ry) => { g.fillStyle = c; for (let j = -ry; j <= ry; j++) { const w = Math.round(rx * Math.sqrt(Math.max(0, 1 - (j * j) / (ry * ry + 0.5)))); g.fillRect(cx - w, cy + j, w * 2 + 1, 1); } };
 function paintBig(g, id) {   // native 32 x 32 card symbols: 0 carrot, 1 berry, 2 turnip, 3 corn, 6 gem (wild)
@@ -97,7 +98,7 @@ function paintBack(g) {   // 48 x 64: a diamond lattice in 1 px lines, a double 
   g.fillStyle = '#3e2766'; g.fillRect(4, 4, W - 8, 1); g.fillRect(4, H - 5, W - 8, 1); g.fillRect(4, 4, 1, H - 8); g.fillRect(W - 5, 4, 1, H - 8);
   g.fillStyle = '#ffd166'; for (const [a, b] of [[2, 2], [W - 3, 2], [2, H - 3], [W - 3, H - 3]]) g.fillRect(a, b, 1, 1);
   ell(g, '#ffd166', 24, 32, 11, 14); ell(g, '#3e2766', 24, 32, 10, 13); ell(g, '#5a3b8a', 24, 32, 8, 11);
-  TC(g, '?', 24, 36, C.gold, 'body');
+  TC(g, t('arcade.card.back'), 24, 36, C.gold, 'body');
 }
 function card(g, x, y, c, border) {   // c = {r, k} (face) or null (back)
   R(g, border || C.ink, x - 1, y - 1, CARD.w + 2, CARD.h + 2);
@@ -107,14 +108,14 @@ function card(g, x, y, c, border) {   // c = {r, k} (face) or null (back)
   T(g, RANK(c.r), x + 4, y + 11, col, 'body'); TR(g, RANK(c.r), x + CARD.w - 4, y + CARD.h - 4, col, 'body');
   sprite(g, 'cardsym' + c.k, 32, 32, p => paintBig(p, c.k), x + 24, y + 34);
 }
-// lobby ladder: Pebble Drop's 8 floors as tiny boards (pegs 1 px, target pegs 2 px orange; the targets sit in the lower board from floor 3, as in play)
+// lobby ladder: Pebble Drop's 8 floors as tiny boards (pegs 1 px, target pegs 2 px orange, spread evenly: the real targets are picked when the floor starts)
 const PV = {};
 function floorPreview(i, wide) {   // wide: the pane is 320 art px across (Pebble Drop on a big screen): 68 x 56 art px, else 16 x 13 (the board at 1/2.9 or 1/12.2)
   const key = i + (wide ? 'w' : 'n'); if (PV[key]) return PV[key];
   const D = CAB.cab_drop, P = D.layoutPegs()[i], d = wide ? 2.9 : 12.2, pw = wide ? 68 : 16, ph = wide ? 56 : 13, cv = document.createElement('canvas'); cv.width = pw; cv.height = ph;
   const g = cv.getContext('2d'); g.fillStyle = '#120e22'; g.fillRect(0, 0, pw, ph);
   const px = q => [Math.min(pw - 3, Math.round((q[0] - 62) / d)), Math.min(ph - 3, Math.round((q[1] - 46) / d))], ps = wide ? 2 : 1, ts = wide ? 4 : 1;
-  const pool = P.map((q, n) => n).filter(n => i < 2 || P[n][1] >= 84), nT = Math.min(D.TCOUNT[i], pool.length), tset = new Set();
+  const pool = P.map((q, n) => n), nT = Math.min(D.TCOUNT[i], pool.length), tset = new Set();
   for (let k = 0; k < nT; k++) tset.add(pool[Math.floor((k + 0.5) * pool.length / nT)]);
   P.forEach((q, n) => { if (!tset.has(n)) { const [x, y] = px(q); g.fillStyle = '#8f86b0'; g.fillRect(x, y, ps, ps); } });
   tset.forEach(n => { const [x, y] = px(P[n]); g.fillStyle = '#e8872b'; g.fillRect(x - (ts - ps >> 1), y - (ts - ps >> 1), ts, ts); });
@@ -267,7 +268,7 @@ function hudTick(info, K, target) {
 }
 function hudDraw(g2, info, K, sc, target) {
   const {fx, v} = info, p = clamp(sc / Math.max(1, target), 0, 1), done = sc >= target, age = fx.t - (v.hudT === undefined ? -9 : v.hudT);
-  T(g2, 'SCORE ' + sc + '/' + target, BAR.x, 6, done ? C.green : C.ink);
+  T(g2, t('arcade.ui.score_target', {n: sc, target}), BAR.x, 6, done ? C.green : C.ink);
   R(g2, C.line, BAR.x, BAR.y, BAR.w, BAR.h);
   const w = Math.round(BAR.w * p), flash = age < 0.4 && Math.floor(age * 20) % 2 === 0;
   if (w > 0) { const col = flash ? '#fff' : done ? C.gold : p > 0.66 ? C.green : C.blue; R(g2, col, BAR.x, BAR.y, w, BAR.h); R(g2, flash ? '#fff' : done ? '#fff0b0' : p > 0.66 ? '#c4ff9f' : '#c8eeff', BAR.x, BAR.y, w, 1); }
@@ -289,7 +290,7 @@ const ICON = {
   chip: ico(6, 6, '#5aa9e6', 'M2 0h2v1H2zM1 1h4v4H1zM0 2h6v2H0zM2 5h2v1H2z'),
   ticket: ico(8, 5, '#ffd166', 'M0 0h8v2H7v1h1v2H0V3h1V2H0z'),
 };
-const RARITY = {common: 'COMMON', rare: 'RARE', legendary: 'LEGENDARY'};
+const RARITY = {common: t('arcade.ui.rarity.common'), rare: t('arcade.ui.rarity.rare'), legendary: t('arcade.ui.rarity.legendary')};
 const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
 // ---------- the overlay ----------
@@ -313,8 +314,8 @@ export function initArcadeUI(env) {
   const setSize = () => { const z = (mod() && mod().size) || [160, 120]; W = z[0]; H = z[1]; if (cv.width !== W) cv.width = W; if (cv.height !== H) cv.height = H; };
 
   function open(kind) {
-    const s = st(), why = env.readOnly() ? 'This save is read-only' : S.arcadeProblem(s, kind);
-    if (why) { A.ui('deny'); toast(why + '.'); return false; }
+    const s = st(), why = env.readOnly() ? t('arcade.toast.read_only') : S.arcadeProblem(s, kind);
+    if (why) { A.ui('deny'); toast(t('arcade.toast.problem', {why})); return false; }
     ui.on = true; fx.reset(); fx.fast = false; ui.vG = null; ui.ph = ''; ui.endT = -1; ui.auto = false; ui.lay = true; ui.cab = kind; ui.tab = 'play'; ui.heat = Math.min(ui.heat, s.arcade.heat[kind]); ui.held = []; ui.keyPane = ui.keyPad = ui.keyStrip = ui.keyOwn = ''; ui.tip = ''; ui.sure = false;
     S.arcadeOpen(s, true); root.classList.add('on'); $('arcTitle').textContent = BUILDINGS[kind].label.toUpperCase(); A.ui('open');
     setSize(); layout(); if (mod().warm) mod().warm(K); if (env.onOpen) env.onOpen(); frame(); return true;
@@ -364,84 +365,89 @@ export function initArcadeUI(env) {
   // ---------- the bar under the title: tabs in the lobby, the 8-floor map and the run's purse during a run ----------
   function buildStrip(run) {
     const s = st(), A_ = s.arcade;
-    if (!run) return `<div class="arc-tabs">${[['play', 'PLAY'], ['prizes', 'PRIZES'], ['codex', 'CODEX']].map(([k, n]) => `<button class="arc-tab${ui.tab === k ? ' on' : ''}" data-a="tab" data-i="${k}">${n}</button>`).join('')}<span class="arc-st">${ICON.ticket}${fmt(A_.tickets)}</span></div>`;
-    let pips = ''; for (let f = 1; f <= ARCADE.floors; f++) pips += `<i class="arc-pip${f <= run.cleared ? ' done' : f === run.floor && run.phase !== 'won' ? ' cur' : ''}${f === ARCADE.floors ? ' boss' : ''}">${f === ARCADE.floors ? 'B' : f}</i>`;
+    if (!run) return `<div class="arc-tabs">${['play', 'prizes', 'codex'].map(k => [k, t(`arcade.ui.tab.${k}`)]).map(([k, n]) => `<button class="arc-tab${ui.tab === k ? ' on' : ''}" data-a="tab" data-i="${k}">${n}</button>`).join('')}<span class="arc-st">${ICON.ticket}${fmt(A_.tickets)}</span></div>`;
+    let pips = ''; for (let f = 1; f <= ARCADE.floors; f++) pips += `<i class="arc-pip${f <= run.cleared ? ' done' : f === run.floor && run.phase !== 'won' ? ' cur' : ''}${f === ARCADE.floors ? ' boss' : ''}">${f === ARCADE.floors ? t('arcade.ui.boss_mark') : f}</i>`;
     return `<div class="arc-map">${pips}</div><span class="arc-st">${ICON.heart}${run.hearts}</span><span class="arc-st">${ICON.chip}${run.chips}</span><span class="arc-st">${ICON.ticket}${tix()}</span>${run.heat ? `<span class="arc-st heat">H${run.heat}</span>` : ''}`;
   }
   // ---------- the panes (DOM inside the screen) ----------
-  const card = (i, id, extra = '') => { const it = itemOf(ui.cab, id); return `<button class="arc-card r-${it.rar}" data-a="pick" data-i="${i}"><b>${esc(it.name)}<i>${RARITY[it.rar]}${it.stack ? ' - STACKS' : ''}</i></b><span>${esc(it.text)}</span>${extra}</button>`; };
+  const card = (i, id, extra = '') => { const it = itemOf(ui.cab, id); return `<button class="arc-card r-${it.rar}" data-a="pick" data-i="${i}"><b>${esc(it.name)}<i>${RARITY[it.rar]}${it.stack ? t('arcade.ui.stacks') : ''}</i></b><span>${esc(it.text)}</span>${extra}</button>`; };
+  // Seed Reels: the draft also lets you take one symbol out of the bag for free (a chip per kind: its picture, name and how many you own)
+  function removeHtml(run) {
+    const m = mod(), ids = m.draftRemove ? m.removable(ctxOfRun(run)) : []; if (!ids.length) return '';
+    const bag = m.bagOf(ctxOfRun(run), false), chip = id => { const d = itemOf(ui.cab, id), k = bag.filter(x => x === id).length;
+      return `<button class="arc-chip" style="height:auto;min-height:calc(var(--u)*20);display:inline-flex;align-items:center;gap:calc(var(--u)*2);padding:calc(var(--u)*2) calc(var(--u)*3)" data-a="remove" data-i="${id}"><img alt="" style="width:calc(var(--u)*16);height:calc(var(--u)*16);image-rendering:pixelated" src="${m.iconUrl(K, id)}">${esc(t('arcade.ui.count', {name: (d ? d.name : m.removeName ? m.removeName(id) : id).toUpperCase(), n: k}))}</button>`; };
+    return `<div class="arc-sub" style="margin-top:calc(var(--u)*3)">${t('arcade.ui.take_out')}</div><div style="display:flex;flex-wrap:wrap;gap:calc(var(--u)*2)">${ids.map(chip).join('')}</div>`;
+  }
   function paneHtml(run) {
     const s = st(), A_ = s.arcade, m = mod();
     if (!run) {
       if (ui.tab === 'prizes') {
         const rows = PRIZES.filter(p => !p.cab || p.cab === ui.cab).map(p => {
           const own = A_.unlocks[p.id];
-          return `<div class="arc-row${own ? ' own' : ''}"><span><b>${esc(p.name)}</b>${esc(p.text)}</span>${own ? '<em>OWNED</em>' : `<button class="arc-mini" data-a="prize" data-i="${p.id}"${A_.tickets < p.cost ? ' disabled' : ''}>${ICON.ticket}${p.cost}</button>`}</div>`;
+          return `<div class="arc-row${own ? ' own' : ''}"><span><b>${esc(p.name)}</b>${esc(p.text)}</span>${own ? `<em>${t('arcade.ui.owned')}</em>` : `<button class="arc-mini" data-a="prize" data-i="${p.id}"${A_.tickets < p.cost ? ' disabled' : ''}>${ICON.ticket}${p.cost}</button>`}</div>`;
         }).join('');
-        return `<div class="arc-h">PRIZE COUNTER<span>${ICON.ticket}${tix()}</span></div>${rows}`;
+        return `<div class="arc-h">${t('arcade.ui.prize_counter')}<span>${ICON.ticket}${tix()}</span></div>${rows}`;
       }
       if (ui.tab === 'codex') {
         const cx = A_.codex[ui.cab];
         const seenIt = m.items.filter(it => cx[it.id] && cx[it.id].seen), left = m.items.length - seenIt.length;
-        const rows = seenIt.map(it => { const e = cx[it.id]; return `<div class="arc-row"><span><b class="r-${it.rar}">${esc(it.name)}</b>${esc(it.text)}</span><em>${e.runs} ${e.runs === 1 ? 'RUN' : 'RUNS'}<br>BEST F${e.best}</em></div>`; }).join('');
-        const locks = left ? `<div class="arc-locks"><span>${left} NOT SEEN YET</span>${'<i>?</i>'.repeat(left)}</div>` : '';
-        return `<div class="arc-h">CODEX<span>${seenIt.length}/${m.items.length}</span></div>${rows}${locks}`;
+        const rows = seenIt.map(it => { const e = cx[it.id]; return `<div class="arc-row"><span><b class="r-${it.rar}">${esc(it.name)}</b>${esc(it.text)}</span><em>${t(e.runs === 1 ? 'arcade.ui.codex_stat.one' : 'arcade.ui.codex_stat.other', {n: e.runs, best: e.best})}</em></div>`; }).join('');
+        const locks = left ? `<div class="arc-locks"><span>${t('arcade.ui.not_seen', {n: left})}</span>${'<i>?</i>'.repeat(left)}</div>` : '';
+        return `<div class="arc-h">${t('arcade.ui.tab.codex')}<span>${seenIt.length}/${m.items.length}</span></div>${rows}${locks}`;
       }
       const bn = ARCADE_BONUS[ui.cab], got = A_.beat[ui.cab], h = ui.heat, hmax = A_.heat[ui.cab];
       const best = A_.best[ui.cab], nxt = Math.min(ARCADE.floors, best + 1), tg = Array.from({length: ARCADE.floors}, (_, i) => targetOf(ui.cab, i + 1, h)), D_ = CAB.cab_drop, wide = vp.clientWidth / (parseFloat(getComputedStyle(root).getPropertyValue('--su')) || 2) >= 280;
       const fl = (f, inner) => `<div class="arc-fl${f <= best ? ' done' : ''}${f === nxt ? ' cur' : ''}">${inner}</div>`;
       const ladder = `<div class="arc-ladder${ui.cab === 'cab_drop' && !wide ? ' nr' : ''}">${Array.from({length: ARCADE.floors}, (_, i) => ui.cab === 'cab_drop'
-        ? fl(i + 1, `<img class="arc-pv" alt="" style="width:calc(var(--u)*${wide ? 68 : 16});height:calc(var(--u)*${wide ? 56 : 13})" src="${floorPreview(i, wide)}"><span>${wide ? i + 1 + ' ' + D_.layoutName({lay: i}).toUpperCase() : i + 1 === ARCADE.floors ? 'B' : i + 1}</span>`)
-        : fl(i + 1, `<span>${i + 1 === ARCADE.floors ? 'B' : 'F' + (i + 1)}</span><b>${tg[i]}</b>`)).join('')}${ui.cab === 'cab_drop' && !wide ? `<div class="arc-next">NEXT: ${D_.layoutName({lay: nxt - 1}).toUpperCase()}</div>` : ''}</div>`;
-      const rules = ['', 'Shops cost 1 chip more.', 'One fewer draft offer.', 'Bosses get a second twist.', 'No free reroll.'];
-      const heatRules = [1, 2, 3, 4, 5].filter(n => n <= h).map(n => rules[n - 1] ? '' : '').join('');
-      return `<div class="arc-lobby${wide ? '' : ' nw'}"><div class="arc-stat"><span>BEST</span><b>${A_.best[ui.cab]}/${ARCADE.floors}</b></div>
-        <div class="arc-stat"><span>CLEARS</span><b>${A_.clears[ui.cab].reduce((a, b) => a + b, 0)}</b></div>
-        <div class="arc-stat"><span>RUNS</span><b>${A_.plays[ui.cab]}</b></div>
-        <div class="arc-stat bonus${got ? ' got' : ''}"><span>${got ? 'BONUS' : 'CLEAR ALL 8 FOR'}</span><b>${esc(bn.text.toUpperCase())}</b></div>
-        ${ladder}<div class="arc-heat"><button class="arc-mini" data-a="heat" data-i="-1"${h <= 0 ? ' disabled' : ''}>-</button><b>HEAT ${h}</b><button class="arc-mini" data-a="heat" data-i="1"${h >= hmax ? ' disabled' : ''}>+</button></div>
-        <div class="arc-note">${h ? `${ui.cab === 'cab_drop' ? `+${h} target peg${h > 1 ? 's' : ''} a floor` : `Targets +${Math.round(ARCADE.heat.target * h * 100)}%`}, coin prizes +${Math.round(ARCADE.heat.coin * h * 100)}%.${h >= 2 ? ' Shops cost 1 chip more.' : ''}${h >= 3 ? ' One fewer draft offer.' : ''}${h >= 4 ? ' Bosses get a second twist.' : ''}${h >= 5 ? ' No free reroll.' : ''}` : 'Clear all 8 floors to unlock Heat 1.'}${heatRules}</div></div>`;
+        ? fl(i + 1, `<img class="arc-pv" alt="" style="width:calc(var(--u)*${wide ? 68 : 16});height:calc(var(--u)*${wide ? 56 : 13})" src="${floorPreview(i, wide)}"><span>${wide ? t('arcade.ui.ladder_wide', {n: i + 1, name: D_.layoutName({lay: i}).toUpperCase()}) : i + 1 === ARCADE.floors ? t('arcade.ui.boss_mark') : i + 1}</span>`)
+        : fl(i + 1, `<span>${i + 1 === ARCADE.floors ? t('arcade.ui.boss_mark') : t('arcade.ui.floor_mark', {n: i + 1})}</span><b>${tg[i]}</b>`)).join('')}${ui.cab === 'cab_drop' && !wide ? `<div class="arc-next">${t('arcade.ui.next', {name: D_.layoutName({lay: nxt - 1}).toUpperCase()})}</div>` : ''}</div>`;
+      return `<div class="arc-lobby${wide ? '' : ' nw'}"><div class="arc-stat"><span>${t('arcade.ui.best')}</span><b>${A_.best[ui.cab]}/${ARCADE.floors}</b></div>
+        <div class="arc-stat"><span>${t('arcade.ui.clears')}</span><b>${A_.clears[ui.cab].reduce((a, b) => a + b, 0)}</b></div>
+        <div class="arc-stat"><span>${t('arcade.ui.runs')}</span><b>${A_.plays[ui.cab]}</b></div>
+        <div class="arc-stat bonus${got ? ' got' : ''}"><span>${t(got ? 'arcade.ui.bonus' : 'arcade.ui.clear_all_for')}</span><b>${esc(bn.text.toUpperCase())}</b></div>
+        ${ladder}<div class="arc-heat"><button class="arc-mini" data-a="heat" data-i="-1"${h <= 0 ? ' disabled' : ''}>-</button><b>${t('arcade.ui.heat', {n: h})}</b><button class="arc-mini" data-a="heat" data-i="1"${h >= hmax ? ' disabled' : ''}>+</button></div>
+        <div class="arc-note">${h ? [t('arcade.ui.heat_note', {targets: ui.cab === 'cab_drop' ? t(h > 1 ? 'arcade.ui.heat_pegs.other' : 'arcade.ui.heat_pegs.one', {n: h}) : t('arcade.ui.heat_targets', {n: Math.round(ARCADE.heat.target * h * 100)}), coin: Math.round(ARCADE.heat.coin * h * 100)})].concat([2, 3, 4, 5].filter(n => h >= n).map(n => t(`arcade.ui.heat_rule.${n}`))).join(' ') : t('arcade.ui.heat_none')}</div></div>`;
     }
-    if (run.phase === 'kit') return `<div class="arc-h">STARTING KIT</div><div class="arc-cards">${run.offers.map((id, i) => card(i, id)).join('')}</div>`;
+    if (run.phase === 'kit') return `<div class="arc-h">${t('arcade.ui.starting_kit')}</div><div class="arc-cards">${run.offers.map((id, i) => card(i, id)).join('')}</div>`;
     if (run.phase === 'floorend') {
       const r = run.res, boss = run.floor === ARCADE.floors;
-      return `<div class="arc-end ${r.ok ? 'ok' : 'bad'}"><div class="arc-big">${r.ok ? (boss ? 'BOSS BEATEN!' : 'FLOOR ' + run.floor + ' CLEARED') : 'FLOOR ' + run.floor + ' MISSED'}</div>
-        <div class="arc-line">SCORE <i data-count="${r.score}">0</i>${m.scoreWin === false ? '' : ' / ' + fmt(r.target)}</div>
-        ${r.ok ? `<div class="arc-line">${ICON.chip} +${r.chips} CHIPS &nbsp; ${ICON.ticket} +${r.tickets} TICKETS</div>` : `<div class="arc-line">${m.missText ? m.missText(run.g) + '<br>' : ''}${ICON.heart} ${run.hearts} ${run.hearts === 1 ? 'HEART' : 'HEARTS'} LEFT${run.hearts <= 0 ? ' - RUN OVER' : ' - TRY THE FLOOR AGAIN'}</div>`}</div>`;
+      return `<div class="arc-end ${r.ok ? 'ok' : 'bad'}"><div class="arc-big">${r.ok ? (boss ? t('arcade.ui.boss_beaten') : t('arcade.ui.floor_cleared', {n: run.floor})) : t('arcade.ui.floor_missed', {n: run.floor})}</div>
+        <div class="arc-line">${t('arcade.ui.score', {n: `<i data-count="${r.score}">0</i>`})}${m.scoreWin === false ? '' : ' / ' + fmt(r.target)}</div>
+        ${r.ok ? `<div class="arc-line">${ICON.chip} ${t('arcade.ui.chips_plus', {n: r.chips})} &nbsp; ${ICON.ticket} ${t('arcade.ui.tickets_plus', {n: r.tickets})}</div>` : `<div class="arc-line">${m.missText ? m.missText(run.g) + '<br>' : ''}${ICON.heart} ${run.hearts <= 0 ? t('arcade.ui.hearts_over', {n: run.hearts}) : t(run.hearts === 1 ? 'arcade.ui.hearts_again.one' : 'arcade.ui.hearts_again.other', {n: run.hearts})}</div>`}</div>`;
     }
-    if (run.phase === 'draft') return `${run.res && run.res.ok ? `<div class="arc-h"><span>FLOOR ${run.floor} CLEARED</span><span>${ICON.chip}+<i data-count="${run.res.chips}">0</i> ${ICON.ticket}+<i data-count="${run.res.tickets}">0</i></span></div><div class="arc-sub">SCORE <i data-count="${run.res.score}">0</i>${m.scoreWin === false ? '' : ' / ' + fmt(run.res.target)}</div>` : '<div class="arc-h">DRAFT</div>'}<div class="arc-cards">${run.offers.map((id, i) => card(i, id)).join('')}</div>`;
+    if (run.phase === 'draft') return `${run.res && run.res.ok ? `<div class="arc-h"><span>${t('arcade.ui.floor_cleared', {n: run.floor})}</span><span>${ICON.chip}+<i data-count="${run.res.chips}">0</i> ${ICON.ticket}+<i data-count="${run.res.tickets}">0</i></span></div><div class="arc-sub">${t('arcade.ui.score', {n: `<i data-count="${run.res.score}">0</i>`})}${m.scoreWin === false ? '' : ' / ' + fmt(run.res.target)}</div>` : `<div class="arc-h">${t('arcade.ui.draft')}</div>`}<div class="arc-cards">${run.offers.map((id, i) => card(i, id)).join('')}</div>${removeHtml(run)}`;
     if (run.phase === 'shop') {
-      const items = run.shop.items.map((it, i) => { const d = itemOf(ui.cab, it.id); return `<div class="arc-row${it.sold ? ' own' : ''}"><span><b class="r-${d.rar}">${esc(d.name)}</b>${esc(d.text)}</span>${it.sold ? '<em>SOLD</em>' : `<button class="arc-mini" data-a="buy" data-i="${i}"${run.chips < it.price ? ' disabled' : ''}>${ICON.chip}${it.price}</button>`}</div>`; }).join('');
+      const items = run.shop.items.map((it, i) => { const d = itemOf(ui.cab, it.id); return `<div class="arc-row${it.sold ? ' own' : ''}"><span><b class="r-${d.rar}">${esc(d.name)}</b>${esc(d.text)}</span>${it.sold ? `<em>${t('arcade.ui.sold')}</em>` : `<button class="arc-mini" data-a="buy" data-i="${i}"${run.chips < it.price ? ' disabled' : ''}>${ICON.chip}${it.price}</button>`}</div>`; }).join('');
       const rem = run.shop.removed ? [] : m.removable(ctxOfRun(run));
-      const rr = rem.map(id => { const d = itemOf(ui.cab, id); return `<div class="arc-row"><span><b>REMOVE ${esc(d ? d.name : id)}</b>Take it out for good.</span><button class="arc-mini" data-a="remove" data-i="${id}"${run.chips < ARCADE.removeCost ? ' disabled' : ''}>${ICON.chip}${ARCADE.removeCost}</button></div>`; }).join('');
-      return `<div class="arc-h">SHOP<span>${ICON.chip}${run.chips}</span></div>${items}${rr}`;
+      const rr = rem.map(id => { const d = itemOf(ui.cab, id); return `<div class="arc-row"><span><b>${esc(t('arcade.ui.remove', {name: d ? d.name : m.removeName ? m.removeName(id) : id}))}</b>${t('arcade.ui.remove_text')}</span><button class="arc-mini" data-a="remove" data-i="${id}"${run.chips < ARCADE.removeCost ? ' disabled' : ''}>${ICON.chip}${ARCADE.removeCost}</button></div>`; }).join('');
+      return `<div class="arc-h">${t('arcade.ui.shop')}<span>${ICON.chip}${run.chips}</span></div>${items}${rr}`;
     }
     // won / lost
     const won = run.phase === 'won', bn = ARCADE_BONUS[ui.cab];
-    return `<div class="arc-end ${won ? 'ok' : 'bad'}"><div class="arc-big">${won ? 'CABINET CLEARED!' : 'RUN OVER'}</div>
-      <div class="arc-line">FLOORS ${run.cleared}/${ARCADE.floors}${run.heat ? ' - HEAT ' + run.heat : ''}</div>
-      <div class="arc-line">${run.payout ? `PAID ${fmt(run.payout)} COINS` : 'PAID NOTHING'}</div>
-      <div class="arc-line">${ICON.ticket} +${run.tickets} TICKETS THIS RUN</div>
-      ${run.first ? `<div class="arc-line gold">BONUS FOR GOOD: ${esc(bn.text.toUpperCase())}</div>` : ''}</div>`;
+    return `<div class="arc-end ${won ? 'ok' : 'bad'}"><div class="arc-big">${t(won ? 'arcade.ui.cabinet_cleared' : 'arcade.ui.run_over')}</div>
+      <div class="arc-line">${run.heat ? t('arcade.ui.floors_heat', {n: run.cleared, max: ARCADE.floors, heat: run.heat}) : t('arcade.ui.floors', {n: run.cleared, max: ARCADE.floors})}</div>
+      <div class="arc-line">${run.payout ? t('arcade.ui.paid', {n: fmt(run.payout)}) : t('arcade.ui.paid_nothing')}</div>
+      <div class="arc-line">${ICON.ticket} ${t('arcade.ui.tickets_run', {n: run.tickets})}</div>
+      ${run.first ? `<div class="arc-line gold">${esc(t('arcade.ui.bonus_good', {text: bn.text.toUpperCase()}))}</div>` : ''}</div>`;
   }
   // the run's charms and pieces: one chip each with its name (x2 when you own two); a tap shows what it does
   function ownHtml(items) {
     if (!items.length) return '';
     const n = new Map(); for (const id of items) n.set(id, (n.get(id) || 0) + 1);
-    const chips = [...n].map(([id, k]) => { const it = itemOf(ui.cab, id); return it ? `<button class="arc-chip r-${it.rar}${ui.tip === id ? ' on' : ''}" data-a="tip" data-i="${id}" title="${esc(it.text)}">${esc(it.name.toUpperCase())}${k > 1 ? ' x' + k : ''}</button>` : ''; }).join('');
+    const chips = [...n].map(([id, k]) => { const it = itemOf(ui.cab, id); return it ? `<button class="arc-chip r-${it.rar}${ui.tip === id ? ' on' : ''}" data-a="tip" data-i="${id}" title="${esc(it.text)}">${esc(k > 1 ? t('arcade.ui.count', {name: it.name.toUpperCase(), n: k}) : it.name.toUpperCase())}</button>` : ''; }).join('');
     const tip = ui.tip && n.has(ui.tip) ? itemOf(ui.cab, ui.tip) : null;
     return `<div class="arc-chips">${chips}</div>` + (tip ? `<div class="arc-tip"><b>${esc(tip.name)}</b> ${esc(tip.text)}</div>` : '');
   }
   function padSpec(run) {   // [{id, label, kind, hold, primary, disabled, arg}]
     const s = st();
-    if (!run) { const cost = S.arcadeCost(s); return [{id: 'start', label: `START RUN ${fmt(cost)}`, kind: 'go', primary: ui.tab === 'play', disabled: s.coins < cost || !mod().ready}, {id: 'close', label: 'CLOSE'}]; }
+    if (!run) { const cost = S.arcadeCost(s); return [{id: 'start', label: t('arcade.ui.start_run', {n: fmt(cost)}), kind: 'go', primary: ui.tab === 'play', disabled: s.coins < cost || !mod().ready}, {id: 'close', label: t('arcade.ui.close')}]; }
     switch (run.phase) {
-      case 'kit': return [{id: 'skip', label: 'SKIP'}];
+      case 'kit': return [{id: 'skip', label: t('arcade.ui.skip')}];
       case 'floor': return mod().pad(run.g, ctxOfRun(run));
-      case 'floorend': return [{id: 'next', label: run.res.ok ? 'CONTINUE' : run.hearts <= 0 ? 'SEE RESULT' : 'TRY AGAIN', kind: 'go', primary: true}];
-      case 'draft': return [{id: 'reroll', label: run.rerolls > 0 ? `REROLL (${run.rerolls} FREE)` : `REROLL ${ARCADE.rerollCost}`, disabled: run.rerolls <= 0 && run.chips < ARCADE.rerollCost}, {id: 'skip', label: 'SKIP'}];
-      case 'shop': return [{id: 'leave', label: 'LEAVE SHOP', kind: 'go', primary: true}];
-      default: return [{id: 'finish', label: 'DONE', kind: 'go', primary: true}];
+      case 'floorend': return [{id: 'next', label: t(run.res.ok ? 'arcade.ui.continue' : run.hearts <= 0 ? 'arcade.ui.see_result' : 'arcade.ui.try_again'), kind: 'go', primary: true}];
+      case 'draft': return [{id: 'reroll', label: run.rerolls > 0 ? t('arcade.ui.reroll_free', {n: run.rerolls}) : t('arcade.ui.reroll', {n: ARCADE.rerollCost}), disabled: run.rerolls <= 0 && run.chips < ARCADE.rerollCost}, {id: 'skip', label: t('arcade.ui.skip')}];
+      case 'shop': return [{id: 'leave', label: t('arcade.ui.leave_shop'), kind: 'go', primary: true}];
+      default: return [{id: 'finish', label: t('arcade.ui.done'), kind: 'go', primary: true}];
     }
   }
   function buildPad(run) {
@@ -466,7 +472,7 @@ export function initArcadeUI(env) {
       ui.ph = phase; ui.endT = phase === 'floorend' ? 0 : -1; ui.auto = false;
       if (phase === 'floorend') {
         const r = run.res, boss = run.floor === ARCADE.floors;
-        fx.stamp(r.ok ? (boss ? 'BOSS' : 'CLEAR') : 'MISS', r.ok ? C.gold : C.red, mod().scoreWin === false ? (r.ok || !mod().missText ? `SCORE ${r.score}` : mod().missText(run.g)) : `SCORE ${r.score} / ${r.target}`);
+        fx.stamp(t(r.ok ? (boss ? 'arcade.ui.stamp.boss' : 'arcade.ui.stamp.clear') : 'arcade.ui.stamp.miss'), r.ok ? C.gold : C.red, mod().scoreWin === false ? (r.ok || !mod().missText ? t('arcade.ui.score', {n: r.score}) : mod().missText(run.g)) : t('arcade.ui.stamp_score', {n: r.score, target: r.target}));
         fx.shake(0.7); fx.flash(0.45); fx.hitstop(0.05); snd(r.ok ? (boss ? 'pp_arc_boss' : 'pp_arc_stamp') : 'pp_arc_crack', 1, 1); A.ui(r.ok ? 'goal' : 'deny'); if (r.ok) fx.confetti(80, 60, boss ? 44 : 26);
       }
     }
@@ -480,7 +486,7 @@ export function initArcadeUI(env) {
     const ks = (run ? 'r' : 'l') + JSON.stringify([ui.tab, run && [run.cleared, run.floor, run.hearts, run.chips, run.tickets, run.phase === 'won']]) + s.arcade.tickets;
     if (ks !== ui.keyStrip) { ui.keyStrip = ks; strip.innerHTML = buildStrip(run); ui.cuS = [...strip.querySelectorAll('[data-count]')].map(cuItem); }
     $('arcGive').style.display = run && run.phase !== 'won' && run.phase !== 'lost' ? '' : 'none';
-    const sure = ui.sure ? 'SURE?' : 'GIVE UP'; if ($('arcGive').textContent !== sure) $('arcGive').textContent = sure;
+    const sure = t(ui.sure ? 'arcade.ui.sure' : 'arcade.ui.give_up'); if ($('arcGive').textContent !== sure) $('arcGive').textContent = sure;
     const kp = inGame ? 'floor' : JSON.stringify([ui.cab, ui.tab, ui.heat, run && [run.phase, run.floor, run.hearts, run.chips, run.rerolls, run.offers, run.shop && [run.shop.items.map(i => i.sold), run.shop.removed], run.res, run.payout]]) + (run ? '' : [s.arcade.tickets, Object.keys(s.arcade.unlocks).length, s.arcade.plays[ui.cab]].join());
     if (kp !== ui.keyPane) {
       const top = pane.scrollTop; ui.keyPane = kp; cv.style.display = inGame ? 'block' : 'none'; pane.style.display = inGame ? 'none' : 'block';
@@ -516,16 +522,16 @@ export function initArcadeUI(env) {
         // the numbers change every frame while a count ticks: patch the text of the five <b> in place (no innerHTML, no forced layout), and look at the cabinet's size only when a number got longer or shorter
         const h = m.hud(g, cx, info), shape = (h.slots ? h.slots.join() : '') + '|' + (h.bosses ? h.bosses.join() : ''); let sized = false;
         if (shape !== ui.hudShape) {
-          const extra = (h.slots ? `<span class="wide">SLOTS${h.slots.map(v => ` <b>${v}</b>`).join('')}</span>` : '') + (h.bosses && h.bosses.length ? `<span class="wide">BOSS${h.bosses.map(v => ` <b>${v}</b>`).join('')}</span>` : '');
-          ui.hudShape = shape; hudEl.innerHTML = '<span>SCORE <b></b></span><span>SHOT <b></b></span><span>PEBBLES <b></b></span><span>TARGETS <b></b></span><span>CHAIN <b></b></span>' + extra; ui.hudB = [...hudEl.querySelectorAll('b')].slice(0, 5); ui.hudT = ['', '', '', '', ''];
+          const extra = (h.slots ? `<span class="wide">${t('arcade.ui.hud.slots')}${h.slots.map(v => ` <b>${v}</b>`).join('')}</span>` : '') + (h.bosses && h.bosses.length ? `<span class="wide">${t('arcade.ui.hud.boss')}${h.bosses.map(v => ` <b>${v}</b>`).join('')}</span>` : '');
+          ui.hudShape = shape; hudEl.innerHTML = ['score', 'shot', 'pebbles', 'targets', 'chain'].map(k => `<span>${t(`arcade.ui.hud.${k}`)} <b></b></span>`).join('') + extra; ui.hudB = [...hudEl.querySelectorAll('b')].slice(0, 5); ui.hudT = ['', '', '', '', ''];
           const rows = (extra.match(/wide/g) || []).length; if (rows !== ui.hudRows) { ui.hudRows = rows; ui.lay = true; } sized = true;   // a new row changes the cabinet's height
         }
-        const nums = ui.hudN || (ui.hudN = ['', '', '', '', '']); nums[0] = String(h.score); nums[1] = String(h.shot); nums[2] = String(h.left); nums[3] = String(h.tl); nums[4] = h.chain ? 'x' + h.mul.toFixed(1) : 'x1.0';
+        const nums = ui.hudN || (ui.hudN = ['', '', '', '', '']); nums[0] = String(h.score); nums[1] = String(h.shot); nums[2] = String(h.left); nums[3] = String(h.tl); nums[4] = t('arcade.peg.chain', {n: h.chain ? h.mul.toFixed(1) : '1.0'});
         for (let i = 0; i < 5; i++) if (nums[i] !== ui.hudT[i]) { if (nums[i].length !== ui.hudT[i].length) sized = true; ui.hudT[i] = nums[i]; ui.hudB[i].textContent = nums[i]; }
         if (sized) { const cr2 = root.firstElementChild.getBoundingClientRect(); if (ui.lay || cr2.width !== ui.cw || cr2.height !== ui.ch) layout(); }   // the numbers just changed the cabinet's size: centre it now, not a frame later
       }
-      const o = fx.off(), t = o[0] || o[1] ? (o[0] * ui.pf).toFixed(2) + 'px,' + (o[1] * ui.pf).toFixed(2) + 'px' : '';   // the canvas moves smoothly; its pixels stay still
-      if (t !== ui.shake) { ui.shake = t; cv.style.transform = t ? `translate(${t})` : ''; }
+      const o = fx.off(), tf = o[0] || o[1] ? (o[0] * ui.pf).toFixed(2) + 'px,' + (o[1] * ui.pf).toFixed(2) + 'px' : '';   // the canvas moves smoothly; its pixels stay still
+      if (tf !== ui.shake) { ui.shake = tf; cv.style.transform = tf ? `translate(${tf})` : ''; }
     } else if (ui.shake) { ui.shake = ''; cv.style.transform = ''; }
     if (!run && ui.tab === 'play') { const b = padEl.querySelector('[data-a="start"]'); if (b && b.textContent !== ui.spec[0].label) b.textContent = ui.spec[0].label; }
   }
@@ -538,7 +544,7 @@ export function initArcadeUI(env) {
       case 'close': close(); return;
       case 'tab': ui.tab = arg; A.ui('click'); return;
       case 'heat': ui.heat = Math.max(0, Math.min(s.arcade.heat[ui.cab], ui.heat + Number(arg))); A.ui('click'); return;
-      case 'start': { const why = S.arcadeStart(s, ui.cab, ui.heat); if (why) { A.ui('deny'); toast(why === 'Not enough coins' ? `A run costs ${fmt(S.arcadeCost(s))} coins.` : why + '.'); } else { A.ui('buy'); env.save(); ui.keyPane = ''; } return; }
+      case 'start': { const why = S.arcadeStart(s, ui.cab, ui.heat); if (why) { A.ui('deny'); toast(why === t('sim.arcade.no_coins') ? t('arcade.toast.run_cost', {n: fmt(S.arcadeCost(s))}) : t('arcade.toast.problem', {why})); } else { A.ui('buy'); env.save(); ui.keyPane = ''; } return; }
       case 'tip': ui.tip = ui.tip === arg ? '' : arg; A.ui('click'); return;
       case 'prize': if (act('prize', arg)) { A.ui('buy'); env.save(); } else A.ui('deny'); return;
       case 'giveup': if (!ui.sure) { ui.sure = true; A.ui('click'); } else { ui.sure = false; act('giveup'); env.save(); } return;
@@ -546,7 +552,7 @@ export function initArcadeUI(env) {
     }
     if (!run) return;
     const i = arg === undefined ? undefined : /^\d+$/.test(String(arg)) ? Number(arg) : arg;
-    if (id === 'pick' || id === 'buy') ui.landed = true;
+    if (id === 'pick' || id === 'buy' || (id === 'remove' && run.phase === 'draft')) ui.landed = true;
     const shot = id === 'drop' || id === 'fire';   // a shot is not saved and never denied by sound: it plays out first
     if (act(id, id === 'pick' || id === 'buy' ? i : id === 'remove' ? arg : id === 'fire' ? undefined : 0)) { A.ui(shot ? 'place' : id === 'buy' || id === 'pick' ? 'buy' : 'click'); if (!shot) env.save(); } else if (!shot) A.ui('deny');
   }
@@ -558,18 +564,19 @@ export function initArcadeUI(env) {
   root.addEventListener('pointerdown', e => {
     const b = e.target.closest('[data-a]');
     if (b && !b.disabled) sq(b);   // pressed buttons squash
-    if (e.target === cv && busy()) { e.preventDefault(); fx.fast = true; return; }   // a tap while it animates plays it at 3x
+    if (e.target === cv && busy() && !onReels(e)) { e.preventDefault(); fx.fast = true; return; }   // a tap while it animates plays it at 3x (Seed Reels: a tap on the reels picks a reel instead)
     if (b && b.id === 'arcGive') return;
     if (b && !b.disabled && b.dataset.hold) { e.preventDefault(); ui.held.push(Number(b.dataset.hold)); return; }
     if (b && !b.disabled && (b.dataset.a === 'drop' || b.dataset.a === 'fire')) { e.preventDefault(); press(b.dataset.a, undefined, b); return; }   // acts on pointerdown: a drop is never late
     if (e.target === cv) { e.preventDefault(); ui.drag = true; point(e); if (mod().tapFire && e.pointerType !== 'touch') press('fire'); }   // a mouse click fires; a finger aims by dragging and fires with the FIRE button
   });
+  const onReels = e => { const m = mod(), r = cv.getBoundingClientRect(); return !!(m && m.inReels && r.width && m.inReels((e.clientX - r.left) / r.width * cv.width, (e.clientY - r.top) / r.height * cv.height)); };
   const point = e => {
     const r = cv.getBoundingClientRect(), run = runOf(); if (!run || run.phase !== 'floor' || !r.width) return;
     const x = (e.clientX - r.left) / r.width * cv.width, y = (e.clientY - r.top) / r.height * cv.height;
     if (mod().aimAt) S.arcadeAct(st(), 'aimat', [x, y]); else S.arcadeAct(st(), 'point', x - W / 2);
   };
-  addEventListener('pointermove', e => { if (ui.on && (ui.drag || (e.pointerType === 'mouse' && e.target === cv))) point(e); });   // the launcher follows a mouse that only hovers
+  addEventListener('pointermove', e => { if (ui.on && (ui.drag || (e.pointerType === 'mouse' && e.target === cv && !mod().clickPoint))) point(e); });   // the launcher follows a mouse that only hovers
   const up = () => { ui.drag = false; ui.held = []; };
   addEventListener('pointerup', up); addEventListener('pointercancel', up); addEventListener('blur', up);
   root.addEventListener('mousedown', e => { if (e.target.closest('.arc-b, .arc-mini, .arc-card, .arc-tab, .arc-chip')) e.preventDefault(); });   // a pressed button never takes keyboard focus
@@ -582,6 +589,7 @@ export function initArcadeUI(env) {
     const k = e.key.toLowerCase(); if (k === 'escape') { if (!e.repeat) close(); return; }
     const spec = ui.spec || [], hold = spec.find(b => b.hold && b.keys && b.keys.includes(k));
     if (hold) { const d = hold.hold; if (!ui.held.includes(d)) ui.held.push(d); return; }
+    const pk = mod().keys && mod().keys[k], pr = runOf(); if (pk && pr && pr.phase === 'floor') { if (!e.repeat) act(pk[0], pk[1]); return; }   // Seed Reels: the arrow keys pick a reel
     if (e.repeat) return;
     if (k === ' ' || k === 'enter') { const b = spec.find(b => b.primary && !b.disabled); if (b) { press(b.id, undefined); const n = padEl.children[spec.indexOf(b)]; if (n) sq(n); } return; }
     const b = spec.find(b => b.keys && b.keys.includes(k) && !b.disabled); if (b) { press(b.id, undefined); const n = padEl.children[spec.indexOf(b)]; if (n) sq(n); }
@@ -596,9 +604,9 @@ export function initArcadeUI(env) {
     if (e.what === 'prize') return;
     env.save();
     if (e.what === 'end') {
-      if (e.first) { toast(`${BUILDINGS[e.cab].label} cleared! Bonus for good: ${ARCADE_BONUS[e.cab].text}.`, 7000, 3); A.ui('levelup'); flash(); }
+      if (e.first) { toast(t('arcade.toast.cleared', {name: BUILDINGS[e.cab].label, bonus: ARCADE_BONUS[e.cab].text}), 7000, 3); A.ui('levelup'); flash(); }
       else if (e.won) { A.ui('goal'); snd('pp_arc_boss', 1, 1); flash(); } else A.ui(e.payout > 0 ? 'buy' : 'deny');
-      if (e.payout > 0) toast(`The cabinet paid ${fmt(e.payout)} coins.`);
+      if (e.payout > 0) toast(t('arcade.toast.paid', {n: fmt(e.payout)}));
     }
   }
   // The 3D farm under the cabinet: main.js draws it only while worldFrame() says yes (until the picture is taken), then snapWorld() takes the picture and takes the canvas out of the page.

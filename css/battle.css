@@ -45,12 +45,12 @@ html.bt-on #help,html.bt-on #lvl,html.bt-on #tut,html.bt-on #tip,html.bt-on #ban
 .bt-plate.can{cursor:pointer;background:var(--hov);box-shadow:inset 0 0 0 2px var(--gold),0 0 0 2px var(--gold),0 0 0 4px var(--line),0 6px 0 4px #0003}
 .bt-plate.can:active{transform:translateY(2px)}
 .bt-foes{position:absolute;top:84px;right:20px;display:flex;gap:12px;align-items:flex-start}
-.bt-plate.foe{width:156px}
+.bt-plate.foe{width:auto;min-width:156px;max-width:280px}
 
 /* the field layer: intent chips, hit zones, floating numbers (positions in % of the screen, set from the 3D camera) */
 .bt-field{position:absolute;inset:0;pointer-events:none}
 .bt-hit{position:absolute;pointer-events:none;background:none}
-.bt-hit.can{pointer-events:auto;cursor:pointer;outline:2px dashed var(--gold);outline-offset:2px}
+.bt-hit.can{pointer-events:auto;cursor:pointer;box-shadow:0 0 0 2px var(--gold)}
 .bt-in{position:absolute;display:flex;align-items:center;gap:4px;padding:2px 6px 2px 2px;color:#fff;background:#3e2a1fdd;box-shadow:0 0 0 2px var(--line);text-shadow:2px 0 #000,-2px 0 #000,0 2px #000,0 -2px #000}
 .bt-float,.bt-spark{position:absolute;display:flex;align-items:center;gap:4px;white-space:nowrap;pointer-events:none}
 .bt-float{font:16px/20px var(--f-body);color:#fff;text-shadow:2px 0 #000,-2px 0 #000,0 2px #000,0 -2px #000}
@@ -84,7 +84,7 @@ html.bt-on #help,html.bt-on #lvl,html.bt-on #tut,html.bt-on #tip,html.bt-on #ban
 .bt-row{display:flex;gap:8px}
 .bt-row .tbtn{flex:1;justify-content:center;margin-top:0;min-height:44px}
 .bt-row .tbtn span{justify-content:center}
-.bt.busy .bt-moves,.bt.busy .bt-row{opacity:.55;pointer-events:none}
+.bt.busy .bt-moves,.bt.busy .bt-row .tbtn:not(.bt-flee){opacity:.55;pointer-events:none}   /* FLEE stays usable, so a stuck turn is never a trap */
 .bt-items{position:absolute;left:0;right:0;bottom:calc(100% + 10px);max-height:190px;overflow-y:auto;padding:6px 8px 8px;z-index:2}
 .bt-items .tbtn{min-height:44px;margin-top:6px}.bt-items .tbtn:first-child{margin-top:0}
 .bt-items .tbtn .c{display:flex;gap:8px;color:var(--soft)}.bt-items .tbtn .c b{color:var(--ink)}
@@ -113,12 +113,13 @@ html.mq-narrow .bt-plate.foe{flex:1;width:auto}
 html.mq-narrow .bt-plate{padding:4px 6px 6px}
 html.mq-narrow .bt-cmd{grid-template-columns:minmax(0,1fr);gap:8px;bottom:8px;--cw:calc(var(--W) - 16px);padding:8px}
 html.mq-narrow .bt-allies{gap:6px}
+html.mq-narrow .bt-allies .bt-pt{flex-direction:column;align-items:flex-start;gap:0}
 html.mq-narrow .bt-mv{min-height:52px}
 html.mq-narrow .bt-row .tbtn{min-height:48px}
 html.mq-narrow .bt-who{display:none}
 html.mq-land .bt-cmd{grid-template-columns:minmax(0,1fr) minmax(0,1fr);bottom:6px;padding:6px;gap:8px}
-html.mq-land .bt-foes{top:70px;right:8px}
-html.mq-land .bt-plate.foe{width:128px}
+html.mq-land .bt-foes{top:78px;right:8px}
+html.mq-land .bt-plate.foe{width:auto;min-width:128px;max-width:220px}
 html.mq-narrow .bt-in.s1{margin-top:-30px}
 
 /* ---- Sky Route map (js/route-ui.js): a full-screen overlay; the map reads bottom to top, the side strip lists party, bag and boons ---- */
@@ -149,7 +150,7 @@ html.rt-on #help,html.rt-on #lvl,html.rt-on #tut,html.rt-on #tip,html.rt-on #ban
 .rt-n.here{background:var(--cream);box-shadow:inset 0 -4px 0 var(--leaf),0 0 0 2px var(--line),0 0 0 4px var(--leaf2)}
 .rt-n:focus-visible{outline:2px solid var(--gold);outline-offset:4px}
 .rt-here{position:absolute;transform:translate(-50%,calc(-100% - 28px));pointer-events:none}
-.rt-key{display:flex;flex-wrap:wrap;justify-content:center;gap:2px 12px;color:var(--soft)}
+.rt-key{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 12px;color:var(--soft)}
 .rt-k{display:inline-flex;align-items:center;gap:4px}
 .rt-side{display:flex;flex-direction:column;gap:6px;min-height:0;overflow-y:auto;padding:10px;box-sizing:border-box}
 .rt-h{margin-top:4px;color:var(--soft);letter-spacing:2px}.rt-h:first-child{margin-top:0}
@@ -179,7 +180,7 @@ html.rt-on #help,html.rt-on #lvl,html.rt-on #tut,html.rt-on #tip,html.rt-on #ban
 #rtchip{position:fixed;z-index:4;right:12px;top:52px;width:auto;min-height:44px;margin:0;padding:0 12px;white-space:nowrap}#rtchip span{gap:8px}#rtchip[hidden],html.bt-on #rtchip{display:none}
 /* the Battle Ring panel's VOYAGE section and the Journal pages */
 .vy-routes{display:flex;flex-direction:column;gap:4px}
-.vy-heat{display:flex;gap:4px}.vy-heat .tbtn{flex:1;min-width:0;justify-content:center}.vy-heat .tbtn span{justify-content:center}
+.vy-heat{display:flex;flex-wrap:wrap;gap:4px}.vy-heat .tbtn{flex:1 0 36px;min-width:0;justify-content:center}.vy-heat .tbtn span{justify-content:center}
 .vbag,.vmv{display:flex;flex-direction:column;gap:4px}
 .vb{display:flex;align-items:center;gap:6px}.vb .tbtn{flex:none;width:44px;min-width:44px;justify-content:center}
 .vn{display:flex;align-items:center;gap:6px;flex:1;min-width:0}.vq{flex:none;color:var(--soft);font:16px/20px var(--f-small)}
@@ -194,7 +195,7 @@ html.mq-narrow .rt-title{font-size:16px}
 html.mq-narrow .rt-main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:6px}
 html.mq-narrow .rt-side{order:-1;max-height:176px;padding:6px}
 html.mq-narrow .rt-party{flex-direction:row;gap:4px}
-html.mq-narrow .rt-pl{flex:1;min-width:0;flex-direction:column;align-items:stretch;gap:2px;padding:4px}
+html.mq-narrow .rt-pl{flex:1;min-width:0;flex-direction:column;align-items:stretch;gap:4px;padding:4px}
 html.mq-narrow .rt-pl .px{align-self:center}
 html.mq-narrow .rt-bag,html.mq-narrow .rt-boons{flex-direction:row;flex-wrap:wrap}
 html.mq-narrow .rt-it em{display:none}
@@ -203,4 +204,5 @@ html.mq-narrow .rt-map{margin:34px 26px 4px}
 html.mq-narrow .rt-moves{grid-template-columns:1fr}
 html.mq-narrow #rtchip{top:auto;bottom:72px;right:8px}
 html.mq-land .rt-main{grid-template-columns:minmax(0,1fr) 230px}
+html.mq-land .rt-mapw{overflow-y:auto}html.mq-land .rt-map{flex:none;min-height:600px}   /* a short screen scrolls the map; squeezed, the stops would sit on top of each other */
 html.mq-narrow .rt-bar .tbtn{padding:0 8px}

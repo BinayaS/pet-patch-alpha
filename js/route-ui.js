@@ -15,12 +15,12 @@ import {PET_BATTLE, MOVES, TYPES, CREATURES, HELD} from './battle-data.js';
 import {ITEM_DESC} from './data.js';
 import {ROW, sheetOf} from './arena.js';
 import {iconCanvas} from './view.js';
+import {t as T, has} from './text.js';
 
 // battleui8.png cells (art/battleui8/NOTES.md)
 const IC = {wild: 28, elite: 29, camp: 30, shop: 31, event: 32, forage: 33, rival: 34, keeper: 35, here: 36, acorn: 37, ribbon: 38, badge: 39, pep: 27};
-const KIND = {wild: ['Wild battle', 'Wild creatures stand in the way.'], elite: ['Rival', 'A trainer with a small team. Better loot.'], camp: ['Camp', 'Heal, train or change moves. The pets can fly home from here.'],
-  shop: ['Pedlar', 'Brews and scrolls for Acorns.'], event: ['Event', 'A short scene with a choice.'], forage: ['Forage', 'Farm items to take home.'], keeper: ['Keeper', 'The boss of the route.']};
 const KIND_ORDER = ['wild', 'elite', 'camp', 'shop', 'event', 'forage', 'keeper'];
+const KIND = Object.fromEntries(KIND_ORDER.map(k => [k, [T('route.kind.' + k + '.name'), T('route.kind.' + k + '.desc')]]));
 const TYPE_COL = {leaf: '#5fa044', water: '#3f86d8', fire: '#e0702a', ground: '#a06c36', stone: '#858b99', sky: '#6bb8e8', steel: '#9aa6b6', bug: '#8fbc32', fairy: '#e27eba', night: '#6b4c9c'};
 const ROUTE_ALIAS = {mossy: 'hollow'};   // battle-data.js calls the first route "mossy"
 const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -61,15 +61,14 @@ const act = fn => { fn(); C.save(); };
 // ============ the Battle Ring's VOYAGE section ============
 function itemFact(d) {
   const f = [];
-  if (d.heal) f.push('Heals ' + Math.round(d.heal * 100) + '% HP');
-  if (d.revive) f.push('Revives at ' + Math.round(d.revive * 100) + '% HP');
-  if (d.pep) f.push('+' + d.pep + ' Pep');
-  if (d.cure) f.push('Cures a status');
-  if (d.dmg) f.push(d.dmg + ' ' + d.type + ' damage to all foes' + (d.status ? ', may ' + d.status : ''));
-  return f.join('. ') + '.';
+  if (d.heal) f.push(T('route.ui.fact.heal', {n: Math.round(d.heal * 100)}));
+  if (d.revive) f.push(T('route.ui.fact.revive', {n: Math.round(d.revive * 100)}));
+  if (d.pep) f.push(T('route.ui.fact.pep', {n: d.pep}));
+  if (d.cure) f.push(T('route.ui.fact.cure'));
+  if (d.dmg) f.push(T(d.status ? 'route.ui.fact.dmg_status' : 'route.ui.fact.dmg', {n: d.dmg, type: d.type, status: d.status}));
+  return T('route.ui.facts', {list: f.join(T('route.ui.fact.sep'))});
 }
-const PROBLEM = {ring: 'Build the Battle Ring first.', run: 'A Sky Route run is on.', pets: 'No pet can fight right now.',
-  route: 'That route is not open.', party: 'A run takes 1 to 3 pets that can fight.', bag: 'The bag holds up to ' + RUN.bag + ' brews.', meal: 'That meal is not available.'};
+const problem = k => has('route.ui.problem.' + k) ? T('route.ui.problem.' + k, {n: RUN.bag}) : '';
 function panel(s) {
   const run = s.battle.run, routes = V.routes(s), cands = V.candidates(s), pr = V.voyageProblem(s);
   if (!U.pick.route || !routes.some(r => r.id === U.pick.route && r.playable && r.unlocked)) U.pick.route = (routes.find(r => r.playable && r.unlocked) || {}).id || null;
@@ -81,40 +80,40 @@ function panel(s) {
   if (U.pick.meal && !stock(U.pick.meal)) U.pick.meal = null;
   const stall = stallHtml(s);
   const key = ['v', run ? 'run' : '', pr, U.pick.route, U.pick.heat, heatOpen, U.pick.party.join(), U.pick.bag.join(), U.pick.meal, Object.keys(BREW_ITEMS).concat(Object.keys(MEALS)).map(stock).join(), stall.key, cands.map(c => c.id + c.kind + c.level + c.can + (c.sore ? Math.ceil(c.sore / 30) : 0)).join(), s.battle.badges.join()].join('~');
-  let h = '<div class="hd"><span>VOYAGE</span></div>';
+  let h = `<div class="hd"><span>${T('route.ui.voyage')}</span></div>`;
   if (run) {
     const v = rv();
-    return {key, html: h + `<div class="itext">${esc(v.name)}: row ${Math.max(0, v.row + 1)} of ${v.rows}. The pets are away on the Sky Route.</div>`
-      + btn('data-vresume="1"', '<span>BACK TO THE MAP</span>') + stall.html};
+    return {key, html: h + `<div class="itext">${T('route.ui.away', {name: esc(v.name), row: Math.max(0, v.row + 1), rows: v.rows})}</div>`
+      + btn('data-vresume="1"', `<span>${T('route.ui.back_to_map')}</span>`) + stall.html};
   }
   h += '<div class="vy-routes">' + routes.map(r => {
     const lock = !r.unlocked || !r.playable;
-    return btn(`data-vroute="${r.id}"`, `<span>${badgeI(r.badge)}${esc(r.name.toUpperCase())}</span><span class="c">${r.owned ? 'BADGE' : !r.playable ? 'SOON' : lock ? 'LOCKED' : ''}</span>`, {on: U.pick.route === r.id, dis: lock});
+    return btn(`data-vroute="${r.id}"`, `<span>${badgeI(r.badge)}${esc(r.name.toUpperCase())}</span><span class="c">${r.owned ? T('route.ui.badge') : !r.playable ? T('route.ui.soon') : lock ? T('route.ui.locked') : ''}</span>`, {on: U.pick.route === r.id, dis: lock});
   }).join('') + '</div>';
   const rt = U.pick.route && ROUTES[U.pick.route];
-  if (rt) h += `<div class="itext small">${esc(rt.name)}: wild creatures level ${rt.wild[0]} to ${rt.wild[1]}. The Keeper holds the ${esc(BADGES[rt.badge].name)}: ${esc(BADGES[rt.badge].text.toLowerCase())}.</div>`;
+  if (rt) h += `<div class="itext small">${T('route.ui.route_info', {route: esc(rt.name), lo: rt.wild[0], hi: rt.wild[1], badge: esc(BADGES[rt.badge].name), buff: esc(BADGES[rt.badge].text.toLowerCase())})}</div>`;
   if (heatOpen > 0) {
-    h += `<div class="hd"><span>HEAT</span></div><div class="vy-heat">` + Array.from({length: heatOpen + 1}, (_, i) => btn(`data-vheat="${i}"`, `<span>${i}</span>`, {on: U.pick.heat === i})).join('') + '</div>'
-      + '<div class="itext small">Each Heat level makes the foes 2 levels stronger and adds an elite rival. The route pays 20% more Acorns, and the Keeper gives 1 more Ribbon.</div>';
+    h += `<div class="hd"><span>${T('route.ui.heat')}</span></div><div class="vy-heat">` + Array.from({length: heatOpen + 1}, (_, i) => btn(`data-vheat="${i}"`, `<span>${i}</span>`, {on: U.pick.heat === i})).join('') + '</div>'
+      + `<div class="itext small">${T('route.ui.heat_info')}</div>`;
   }
-  h += '<div class="jobs">' + (cands.map(c => btn(`data-vpet="${c.id}"`, `<span>${crit(c.kind)}${esc(c.name.toUpperCase())} FIGHT LV ${c.level}</span>`
-    + (c.why === 'sore' ? `<span class="c">SORE ${C.secs(c.sore)}</span>` : c.why ? '<span class="c">BUSY</span>' : ''), {on: U.pick.party.includes(c.id), dis: !c.can})).join('') || '<div class="itext">No pets that can fight yet.</div>') + '</div>';
+  h += '<div class="jobs">' + (cands.map(c => btn(`data-vpet="${c.id}"`, `<span>${crit(c.kind)}${T('route.ui.pet_fight', {name: esc(c.name.toUpperCase()), level: c.level})}</span>`
+    + (c.why === 'sore' ? `<span class="c">${T('route.ui.sore', {time: C.secs(c.sore)})}</span>` : c.why ? `<span class="c">${T('route.ui.busy')}</span>` : ''), {on: U.pick.party.includes(c.id), dis: !c.can})).join('') || `<div class="itext">${T('route.ui.no_fighters')}</div>`) + '</div>';
   h += bagHtml(s);
   const why = pr || (!U.pick.party.length ? 'party' : null) || V.startProblem(s, {route: ROUTE_ALIAS[U.pick.route] || U.pick.route, petIds: U.pick.party, bag: U.pick.bag, meal: U.pick.meal});
-  h += btn('data-vstart="1"', `<span>START THE RUN</span><span class="c">${U.pick.party.length}/3</span>`, {dis: !!why});
-  h += `<div class="itext small">${why ? PROBLEM[why] || '' : 'The pets are away from the farm until the run ends.'}</div>`;
+  h += btn('data-vstart="1"', `<span>${T('route.ui.start_run')}</span><span class="c">${U.pick.party.length}/3</span>`, {dis: !!why});
+  h += `<div class="itext small">${why ? problem(why) : T('route.ui.start_note')}</div>`;
   return {key, html: h + stall.html};
 }
 // the bag (farm brews, up to RUN.bag) and the trail meal for the next run
 function bagHtml(s) {
   const n = id => s.items[id] || 0, inBag = id => U.pick.bag.filter(x => x === id).length;
   const brews = Object.keys(BREW_ITEMS).filter(id => n(id) > 0), meals = Object.keys(MEALS).filter(id => n(id) > 0);
-  let h = `<div class="hd"><span>BAG ${U.pick.bag.length}/${RUN.bag}</span></div>`;
-  if (!brews.length) h += '<div class="itext small">No brews in storage. The Cauldron makes them.</div>';
+  let h = `<div class="hd"><span>${T('route.ui.bag', {n: U.pick.bag.length, max: RUN.bag})}</span></div>`;
+  if (!brews.length) h += `<div class="itext small">${T('route.ui.no_brews')}</div>`;
   else h += '<div class="vbag">' + brews.map(id => `<div class="vb"><span class="vn">${C.itemIco(id, 20)}${esc(BREW_ITEMS[id].name.toUpperCase())}</span><span class="vq">${inBag(id)}/${n(id)}</span>`
     + btn(`data-vbag="${id}" data-vd="-1"`, '<span>-</span>', {dis: !inBag(id)}) + btn(`data-vbag="${id}" data-vd="1"`, '<span>+</span>', {dis: inBag(id) >= n(id) || U.pick.bag.length >= RUN.bag}) + '</div>').join('') + '</div>';
-  h += '<div class="hd"><span>TRAIL MEAL</span></div>';
-  if (!meals.length) h += '<div class="itext small">No meals in storage. The Kitchen cooks them.</div>';
+  h += `<div class="hd"><span>${T('route.ui.trail_meal')}</span></div>`;
+  if (!meals.length) h += `<div class="itext small">${T('route.ui.no_meals')}</div>`;
   else h += '<div class="vy-routes">' + meals.map(id => btn(`data-vmeal="${id}"`, `<span>${C.itemIco(id, 20)}${esc(MEALS[id].name.toUpperCase())} ${n(id)}</span><span class="c">${esc(MEALS[id].text.toUpperCase())}</span>`, {on: U.pick.meal === id})).join('') + '</div>';
   return h;
 }
@@ -122,22 +121,22 @@ function bagHtml(s) {
 function stallHtml(s) {
   if (!C.S.ribbonStallOpen(s)) return {key: 'x', html: ''};
   const rows = RIBBON_STALL_ORDER.map(id => [id, C.S.ribbonProblem(s, id)]);
-  const html = `<div class="hd"><span>RIBBON STALL</span><span class="vrb">${ui(IC.ribbon, false)}${s.battle.ribbons}</span></div><div class="vy-routes">` + rows.map(([id, why]) => {
+  const html = `<div class="hd"><span>${T('route.ui.ribbon_stall')}</span><span class="vrb">${ui(IC.ribbon, false)}${s.battle.ribbons}</span></div><div class="vy-routes">` + rows.map(([id, why]) => {
     const it = RIBBON_STALL[id];
-    return btn(`data-vstall="${id}"`, `<span>${it.kind === 'item' ? C.itemIco(it.item, 20) : ''}${esc(it.name.toUpperCase())}</span><span class="c">${why === 'owned' ? 'OWNED' : ui(IC.ribbon, false) + it.cost}</span>`, {dis: !!why});
+    return btn(`data-vstall="${id}"`, `<span>${it.kind === 'item' ? C.itemIco(it.item, 20) : ''}${esc(it.name.toUpperCase())}</span><span class="c">${why === 'owned' ? T('route.ui.owned') : ui(IC.ribbon, false) + it.cost}</span>`, {dis: !!why});
   }).join('') + '</div>';
   return {key: s.battle.ribbons + rows.map(r => r[1]).join(), html};
 }
 // facts for a held item: its description, then what it does in battle
 function heldFact(id) {
   const h = HELD[id], k = [];
-  if (h.charm) k.push(cap(h.charm) + ' moves hit 20% harder');
-  if (h.guard) k.push('Guard x' + h.guard);
-  if (h.speed) k.push('Speed x' + h.speed);
-  if (h.pips2) k.push('The first weakness hit removes 2 pips');
-  if (h.survive) k.push('Once per battle, lives at 1 HP instead of a KO');
-  if (h.crop) k.push('Heals ' + Math.round(h.crop * 100) + '% once at half HP, then is used up');
-  return (ITEM_DESC[id] ? ITEM_DESC[id] + ' ' : '') + k.join('. ') + '.';
+  if (h.charm) k.push(T('route.ui.held.charm', {type: cap(h.charm)}));
+  if (h.guard) k.push(T('route.ui.held.guard', {n: h.guard}));
+  if (h.speed) k.push(T('route.ui.held.speed', {n: h.speed}));
+  if (h.pips2) k.push(T('route.ui.held.pips2'));
+  if (h.survive) k.push(T('route.ui.held.survive'));
+  if (h.crop) k.push(T('route.ui.held.crop', {n: Math.round(h.crop * 100)}));
+  return (ITEM_DESC[id] ? ITEM_DESC[id] + ' ' : '') + T('route.ui.facts', {list: k.join(T('route.ui.fact.sep'))});
 }
 // the pet sheet's battle part: held slot, battle types and the 4 moves (read-only; moves change at camps)
 function pet(s, a) {
@@ -146,12 +145,12 @@ function pet(s, a) {
   const c = V.candidates(s).find(x => x.id === a.id), mv = c ? c.moves : [];
   const [cl, cx, cn] = C.S.combatLevelInfo(a);
   const key = [cl, Math.floor(cx), a.hold, held.map(id => id + s.items[id]).join(), mv.join(), a.mode === 'away'].join('~');
-  let h = `<div class="hd"><span>FIGHT LV ${cl}</span><i class="hn">${cn ? `${Math.floor(cx)}/${cn} XP` : 'MAX'}</i></div><div class="irow"><span>${ui(IC.pep, false)}</span>${bar(cn ? cx / cn : 1)}</div><div class="hd"><span>HELD</span></div>`;
-  if (a.hold) h += `<div class="itext small">${esc(heldFact(a.hold))}</div>` + btn(`data-vhold="-" data-id="${a.id}"`, `<span>${C.itemIco(a.hold, 20)}${esc(HELD[a.hold].name.toUpperCase())}</span><span class="c">TAKE OFF</span>`, {on: true, dis: a.mode === 'away'});
-  else h += '<div class="itext small">Holds nothing.</div>';
-  if (held.length) h += '<div class="vy-routes">' + held.map(id => btn(`data-vhold="${id}" data-id="${a.id}"`, `<span>${C.itemIco(id, 20)}${esc(HELD[id].name.toUpperCase())} ${s.items[id]}</span><span class="c">${a.hold ? 'SWAP' : 'GIVE'}</span>`, {dis: a.mode === 'away'})).join('') + '</div>';
-  h += `<div class="hd"><span>BATTLE</span><span class="vrb">${pb.types.map(typeI).join('')}</span></div><div class="vmv">` + mv.map(id => { const m = MOVES[id];
-    return `<div class="vm"><span class="vn">${typeI(m.type)}${esc(m.name.toUpperCase())}</span><span class="vq">${m.power ? 'POW ' + m.power : 'KNACK'}</span></div>`; }).join('') + '</div>';
+  let h = `<div class="hd"><span>${T('route.ui.fight_lv', {n: cl})}</span><i class="hn">${cn ? T('route.ui.xp_of', {xp: Math.floor(cx), need: cn}) : T('route.ui.max')}</i></div><div class="irow"><span>${ui(IC.pep, false)}</span>${bar(cn ? cx / cn : 1)}</div><div class="hd"><span>${T('route.ui.held_hd')}</span></div>`;
+  if (a.hold) h += `<div class="itext small">${esc(heldFact(a.hold))}</div>` + btn(`data-vhold="-" data-id="${a.id}"`, `<span>${C.itemIco(a.hold, 20)}${esc(HELD[a.hold].name.toUpperCase())}</span><span class="c">${T('route.ui.take_off')}</span>`, {on: true, dis: a.mode === 'away'});
+  else h += `<div class="itext small">${T('route.ui.holds_nothing')}</div>`;
+  if (held.length) h += '<div class="vy-routes">' + held.map(id => btn(`data-vhold="${id}" data-id="${a.id}"`, `<span>${C.itemIco(id, 20)}${esc(HELD[id].name.toUpperCase())} ${s.items[id]}</span><span class="c">${a.hold ? T('route.ui.swap') : T('route.ui.give')}</span>`, {dis: a.mode === 'away'})).join('') + '</div>';
+  h += `<div class="hd"><span>${T('route.ui.battle_hd')}</span><span class="vrb">${pb.types.map(typeI).join('')}</span></div><div class="vmv">` + mv.map(id => { const m = MOVES[id];
+    return `<div class="vm"><span class="vn">${typeI(m.type)}${esc(m.name.toUpperCase())}</span><span class="vq">${m.power ? T('route.ui.pow', {n: m.power}) : T('route.ui.knack')}</span></div>`; }).join('') + '</div>';
   return {key, html: h};
 }
 function panelClick(d) {
@@ -160,7 +159,7 @@ function panelClick(d) {
   if (d.vheat) { U.pick.heat = +d.vheat; C.A.ui('click'); return true; }
   if (d.vpet) {
     const id = +d.vpet, i = U.pick.party.indexOf(id);
-    if (i >= 0) U.pick.party.splice(i, 1); else if (U.pick.party.length < 3) U.pick.party.push(id); else C.toast('A run takes up to 3 pets.');
+    if (i >= 0) U.pick.party.splice(i, 1); else if (U.pick.party.length < 3) U.pick.party.push(id); else C.toast(T('route.ui.max_pets'));
     C.A.ui('click'); return true;
   }
   if (d.vbag) {
@@ -184,7 +183,7 @@ function panelClick(d) {
 function start(o) {
   const s = sv(); o = {...o, route: ROUTE_ALIAS[o.route] || o.route};
   const why = V.startProblem(s, o);
-  if (why) { C.A.ui('deny'); C.toast(PROBLEM[why] || 'The run cannot start.'); return false; }
+  if (why) { C.A.ui('deny'); C.toast(problem(why) || T('route.ui.cannot_start')); return false; }
   V.startRun(s, o); U.pick.party = []; U.pick.bag = []; U.pick.meal = null; U.pick.heat = 0; U.notice = U.sub = U.sel = U.end = null; C.save(); C.A.ui('buy');
   open(); return true;
 }
@@ -216,7 +215,7 @@ function chip() {
     c = document.createElement('button'); c.id = 'rtchip'; c.className = 'tbtn'; document.body.appendChild(c);
     c.addEventListener('click', () => { C.A.ui('click'); resume(); });
   }
-  const html = `<span>${ui(IC.here)}SKY ROUTE</span>`;
+  const html = `<span>${ui(IC.here)}${T('route.ui.sky_route')}</span>`;
   if (c.k !== html) { c.k = html; c.innerHTML = html; }
   c.hidden = false;
 }
@@ -239,13 +238,13 @@ function render() {
   const route = v ? v.route : null;
   const bar = $('.rt-bar'), map = $('.rt-map'), side = $('.rt-side'), key = $('.rt-key');
   if (v) {
-    bar.innerHTML = `<button class="tbtn" data-a="farm"><span>FARM</span></button><span class="rt-title">${esc(v.name.toUpperCase())}</span>`
+    bar.innerHTML = `<button class="tbtn" data-a="farm"><span>${T('route.ui.farm')}</span></button><span class="rt-title">${esc(v.name.toUpperCase())}</span>`
       + `<span class="rt-cur">${ui(IC.acorn)}<b>${v.acorns}</b></span><span class="rt-cur">${ui(IC.ribbon)}<b>${v.ribbons}</b></span>`
-      + btn('data-a="fly"', '<span>FLY HOME</span>', {dis: !canFly(v)});
+      + btn('data-a="fly"', `<span>${T('route.ui.fly_home')}</span>`, {dis: !canFly(v)});
     map.innerHTML = mapHtml(v);
     key.innerHTML = KIND_ORDER.map(k => `<span class="rt-k">${ui(IC[k])}${KIND[k][0].toUpperCase()}</span>`).join('');
     side.innerHTML = sideHtml(v);
-  } else { bar.innerHTML = '<span class="rt-title">SKY ROUTE</span>'; map.innerHTML = ''; key.innerHTML = ''; side.innerHTML = ''; }
+  } else { bar.innerHTML = `<span class="rt-title">${T('route.ui.sky_route')}</span>`; map.innerHTML = ''; key.innerHTML = ''; side.innerHTML = ''; }
   modal(v);
 }
 const canFly = v => !v.over && v.at !== null && v.map && nodeKindAt(v, v.at) === 'camp' && (!v.pending || v.pending.kind === 'camp');
@@ -264,7 +263,7 @@ function mapHtml(v) {
   const nodes = [...rows.flat(), v.map.keeper];
   for (const n of nodes) {
     const p = P[n.id], can = canPick && reach.has(n.id), here = v.at === n.id, past = !can && !here && n.row <= v.row && v.at !== null;
-    const label = KIND[n.kind][0] + ': ' + KIND[n.kind][1];
+    const label = T('route.ui.node_label', {name: KIND[n.kind][0], desc: KIND[n.kind][1]});
     h += `<button class="rt-n ${n.kind}${can ? ' can' : ''}${here ? ' here' : ''}${past ? ' past' : ''}${n.kind === 'keeper' ? ' big' : ''}" data-node="${n.id}" style="left:${p.x}%;top:${p.y}%"${can ? '' : ' disabled'} title="${label}" aria-label="${label}">${ui(IC[n.kind])}</button>`;
   }
   const hp = v.at === null ? {x: 50, y: 100 - 0.2 / (L + 0.55) * 100} : P[v.at];
@@ -274,14 +273,14 @@ function mapHtml(v) {
 function sideHtml(v) {
   const party = v.party.map(p => {
     const hp = p.ko ? 0 : Math.round(p.hpf * p.max);
-    return `<div class="rt-pl${p.ko ? ' ko' : ''}">${crit(p.kind)}<span class="rt-pn"><span class="bt-pt"><span class="bt-nm">${esc(p.name)}</span><em class="bt-lv">Lv${p.level}</em></span>${bar(p.ko ? 0 : p.hpf)}<em class="bt-hv">${p.ko ? 'KO' : hp + '/' + p.max}</em></span></div>`;
+    return `<div class="rt-pl${p.ko ? ' ko' : ''}">${crit(p.kind)}<span class="rt-pn"><span class="bt-pt"><span class="bt-nm">${esc(p.name)}</span><em class="bt-lv">${T('route.ui.lv', {n: p.level})}</em></span>${bar(p.ko ? 0 : p.hpf)}<em class="bt-hv">${p.ko ? T('route.ui.ko') : hp + '/' + p.max}</em></span></div>`;
   }).join('');
-  const bag = v.bag.length ? v.bag.map(b => `<span class="rt-it" title="${esc(itemFact(b))}">${esc(b.name)}</span>`).join('') : '<span class="rt-none">Empty</span>';
-  const boons = v.boons.length ? v.boons.map(b => `<span class="rt-it" title="${esc(b.text)}">${esc(b.name)}<em>${esc(b.text)}</em></span>`).join('') : '<span class="rt-none">None yet</span>';
-  return `<div class="rt-h">PARTY</div><div class="rt-party">${party}</div>`
-    + `<div class="rt-h">BAG ${v.bag.length}/${RUN.bag}</div><div class="rt-bag">${bag}</div>`
-    + `<div class="rt-h">BOONS</div><div class="rt-boons">${boons}</div>`
-    + (v.scrolls ? `<div class="rt-h">MOVE SCROLLS ${v.scrolls}</div>` : '');
+  const bag = v.bag.length ? v.bag.map(b => `<span class="rt-it" title="${esc(itemFact(b))}">${esc(b.name)}</span>`).join('') : `<span class="rt-none">${T('route.ui.empty')}</span>`;
+  const boons = v.boons.length ? v.boons.map(b => `<span class="rt-it" title="${esc(b.text)}">${esc(b.name)}<em>${esc(b.text)}</em></span>`).join('') : `<span class="rt-none">${T('route.ui.none_yet')}</span>`;
+  return `<div class="rt-h">${T('route.ui.party')}</div><div class="rt-party">${party}</div>`
+    + `<div class="rt-h">${T('route.ui.bag', {n: v.bag.length, max: RUN.bag})}</div><div class="rt-bag">${bag}</div>`
+    + `<div class="rt-h">${T('route.ui.boons')}</div><div class="rt-boons">${boons}</div>`
+    + (v.scrolls ? `<div class="rt-h">${T('route.ui.scrolls', {n: v.scrolls})}</div>` : '');
 }
 
 // ============ panels over the map ============
@@ -297,33 +296,33 @@ function modal(v) {
 }
 const head = t => `<h2 class="rt-ph">${esc(t)}</h2>`;
 function campHtml(v) {
-  if (U.sub === 'train') return head('TRAIN') + `<div class="rt-d">One pet gets ${RUN.camp.train} XP.</div>` + v.party.map(p => btn(`data-a="train" data-id="${p.id}"`, `<span>${crit(p.kind)}${esc(p.name.toUpperCase())}</span><span class="c">LV ${p.level}</span>`)).join('') + btn('data-a="sub0"', '<span>BACK</span>');
+  if (U.sub === 'train') return head(T('route.ui.train')) + `<div class="rt-d">${T('route.ui.train_one', {n: RUN.camp.train})}</div>` + v.party.map(p => btn(`data-a="train" data-id="${p.id}"`, `<span>${crit(p.kind)}${esc(p.name.toUpperCase())}</span><span class="c">${T('route.ui.lv_up', {n: p.level})}</span>`)).join('') + btn('data-a="sub0"', `<span>${T('route.ui.back')}</span>`);
   if (U.sub === 'moves') return movesHtml(v);
-  return head('CAMP') + `<div class="rt-d">A quiet islet with a fire and a tent.</div>`
-    + btn('data-a="heal"', `<span>REST</span><span class="c">+${RUN.camp.heal * 100}% HP</span>`) + `<div class="rt-d small">Everyone heals ${RUN.camp.heal * 100}% of max HP. Pets that are KO get up.</div>`
-    + btn('data-a="sub" data-v="train"', `<span>TRAIN</span><span class="c">+${RUN.camp.train} XP</span>`) + `<div class="rt-d small">One pet of your pick gets ${RUN.camp.train} XP.</div>`
-    + btn('data-a="sub" data-v="moves"', '<span>MOVES</span>') + '<div class="rt-d small">Each pet carries up to 4 of the moves it has learned.</div>'
-    + `<div class="rt-row">${btn('data-a="leave"', '<span>MOVE ON</span>')}${btn('data-a="fly"', '<span>FLY HOME</span>')}</div>`;
+  return head(T('route.ui.camp')) + `<div class="rt-d">${T('route.ui.camp_desc')}</div>`
+    + btn('data-a="heal"', `<span>${T('route.ui.rest')}</span><span class="c">${T('route.ui.rest_hp', {n: RUN.camp.heal * 100})}</span>`) + `<div class="rt-d small">${T('route.ui.rest_info', {n: RUN.camp.heal * 100})}</div>`
+    + btn('data-a="sub" data-v="train"', `<span>${T('route.ui.train')}</span><span class="c">${T('route.ui.train_xp', {n: RUN.camp.train})}</span>`) + `<div class="rt-d small">${T('route.ui.train_info', {n: RUN.camp.train})}</div>`
+    + btn('data-a="sub" data-v="moves"', `<span>${T('route.ui.moves')}</span>`) + `<div class="rt-d small">${T('route.ui.moves_info')}</div>`
+    + `<div class="rt-row">${btn('data-a="leave"', `<span>${T('route.ui.move_on')}</span>`)}${btn('data-a="fly"', `<span>${T('route.ui.fly_home')}</span>`)}</div>`;
 }
 function movesHtml(v) {
   const pet = v.party.find(p => p.id === U.sel) || v.party[0]; U.sel = pet.id;
   const known = PET_BATTLE[pet.kind].learn.filter(([l]) => l <= pet.level).map(([, id]) => id);
-  return head('MOVES') + `<div class="rt-row">${v.party.map(p => btn(`data-a="mpet" data-id="${p.id}"`, `<span>${crit(p.kind)}${esc(p.name.toUpperCase())}</span>`, {on: p.id === pet.id})).join('')}</div>`
-    + `<div class="rt-d small">${pet.moves.length} of 4 moves. A pet keeps at least one move that costs no Pep.</div>`
+  return head(T('route.ui.moves')) + `<div class="rt-row">${v.party.map(p => btn(`data-a="mpet" data-id="${p.id}"`, `<span>${crit(p.kind)}${esc(p.name.toUpperCase())}</span>`, {on: p.id === pet.id})).join('')}</div>`
+    + `<div class="rt-d small">${T('route.ui.moves_count', {n: pet.moves.length})}</div>`
     + '<div class="rt-moves">' + known.map(id => {
       const m = MOVES[id], on = pet.moves.includes(id);
-      return `<button class="bt-mv${on ? ' arm' : ''}" data-a="mv" data-m="${id}" style="--tc:${TYPE_COL[m.type]}"><span class="mt">${typeI(m.type)}</span><span class="mn">${esc(m.name)}</span><span class="mc">${m.pep ? ui(IC.pep, false) + m.pep : ''}</span><span class="mm">${on ? 'PACKED' : 'KNOWN'}</span></button>`;
+      return `<button class="bt-mv${on ? ' arm' : ''}" data-a="mv" data-m="${id}" style="--tc:${TYPE_COL[m.type]}"><span class="mt">${typeI(m.type)}</span><span class="mn">${esc(m.name)}</span><span class="mc">${m.pep ? ui(IC.pep, false) + m.pep : ''}</span><span class="mm">${on ? T('route.ui.packed') : T('route.ui.known')}</span></button>`;
     }).join('') + '</div>'
-    + btn('data-a="movedone"', '<span>DONE</span>');
+    + btn('data-a="movedone"', `<span>${T('route.ui.done')}</span>`);
 }
 function shopHtml(v) {
   const stock = v.pending.stock;
-  return head('PEDLAR') + `<div class="rt-d">${ui(IC.acorn)}${v.acorns} Acorns. Bag ${v.bag.length}/${RUN.bag}.</div>`
+  return head(T('route.ui.pedlar')) + `<div class="rt-d">${ui(IC.acorn)}${T('route.ui.purse', {acorns: v.acorns, n: v.bag.length, max: RUN.bag})}</div>`
     + stock.map((s, i) => {
       const item = s.kind === 'item' ? RUN_ITEMS[s.id] : null, can = !s.sold && v.acorns >= s.price && (!item || v.bag.length < RUN.bag);
-      return btn(`data-a="buy" data-i="${i}"`, `<span>${esc(item ? item.name.toUpperCase() : 'MOVE SCROLL')}</span><span class="c">${s.sold ? 'SOLD' : ui(IC.acorn, false) + s.price}</span>`, {dis: !can})
-        + `<div class="rt-d small">${item ? itemFact(item) : 'A scroll with a new move for a pet.'}</div>`;
-    }).join('') + btn('data-a="leave"', '<span>MOVE ON</span>');
+      return btn(`data-a="buy" data-i="${i}"`, `<span>${esc(item ? item.name.toUpperCase() : T('route.ui.scroll'))}</span><span class="c">${s.sold ? T('route.ui.sold') : ui(IC.acorn, false) + s.price}</span>`, {dis: !can})
+        + `<div class="rt-d small">${item ? itemFact(item) : T('route.ui.scroll_info')}</div>`;
+    }).join('') + btn('data-a="leave"', `<span>${T('route.ui.move_on')}</span>`);
 }
 function eventHtml(v) {
   const e = v.pending;
@@ -331,25 +330,25 @@ function eventHtml(v) {
     + e.choices.map((c, i) => btn(`data-a="ev" data-i="${i}"`, `<span>${esc(c.t.toUpperCase())}</span>`, {dis: v.acorns < c.cost})).join('');
 }
 function boonHtml(v) {
-  return head('PICK A BOON') + '<div class="rt-d">A boon helps until the run ends.</div><div class="rt-boonrow">'
+  return head(T('route.ui.pick_boon')) + `<div class="rt-d">${T('route.ui.boon_info')}</div><div class="rt-boonrow">`
     + v.pendingBoons.map((b, i) => `<button class="tbtn rt-boon" data-a="boon" data-i="${i}"><span>${esc(b.name.toUpperCase())}</span><span class="rt-bt">${esc(b.text)}</span></button>`).join('') + '</div>'
-    + btn('data-a="boonskip"', '<span>SKIP</span>');
+    + btn('data-a="boonskip"', `<span>${T('route.ui.skip')}</span>`);
 }
 function noticeHtml() {
   const n = U.notice;
-  return head(n.title) + (n.text ? `<div class="rt-d">${esc(n.text)}</div>` : '') + (n.html || '') + btn('data-a="ok"', '<span>CONTINUE</span>');
+  return head(n.title) + (n.text ? `<div class="rt-d">${esc(n.text)}</div>` : '') + (n.html || '') + btn('data-a="ok"', `<span>${T('route.ui.continue')}</span>`);
 }
 function endHtml() {
-  const e = U.end, nm = id => esc(U.names[id] || 'Pet'), lv = id => e.levels.find(l => l.id === Number(id));
-  const title = e.won ? 'ROUTE CLEARED' : e.flew ? 'BACK HOME' : 'WIPED OUT', cls = e.won ? 'win' : e.flew ? 'fly' : 'lose';
+  const e = U.end, nm = id => esc(U.names[id] || T('route.ui.pet')), lv = id => e.levels.find(l => l.id === Number(id));
+  const title = e.won ? T('route.ui.cleared') : e.flew ? T('route.ui.back_home') : T('route.ui.wiped'), cls = e.won ? 'win' : e.flew ? 'fly' : 'lose';
   const rows = [];
-  if (e.badge) rows.push(`<div class="rt-badge">${badgeI(e.badge)}<span><b>${esc(BADGES[e.badge].name.toUpperCase())}</b><em>${esc(BADGES[e.badge].text)}.</em></span></div>`);
-  for (const id in e.xp) rows.push(`<div class="bt-rr">${crit((e.party.find(p => p.id === Number(id)) || {}).kind || 'frog')}<span class="n">${nm(id)}</span><span class="x">+${e.xp[id]} XP${lv(id) ? ' · FIGHT LV ' + lv(id).to : ''}</span></div>`);
-  rows.push(`<div class="bt-rr loot">${ui(IC.ribbon)}<span class="n">RIBBONS</span><span class="x">+${e.ribbons}</span></div>`);
+  if (e.badge) rows.push(`<div class="rt-badge">${badgeI(e.badge)}<span><b>${esc(BADGES[e.badge].name.toUpperCase())}</b><em>${T('route.ui.sentence', {text: esc(BADGES[e.badge].text)})}</em></span></div>`);
+  for (const id in e.xp) rows.push(`<div class="bt-rr">${crit((e.party.find(p => p.id === Number(id)) || {}).kind || 'frog')}<span class="n">${nm(id)}</span><span class="x">${lv(id) ? T('route.ui.xp_level', {xp: e.xp[id], level: lv(id).to}) : T('route.ui.xp_gain', {xp: e.xp[id]})}</span></div>`);
+  rows.push(`<div class="bt-rr loot">${ui(IC.ribbon)}<span class="n">${T('route.ui.ribbons')}</span><span class="x">+${e.ribbons}</span></div>`);
   const loot = {}; for (const id of e.loot) loot[id] = (loot[id] || 0) + 1;
-  for (const id in loot) rows.push(`<div class="bt-rr loot">${C.itemIco(id)}<span class="n">${esc(C.itemName(id))}</span><span class="x">x${loot[id]}</span></div>`);
-  const note = e.wipe ? 'The pets are Sore for one day. Half of the loot and Ribbons came home.' : e.flew ? 'Everything came home.' : '';
-  return `<h2 class="rt-ph ${cls}">${title}</h2>` + rows.join('') + (note ? `<div class="rt-d small">${note}</div>` : '') + btn('data-a="endok"', '<span>CONTINUE</span>');
+  for (const id in loot) rows.push(`<div class="bt-rr loot">${C.itemIco(id)}<span class="n">${esc(C.itemName(id))}</span><span class="x">${T('route.ui.times', {n: loot[id]})}</span></div>`);
+  const note = e.wipe ? T('route.ui.note_wipe') : e.flew ? T('route.ui.note_fly') : '';
+  return `<h2 class="rt-ph ${cls}">${title}</h2>` + rows.join('') + (note ? `<div class="rt-d small">${note}</div>` : '') + btn('data-a="endok"', `<span>${T('route.ui.continue')}</span>`);
 }
 
 // ============ clicks ============
@@ -359,7 +358,7 @@ function onClick(ev) {
   if (d.node) {
     const r = V.pick(s, d.node); if (!r) { C.A.ui('deny'); return; }
     C.A.ui('select'); C.save();
-    if (r.kind === 'forage') U.notice = {title: 'FORAGE', text: 'The team gathers farm items for home.', html: '<div class="rt-loot">' + r.loot.map(l => `<span class="rt-lt">${C.itemIco(l.id)}${esc(C.itemName(l.id))} x${l.n}</span>`).join('') + '</div>'};
+    if (r.kind === 'forage') U.notice = {title: T('route.ui.forage'), text: T('route.ui.forage_info'), html: '<div class="rt-loot">' + r.loot.map(l => `<span class="rt-lt">${C.itemIco(l.id)}${T('route.ui.item_times', {item: esc(C.itemName(l.id)), n: l.n})}</span>`).join('') + '</div>'};
     afterAction(); if (r.spec) openFight(); return;
   }
   const a = d.a; if (!a) return;
@@ -382,7 +381,7 @@ function onClick(ev) {
   else if (a === 'buy') { if (!act(() => V.buy(s, +d.i))) { /* refused */ } C.A.ui('buy'); }
   else if (a === 'ev') {
     const e = rv().pending, out = V.eventChoice(s, +d.i); C.save();
-    if (out) U.notice = {title: e.name, text: out.text, html: out.boon ? `<div class="rt-d">You got the ${esc(BOONS[out.boon].name)}: ${esc(BOONS[out.boon].text.toLowerCase())}.</div>` : ''};
+    if (out) U.notice = {title: e.name, text: out.text, html: out.boon ? `<div class="rt-d">${T('route.ui.got_boon', {name: esc(BOONS[out.boon].name), text: esc(BOONS[out.boon].text.toLowerCase())})}</div>` : ''};
   }
   else if (a === 'boon') act(() => V.pickBoon(s, +d.i));
   else if (a === 'boonskip') act(() => V.pickBoon(s, null));
@@ -399,7 +398,7 @@ async function openFight() {
   try {
     const m = await import('./battle-ui.js'), pp = window.__pp;
     const items = () => { const out = {}; for (const b of run.R.bag) { const o = out[b.id] || (out[b.id] = {...RUN_ITEMS[b.id], n: 0}); o.n++; } return out; };
-    const c = await m.openBattle(C.view.renderer, {battle: run.B, route: run.R.route, run: {act: a => V.act(s, a), foeTurn: () => V.foeTurn(s), items, finish: () => V.finishBattle(s)},
+    const c = await m.openBattle(C.view.renderer, {battle: run.B, route: run.R.route, run: {act: a => V.act(s, a), flee: () => V.flee(s), foeTurn: () => V.foeTurn(s), items, finish: () => V.finishBattle(s)},
       onClose() { if (pp) pp.bt = null; opening = false; if (U.on) { C.A.setScene('route'); root.hidden = false; document.documentElement.classList.add('rt-on'); afterAction(); } C.save(); }});
     if (pp) pp.bt = c;
   } catch (e) { console.error('route battle:', e); opening = false; if (U.on) { root.hidden = false; document.documentElement.classList.add('rt-on'); } }
@@ -410,19 +409,19 @@ function journal(s, openPage) {
   const bd = s.battle.badges, g = s.battle.guide, seen = Object.keys(CREATURES).filter(k => g[k] && g[k].seen).length, all = Object.keys(CREATURES).length;
   if (!bd.length && !s.battle.ribbons && !seen && !s.battle.run) return {key: 'jr0', html: ''};
   const key = ['jr', openPage, bd.join(), s.battle.ribbons, JSON.stringify(g)].join('~');
-  let h = `<button class="hd" data-slot="page:badges"><span>${openPage === 'badges' ? '- ' : '+ '}BADGES ${bd.length}/${BADGE_ORDER.length}</span><span>${ui(IC.ribbon)}${s.battle.ribbons}</span></button>`;
+  let h = `<button class="hd" data-slot="page:badges"><span>${openPage === 'badges' ? '- ' : '+ '}${T('route.ui.badges_hd', {n: bd.length, max: BADGE_ORDER.length})}</span><span>${ui(IC.ribbon)}${s.battle.ribbons}</span></button>`;
   if (openPage === 'badges') {
     h += BADGE_ORDER.map(id => {
       const b = BADGES[id], got = bd.includes(id);
-      return `<div class="vj${got ? '' : ' no'}">${badgeI(id)}<span><b>${esc(b.name.toUpperCase())}</b><em>${got ? esc(b.text) + '.' : 'Won from the Keeper of ' + esc(ROUTES[b.route].name) + '.'}</em></span></div>`;
-    }).join('') + `<div class="vj">${ui(IC.ribbon)}<span><b>RIBBONS ${s.battle.ribbons}</b><em>Earned from rivals and Keepers.</em></span></div>`;
+      return `<div class="vj${got ? '' : ' no'}">${badgeI(id)}<span><b>${esc(b.name.toUpperCase())}</b><em>${got ? T('route.ui.sentence', {text: esc(b.text)}) : T('route.ui.won_from', {route: esc(ROUTES[b.route].name)})}</em></span></div>`;
+    }).join('') + `<div class="vj">${ui(IC.ribbon)}<span><b>${T('route.ui.ribbons_n', {n: s.battle.ribbons})}</b><em>${T('route.ui.ribbons_info')}</em></span></div>`;
   }
-  h += `<button class="hd" data-slot="page:guide"><span>${openPage === 'guide' ? '- ' : '+ '}FIELD GUIDE ${seen}/${all}</span></button>`;
+  h += `<button class="hd" data-slot="page:guide"><span>${openPage === 'guide' ? '- ' : '+ '}${T('route.ui.guide_hd', {n: seen, max: all})}</span></button>`;
   if (openPage === 'guide') {
     h += Object.entries(CREATURES).map(([id, c]) => {
       const e = g[id], got = e && e.seen;
-      return `<div class="vj${got ? '' : ' no'}">${got ? crit(id, c.boss) : ui(IC.rival, false)}<span><b>${got ? esc(c.name.toUpperCase()) : '???'}</b>`
-        + `<em>${got ? c.types.map(t => typeI(t)).join('') + ' SEEN ' + e.seen + ' · BEATEN ' + e.beaten : 'Not seen yet.'}</em></span></div>`;
+      return `<div class="vj${got ? '' : ' no'}">${got ? crit(id, c.boss) : ui(IC.rival, false)}<span><b>${got ? esc(c.name.toUpperCase()) : T('route.ui.unknown')}</b>`
+        + `<em>${got ? c.types.map(t => typeI(t)).join('') + T('route.ui.seen_beaten', {seen: e.seen, beaten: e.beaten}) : T('route.ui.not_seen')}</em></span></div>`;
     }).join('');
   }
   return {key, html: h};

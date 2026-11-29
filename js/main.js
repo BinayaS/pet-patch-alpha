@@ -4,8 +4,8 @@
 import {SHEETS, CROPS, ORCHARD, FISH, PETS, TRAIN, ICON, produceArt, EGG_COL, BUILDINGS, BUILD_ORDER, UPGRADES, FOOD_PRICE, WET_FOR,
   MAX_GAP, ITEMS, SKILLS, SKILL_ORDER, PERKS, RECIPES, WORKS, WORK_LABELS, SUB_LABELS, FARMER, LANDS, NEEDS, QUARRY, SAPLING_COST, BUSH_PLANT, TOOLS, TOOL_ORDER, TIERS, toolArt, USES, ITEM_DESC, EXPEDITIONS,
   EXPEDITION_ORDER, MAX_CREW, PET_LV, recipesFor, ORES, BUSHES, FEATURES, CRITTERS, CRITTER_ORDER, DECOR_ORDER, BUILD_TABS, buildCat, ITEM_TABS, itemTab, CHARM, HIVE, FLOWER_COST, CLEAR_COST,
-  NET_ART, FLOWER_ART, DAY, nightness, isNight, ROAD, PLOT_YIELD, CHUNK, UNLOCKS, GRADES, MUTATIONS, MUTATION_ORDER, GREENHOUSE, SOIL, MOOD, STATS, STAT_ORDER, TRAITS, REGROW_G,
-  MASTERY, MASTERY_MARKS, STAR_ART, WS_MADE, WS_MAX, wsSlots, wsSpeed, WAGON, TRADE, TRADE_BY_ID} from './data.js';
+  NET_ART, FLOWER_ART, DAY, nightness, isNight, ROAD, PLOT_YIELD, CHUNK, UNLOCKS, GRADES, MUTATIONS, MUTATION_ORDER, GREENHOUSE, SOIL, MOOD, STATS, STAT_ORDER, TRAITS, REGROW_G, pickN, traitWord, traitText,
+  MASTERY, MASTERY_MARKS, STAR_ART, WS_MADE, WS_MAX, wsSlots, wsSpeed, WAGON, TRADE, TRADE_BY_ID, MAX_LEVEL, FARM_XP} from './data.js';
 import {GOALS, LOG_PAGES, logEntry, checkGoals, goalDone, pageDone, nextGoals} from './goals.js';
 import * as S from './sim.js';
 import * as A from './audio.js';
@@ -17,6 +17,8 @@ import * as V from './voyage.js';
 let RUI = null;   // Sky Routes (js/route-ui.js): the Battle Ring's VOYAGE section, the route map, the Journal's Badges and Field Guide pages
 import {initArcadeUI} from './arcade-ui.js';
 import {createFrameClock} from './frame_clock.js';
+import {t, has} from './text.js';
+const td = (prefix, key, vars) => t(prefix + key, vars);   // a key made from a prefix and a variable part (the key check reads only whole literal keys)
 import {CHANGELOG} from './changelog.js';
 import {initLandMap} from './landmap.js';
 
@@ -28,8 +30,8 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.29.2';
-const VER_LABEL = 'PRE-ALPHA ' + VERSION;   // what the player sees (HUD and title); VERSION itself stays a plain version string
+const VERSION = 'v1.30.0';
+const VER_LABEL = t('ui.ver', {v: VERSION});   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
 const QS = new URLSearchParams(location.search), agentPage = QS.has('dev') || QS.has('test');
@@ -40,7 +42,7 @@ const $ = id => document.getElementById(id);
 // a phone or tablet (no mouse): the game says "tap" instead of "click"
 const coarse = matchMedia('(pointer: coarse)').matches;
 const say = t => coarse ? t.replace(/\bClick/g, 'Tap').replace(/\bclick/g, 'tap').replace(/\bCLICK/g, 'TAP') : t;
-let s = null, view = null, tool = null, selected = null, tab = 'crops', menuOpen = false, hover = null, qtyI = 0;
+let s = null, view = null, tool = null, selected = null, tab = 'crops', menuOpen = false, hover = null;
 let selP = null;   // the planted plot clicked in the world ('x,z'): its plant panel
 let wDrag = null, wSwallow = false;   // the work card being dragged (see wDown); true for the click that ends a drag
 let relAsk = null;  // the pet id whose RELEASE question is open
@@ -48,7 +50,6 @@ let selB = null, selCard = null;   // the building clicked in the world (info pa
 let tripTo = 'grove', tripCrew = new Set();          // the balloon panel's picks (not saved)
 let petView = 'cards', petSort = {col: 'name', dir: 1}, taskPick = null, taskOpen = null;   // Pets tab: cards, the SHEET table or the TASKS list (the view is remembered, set once pref is ready); taskPick: the agent whose work picker is open; taskOpen: the one row whose chips are open on a phone
 let markOn = true;                                  // axe / pick drag: the first cell decides mark or unmark
-const QTY = [1, 10, 100];
 
 // ---------- saves ----------
 // bramble.save is the game. Older saves (petpatch.v2) are migrated and their raw text is kept in bramble.backup.v2.
@@ -72,13 +73,13 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => wind
 // {action: [key, key]}, key = KeyboardEvent.key lowercased), never in the farm save. Escape and the seed slots 1-9 are fixed.
 // A missing or broken pref falls back to the defaults per action.
 const KEYBINDS = [
-  {id: 'up', name: 'MOVE UP', def: ['w', 'arrowup']}, {id: 'down', name: 'MOVE DOWN', def: ['s', 'arrowdown']},
-  {id: 'left', name: 'MOVE LEFT', def: ['a', 'arrowleft']}, {id: 'right', name: 'MOVE RIGHT', def: ['d', 'arrowright']},
-  {id: 'menu', name: 'MENU', def: ['m', '']}, {id: 'rotate', name: 'ROTATE / RESET VIEW', def: ['r', '']},
-  {id: 'zin', name: 'ZOOM IN', def: ['=', '+']}, {id: 'zout', name: 'ZOOM OUT', def: ['-', '_']},
-  {id: 'hoe', name: 'HOE', def: ['h', '']}, {id: 'axe', name: 'AXE', def: ['x', '']}, {id: 'pick', name: 'PICKAXE', def: ['p', '']},
-  {id: 'net', name: 'NET', def: ['n', '']}, {id: 'flower', name: 'FLOWERS', def: ['f', '']}, {id: 'road', name: 'ROAD', def: ['t', '']},
-  {id: 'look', name: 'LOOK', def: ['l', '']}, {id: 'map', name: 'LAND MAP', def: ['k', '']},
+  {id: 'up', name: t('ui.key.up'), def: ['w', 'arrowup']}, {id: 'down', name: t('ui.key.down'), def: ['s', 'arrowdown']},
+  {id: 'left', name: t('ui.key.left'), def: ['a', 'arrowleft']}, {id: 'right', name: t('ui.key.right'), def: ['d', 'arrowright']},
+  {id: 'menu', name: t('ui.key.menu'), def: ['m', '']}, {id: 'rotate', name: t('ui.key.rotate'), def: ['r', '']},
+  {id: 'zin', name: t('ui.key.zin'), def: ['=', '+']}, {id: 'zout', name: t('ui.key.zout'), def: ['-', '_']},
+  {id: 'hoe', name: t('ui.key.hoe'), def: ['h', '']}, {id: 'axe', name: t('ui.key.axe'), def: ['x', '']}, {id: 'pick', name: t('ui.key.pick'), def: ['p', '']},
+  {id: 'net', name: t('ui.key.net'), def: ['n', '']}, {id: 'flower', name: t('ui.key.flower'), def: ['f', '']}, {id: 'road', name: t('ui.key.road'), def: ['t', '']},
+  {id: 'look', name: t('ui.key.look'), def: ['l', '']}, {id: 'map', name: t('ui.key.map'), def: ['k', '']},
 ];
 const KEY_DIR = {up: 'w', down: 's', left: 'a', right: 'd'};   // the names view.js reads in view.keys
 const KEY_TOOL = ['hoe', 'axe', 'pick', 'net', 'flower', 'road', 'look'];
@@ -88,8 +89,8 @@ let kbNow = kbGet();
 const kbRebuild = () => { keyMap = new Map(); for (const a of KEYBINDS) for (const k of kbNow[a.id]) if (k && !keyMap.has(k)) keyMap.set(k, a.id); };
 const kbSave = () => { pref.set('keys', JSON.stringify(kbNow)); kbRebuild(); };
 kbRebuild();
-const KEY_NAMES = {arrowup: 'UP', arrowdown: 'DOWN', arrowleft: 'LEFT', arrowright: 'RIGHT', ' ': 'SPACE', enter: 'ENTER', tab: 'TAB', backspace: 'BACKSPACE', delete: 'DELETE', pageup: 'PAGEUP', pagedown: 'PAGEDOWN', home: 'HOME', end: 'END', insert: 'INSERT'};
-const keyName = k => k ? (KEY_NAMES[k] || k.toUpperCase()) : 'NONE';
+const KEY_NAMES = {arrowup: t('ui.keyname.up'), arrowdown: t('ui.keyname.down'), arrowleft: t('ui.keyname.left'), arrowright: t('ui.keyname.right'), ' ': t('ui.keyname.space'), enter: t('ui.keyname.enter'), tab: t('ui.keyname.tab'), backspace: t('ui.keyname.backspace'), delete: t('ui.keyname.delete'), pageup: t('ui.keyname.pageup'), pagedown: t('ui.keyname.pagedown'), home: t('ui.keyname.home'), end: t('ui.keyname.end'), insert: t('ui.keyname.insert')};
+const keyName = k => k ? (KEY_NAMES[k] || k.toUpperCase()) : t('ui.key.none');
 const KEY_MODS = ['shift', 'control', 'alt', 'meta', 'altgraph', 'capslock', 'os', 'dead', 'unidentified'];
 let keysOpen = false;   // Settings shows the key list instead of the settings
 let kbWait = null;   // {at: 'action:slot', act, slot} while a slot waits for its key
@@ -101,8 +102,8 @@ function kbPaint() {
 }
 const kbStop = () => { if (kbWait) { kbWait = null; kbPaint(); } };
 function kbHtml() {
-  return `<div class="set"><button class="sb" data-act="keyback">BACK</button><button class="sb" data-act="keyreset">RESET KEYS</button></div>
-    <div class="kbp">${KEYBINDS.map(a => `<div class="kr"><span>${a.name}</span>${[0, 1].map(i => `<button class="sb kb" data-kb="${a.id}:${i}" aria-label="${a.name} key ${i + 1}">${keyName(kbNow[a.id][i])}</button>`).join('')}</div>`).join('')}</div>`;
+  return `<div class="set"><button class="sb" data-act="keyback">${t('ui.key.back')}</button><button class="sb" data-act="keyreset">${t('ui.key.reset')}</button></div>
+    <div class="kbp">${KEYBINDS.map(a => `<div class="kr"><span>${a.name}</span>${[0, 1].map(i => `<button class="sb kb" data-kb="${a.id}:${i}" aria-label="${t('ui.key.slot', {name: a.name, n: i + 1})}">${keyName(kbNow[a.id][i])}</button>`).join('')}</div>`).join('')}</div>`;
 }
 addEventListener('keydown', e => {   // capture phase: while a slot waits, this key is the answer and the game's own hotkeys stay off
   if (!kbWait) return;
@@ -126,19 +127,19 @@ const SLOT_MAX = 99, IDX = 'bramble.slots', LEGACY = ['bramble.save', 'bramble.s
 const metaOf = st => ({day: Math.floor(st.time / DAY) + 1, fl: S.farmLevel(st), coins: Math.floor(st.coins), pets: st.agents.filter(a => a.kind !== 'farmer').length, play: Math.floor(st.time)});
 const readIdx = () => { try { const j = JSON.parse(ls.get(IDX)); if (j && Array.isArray(j.list)) return j; } catch (e) {} return null; };
 let idx = readIdx();
-const writeIdx = () => { const r = ls.set(IDX, JSON.stringify(idx)); if (r !== true && !writeIdx.w) { writeIdx.w = 1; toast('Could not write the farm list: the browser storage is full or blocked.', 7000, 3); } };
+const writeIdx = () => { const r = ls.set(IDX, JSON.stringify(idx)); if (r !== true && !writeIdx.w) { writeIdx.w = 1; toast(t('ui.save.listFail'), 7000, 3); } };
 // Several tabs write the list. Never write an old copy: read the list again, apply this tab's change, write it, all in one step.
 function updIdx(fn) { const f = readIdx(); if (f) idx = f; fn(idx); writeIdx(); }
 if (!idx) {
   idx = {cur: null, next: 1, list: []};
   const lg = ls.get(LEGACY[0]);
   if (lg || ls.get(OLD) || agentPage) {
-    const e = {id: 1, name: 'FARM 1', made: Date.now(), at: 0}; idx.list.push(e); idx.next = 2; idx.cur = 1;
+    const e = {id: 1, name: t('ui.farm.default', {n: 1}), made: Date.now(), at: 0}; idx.list.push(e); idx.next = 2; idx.cur = 1;
     if (lg) { ls.set('bramble.save.1', lg); for (const k of ['.bak', '.broken']) { const v = ls.get('bramble.save' + k); if (v) ls.set('bramble.save.1' + k, v); } try { Object.assign(e, metaOf(S.deserialize(lg))); } catch (err) {} }
   }
   writeIdx();
 }
-if (agentPage && !idx.list.some(e => e.id === 1)) { idx.list.push({id: 1, name: 'FARM 1', made: Date.now(), at: 0}); idx.next = Math.max(idx.next, 2); }
+if (agentPage && !idx.list.some(e => e.id === 1)) { idx.list.push({id: 1, name: t('ui.farm.default', {n: 1}), made: Date.now(), at: 0}); idx.next = Math.max(idx.next, 2); }
 const entryOf = id => idx.list.find(e => e.id === id);
 const byPlayed = () => [...idx.list].sort((a, b) => (b.at || b.made || 0) - (a.at || a.made || 0));
 // the farm in memory (null: a new farm nobody has picked yet). Each tab keeps its own farm in sessionStorage (a reload stays on it);
@@ -154,7 +155,7 @@ let dbp = null;
 const idb = () => dbp || (dbp = new Promise((res, rej) => { try { const r = indexedDB.open('bramble', 1); r.onupgradeneeded = () => r.result.createObjectStore('saves'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } }));
 const idbDo = (mode, fn) => idb().then(db => new Promise((res, rej) => { const tx = db.transaction('saves', mode), r = fn(tx.objectStore('saves')); tx.oncomplete = () => res(r && r.result); tx.onerror = tx.onabort = () => rej(tx.error); }));
 const idbGet = k => idbDo('readonly', st => st.get(k)), idbPut = (k, v) => idbDo('readwrite', st => st.put(v, k)), idbDel = k => idbDo('readwrite', st => st.delete(k));
-function idbFail(e) { console.warn('IndexedDB:', e); if (!idbFail.w) { idbFail.w = 1; toast('Extra farm slots could not be stored: the browser storage failed. Your current farm is still saved.', 8000, 3); } }
+function idbFail(e) { console.warn('IndexedDB:', e); if (!idbFail.w) { idbFail.w = 1; toast(t('ui.save.slotFail'), 8000, 3); } }
 const idbLast = {};
 function idbSave(id, txt, at) { if (idbLast[id] === txt) return; idbLast[id] = txt; idbPut(id, {txt, at}).catch(e => { idbLast[id] = null; idbFail(e); }); }
 // before the first load: if IndexedDB holds a newer copy of this farm than localStorage (or localStorage has none), use it
@@ -175,6 +176,7 @@ function syncAreas() {   // the work areas the world shows: the open pet's, ever
   const rects = [], seen = new Set(), add = h => { if (!h) return; const r = S.zoneRect(h), k = r.join(); if (!seen.has(k)) { seen.add(k); rects.push(r); } };
   const pid = menuOpen && tab === 'pets' ? (selCard && selCard.startsWith('pet:') ? +selCard.slice(4) : null) : selected;
   const pa = pid != null ? s.agents.find(a => a.id === pid && a.kind !== 'farmer') : null; if (pa) add(S.homeOf(s, pa));
+  const hb = pa && S.homeOf(s, pa); view.setHomeMark(hb && hb.kind !== 'house' ? hb : null);   // the selected pet's nest (or bed) is marked like a hovered building
   if (areasOn) for (const h of S.areaHomes(s)) add(h);
   const k = areasOn + '|' + rects.join(';'); if (k === areasKey) return; areasKey = k; view.setAreas(rects, areasOn);
 }
@@ -186,8 +188,8 @@ function load() {
       // an older save is migrated: keep its raw text once (bramble.backup.v<version>) in case a migration is wrong
       if (src !== OLD) { let v = null; try { v = JSON.parse(txt).v; } catch (e) {} if (Number.isInteger(v) && v < S.SAVE_VERSION && !ls.get(backupKey(v))) ls.set(backupKey(v), txt); }
       const st = S.deserialize(txt);
-      if (src === OLD) { if (!ls.get(OLD_BAK)) ls.set(OLD_BAK, txt); toast('Your farm moved to the new version. Crops now go into storage, and buildings build themselves.', 8000); }
-      if (src === BAK) { if (cur) ls.set(BROKEN, cur); toast('Your last save could not be read, so the backup from a few minutes earlier was loaded.', 8000); }
+      if (src === OLD) { if (!ls.get(OLD_BAK)) ls.set(OLD_BAK, txt); toast(t('ui.save.moved'), 8000); }
+      if (src === BAK) { if (cur) ls.set(BROKEN, cur); toast(t('ui.save.backupLoaded'), 8000); }
       if (src === KEY) ls.set(BAK, txt);   // it loaded fine: keep it as the backup
       for (const msg of st._news || []) toast(msg, 9000, 2);   // what a migration wants said once (the Dewberry bush for hive farms)
       delete st._news;
@@ -195,13 +197,13 @@ function load() {
     } catch (e) {
       if (e.code === 'newer') {
         readOnly = true;
-        banner('This farm was saved by a newer version of the game. Reload the page to get it. Until then nothing here is saved.');
+        banner(t('ui.save.newer'));
         return S.newGame();
       }
       console.warn('save from', src, 'not loaded:', e.message);
     }
   }
-  if (cur) { ls.set(BROKEN, cur); toast('Your save could not be read. It was kept aside, and a new farm started.', 8000); }
+  if (cur) { ls.set(BROKEN, cur); toast(t('ui.save.unreadable'), 8000); }
   return S.newGame(TEST ? 1234 : undefined);
 }
 function save(force) {
@@ -209,28 +211,36 @@ function save(force) {
   const bad = S.checkSave(s);
   if (bad.length) {   // never write broken state over a good save
     saveBlocked = true; console.error('save blocked:', bad);
-    banner('Something went wrong, so the game stopped saving to protect your farm. Reload the page to continue.');
+    banner(t('ui.save.stopped'));
     return false;
   }
   const txt = S.serialize(s), r = ls.set(KEY, txt);
-  if (r !== true) { if (!save.warned) { save.warned = true; toast('Could not save: the browser storage is full or blocked.', 7000); } return false; }
+  if (r !== true) { if (!save.warned) { save.warned = true; toast(t('ui.save.full'), 7000); } return false; }
   lastSaved = Date.now();
   updIdx(i => { const e = i.list.find(x => x.id === curId); if (e) Object.assign(e, metaOf(s), {at: lastSaved}); });
   if (curId === 1 && ls.get(LEGACY[0]) !== null) for (const k of LEGACY) ls.del(k);   // slot 1 has saved: the old single-save keys can go
   idbSave(curId, txt, lastSaved);
   return true;
 }
+// the timed autosave (every minute): a small floppy disk fades in at the bottom right for 1.5 s (opacity only), then fades out
+let saveIcT = 0;
+function flashSave() {
+  const el = $('saveic'); if (!el) return;
+  if (!el.firstChild) el.innerHTML = ico(UI.save, 18, false, '');
+  el.classList.add('on'); clearTimeout(saveIcT); saveIcT = setTimeout(() => el.classList.remove('on'), 1500);
+}
+function autosave() { if (!(s._iso && !s._iso.has("autosave")) && save()) flashSave(); }
 function backup() { if (save()) { const b = ls.get(KEY); ls.set(BAK, b); idbPut('b' + curId, {txt: b, at: Date.now()}).catch(idbFail); } }
 function exportSave() {
   save(); const txt = S.serialize(s);
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], {type: 'application/json'}));
   a.download = 'bramble-farm-' + new Date().toISOString().slice(0, 10) + '.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {});
-  toast('Save downloaded (and copied).');
+  toast(t('ui.save.downloaded'));
 }
 async function importSave(txt) {
-  let st; try { st = S.deserialize(txt); } catch (e) { toast(e.code === 'newer' ? 'That save is from a newer version of the game.' : 'That is not a farm save.'); return; }
-  if (!await askBox(`Load this farm (${Math.floor(st.coins)} coins, ${st.agents.length - 1} pets)? It replaces your current farm: export that first to keep it.`)) return;
+  let st; try { st = S.deserialize(txt); } catch (e) { toast(e.code === 'newer' ? t('ui.save.importNewer') : t('ui.save.importBad')); return; }
+  if (!await askBox(t('ui.save.importAsk', {coins: Math.floor(st.coins), pets: st.agents.length - 1}))) return;
   backup(); ls.set(KEY, S.serialize(st)); location.reload();
 }
 
@@ -256,7 +266,7 @@ const probe = want => !bc ? Promise.resolve(new Set()) : new Promise(res => {
 const claim = id => new Promise(res => { const c = {id, done() { if (claims.delete(c)) res(); }}; claims.add(c); setTimeout(c.done, 1200); bc.postMessage({t: 'takeover', id}); });
 function pause() {
   active = false;
-  banner('Your farm is open in another tab, so it is paused here.', 'PLAY HERE', () => { claim(curId).then(() => location.reload()); }, 'OTHER FARM', () => { showTitle(); setPick(true); });
+  banner(t('ui.tab.paused'), t('ui.tab.playHere'), () => { claim(curId).then(() => location.reload()); }, t('ui.tab.otherFarm'), () => { showTitle(); setPick(true); });
 }
 // best effort when the tab closes: the farm is in localStorage (written at once), and its IndexedDB copy is brought up to date
 addEventListener('pagehide', () => { if (!TEST) try { save(); } catch (e) {} });
@@ -294,7 +304,7 @@ let askNode = null;
 function askBox(text, opts = {}) {
   if (!askNode) {
     askNode = document.createElement('div'); askNode.id = 'askm'; askNode.setAttribute('role', 'dialog'); askNode.setAttribute('aria-modal', 'true');
-    askNode.innerHTML = '<div class="am-p panel"><p class="am-t"></p><input class="sin am-in" type="text" autocomplete="off" spellcheck="false"><div class="am-b"><button class="tbtn go am-ok"><span>OK</span></button><button class="tbtn am-no"><span>CANCEL</span></button></div></div>';
+    askNode.innerHTML = '<div class="am-p panel"><p class="am-t"></p><input class="sin am-in" type="text" autocomplete="off" spellcheck="false"><div class="am-b"><button class="tbtn go am-ok"><span>' + t('ui.ask.ok') + '</span></button><button class="tbtn am-no"><span>' + t('ui.ask.cancel') + '</span></button></div></div>';
     document.body.appendChild(askNode);
   }
   const n = askNode, pan = n.firstChild, inp = n.querySelector('.am-in'), ok = n.querySelector('.am-ok'), no = n.querySelector('.am-no');
@@ -316,9 +326,9 @@ function askBox(text, opts = {}) {
 
 // ---------- formatting, toasts ----------
 const fmt = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(1) + 'k' : String(Math.floor(n));
-const clock = sec => `${Math.floor(sec / 60)}m:${String(Math.round(sec % 60)).padStart(2, '0')}s`;
-const NEAR_NAME = {flower: 'wild flowers', fpot: 'flower pots', bush: 'bushes', crop: 'crops', orchard: 'orchard plants', tree: 'trees', fishpond: 'fish ponds', pond: 'ponds', rock: 'rocks', lamp: 'lamps'};
-const secs = sec => sec >= 60 ? clock(sec) : Math.ceil(sec) + 's';
+const clock = sec => t('ui.time.minsec', {m: Math.floor(sec / 60), s: String(Math.round(sec % 60)).padStart(2, '0')});
+const NEAR_NAME = {flower: t('ui.near.flower'), fpot: t('ui.near.fpot'), bush: t('ui.near.bush'), crop: t('ui.near.crop'), orchard: t('ui.near.orchard'), tree: t('ui.near.tree'), fishpond: t('ui.near.fishpond'), pond: t('ui.near.pond'), rock: t('ui.near.rock'), lamp: t('ui.near.lamp')};
+const secs = sec => sec >= 60 ? clock(sec) : t('ui.time.sec', {n: Math.ceil(sec)});
 let toastT = 0, toastUntil = 0, toastPri = 0;
 function toast(msg, ms = 2600, pri = 0) {
   if (titled) { if (pri >= 2) setTimeout(() => toast(msg, ms, pri), 500); return; }   // the title menu is up (the sign hangs over the toast): a milestone or level-up waits for the game, small hints are dropped
@@ -326,7 +336,8 @@ function toast(msg, ms = 2600, pri = 0) {
     if (pri >= 2) setTimeout(() => toast(msg, ms, pri), toastUntil - Date.now() + 300);   // a milestone or level-up waits its turn instead
     return;
   }
-  const t = $('toast'), same = t.textContent === say(msg); if (!same) A.ui('toast'); t.textContent = say(msg); showUI(t, true, !same); clearTimeout(toastT);
+  const t = $('toast'), same = t.textContent === say(msg); if (!same) A.ui('toast');
+  t.textContent = say(msg); showUI(t, true, !same); clearTimeout(toastT);
   t.classList.toggle('gold', pri >= 2); if (pri >= 2 && !same) replay(t, 'a-glint');   // level-ups and milestones: a gold frame snaps in
   ms = Math.max(1800, Math.min(ms, 1500 + t.textContent.length * 40));   // reading time: about 25 characters a second, never longer than the caller asked
   toastPri = pri; toastUntil = Date.now() + ms; toastT = setTimeout(() => showUI(t, false), ms);
@@ -349,30 +360,32 @@ const UI_CELLS = [
   ['.kkkkkk.', 'kdooooyk', 'kdoyyoyk', 'kdooooyk', 'kdoyyoyk', 'kdooooyk', '.kkkkkk.', '........'],   // 11 book (the Guide)
   ['..kkkk..', '.kbbbbk.', '.kbhbbk.', '.kbbbbk.', '..kkkkk.', '.....kdk', '......kk', '........'],   // 12 magnifier (the LOOK tool)
   ['kkkkkkkk', 'kyydydyk', 'kybdydyk', 'kbbdydyk', 'kybdyoyk', 'kyydyoyk', 'kyydydyk', 'kkkkkkkk'],   // 13 folded map (the land map)
+  ['........', '......ee', '.....ee.', 'e...ee..', 'ee.ee...', '.eee....', '..e.....', '........'],   // 14 check mark (an unlock you have)
+  ['kkkkkkkk', 'kogggook', 'kogggook', 'kooooook', 'kohhhhok', 'kohhhhok', 'kohhhhok', 'kkkkkkkk'],   // 15 floppy disk (the autosave mark)
 ];
-const UI_PAL = {b: '#8ed0e8', h: '#ffffff', k: '#3b3435', o: '#ec8b2e', d: '#9c4a1c', g: '#6f6861', y: '#f2c14e', w: '#4b4446'};
+const UI_PAL = {e: '#4f9d4a', b: '#8ed0e8', h: '#ffffff', k: '#3b3435', o: '#ec8b2e', d: '#9c4a1c', g: '#6f6861', y: '#f2c14e', w: '#4b4446'};
 function uiSheet() {
   const c = document.createElement('canvas'); c.width = UI_CELLS.length * 8; c.height = 8; const x = c.getContext('2d');
   UI_CELLS.forEach((rows, i) => rows.forEach((r, y) => [...r].forEach((ch, xx) => { if (UI_PAL[ch]) { x.fillStyle = UI_PAL[ch]; x.fillRect(i * 8 + xx, y, 1, 1); } })));
   return c;
 }
 const UI = {lock: ['ui8', 8, 0, 0], gear: ['ui8', 8, 1, 0], wrench: ['ui8', 8, 2, 0], clock: ['ui8', 8, 3, 0], menu: ['ui8', 8, 4, 0], arrow: ['ui8', 8, 5, 0],
-  box: ['ui8', 8, 6, 0], star: ['ui8', 8, 7, 0], page: ['ui8', 8, 8, 0], grip: ['ui8', 8, 9, 0], grip2: ['ui8', 8, 10, 0], book: ['ui8', 8, 11, 0], mag: ['ui8', 8, 12, 0], map: ['ui8', 8, 13, 0]};
+  box: ['ui8', 8, 6, 0], star: ['ui8', 8, 7, 0], page: ['ui8', 8, 8, 0], grip: ['ui8', 8, 9, 0], grip2: ['ui8', 8, 10, 0], book: ['ui8', 8, 11, 0], mag: ['ui8', 8, 12, 0], map: ['ui8', 8, 13, 0], check: ['ui8', 8, 14, 0], save: ['ui8', 8, 15, 0]};
 const icoMemo = new Map();
 // icon names for the hover tooltip: art key -> name, filled once from the data tables (the first name set for a key wins, so hand names come first)
 const artNames = new Map();
 function artName(art) {
   if (!artNames.size) {
     const add = (a, n) => { if (a && n) { const k = a.join(','); if (!artNames.has(k)) artNames.set(k, n); } };
-    for (const [k, n] of Object.entries({coin: 'Coins', food: 'Pet food', drop: 'Water', seeds: 'Seeds', sign: 'Clear', heart: 'Mood', star: 'Star'})) add(ICON[k], n);
-    for (const [k, n] of Object.entries({lock: 'Locked', gear: 'Settings', wrench: 'Tools', clock: 'Time', box: 'Storage', star: 'Skills', page: 'Journal', book: 'Guide', mag: 'Look', map: 'Land map'})) add(UI[k], n);
-    add(LAND_ART, 'Land'); add(PATH_ART, 'Path'); add(SOIL_ART, 'Plot'); add(FLOWER_ART, 'Flowers'); add(NET_ART, 'Bug net');
-    for (const t of TOOL_ORDER) TIERS.forEach((tr, i) => add(toolArt(t, i), tr + ' ' + TOOLS[t].name.toLowerCase()));
+    for (const [k, n] of Object.entries({coin: t('ui.art.coin'), food: t('ui.art.food'), drop: t('ui.art.drop'), seeds: t('ui.art.seeds'), sign: t('ui.art.sign'), heart: t('ui.art.heart'), star: t('ui.art.star')})) add(ICON[k], n);
+    for (const [k, n] of Object.entries({lock: t('ui.art.ui_lock'), gear: t('ui.art.ui_gear'), wrench: t('ui.art.ui_wrench'), clock: t('ui.art.ui_clock'), box: t('ui.art.ui_box'), star: t('ui.art.ui_star'), page: t('ui.art.ui_page'), book: t('ui.art.ui_book'), mag: t('ui.art.ui_mag'), map: t('ui.art.ui_map')})) add(UI[k], n);
+    add(LAND_ART, t('ui.art.land')); add(PATH_ART, t('ui.art.path')); add(SOIL_ART, t('ui.art.plot')); add(FLOWER_ART, t('ui.art.flowers')); add(NET_ART, t('ui.art.net'));
+    for (const tl of TOOL_ORDER) TIERS.forEach((tr, i) => add(toolArt(tl, i), t('ui.art.tool', {tier: tr, name: TOOLS[tl].name.toLowerCase()})));
     for (const b of Object.values(BUILDINGS)) add(b.art, b.label);
     for (const m of Object.values(MUTATIONS)) add(m.art, m.name);
     for (const it of Object.values(ITEMS)) add(it.art, it.name);
-    for (const [k, d] of Object.entries(PETS)) { add(d.art, d.name); add([d.art[0], d.art[1], d.art[2], d.art[3] + 1], 'Baby ' + d.name.toLowerCase()); add(['items8', 8, EGG_COL[k], 0], d.name + ' egg'); add(['items8', 8, EGG_COL[k], 1], d.name + ' egg'); }
-    add(FARMER.art, 'Farmer');
+    for (const [k, d] of Object.entries(PETS)) { add(d.art, d.name); add([d.art[0], d.art[1], d.art[2], d.art[3] + 1], t('ui.art.baby', {name: d.name.toLowerCase()})); add(['items8', 8, EGG_COL[k], 0], t('ui.art.egg', {name: d.name})); add(['items8', 8, EGG_COL[k], 1], t('ui.art.egg', {name: d.name})); }
+    add(FARMER.art, t('ui.art.farmer'));
     for (const c of Object.values(CRITTERS)) c.art.forEach(a => add(a, c.name));
     for (const sk of Object.values(SKILLS)) add(sk.icon, sk.name);
   }
@@ -380,24 +393,37 @@ function artName(art) {
 }
 const tipAttr = n => n ? ' data-tip="' + String(n).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;') + '"' : '';
 // name: the tooltip text; left out, the art key is looked up; '' shows none
-function ico(art, css = 32, outline = true, name) {
-  const k = art.join(',') + '|' + css + outline + '|' + (window.uiPxDev || 0) + '|' + (window.devicePixelRatio || 1); let u = icoMemo.get(k);   // the key holds the UI pixel size and dpr, so a new UI size or screen rebuilds the icons sharp
-  if (!u) { const c = iconCanvas(art, css, outline); u = {src: c.toDataURL(), w: c.style.width}; icoMemo.set(k, u); }
+function ico(art, css = 32, outline = true, name, big = 1) {   // big = 2: a hero icon (2 UI pixels per art pixel)
+  const k = art.join(',') + '|' + css + outline + big + '|' + (window.uiPxDev || 0) + '|' + (window.devicePixelRatio || 1); let u = icoMemo.get(k);   // the key holds the UI pixel size and dpr, so a new UI size or screen rebuilds the icons sharp
+  if (!u) { const c = iconCanvas(art, css, outline, big); u = {src: c.toDataURL(), w: c.style.width}; icoMemo.set(k, u); }
   return `<img class="px" alt=""${tipAttr(name === undefined ? artName(art) : name)} src="${u.src}" style="width:${u.w};height:${u.w}">`;
 }
 const coinI = () => ico(ICON.coin, 18), foodI = () => ico(ICON.food, 18);
 // Plant Mastery: three star icons (a gold star row once all three are earned); a star not earned yet is an empty outline
 const starsHtml = n => [0, 1, 2].map(i => ico(i >= n ? STAR_ART.empty : n >= 3 ? STAR_ART.gold : STAR_ART.full, 18, false, '')).join('');
 // each part (icon + number) is one .cp piece, so a long cost wraps between parts, never inside one
-const costHtml = c => (c.coins ? `<span class="cp">${coinI()}${fmt(c.coins)}</span>` : '') + (c.food ? `<span class="cp">${foodI()}${fmt(c.food)}</span>` : '') +
-  Object.entries(c.items || {}).map(([id, n]) => `<span class="cp">${itemIco(id, 18)}${n}</span>`).join('') || 'FREE';
+// with pay=true each part is green when the player has enough of it now and red when not (same test as S.canPay, per part); refunds stay neutral
+const payOf = c => [[c.coins, s.coins], [c.food, s.food], ...Object.entries(c.items || {}).map(([id, n]) => [n, s.items[id] || 0])].map(([need, have]) => have >= (need || 0));
+const payK = c => payOf(c).map(b => b ? 1 : 0).join('');   // goes in a drawer key: it changes when one part flips, so the cost redraws
+const costHtml = (c, pay = false) => {
+  const cls = ok => 'cp' + (pay ? (ok ? ' ok' : ' no') : ''), parts = [];
+  if (c.coins) parts.push(`<span class="${cls(s.coins >= c.coins)}">${coinI()}${fmt(c.coins)}</span>`);
+  if (c.food) parts.push(`<span class="${cls(s.food >= c.food)}">${foodI()}${fmt(c.food)}</span>`);
+  for (const [id, n] of Object.entries(c.items || {})) parts.push(`<span class="${cls((s.items[id] || 0) >= n)}">${itemIco(id, 18)}${n}</span>`);
+  return parts.join('') || t('ui.cost.free');
+};
 const petArt = a => { if (a.kind === 'farmer') return FARMER.art; const r = PETS[a.kind].art; return a.baby ? [r[0], r[1], r[2], r[3] + 1] : r; };
 function itemIco(id, css = 24) { return ITEMS[id] ? ico(ITEMS[id].art, css) : ''; }
+// Storage lists pet food as the item 'food' (the store stays s.food); these read any storage id
+const storeN = id => id === 'food' ? Math.floor(s.food) : s.items[id] || 0;
+const storeName = id => id === 'food' ? t('ui.art.food') : ITEMS[id].name;
+const storeIco = (id, css) => id === 'food' ? ico(ICON.food, css) : itemIco(id, css);
+const storeTab = id => id === 'food' ? 'goods' : itemTab(id);
 const bar = (k, cls = '') => `<div class="gbar ${cls}"><i style="width:${Math.round(100 * Math.max(0, Math.min(1, k)))}%"></i></div>`;
 
 // ---------- tools ----------
 // In your hand: a crop id (plant it), 'hoe' (till grass), 'road' (lay a path), 'clear', 'axe' / 'pick' (mark trees / rocks for work),
-// 'use:<item>' (use a stored item on a cell), 'land' (buy land) or 'build:<kind>' (place a building)
+// 'use:<item>' (use a stored item on a cell) or 'build:<kind>' (place a building). Land is not a tool: it is bought at the plus on the edge of a chunk for sale.
 const buildKind = t => t && t.startsWith('build:') ? t.slice(6) : null;
 // every building snaps to single cells (v1.29.2, Binaya 2026-11-28: "We want everything to snap to increments of 1x1");
 // the sprinkler no longer sits on the even plot grid, so nothing snaps by 2 cells any more
@@ -414,32 +440,31 @@ const ghostKind = t => buildKind(t) || (movingB(t) ? movingB(t).kind : null);   
 const SOIL_ART = ['farmenv8', 8, 4, 0], LAND_ART = ['farmenv8', 8, 0, 0], PATH_ART = ['farmenv8', 8, 4, 1];
 const hoeArt = () => toolArt('hoe', s ? s.tools.hoe : 0);
 // what the held-tool panel shows: [art, name, (no hint line), facts html]
-function toolInfo(t) {
-  const c = S.cropById[t], bk = buildKind(t), uk = useKind(t);
+function toolInfo(tl) {
+  const c = S.cropById[tl], bk = buildKind(tl), uk = useKind(tl);
   if (c) return [produceArt(c), c.name.toUpperCase(), '',
-    `<span>${ico(ICON.seeds, 18)}${S.seedCost(s, c) || 'FREE'}</span><span>${ico(UI.clock, 18, false)}${secs(c.grow)}</span>`];
+    `<span>${ico(ICON.seeds, 18)}${S.seedCost(s, c) || t('ui.cost.free')}</span><span>${ico(UI.clock, 18, false)}${secs(c.grow)}</span>`];
   if (bk) { const d = BUILDINGS[bk], cost = S.buildCost(s, bk);
-    return [d.art, d.label.toUpperCase(), '', `<span>${costHtml(cost)}</span>`]; }
-  const mb = movingB(t);
-  if (mb) return [BUILDINGS[mb.kind].art, 'MOVE · ' + BUILDINGS[mb.kind].label.toUpperCase(), '', ''];
-  if (uk) return [ITEMS[uk].art, USES[uk].name.toUpperCase() + ' x' + (s.items[uk] || 0), '', ''];
-  if (t === 'sapling') return [ITEMS.sapling.art, 'SAPLING', '', `<span>${s.items.sapling > 0 ? 'x' + s.items.sapling : coinI() + SAPLING_COST}</span>`];
-  if (t && t.startsWith('bush:')) return [ITEMS[BUSHES[t.slice(5)].item].art, BUSHES[t.slice(5)].name.toUpperCase(), '', `<span>${coinI()}${BUSH_PLANT}</span>`];
-  if (t === 'hoe') return [hoeArt(), 'HOE', '', `<span>${coinI()}${S.hoeCost(s)}</span>`];
-  if (t === 'road') return [PATH_ART, 'PATH', '', `<span>${coinI()}${ROAD.cost}</span>`];
-  if (t === 'axe') return [toolArt('axe', s.tools.axe), 'AXE', '', ''];
-  if (t === 'pick') return [toolArt('pick', s.tools.pick), 'PICKAXE', '', ''];
-  if (t === 'land') return [LAND_ART, 'BUY LAND', '', ''];
-  if (t === 'flower') return [FLOWER_ART, 'FLOWER', '', `<span>${coinI()}${FLOWER_COST}</span>`];
-  if (t === 'net') return [NET_ART, 'BUG NET', '', ''];
-  if (t === 'look') return [UI.mag, 'MAGNIFIER', '', ''];
-  return [ICON.sign, 'CLEAR', '', `<span>TREE ${coinI()}${CLEAR_COST.tree}</span><span>ROCK ${coinI()}${CLEAR_COST.rock}</span>`];
+    return [d.art, d.label.toUpperCase(), '', `<span>${costHtml(cost, true)}</span>`]; }
+  const mb = movingB(tl);
+  if (mb) return [BUILDINGS[mb.kind].art, t('ui.tool.move', {name: BUILDINGS[mb.kind].label.toUpperCase()}), '', ''];
+  if (uk) return [ITEMS[uk].art, t('ui.tool.use', {name: USES[uk].name.toUpperCase(), n: s.items[uk] || 0}), '', ''];
+  if (tl === 'sapling') return [ITEMS.sapling.art, t('ui.tool.sapling'), '', `<span>${s.items.sapling > 0 ? t('ui.tool.count', {n: s.items.sapling}) : coinI() + SAPLING_COST}</span>`];
+  if (tl && tl.startsWith('bush:')) return [ITEMS[BUSHES[tl.slice(5)].item].art, BUSHES[tl.slice(5)].name.toUpperCase(), '', `<span>${coinI()}${BUSH_PLANT}</span>`];
+  if (tl === 'hoe') return [hoeArt(), t('ui.tool.hoe'), '', `<span>${coinI()}${S.hoeCost(s)}</span>`];
+  if (tl === 'road') return [PATH_ART, t('ui.tool.path'), '', `<span>${coinI()}${ROAD.cost}</span>`];
+  if (tl === 'axe') return [toolArt('axe', s.tools.axe), t('ui.tool.axe'), '', ''];
+  if (tl === 'pick') return [toolArt('pick', s.tools.pick), t('ui.tool.pick'), '', ''];
+  if (tl === 'flower') return [FLOWER_ART, t('ui.tool.flower'), '', `<span>${coinI()}${FLOWER_COST}</span>`];
+  if (tl === 'net') return [NET_ART, t('ui.tool.net'), '', ''];
+  if (tl === 'look') return [UI.mag, t('ui.tool.look'), '', ''];
+  return [ICON.sign, t('ui.tool.clear'), '', `<span>${t('ui.tool.tree')} ${coinI()}${CLEAR_COST.tree}</span><span>${t('ui.tool.rock')} ${coinI()}${CLEAR_COST.rock}</span>`];
 }
 // the panel's pieces are built once; changing tools or numbers patches text and icons in place (a tap is never lost to a re-render)
 const chip = $('toolchip');
 chip.innerHTML = `<div class="tc-main"><span class="tc-ic"></span><span class="tc-tx"><b class="tc-nm"></b><span class="tc-facts"></span></span>` +
-  `<button class="tc-rot" aria-label="Rotate" hidden><svg viewBox="0 0 7 7" fill="#fff">${['.XXXX..', 'X....X.', 'X...XXX', 'X....X.', 'X......', '.X.....', '..XXXX.'].map((row, y) => [...row].map((c, x) => c === 'X' ? `<path d="M${x} ${y}h1v1H${x}z"/>` : '').join('')).join('')}</svg></button>` +
-  `<button class="tc-stop" aria-label="Stop"><svg viewBox="0 0 7 7" fill="#fff"><path d="M0 0h1v1H0zM1 1h1v1H1zM2 2h1v1H2zM3 3h1v1H3zM4 4h1v1H4zM5 5h1v1H5zM6 6h1v1H6zM6 0h1v1H6zM5 1h1v1H5zM4 2h1v1H4zM2 4h1v1H2zM1 5h1v1H1zM0 6h1v1H0z"/></svg></button></div>`;
+  `<button class="tc-rot" aria-label="${t('ui.tool.rotate')}" hidden><svg viewBox="0 0 7 7" fill="#fff">${['.XXXX..', 'X....X.', 'X...XXX', 'X....X.', 'X......', '.X.....', '..XXXX.'].map((row, y) => [...row].map((c, x) => c === 'X' ? `<path d="M${x} ${y}h1v1H${x}z"/>` : '').join('')).join('')}</svg></button>` +
+  `<button class="tc-stop" aria-label="${t('ui.tool.stop')}"><svg viewBox="0 0 7 7" fill="#fff"><path d="M0 0h1v1H0zM1 1h1v1H1zM2 2h1v1H2zM3 3h1v1H3zM4 4h1v1H4zM5 5h1v1H5zM6 6h1v1H6zM6 0h1v1H6zM5 1h1v1H5zM4 2h1v1H4zM2 4h1v1H2zM1 5h1v1H1zM0 6h1v1H0z"/></svg></button></div>`;
 const tcRot = chip.querySelector('.tc-rot'), tcIc = chip.querySelector('.tc-ic'), tcNm = chip.querySelector('.tc-nm'), tcFacts = chip.querySelector('.tc-facts');
 function updateChip() {
   if (!s) return;
@@ -471,7 +496,7 @@ function setTool(t) {
   tool = t || null;
   $('view').classList.toggle('paint', !!tool && !look()); $('view').classList.toggle('look', look()); if (look()) lookCursor();
   chip._k = null; updateChip(); syncChip();
-  if (view) { view.showGrid(!!tool && tool !== 'land' && !look()); view.showSale(tool === 'land'); view.setMoving(movingB(tool) ? moveId(tool) : null); if (!ghostKind(tool)) view.setGhost(null); }
+  if (view) { view.showGrid(!!tool && !look()); view.setMoving(movingB(tool) ? moveId(tool) : null); if (!ghostKind(tool)) view.setGhost(null); }
   menuKey = ''; infoKey = '';
 }
 chip.addEventListener('click', e => {
@@ -492,41 +517,41 @@ function rotateHeld() {
 // Only what is open shows (S.isUnlocked); each tab ends with ONE dim teaser card for the next locked thing.
 // ids are kept from v1.0 ('crops' is the Plant tab) so old links in the code and tutorial still work
 const TABS = [
-  {id: 'crops', label: 'Plant', bar: 'PLANT', icon: () => produceArt(CROPS[0])},
-  {id: 'storage', label: 'Storage', bar: 'STORAGE', icon: () => UI.box},
-  {id: 'skills', label: 'Skills', bar: 'SKILLS', icon: () => UI.star},
-  {id: 'pets', label: 'Pets', bar: 'PETS', icon: () => ['items8', 8, 0, 0]},
-  {id: 'farm', label: 'Build', bar: 'BUILD', icon: () => ['farmprops16', 16, 0, 0]},
-  {id: 'ledger', label: 'Ledger', bar: 'LEDGER', icon: () => ['goods8', 8, 3, 1]},
-  {id: 'log', label: 'Journal', bar: 'JOURNAL', icon: () => UI.page},
-  {id: 'map', label: 'Land map', bar: 'MAP', icon: () => UI.map},   // not a drawer tab: it opens the land map (js/landmap.js)
-  {id: 'guide', label: 'Guide', bar: 'GUIDE', icon: () => UI.book},   // not a drawer tab: it opens the Guide book (js/guide.js)
-  {id: 'look', label: 'Magnifier', bar: 'LOOK', icon: () => UI.mag},   // not a drawer tab: it picks the LOOK tool (hover or tap a thing to read its popup)
-  {id: 'settings', label: 'Settings', bar: '', icon: () => UI.gear},
+  {id: 'crops', label: t('ui.tab.crops.label'), bar: t('ui.tab.crops.bar'), icon: () => produceArt(CROPS[0])},
+  {id: 'storage', label: t('ui.tab.storage.label'), bar: t('ui.tab.storage.bar'), icon: () => UI.box},
+  {id: 'skills', label: t('ui.tab.skills.label'), bar: t('ui.tab.skills.bar'), icon: () => UI.star},
+  {id: 'pets', label: t('ui.tab.pets.label'), bar: t('ui.tab.pets.bar'), icon: () => ['items8', 8, 0, 0]},
+  {id: 'farm', label: t('ui.tab.farm.label'), bar: t('ui.tab.farm.bar'), icon: () => ['farmprops16', 16, 0, 0]},
+  {id: 'ledger', label: t('ui.tab.ledger.label'), bar: t('ui.tab.ledger.bar'), icon: () => ['goods8', 8, 3, 1]},
+  {id: 'log', label: t('ui.tab.log.label'), bar: t('ui.tab.log.bar'), icon: () => UI.page},
+  {id: 'map', label: t('ui.tab.map.label'), bar: t('ui.tab.map.bar'), icon: () => UI.map},   // not a drawer tab: it opens the land map (js/landmap.js)
+  {id: 'guide', label: t('ui.tab.guide.label'), bar: t('ui.tab.guide.bar'), icon: () => UI.book},   // not a drawer tab: it opens the Guide book (js/guide.js)
+  {id: 'look', label: t('ui.tab.look.label'), bar: t('ui.tab.look.bar'), icon: () => UI.mag},   // not a drawer tab: it picks the LOOK tool (hover or tap a thing to read its popup)
+  {id: 'settings', label: t('ui.tab.settings.label'), bar: '', icon: () => UI.gear},
 ];
 const tabOpen = id => id === 'settings' || id === 'guide' || id === 'look' || !s || (id === 'map' ? S.isUnlocked(s, 'build:land') : S.isUnlocked(s, 'tab:' + id));
 // ids (as in UNLOCKS) that just opened: they carry a NEW badge until their tab has been looked at (in memory only)
 const newSet = new Set();
-const tabOfId = id => { const [k, v] = id.split(':'); return k === 'tab' ? v : k === 'skill' ? 'skills' : k === 'build' || k === 'rec' || k === 'ws' ? 'farm' : k === 'egg' ? 'pets' : k === 'sys' ? (['mood', 'fun', 'traits'].includes(v) ? 'pets' : ['mastery', 'prizes', 'gold'].includes(v) ? 'log' : 'ledger') : 'crops'; };
+const tabOfId = id => { const [k, v] = id.split(':'); return k === 'tab' ? v : k === 'skill' ? 'skills' : k === 'build' || k === 'rec' || k === 'ws' || k === 'tool' ? 'farm' : k === 'egg' ? 'pets' : k === 'sys' ? (['mood', 'fun', 'traits'].includes(v) ? 'pets' : ['mastery', 'prizes', 'gold'].includes(v) ? 'log' : 'ledger') : 'crops'; };
 function clearNew(t) { let any = false; for (const id of [...newSet]) if (tabOfId(id) === t) { newSet.delete(id); any = true; } if (any) { tabsKey = ''; menuKey = ''; } }
 // what an unlock id is called and looks like: {name, art, tab}
 function unlockInfo(id) {
   const [k, v] = id.split(':');
   if (k === 'tab') { const t = TABS.find(t => t.id === v); return {name: t.label, art: t.icon()}; }
-  if (k === 'sys' && v === 'soil') return {name: 'Soil levels', art: ['goods8', 8, 3, 1]};
-  if (k === 'sys' && (v === 'grades' || v === 'mutations')) return {name: {grades: 'Plant grades', mutations: 'Mutations'}[v], art: v === 'grades' ? ['goods8', 8, 3, 1] : MUTATIONS.golden.art};
+  if (k === 'sys' && v === 'soil') return {name: t('ui.unlock.soil'), art: ['goods8', 8, 3, 1]};
+  if (k === 'sys' && (v === 'grades' || v === 'mutations')) return {name: {grades: t('ui.unlock.grades'), mutations: t('ui.unlock.mutations')}[v], art: v === 'grades' ? ['goods8', 8, 3, 1] : MUTATIONS.golden.art};
   if (k === 'skill') return {name: SKILLS[v].name, art: SKILLS[v].icon};
-  if (k === 'build') return v === 'land' ? {name: 'Land', art: LAND_ART} : {name: BUILDINGS[v].label, art: BUILDINGS[v].art};
-  if (k === 'tool') return {name: {path: 'Path', clear: 'Clear', axe: 'Axe', pick: 'Pickaxe', flower: 'Flowers', net: 'Bug net'}[v],
+  if (k === 'build') return v === 'land' ? {name: t('ui.unlock.land'), art: LAND_ART} : {name: BUILDINGS[v].label, art: BUILDINGS[v].art};
+  if (k === 'tool') return {name: {path: t('ui.unlock.path'), clear: t('ui.unlock.clear'), axe: t('ui.unlock.axe'), pick: t('ui.unlock.pick'), flower: t('ui.unlock.flower'), net: t('ui.unlock.net')}[v],
     art: {path: PATH_ART, clear: ICON.sign, axe: toolArt('axe', s.tools.axe), pick: toolArt('pick', s.tools.pick), flower: FLOWER_ART, net: NET_ART}[v]};
   if (k === 'item') return {name: USES[v].name, art: ITEMS[v].art};
-  if (k === 'egg') return {name: PETS[v].name + ' egg', art: ['items8', 8, EGG_COL[v], 0]};
+  if (k === 'egg') return {name: t('ui.art.egg', {name: PETS[v].name}), art: ['items8', 8, EGG_COL[v], 0]};
   if (k === 'rec') return {name: ITEMS[v] ? ITEMS[v].name : id, art: ITEMS[v] ? ITEMS[v].art : ICON.star};   // a workshop recipe opens
-  if (k === 'ws') return {name: 'Workshop level ' + v, art: BUILDINGS.mill.art};
-  if (k === 'sys' && v === 'mastery') return {name: 'Plant Mastery', art: STAR_ART.full};
-  if (k === 'sys' && v === 'prizes') return {name: 'Wagon prizes', art: BUILDINGS.wagon.art};
-  if (k === 'sys' && v === 'gold') return {name: 'Gold contracts', art: STAR_ART.gold};
-  if (k === 'sys') return {name: {mood: 'Pet moods', fun: 'Fun and Social', traits: 'Pet traits'}[v] || id, art: ICON.heart};
+  if (k === 'ws') return {name: t('ui.unlock.workshop', {n: v}), art: BUILDINGS.mill.art};
+  if (k === 'sys' && v === 'mastery') return {name: t('ui.unlock.mastery'), art: STAR_ART.full};
+  if (k === 'sys' && v === 'prizes') return {name: t('ui.unlock.prizes'), art: BUILDINGS.wagon.art};
+  if (k === 'sys' && v === 'gold') return {name: t('ui.unlock.gold'), art: STAR_ART.gold};
+  if (k === 'sys') return {name: {mood: t('ui.unlock.mood'), fun: t('ui.unlock.fun'), traits: t('ui.unlock.traits')}[v] || id, art: ICON.heart};
   return {name: id, art: ICON.star};
 }
 // the next locked thing a tab hides: the lowest Farm level above yours among the ids `test` accepts
@@ -536,7 +561,7 @@ function teaserId(test) {
   return best;
 }
 const teaserCard = id => { const u = unlockInfo(id);
-  return card({id: 'tease:' + id, icon: ico(u.art, 36), name: u.name.toUpperCase(), sub: `<span class="lk">${ico(UI.lock, 20, false)}FARM LV ${S.unlockLevel(id)}</span>`, state: 'tease'}); };
+  return card({id: 'tease:' + id, icon: ico(u.art, 36), name: u.name.toUpperCase(), sub: `<span class="lk">${ico(UI.lock, 20, false)}${t('ui.farm.lv', {n: S.unlockLevel(id)})}</span>`, state: 'tease'}); };
 function openMenu(open, t) {
   if (t && !tabOpen(t)) t = 'crops';
   const wasOpen = menuOpen; if (wasOpen && t && t !== tab) { clearNew(tab); if (tab === 'pets' && selCard && /^(pet|farmer):/.test(selCard)) selected = null; }
@@ -553,7 +578,7 @@ function openMenu(open, t) {
   menuKey = ''; infoKey = ''; tabsKey = ''; renderMenu(); renderInfo(); updateTabs(); syncChip(); gridMore();
 }
 function buildTabs() {
-  $('tabs').innerHTML = TABS.map(t => `<button class="tab${t.id === 'settings' ? ' gear' : ''}" data-tab="${t.id}" data-tip="${t.label}" aria-label="${t.label}"><span class="ti">${ico(t.icon(), 30, false, '')}</span>${t.bar ? `<span class="tl">${t.bar}</span>` : ''}<i class="new" hidden>NEW</i></button>`).join('');
+  $('tabs').innerHTML = TABS.map(tb => `<button class="tab${tb.id === 'settings' ? ' gear' : ''}" data-tab="${tb.id}" data-tip="${tb.label}" aria-label="${tb.label}"><span class="ti">${ico(tb.icon(), 30, false, '')}</span>${tb.bar ? `<span class="tl">${tb.bar}</span>` : ''}<i class="new" hidden>${t('ui.new')}</i></button>`).join('');
 }
 // patch the hotbar in place: which tabs are open, which is on, which carry a NEW badge
 let tabsKey = '';
@@ -570,38 +595,62 @@ function updateTabs() {
 function card({id, icon, name, sub = '', bar = null, state = '', act = false, lvb = '', title = '', extra = ''}) {
   const u = id.startsWith('tease:') ? null : id;
   return `<button class="card${state ? ' ' + state : ''}${selCard === id ? ' sel' : ''}${act ? ' act' : ''}" data-slot="${id}"${tipAttr(title)}>
-    <span class="ic">${icon}</span><span class="nm">${name}</span>${lvb !== '' ? `<i class="lvb">${lvb}</i>` : ''}${bar === null ? '' : `<span class="cbar"><i style="width:${Math.round(Math.min(1, Math.max(0, bar)) * 100)}%"></i></span>`}<span class="sub">${sub}</span>${extra}${u && newCard.has(u) ? '<i class="new">NEW</i>' : ''}</button>`;
+    <span class="ic">${icon}</span><span class="nm">${name}</span>${lvb !== '' ? `<i class="lvb">${lvb}</i>` : ''}${bar === null ? '' : `<span class="cbar"><i style="width:${Math.round(Math.min(1, Math.max(0, bar)) * 100)}%"></i></span>`}<span class="sub">${sub}</span>${extra}${u && newCard.has(u) ? `<i class="new">${t('ui.new')}</i>` : ''}</button>`;
 }
 let newCard = new Set();   // slot ids that show a NEW badge in the open tab (filled by renderMenu from newSet)
-const priceSub = (c, can = S.canPay(s, c)) => `<span class="${can ? 'ok' : 'no'}">${costHtml(c)}</span>`;
+const priceSub = c => `<span>${costHtml(c, true)}</span>`;
+// a building card shows how long it takes to build, next to its price (Binaya, 2026-11-28: "Move the build time into the building's card")
+const buildT = k => `<span class="btime">${ico(UI.clock, 18, false)}${secs(S.buildTime(s, k))}</span>`;
 const hd = (text, extra = '') => `<div class="hd"><span>${text}</span>${extra}</div>`;
 // drawer tabs (Plant, Build, Storage): one row pinned at the top of the card list, the last pick of each drawer kept (session + pref store).
 // list = the tabs that hold something: [{id, label, fresh}]; fresh shows the NEW mark. One tab alone needs no row.
 const dtabSel = {};
 const dtabPick = (d, list) => { const want = dtabSel[d] ?? (dtabSel[d] = pref.get('dtab.' + d, '')); return (list.find(t => t.id === want) || list[0] || {}).id; };
-const dtabHtml = (d, list, cur) => list.length < 2 ? '' : `<div class="dtabs">${list.map(t => `<button class="sb${t.id === cur ? ' on' : ''}" data-act="dtab" data-d="${d}" data-v="${t.id}">${t.label}${t.fresh && t.id !== cur ? '<i class="new">NEW</i>' : ''}</button>`).join('')}</div>`;
+const dtabHtml = (d, list, cur) => list.length < 2 ? '' : `<div class="dtabs">${list.map(dt => `<button class="sb${dt.id === cur ? ' on' : ''}" data-act="dtab" data-d="${d}" data-v="${dt.id}">${dt.label}${dt.fresh && dt.id !== cur ? `<i class="new">${t('ui.new')}</i>` : ''}</button>`).join('')}</div>`;
 function dtabSet(d, v) { dtabSel[d] = v; pref.set('dtab.' + d, v); renderMenu.tab = null; menuKey = ''; }   // renderMenu.tab = null: the new tab starts at the top of its list
 function plantedCounts() { const m = {}; let soil = 0; for (const t of S.plots(s)) { soil++; if (t.crop) m[t.crop.id] = (m[t.crop.id] || 0) + 1; } return {m, soil}; }
 const lv = k => S.levelOf(s, k);
 let menuKey = '';
+// the Skills tab: the numbers of one entry ('farm', 'tools' or a skill id): level, its top, XP into the level and XP the level takes (0 at the top)
+const FARM_MAX = FARM_XP.length - 1, TOOLS_MAX = TOOL_ORDER.length * (TIERS.length - 1);
+function skNums(k) {
+  if (k === 'farm') { const [L, xp, need] = S.farmLevelInfo(s); return {L, max: FARM_MAX, xp, need}; }
+  if (k === 'tools') { const L = TOOL_ORDER.reduce((a, t) => a + s.tools[t], 0); return {L, max: TOOLS_MAX, xp: L, need: TOOLS_MAX}; }
+  const [L, xp, need] = S.levelInfo(s, k); return {L, max: MAX_LEVEL, xp, need};
+}
+const skText = n => `${n.L}/${n.max}`, skFrac = n => n.need ? n.xp / n.need : 1;
+// patch the tiles, and the open pane's level / XP / bar, in place
+function syncSkills() {
+  if (!s || !menuOpen || tab !== 'skills') return;
+  for (const el of $('grid').querySelectorAll('.skt[data-slot]')) {
+    const i = el.querySelector('.skn'); if (!i) continue;
+    const n = skNums(el.dataset.slot.slice(6)), k = skText(n) + '|' + Math.round(skFrac(n) * 100); if (el._k === k) continue; el._k = k;
+    i.textContent = skText(n); const b = el.querySelector('.cbar i'); if (b) b.style.width = Math.round(skFrac(n) * 100) + '%';
+  }
+  const p = $('detail').querySelector('[data-skp]'); if (!p) return;
+  const n = skNums(p.dataset.skp), k = skText(n) + '|' + Math.floor(n.xp) + '|' + n.need; if (p._k === k) return; p._k = k;
+  p.querySelector('[data-skl]').textContent = t('ui.skills.level', {lv: skText(n)});
+  p.querySelector('[data-skx]').textContent = n.need ? t('ui.skills.xp', {a: fmt(Math.floor(n.xp)), b: fmt(n.need)}) : t('ui.skills.max');
+  p.querySelector('.gbar i').style.width = Math.round(skFrac(n) * 100) + '%';
+}
 function renderMenu() {
   if (!menuOpen || !s) return;
+  if (volDrag || slideDrag) return;   // a redraw would detach the held track; volEnd clears menuKey so it redraws after release
   const pets = s.agents.filter(a => a.kind !== 'farmer'), fl = S.farmLevel(s), nk = [...newSet].join();
   let key, html = '';
   $('menu').dataset.tab = tab; $('menu').classList.toggle('tbl', tab === 'pets' && petView !== 'cards' && pets.length > 0); $('menu').classList.toggle('tsk', tab === 'pets' && petView === 'tasks' && pets.length > 0);   // the sheet needs a wider drawer
-  $('menu').classList.toggle('nofood', !(S.isUnlocked(s, 'tab:pets') || s.food >= 1));
-  newCard = new Set([...newSet].map(id => { const [k, v] = id.split(':'); return k === 'tool' ? (v === 'path' ? 'tool:road' : 'tool:' + v) : k === 'item' ? 'use:' + v : k === 'build' && v === 'land' ? 'tool:land' : id; }));
+  newCard = new Set([...newSet].map(id => { const [k, v] = id.split(':'); return k === 'tool' ? (v === 'path' ? 'tool:road' : 'tool:' + v) : k === 'item' ? 'use:' + v : id; }));
   if (tab === 'ledger') {   // patched in place, never redrawn (see renderLedger)
-    menuKey = 'ledger'; renderLedger(); renderMenu.tab = tab; $('vlabel').textContent = 'Ledger'; updateTabs(); return;
+    menuKey = 'ledger'; renderLedger(); renderMenu.tab = tab; $('vlabel').textContent = t('ui.vlabel.ledger'); updateTabs(); return;
   }
   if (tab === 'crops') {
     const {m} = plantedCounts();
     const ALL = [...CROPS, ...ORCHARD], mOn = S.isUnlocked(s, 'sys:mastery');
-    // the drawer's tabs: SEEDS (the 50 crops), ORCHARD (once bees open), TREES (sapling and bushes), TOOLS, ITEMS; an empty one is hidden
-    const toolsOn = ['hoe', 'road', 'clear', 'axe', 'pick', 'flower', 'net'].some(t => S.toolUnlocked(s, t)), ups = Object.keys(USES).filter(id => S.isUnlocked(s, 'item:' + id));
-    const tz = teaserId(id => id.startsWith('tool:') || id.startsWith('item:'));
-    const tabsVis = [['seeds', 'SEEDS', 1, 0], ['orchard', 'ORCHARD', S.isUnlocked(s, 'build:hive'), 0], ['trees', 'TREES', S.isUnlocked(s, 'item:sapling'), 0],
-      ['tools', 'TOOLS', toolsOn, [...newCard].some(id => id.startsWith('tool:'))], ['items', 'ITEMS', ups.length, [...newCard].some(id => id.startsWith('use:'))]]
+    // the drawer's tabs: SEEDS (the 50 crops), ORCHARD (once bees open), TREES (sapling and bushes), ITEMS; an empty one is hidden (the tools are in the Build drawer)
+    const ups = Object.keys(USES).filter(id => S.isUnlocked(s, 'item:' + id));
+    const tz = teaserId(id => id.startsWith('item:'));
+    const tabsVis = [['seeds', t('ui.plant.seeds'), 1, 0], ['orchard', t('ui.plant.orchard'), S.isUnlocked(s, 'build:hive'), 0], ['trees', t('ui.plant.trees'), S.isUnlocked(s, 'item:sapling'), 0],
+      ['items', t('ui.plant.items'), ups.length, [...newCard].some(id => id.startsWith('use:'))]]
       .filter(t => t[2]).map(([id, label, , fresh]) => ({id, label, fresh}));
     const cur = dtabPick('crops', tabsVis);
     key = JSON.stringify([mOn && ALL.map(c => S.masteryStars(s, c.id)).join(''), tab, cur, tabsVis.map(t => t.id + t.fresh), tool, s.crops, m, lv('farming'), lv('beekeeping'), fl, selCard, ALL.map(c => S.canPay(s, {coins: c.unlock})), plantFilter, plantSort, Object.keys(s.cropsFound), s.cuts, s.items.sapling | 0, s.coins >= SAPLING_COST, Object.values(BUSHES).map(B => s.coins >= B.cut), ALL.map(c => S.cropAvailable(s, c).reason), s.coins >= S.hoeCost(s), s.coins >= ROAD.cost, s.coins >= FLOWER_COST, s.tools, Object.keys(USES).map(id => s.items[id] || 0), nk]);
@@ -609,11 +658,11 @@ function renderMenu() {
     html += dtabHtml('crops', tabsVis, cur);
     // the plants the player can plant or unlock now (rare seeds once found, land crops once that land is owned); a locked one only teases
     const inList = c => c.orchard ? S.isUnlocked(s, 'build:hive') : s.crops.includes(c.id) || !c.rare, cat = c => c.group;   // the orchard shows once bees open
-    const sortBtn = `<button class="sb" data-act="csort">SORT: ${plantSort.toUpperCase()}</button>`;
+    const sortBtn = `<button class="sb" data-act="csort">${t('ui.plant.sort', {by: td('ui.plant.sort_', plantSort).toUpperCase()})}</button>`;
     if (cur === 'seeds') {
       const tabsOn = ['shop', 'woods', 'flowers', 'rare'].filter(g => ALL.some(c => cat(c) === g && (inList(c) || s.cropsFound[c.id])));
       if (plantFilter !== 'all' && plantFilter !== 'new' && !tabsOn.includes(plantFilter)) plantFilter = 'all';
-      html += `<div class="cfil">${[['all', 'ALL'], ['new', 'NEW'], ...tabsOn.map(g => [g, ({woods: NEEDS.shade.tab, flowers: NEEDS.bloom.tab})[g] || g.toUpperCase()])].map(([v, n]) => `<button class="sb${plantFilter === v ? ' on' : ''}" data-act="cfilter" data-v="${v}">${n}</button>`).join('')}${sortBtn}</div>`;
+      html += `<div class="cfil">${[['all', t('ui.plant.all')], ['new', t('ui.new')], ...tabsOn.map(g => [g, ({woods: NEEDS.shade.tab, flowers: NEEDS.bloom.tab})[g] || td('ui.plant.group_', g)])].map(([v, n]) => `<button class="sb${plantFilter === v ? ' on' : ''}" data-act="cfilter" data-v="${v}">${n}</button>`).join('')}${sortBtn}</div>`;
     } else if (cur === 'orchard') html += `<div class="cfil">${sortBtn}</div>`;
     const lvOf = c => c.orchard ? c.lvl + c.ord / 10 : c.tier ?? c.lvl, shown = c => plantFilter === 'all' || (plantFilter === 'new' ? !s.cropsFound[c.id] : cat(c) === plantFilter);
     const list = cur !== 'seeds' && cur !== 'orchard' ? [] : ALL.filter(c => !!c.orchard === (cur === 'orchard') && inList(c) && (cur === 'orchard' || shown(c))).sort((a, b) => plantSort === 'value' ? b.sell - a.sell || lvOf(a) - lvOf(b) : lvOf(a) - lvOf(b) || ALL.indexOf(a) - ALL.indexOf(b));
@@ -623,99 +672,106 @@ function renderMenu() {
       // a plant that cannot be bought yet shows only its silhouette: no name, reason or goal (Binaya, 2026-11-28: "Make locked plants not show any information. only an Silhouette.")
       if (why) { html += card({id: 'crop:' + c.id, icon: ico(produceArt(c), 32), name: '', state: 'locked sil'}); continue; }
       html += card({id: 'crop:' + c.id, icon: ico(produceArt(c), 32), name: c.name.toUpperCase(), lvb: have && m[c.id] ? m[c.id] : '', extra: (have && mOn ? `<span class="sts">${starsHtml(S.masteryStars(s, c.id))}</span>` : ''),
-        sub: have ? tr + (c.seed ? priceSub({coins: S.seedCost(s, c)}) : 'FREE') : tr + `<span class="${S.canPay(s, {coins: c.unlock}) ? 'ok' : 'no'}">BUY ${coinI()}${fmt(c.unlock)}</span>`,
-        act: tool === c.id, state: have ? '' : 'grey', title: have ? `${c.name}: plots planted now / share of your fields` : `${c.name}: unlock for ${c.unlock} coins`});
+        sub: have ? tr + (c.seed ? priceSub({coins: S.seedCost(s, c)}) : t('ui.cost.free')) : tr + `<span>${t('ui.buy')} ${costHtml({coins: c.unlock}, true)}</span>`,
+        act: tool === c.id, state: have ? '' : 'grey', title: have ? t('ui.plant.titleHave', {name: c.name}) : t('ui.plant.titleBuy', {name: c.name, n: c.unlock})});
     }
     if (cur === 'trees') {   // a sapling grows into a wild tree; a bush cutting is bought once, then each bush plants on grass
-      html += card({id: 'tree:sapling', icon: itemIco('sapling', 32), name: 'SAPLING', lvb: s.items.sapling || '', sub: s.items.sapling ? 'x' + fmt(s.items.sapling) : priceSub({coins: SAPLING_COST}), act: tool === 'sapling', title: 'Grows into a tree on grass'});
+      html += card({id: 'tree:sapling', icon: itemIco('sapling', 32), name: t('ui.tool.sapling'), lvb: s.items.sapling || '', sub: s.items.sapling ? t('ui.tool.count', {n: fmt(s.items.sapling)}) : priceSub({coins: SAPLING_COST}), act: tool === 'sapling', title: t('ui.plant.sapling')});
       for (const [v, B] of Object.entries(BUSHES)) { if (!B.cut) continue; const own = s.cuts.includes(v), ok = lv('foraging') >= 1;
-        html += card({id: 'tree:' + v, icon: itemIco(B.item, 32), name: B.name.toUpperCase(), state: own ? '' : 'grey', sub: own ? priceSub({coins: BUSH_PLANT}) : `<span class="${S.canPay(s, {coins: B.cut}) ? 'ok' : 'no'}">BUY ${coinI()}${fmt(B.cut)}</span>`, act: tool === 'bush:' + v, title: own ? B.name + ' on grass' : B.name + ' cutting'}); }
-    } else if (cur === 'tools') {
-      const T = (t, id, icon, name, sub, title) => { if (S.toolUnlocked(s, t)) html += card({id, icon, name, sub, act: tool === t, title}); };
-      T('hoe', 'tool:hoe', ico(hoeArt(), 32), 'HOE', priceSub({coins: S.hoeCost(s)}), 'Tills grass into plots');
-      T('road', 'tool:road', ico(PATH_ART, 32), 'PATH', priceSub({coins: ROAD.cost}), 'Lay paths: everyone walks faster on them');
-      T('clear', 'tool:clear', ico(ICON.sign, 32), 'CLEAR', 'FREE', `Clears crops, plots, paths, bushes and flowers. Trees and rocks go for ${CLEAR_COST.tree} coins`);
-      T('axe', 'tool:axe', ico(toolArt('axe', s.tools.axe), 32), 'AXE', TIERS[s.tools.axe].toUpperCase(), 'Marks trees for chopping');
-      T('pick', 'tool:pick', ico(toolArt('pick', s.tools.pick), 32), 'PICKAXE', TIERS[s.tools.pick].toUpperCase(), 'Marks rocks for mining');
-      T('flower', 'tool:flower', ico(FLOWER_ART, 32), 'FLOWERS', priceSub({coins: FLOWER_COST}), 'Wild flowers for the grass');
-      T('net', 'tool:net', ico(NET_ART, 32), 'BUG NET', 'CATCHING ' + lv('catching'), 'Catches critters');
+        html += card({id: 'tree:' + v, icon: itemIco(B.item, 32), name: B.name.toUpperCase(), state: own ? '' : 'grey', sub: own ? priceSub({coins: BUSH_PLANT}) : `<span>${t('ui.buy')} ${costHtml({coins: B.cut}, true)}</span>`, act: tool === 'bush:' + v, title: own ? t('ui.plant.bushOwn', {name: B.name}) : t('ui.plant.bushCut', {name: B.name})}); }
     } else if (cur === 'items') {
-      for (const id of ups) html += card({id: 'use:' + id, icon: itemIco(id, 32), name: USES[id].name.toUpperCase(), sub: 'x' + fmt(s.items[id] || 0), state: s.items[id] ? '' : 'dim', act: tool === 'use:' + id, title: USES[id].name});
-    } else if (!list.length) html += `<div class="note">No plants here yet.</div>`;
-    // the dim teaser for the next locked tool or item sits in the tab it belongs to (the first tab when that one is hidden)
-    if (tz && (tabsVis.some(t => t.id === (tz.startsWith('tool:') ? 'tools' : 'items')) ? cur === (tz.startsWith('tool:') ? 'tools' : 'items') : cur === 'seeds')) html += teaserCard(tz);
+      for (const id of ups) html += card({id: 'use:' + id, icon: itemIco(id, 32), name: USES[id].name.toUpperCase(), sub: t('ui.tool.count', {n: fmt(s.items[id] || 0)}), state: s.items[id] ? '' : 'dim', act: tool === 'use:' + id, title: USES[id].name});
+    } else if (!list.length) html += `<div class="note">${t('ui.plant.none')}</div>`;
+    // the dim teaser for the next locked item sits in the ITEMS tab (the first tab when that one is hidden)
+    if (tz && (tabsVis.some(t => t.id === 'items') ? cur === 'items' : cur === 'seeds')) html += teaserCard(tz);
   } else if (tab === 'storage') {
-    const ids = Object.keys(ITEMS).filter(id => s.items[id]), used = S.storedCount(s);
+    const ids = Object.keys(ITEMS).filter(id => s.items[id]), used = S.storedCount(s), food = Math.floor(s.food) >= 1;   // pet food is listed as the item 'food' (it stays the number s.food)
     const gone = Object.keys(s.sell).filter(id => ITEMS[id] && !s.items[id]);   // "don't keep" items you have none of: still listed, so the mark can be undone
-    const all = [...ids, ...gone], tabsVis = ITEM_TABS.filter(([t]) => all.some(id => itemTab(id) === t)).map(([id, label]) => ({id, label, fresh: false})), cur = dtabPick('storage', tabsVis);
-    key = JSON.stringify([tab, cur, tabsVis.length, s.items, selCard, s.sell, nk]);
+    const all = [...(food ? ['food'] : []), ...ids, ...gone], tabsVis = ITEM_TABS.filter(([t]) => all.some(id => storeTab(id) === t)).map(([id, label]) => ({id, label, fresh: false})), cur = dtabPick('storage', tabsVis);
+    key = JSON.stringify([tab, cur, tabsVis.length, s.items, Math.floor(s.food), selCard, s.sell, nk]);
     if (key === menuKey) return;
-    html = dtabHtml('storage', tabsVis, cur) + hd(`${ico(UI.box, 20, false)} STORED ${fmt(used)}`, '<span class="rw">NO LIMIT</span>');
-    for (const id of all.filter(id => itemTab(id) === cur)) html += card({id: 'item:' + id, icon: itemIco(id, 32), name: ITEMS[id].name.toUpperCase(), lvb: s.items[id] ? fmt(s.items[id]) : '', state: s.sell[id] ? 'dim' : '',
-      sub: s.sell[id] ? 'SOLD ON PICK' : coinI() + S.sellPrice(id), title: ITEMS[id].name + (s.sell[id] ? ': not kept (sold when picked)' : '')});
-    if (!ids.length && !gone.length) html += `<div class="note">Empty. What your workers pick, chop, mine and catch is stored here; stations take what they need from here.</div>`;
+    html = dtabHtml('storage', tabsVis, cur) + hd(`${ico(UI.box, 20, false)} ${t('ui.storage.stored', {n: fmt(used)})}`, `<span class="rw">${t('ui.storage.nolimit')}</span>`);
+    for (const id of all.filter(id => storeTab(id) === cur)) html += card({id: 'item:' + id, icon: storeIco(id, 32), name: storeName(id).toUpperCase(), lvb: storeN(id) ? fmt(storeN(id)) : '', state: s.sell[id] ? 'dim' : '',
+      sub: s.sell[id] ? t('ui.storage.soldOnPick') : coinI() + S.sellPrice(id), title: s.sell[id] ? t('ui.storage.notKept', {name: storeName(id)}) : storeName(id)});
+    if (!ids.length && !gone.length) html += `<div class="note">${t('ui.storage.empty')}</div>`;
   } else if (tab === 'skills') {
-    key = JSON.stringify([tab, SKILL_ORDER.map(k => Math.floor(s.skills[k].xp)), selCard, s.tools, fl, nk]);
+    // a grid of icon tiles (Binaya, 2026-11-28): Farm level, Tools, then every skill; a locked skill is grey with the Farm level that opens it.
+    // The numbers and bars are patched in place by syncSkills (XP ticks never redraw the grid), so a click is never lost.
+    key = JSON.stringify([tab, selCard, fl, nk, TOOL_ORDER.map(t => s.tools[t])]);
     if (key === menuKey) return;
-    html += card({id: 'skill:farm', icon: ico(['farmprops16', 16, 0, 0], 32), name: 'FARM LEVEL', sub: 'LV ' + fl});
-    html += card({id: 'skill:tools', icon: ico(toolArt('axe', s.tools.axe), 32), name: 'TOOLS', sub: TOOL_ORDER.filter(t => S.toolUnlocked(s, t)).map(t => ico(toolArt(t, s.tools[t]), 18)).join('')});
+    const tile = (id, art, big, title, nums) => card({id, icon: ico(art, 32, true, '', big), name: '', state: 'skt', title, bar: skFrac(nums), sub: `<span class="skn">${skText(nums)}</span>`});
+    html += tile('skill:farm', ['farmprops16', 16, 0, 0], 1, t('ui.skills.farm'), skNums('farm'));
+    html += tile('skill:tools', toolArt('axe', s.tools.axe), 2, t('ui.skills.tools'), skNums('tools'));
     for (const k of SKILL_ORDER) {
-      if (!S.isUnlocked(s, 'skill:' + k)) continue;
-      const [L, xp, need] = S.levelInfo(s, k);
-      html += card({id: 'skill:' + k, icon: ico(SKILLS[k].icon, 32, true, SKILLS[k].name), name: SKILLS[k].name.toUpperCase(), sub: 'LV ' + L, bar: need ? xp / need : 1, title: SKILLS[k].about});
+      const at = S.unlockLevel('skill:' + k);
+      html += S.isUnlocked(s, 'skill:' + k) ? tile('skill:' + k, SKILLS[k].icon, 2, SKILLS[k].name, skNums(k))
+        : card({id: 'skill:' + k, icon: ico(SKILLS[k].icon, 32, true, '', 2), name: '', state: 'skt grey', title: t('ui.skills.opens', {name: SKILLS[k].name, n: at}), sub: `<span class="lk">${ico(UI.lock, 20, false, '')}${t('ui.skills.lv', {n: at})}</span>`});
     }
-    const tz = teaserId(id => id.startsWith('skill:')); if (tz) html += teaserCard(tz);
   } else if (tab === 'pets') {
     const farmer = s.agents.find(a => a.kind === 'farmer');
     const nests = S.builtOf(s, 'nest').length, kinds =Object.keys(PETS).filter(k => S.isUnlocked(s, 'egg:' + k));
     const homeFull = nests > 0 && S.homesFree(s) <= 0;
-    key = JSON.stringify([tab, selCard, nests, S.homesUsed(s), fl, kinds.map(k => [S.eggCost(s, k), S.canPay(s, S.eggCost(s, k)), S.eggLocked(s, k)]), s.eggs.length,
+    key = JSON.stringify([tab, selCard, nests, S.homesUsed(s), fl, kinds.map(k => [S.eggCost(s, k), payK(S.eggCost(s, k)), S.eggLocked(s, k)]), s.eggs.length,
       petView === 'tasks' ? [taskPick, taskOpen, pets.map(taskStruct), farmer ? taskStruct(farmer) : 0] :   // the TASKS list patches energy, status and switches in place, so only its shape is in the key
       [pets.map(a => [a.name, a.baby, a.energy, a.speedLv, a.carryLv, a.mode, worksKey(a), S.petLevel(a), S.combatLevel(a)]), farmer ? [farmer.mode, worksKey(farmer)] : 0], nk, petView, areasOn, petView === 'sheet' ? [petSort, petRows(s, petSort).map(a => a.id)] : 0]);
     if (key === menuKey) return;
-    let eggs = hd(`${ico(['items8', 8, 0, 0], 20)} EGGS`, nests ? `<span class="rw">HOMES ${S.homesUsed(s)}/${nests}</span>` : '<span class="rw">BUILD A NEST FIRST</span>');
-    if (homeFull) eggs += `<div class="note sm">EVERY PET NEEDS A HOME, AND EVERY NEST IS TAKEN.</div>`;
+    let eggs = hd(`${ico(['items8', 8, 0, 0], 20)} ${t('ui.pets.eggs')}`, nests ? `<span class="rw">${t('ui.pets.homes', {a: S.homesUsed(s), b: nests})}</span>` : `<span class="rw">${t('ui.pets.nestFirst')}</span>`);
+    if (homeFull) eggs += `<div class="note sm">${t('ui.pets.homeFull')}</div>`;
     for (const k of kinds) {
       const c = S.eggCost(s, k), n = pets.filter(a => a.kind === k).length, locked = S.eggLocked(s, k);
       eggs += card({id: 'egg:' + k, icon: ico(['items8', 8, EGG_COL[k], 0], 32), name: PETS[k].name.toUpperCase(), lvb: n || '', state: locked ? 'locked' : (!nests || homeFull || !S.canPay(s, c)) ? 'dim' : '',
-        sub: locked ? (PETS[k].badge ? 'NEEDS BADGE' : 'NOT FOUND') : priceSub(c), title: locked ? (PETS[k].badge ? `${PETS[k].name}: needs the ${BADGES[PETS[k].badge].name}` : `${PETS[k].name}: not found yet`) : `${PETS[k].name} egg`});
+        sub: locked ? (PETS[k].badge ? t('ui.pets.needsBadge') : t('ui.pets.notFound')) : priceSub(c), title: locked ? (PETS[k].badge ? t('ui.pets.titleBadge', {name: PETS[k].name, badge: BADGES[PETS[k].badge].name}) : t('ui.pets.titleNotFound', {name: PETS[k].name})) : t('ui.art.egg', {name: PETS[k].name})});
     }
     const tz = teaserId(id => id.startsWith('egg:')); if (tz) eggs += teaserCard(tz);
-    let mine = hd(`${ico(ICON.heart, 20)} PETS ${pets.length}`, pets.length ? `<span class="pv"><button class="sb${areasOn ? ' on' : ''}" data-act="areas" data-tip="Show where each home's pets work">AREAS</button><button class="sb${petView === 'cards' ? ' on' : ''}" data-act="pview" data-v="cards">CARDS</button><button class="sb${petView === 'sheet' ? ' on' : ''}" data-act="pview" data-v="sheet">SHEET</button><button class="sb${petView === 'tasks' ? ' on' : ''}" data-act="pview" data-v="tasks">TASKS</button></span>` : '');
+    let mine = hd(`${ico(ICON.heart, 20)} ${t('ui.pets.count', {n: pets.length})}`, pets.length ? `<span class="pv"><button class="sb${areasOn ? ' on' : ''}" data-act="areas" data-tip="${t('ui.pets.areasTip')}">${t('ui.pets.areas')}</button><button class="sb${petView === 'cards' ? ' on' : ''}" data-act="pview" data-v="cards">${t('ui.pets.cards')}</button><button class="sb${petView === 'sheet' ? ' on' : ''}" data-act="pview" data-v="sheet">${t('ui.pets.sheet')}</button><button class="sb${petView === 'tasks' ? ' on' : ''}" data-act="pview" data-v="tasks">${t('ui.pets.tasks')}</button></span>` : '');
     if (petView === 'tasks' && pets.length) mine += taskListHtml(s, farmer, pets);
-    else if (farmer && (petView === 'cards' || !pets.length)) mine += card({id: 'farmer:' + farmer.id, icon: ico(FARMER.art, 32), name: 'YOU', sub: workLabel(farmer).toUpperCase(), title: 'You, the farmer'});
-    if (!pets.length) mine += `<div class="note">No pets yet. Pets live in Nests and take on the work the farm needs.</div>`;
+    else if (farmer && (petView === 'cards' || !pets.length)) mine += card({id: 'farmer:' + farmer.id, icon: ico(FARMER.art, 32), name: t('ui.pets.you'), sub: workLabel(farmer).toUpperCase(), title: t('ui.pets.youTip')});
+    if (!pets.length) mine += `<div class="note">${t('ui.pets.none')}</div>`;
     else if (petView === 'sheet') mine += petTableHtml(s, petSort);
     else if (petView === 'cards') for (const a of pets) {   // the TASKS view has its own card per pet (no second pet card under it)
       const d = PETS[a.kind];
       mine += card({id: 'pet:' + a.id, icon: ico(petArt(a), 32), lvb: S.petLevel(a), name: a.name.toUpperCase(), bar: Math.max(0, a.energy) / S.cyclesOf(a, s),
-        sub: workLabel(a).toUpperCase(), title: `${a.name} the ${d.name.toLowerCase()}, farm level ${S.petLevel(a)}, fight level ${S.combatLevel(a)}`});
+        sub: workLabel(a).toUpperCase(), title: t('ui.pets.cardTip', {name: a.name, kind: d.name.toLowerCase(), farm: S.petLevel(a), fight: S.combatLevel(a)})});
     }
     html = pets.length ? mine + eggs : eggs + mine;   // your pets first once you have some: they are what you come back to
   } else if (tab === 'farm') {
     const decor = DECOR_ORDER.filter(k => S.isUnlocked(s, 'build:' + k)), blds = BUILD_ORDER.filter(k => S.isUnlocked(s, 'build:' + k));
     // tabs by purpose (BUILD_TABS in data.js); a tab with nothing open is hidden, and the dim teaser sits in the tab of the building it shows
-    const landOn = S.isUnlocked(s, 'build:land'), tz = teaserId(id => id.startsWith('build:')), tzCat = tz ? (tz === 'build:land' ? BUILD_TABS[0][0] : buildCat(tz.slice(6))) : '';
-    const hasIn = c => (landOn || Object.keys(UPGRADES).length) && c === BUILD_TABS[0][0] || [...blds, ...decor].some(k => buildCat(k) === c);
-    const tabsVis = BUILD_TABS.filter(([c]) => hasIn(c) || c === tzCat && !BUILD_TABS.some(([o]) => hasIn(o))).map(([id, label]) => ({id, label, fresh: [...blds, ...decor].some(k => buildCat(k) === id && newCard.has('build:' + k)) || (id === BUILD_TABS[0][0] && newCard.has('tool:land'))}));
+    const tz = teaserId(id => id.startsWith('build:') && id !== 'build:land'), tzCat = tz ? buildCat(tz.slice(6)) : '';   // land is not in this drawer: it is bought at the plus on a chunk edge
+    const hasIn = c => Object.keys(UPGRADES).length && c === BUILD_TABS[0][0] || [...blds, ...decor].some(k => buildCat(k) === c);
+    // the TOOLS tab comes last (hoe, path, clear, axe, pickaxe, flowers, bug net); the dim teaser of the next locked tool sits in it
+    const toolsOn = ['hoe', 'road', 'clear', 'axe', 'pick', 'flower', 'net'].some(t => S.toolUnlocked(s, t)), tzTool = teaserId(id => id.startsWith('tool:'));
+    const tabsVis = BUILD_TABS.filter(([c]) => hasIn(c) || c === tzCat && !BUILD_TABS.some(([o]) => hasIn(o))).map(([id, label]) => ({id, label, fresh: [...blds, ...decor].some(k => buildCat(k) === id && newCard.has('build:' + k))}));
+    if (toolsOn) tabsVis.push({id: 'tools', label: t('ui.build.tools'), fresh: [...newCard].some(id => id.startsWith('tool:'))});
     const cur = dtabPick('farm', tabsVis);
-    key = JSON.stringify([tab, cur, tabsVis.map(t => t.id + t.fresh), tool, s.chunks.length, s.upgrades, fl, selCard, [...blds, ...decor].map(k => [S.buildingsOf(s, k).length, S.canPay(s, S.buildCost(s, k))]), s.coins >= 1, S.charmOf(s), nk, S.nextSignPlant(s), S.masteryPerk(s, 'gold')]);
+    key = JSON.stringify([tab, cur, tabsVis.map(t => t.id + t.fresh), tool, s.chunks.length, s.upgrades, fl, selCard, [...blds, ...decor].map(k => [S.buildingsOf(s, k).length, payK(S.buildCost(s, k))]), Object.entries(UPGRADES).map(([k, u]) => payK(u.cost)), s.coins >= 1, S.charmOf(s), nk, S.nextSignPlant(s), S.masteryPerk(s, 'gold'),
+      cur === 'tools' && [s.tools, s.coins >= S.hoeCost(s), s.coins >= ROAD.cost, s.coins >= FLOWER_COST, lv('catching'), tzTool]]);
     if (key === menuKey) return;
     html += dtabHtml('farm', tabsVis, cur);
+    if (cur === 'tools') {
+      const T = (t, id, icon, name, sub, title) => { if (S.toolUnlocked(s, t)) html += card({id, icon, name, sub, act: tool === t, title}); };
+      T('hoe', 'tool:hoe', ico(hoeArt(), 32), t('ui.tool.hoe'), priceSub({coins: S.hoeCost(s)}), t('ui.build.hoeTip'));
+      T('road', 'tool:road', ico(PATH_ART, 32), t('ui.tool.path'), priceSub({coins: ROAD.cost}), t('ui.build.pathTip'));
+      T('clear', 'tool:clear', ico(ICON.sign, 32), t('ui.tool.clear'), t('ui.cost.free'), t('ui.build.clearTip', {n: CLEAR_COST.tree}));
+      T('axe', 'tool:axe', ico(toolArt('axe', s.tools.axe), 32), t('ui.tool.axe'), TIERS[s.tools.axe].toUpperCase(), t('ui.build.axeTip'));
+      T('pick', 'tool:pick', ico(toolArt('pick', s.tools.pick), 32), t('ui.tool.pick'), TIERS[s.tools.pick].toUpperCase(), t('ui.build.pickTip'));
+      T('flower', 'tool:flower', ico(FLOWER_ART, 32), t('ui.build.flowers'), priceSub({coins: FLOWER_COST}), t('ui.build.flowerTip'));
+      T('net', 'tool:net', ico(NET_ART, 32), t('ui.tool.net'), t('ui.build.catching', {n: lv('catching')}), t('ui.build.netTip'));
+      if (tzTool) html += teaserCard(tzTool);
+    }
     for (const k of blds.filter(k => buildCat(k) === cur)) {
       const d = BUILDINGS[k], n = S.buildingsOf(s, k).length, max = S.atBuildMax(s, k), c = S.buildCost(s, k);
-      html += card({id: 'build:' + k, icon: ico(d.art, 36), name: d.label.toUpperCase(), lvb: n ? (d.max ? `${n}/${d.max}` : `${n}`) : '', sub: max ? 'MAX' : priceSub(c),
+      html += card({id: 'build:' + k, icon: ico(d.art, 36), name: d.label.toUpperCase(), lvb: n ? (d.max ? `${n}/${d.max}` : `${n}`) : '', sub: max ? t('ui.max') : priceSub(c) + buildT(k),
         state: !max && !S.canPay(s, c) ? 'dim' : '', act: tool === 'build:' + k, title: d.label});
     }
-    if (cur === BUILD_TABS[0][0] && landOn) html += card({id: 'tool:land', icon: ico(LAND_ART, 32), name: 'LAND', lvb: s.chunks.length, sub: 'BUY', act: tool === 'land', title: 'More land for the farm'});
-    if (cur === BUILD_TABS[0][0]) for (const [k, u] of Object.entries(UPGRADES)) html += card({id: 'up:' + k, icon: ico(u.art, 32), name: u.label.toUpperCase(), sub: s.upgrades[k] ? 'OWNED' : priceSub(u.cost), act: !!s.upgrades[k], state: !s.upgrades[k] && !S.canPay(s, u.cost) ? 'dim' : '', title: u.label});
+    if (cur === BUILD_TABS[0][0]) for (const [k, u] of Object.entries(UPGRADES)) html += card({id: 'up:' + k, icon: ico(u.art, 32), name: u.label.toUpperCase(), sub: s.upgrades[k] ? t('ui.build.owned') : priceSub(u.cost), act: !!s.upgrades[k], state: !s.upgrades[k] && !S.canPay(s, u.cost) ? 'dim' : '', title: u.label});
     if (decor.some(k => buildCat(k) === cur)) {
       const ch = S.charmOf(s), cb = S.charmBonus(s);
-      if (cur === 'decor') html += hd(`${ico(BUILDINGS.statue.art, 20)} CHARM ${ch}`, `<span class="gbar"><i style="width:${Math.round(100 * (cb >= CHARM.max ? 1 : (ch % CHARM.per) / CHARM.per))}%"></i></span><span class="rw">+${cb} WORK</span>`);
+      if (cur === 'decor') html += hd(`${ico(BUILDINGS.statue.art, 20)} ${t('ui.build.charm', {n: ch})}`, `<span class="gbar"><i style="width:${Math.round(100 * (cb >= CHARM.max ? 1 : (ch % CHARM.per) / CHARM.per))}%"></i></span><span class="rw">${t('ui.build.work', {n: cb})}</span>`);
       for (const k of decor.filter(k => buildCat(k) === cur)) {
         const d = BUILDINGS[k], n = S.buildingsOf(s, k).length, max = S.atBuildMax(s, k), c = S.buildCost(s, k), no = (k === 'msign' && !S.nextSignPlant(s)) || (k === 'msign_gold' && !S.masteryPerk(s, 'gold'));   // a Mastery sign needs a plant with 3 stars (the gold one, 150 stars)
-        html += card({id: 'build:' + k, icon: ico(d.art, 32), name: d.label.toUpperCase(), lvb: n ? (d.max ? `${n}/${d.max}` : `${n}`) : '', sub: max ? 'MAX' : no ? (k === 'msign' ? '3 STARS' : '150 STARS') : priceSub(c),
-          state: no || (!max && !S.canPay(s, c)) ? 'dim' : '', act: tool === 'build:' + k, title: `${d.label}: ${d.decor} charm`});
+        html += card({id: 'build:' + k, icon: ico(d.art, 32), name: d.label.toUpperCase(), lvb: n ? (d.max ? `${n}/${d.max}` : `${n}`) : '', sub: max ? t('ui.max') : no ? (k === 'msign' ? t('ui.build.stars3') : t('ui.build.stars150')) : priceSub(c) + buildT(k),
+          state: no || (!max && !S.canPay(s, c)) ? 'dim' : '', act: tool === 'build:' + k, title: t('ui.build.charmTip', {name: d.label, n: d.decor})});
       }
     }
     if (tz && (tabsVis.some(t => t.id === tzCat) ? cur === tzCat : cur === tabsVis[0]?.id)) html += teaserCard(tz);
@@ -725,50 +781,50 @@ function renderMenu() {
     const mOn = S.isUnlocked(s, 'sys:mastery'), mTot = mOn ? S.masteryTotal(s) : 0;
     key = JSON.stringify([tab, done, s.log, selCard, s.claimed, showDone, openPage, fl, nk, jr.key, s.cropsFound, mTot, mOn && openPage === 'mastery' && Object.values(s.almanac).map(a => a.n).join()]);
     if (key === menuKey) return;
-    const goalRow = (g, i, tag) => `<button class="card goalrow${done[GOALS.indexOf(g)] ? ' got' : ''}" data-gotab="${tabOpen(g.tab) ? g.tab : ''}"><b>${tag}</b><span>${g.text}</span><span class="rw">${rewardHtml(g.reward)}</span></button>`;
-    html = hd(`${ico(UI.page, 20, false)} NEXT UP`, `<span class="rw">${nDone}/${GOALS.length} DONE</span>`);
-    html += next.length ? next.map((g, i) => goalRow(g, i, i ? '' : 'NEXT')).join('') : '<div class="note">Every open goal is done. New ones appear as the farm grows.</div>';
-    html += `<button class="card goalrow" data-guide="journal"><b>${ico(UI.book, 20, false, '')}</b><span>The Guide book explains every part of the farm.</span></button>`;
-    if (nDone) html += `<button class="card goalrow more" data-slot="goals:done"><span>${showDone ? 'HIDE' : 'SHOW'} ${nDone} DONE</span></button>` + (showDone ? GOALS.map((g, i) => done[i] ? goalRow(g, i, 'DONE') : '').join('') : '');
+    const goalRow = (g, i, tag) => `<button class="card goalrow${done[GOALS.indexOf(g)] ? ' got' : ''}" data-gotab="${g.tab && tabOpen(g.tab) ? g.tab : ''}"${(g.unlock || '').startsWith('tool:') ? ' data-dtab="tools"' : ''}><b>${tag}</b><span>${g.text}</span><span class="rw">${rewardHtml(g.reward)}</span></button>`;
+    html = hd(`${ico(UI.page, 20, false)} ${t('ui.log.nextUp')}`, `<span class="rw">${t('ui.log.doneOf', {a: nDone, b: GOALS.length})}</span>`);
+    html += next.length ? next.map((g, i) => goalRow(g, i, i ? '' : t('ui.log.next'))).join('') : `<div class="note">${t('ui.log.allDone')}</div>`;
+    html += `<button class="card goalrow" data-guide="journal"><b>${ico(UI.book, 20, false, '')}</b><span>${t('ui.log.guide')}</span></button>`;
+    if (nDone) html += `<button class="card goalrow more" data-slot="goals:done"><span>${showDone ? t('ui.log.hide', {n: nDone}) : t('ui.log.show', {n: nDone})}</span></button>` + (showDone ? GOALS.map((g, i) => done[i] ? goalRow(g, i, t('ui.done')) : '').join('') : '');
     // collection pages: a row each (once something of it is open or found); each opens to its cards
     const pageOpen = {crops: 1, fish: S.isUnlocked(s, 'skill:fishing'), forage: S.isUnlocked(s, 'skill:foraging'), ores: S.isUnlocked(s, 'skill:mining'), made: S.isUnlocked(s, 'skill:crafting'),
       critters: S.isUnlocked(s, 'skill:catching'), pets: S.isUnlocked(s, 'tab:pets'), trade: S.isUnlocked(s, 'build:mill')};
-    html += hd('COLLECTION');
+    html += hd(t('ui.log.collection'));
     for (const p of LOG_PAGES) {
       const got = p.ids.filter(id => s.log[id]).length, full = !!s.claimed['log:' + p.id] || pageDone(s, p);
       if (!got && !pageOpen[p.id]) continue;
-      html += `<button class="hd" data-slot="page:${p.id}" data-tip="A full page pays ${rewardText(p.reward)}"><span>${openPage === p.id ? '- ' : '+ '}${p.name.toUpperCase()} ${got}/${p.ids.length}</span>${bar(got / p.ids.length)}<span>${full ? 'DONE' : rewardHtml(p.reward)}</span></button>`;
+      html += `<button class="hd" data-slot="page:${p.id}" data-tip="${t('ui.log.pagePays', {reward: rewardText(p.reward)})}"><span>${openPage === p.id ? '- ' : '+ '}${p.name.toUpperCase()} ${got}/${p.ids.length}</span>${bar(got / p.ids.length)}<span>${full ? t('ui.done') : rewardHtml(p.reward)}</span></button>`;
       if (openPage === p.id) for (const id of p.ids) { const e = logEntry(id);
-        html += card({id: 'log:' + id, icon: s.log[id] ? ico(e.art, 32) : ico(UI.lock, 20, false), name: s.log[id] ? e.name.toUpperCase() : '???', lvb: s.log[id] ? fmt(s.log[id]) : '', state: s.log[id] ? '' : 'dim', title: s.log[id] ? e.name : 'Not found yet'}); }
+        html += card({id: 'log:' + id, icon: s.log[id] ? ico(e.art, 32) : ico(UI.lock, 20, false), name: s.log[id] ? e.name.toUpperCase() : t('ui.unknown'), lvb: s.log[id] ? fmt(s.log[id]) : '', state: s.log[id] ? '' : 'dim', title: s.log[id] ? e.name : t('ui.log.notFound')}); }
     }
     // PLANTS n/50: every plant in roster order; the ones not picked yet are a dark shape with a ?
     const nFound = S.plantsFound(s);
-    html += `<button class="hd" data-slot="page:plants" data-tip="Every plant you have picked"><span>${openPage === 'plants' ? '- ' : '+ '}PLANTS ${nFound}/${CROPS.length}</span>${bar(nFound / CROPS.length)}</button>`;
+    html += `<button class="hd" data-slot="page:plants" data-tip="${t('ui.log.plantsTip')}"><span>${openPage === 'plants' ? '- ' : '+ '}${t('ui.log.plants', {a: nFound, b: CROPS.length})}</span>${bar(nFound / CROPS.length)}</button>`;
     if (openPage === 'plants') for (const c of CROPS) {
       const got = !!s.cropsFound[c.id];
-      html += card({id: 'plant:' + c.id, icon: ico(produceArt(c), 32) + (got ? '' : '<i class="qm">?</i>'), name: got ? c.name.toUpperCase() : '???', state: got ? '' : 'locked',
-        sub: got ? `<span class="tr">${traitWord(c)}</span><span class="tr">${CWHERE[c.group]}</span><span>${coinI()}${fmt(c.sell)}</span>` : '', title: got ? `${c.name}: ${c.desc}` : 'Not picked yet'});
+      html += card({id: 'plant:' + c.id, icon: ico(produceArt(c), 32) + (got ? '' : '<i class="qm">?</i>'), name: got ? c.name.toUpperCase() : t('ui.unknown'), state: got ? '' : 'locked',
+        sub: got ? `<span class="tr">${traitWord(c)}</span><span class="tr">${CWHERE[c.group]}</span><span>${coinI()}${fmt(c.sell)}</span>` : '', title: got ? `${c.name}: ${c.desc}` : t('ui.log.notPicked')});
     }
     // ORCHARD n/8: the orchard plants whose fruit has been picked once (shown once bees open)
     if (S.isUnlocked(s, 'build:hive')) {
       const nOrch = ORCHARD.filter(c => s.cropsFound[c.id]).length;
-      html += `<button class="hd" data-slot="page:orchard" title="Every orchard plant you have picked"><span>${openPage === 'orchard' ? '- ' : '+ '}ORCHARD ${nOrch}/${ORCHARD.length}</span>${bar(nOrch / ORCHARD.length)}</button>`;
+      html += `<button class="hd" data-slot="page:orchard" title="${t('ui.log.orchardTip')}"><span>${openPage === 'orchard' ? '- ' : '+ '}${t('ui.log.orchard', {a: nOrch, b: ORCHARD.length})}</span>${bar(nOrch / ORCHARD.length)}</button>`;
       if (openPage === 'orchard') for (const c of ORCHARD) {
         const got = !!s.cropsFound[c.id];
-        html += card({id: 'plant:' + c.id, icon: ico(produceArt(c), 32) + (got ? '' : '<i class="qm">?</i>'), name: got ? c.name.toUpperCase() : '???', state: got ? '' : 'locked',
-          sub: got ? `<span class="tr">${itemIco(c.honey, 18)}${ITEMS[c.honey].name.toUpperCase()}</span><span>${coinI()}${fmt(c.sell)}</span>` : '', title: got ? `${c.name}: ${c.desc}` : 'Not picked yet'});
+        html += card({id: 'plant:' + c.id, icon: ico(produceArt(c), 32) + (got ? '' : '<i class="qm">?</i>'), name: got ? c.name.toUpperCase() : t('ui.unknown'), state: got ? '' : 'locked',
+          sub: got ? `<span class="tr">${itemIco(c.honey, 18)}${ITEMS[c.honey].name.toUpperCase()}</span><span>${coinI()}${fmt(c.sell)}</span>` : '', title: got ? `${c.name}: ${c.desc}` : t('ui.log.notPicked')});
       }
     }
     // MASTERY n/174: the star marks (rewards), then every plant with its stars (open from the Mastery level)
     if (mOn) {
       const title = S.masteryTitle(s);
-      html += `<button class="hd" data-slot="page:mastery" data-tip="3 stars for every plant, from how many you have picked"><span>${openPage === 'mastery' ? '- ' : '+ '}MASTERY ${mTot}/${S.MASTERY_TOTAL}</span>${bar(mTot / S.MASTERY_TOTAL)}<span>${title ? title.toUpperCase() : ico(STAR_ART.full, 18, false, '')}</span></button>`;
+      html += `<button class="hd" data-slot="page:mastery" data-tip="${t('ui.log.masteryTip')}"><span>${openPage === 'mastery' ? '- ' : '+ '}${t('ui.log.mastery', {a: mTot, b: S.MASTERY_TOTAL})}</span>${bar(mTot / S.MASTERY_TOTAL)}<span>${title ? title.toUpperCase() : ico(STAR_ART.full, 18, false, '')}</span></button>`;
       if (openPage === 'mastery') {
         for (const mk of MASTERY_MARKS) html += `<div class="note mk${mTot >= mk.n ? ' got' : ''}">${ico(mTot >= mk.n ? STAR_ART.gold : STAR_ART.empty, 18, false, '')}<b>${mk.n}</b><span>${mk.text}</span>${mk.reward.coins ? `<span class="cp">${coinI()}${fmt(mk.reward.coins)}</span>` : ''}</div>`;
         for (const c of [...CROPS, ...ORCHARD]) {
           const got = !!s.cropsFound[c.id], st = S.masteryStars(s, c.id), n = S.pickedOf(s, c.id);
-          html += card({id: 'mast:' + c.id, icon: ico(produceArt(c), 32) + (got ? '' : '<i class="qm">?</i>'), name: got ? c.name.toUpperCase() : '???', state: got ? '' : 'locked',
-            sub: got ? `<span class="sts">${starsHtml(st)}</span>${st >= 3 ? '' : `<span>${fmt(n)}/${fmt(S.masteryNeedsOf(c.id)[st])}</span>`}` : '', title: got ? `${c.name}: ${st} of 3 stars` : 'Not picked yet'});
+          html += card({id: 'mast:' + c.id, icon: ico(produceArt(c), 32) + (got ? '' : '<i class="qm">?</i>'), name: got ? c.name.toUpperCase() : t('ui.unknown'), state: got ? '' : 'locked',
+            sub: got ? `<span class="sts">${starsHtml(st)}</span>${st >= 3 ? '' : `<span>${fmt(n)}/${fmt(S.masteryNeedsOf(c.id)[st])}</span>`}` : '', title: got ? t('ui.log.starsTip', {name: c.name, n: st}) : t('ui.log.notPicked')});
         }
       }
     }
@@ -777,15 +833,15 @@ function renderMenu() {
     key = JSON.stringify([tab, keysOpen, s.stats, Math.floor((Date.now() - lastSaved) / 10000), readOnly, nightLook, cinePref, dayPart(), uiZ(), pref.get('ui', '1'), theme(), gfxPref(), view ? view.gfx.tier : '', logNew()]);
     if (key === menuKey) return;
     if (keysOpen) html = kbHtml(); else
-    html = `<div class="set"><button class="sb" data-act="title">TITLE MENU</button><button class="sb" data-act="cam">RESET CAMERA</button><button class="sb" data-act="guide">GUIDE</button><button class="sb wn" data-act="wnew">WHAT'S NEW${logNew() ? '<i class="new">NEW</i>' : ''}</button><button class="sb" data-act="keys">CONTROLS</button></div>
-      <div class="set"><span>SOUND</span>${[['master', 'MASTER'], ['music', 'MUSIC'], ['sfx', 'EFFECTS']].map(([k, n]) => `<div class="vol" data-vol="${k}"><span>${n}</span><div class="vtrack" role="slider" aria-label="${n} volume" aria-valuemin="0" aria-valuemax="100"><i></i><u></u></div><b></b></div>`).join('')}</div>
-      <div class="set"><button class="sb" data-act="export">EXPORT SAVE</button><button class="sb" data-act="import">IMPORT FILE</button><button class="sb" data-act="paste">PASTE SAVE</button><button class="sb" data-act="reset">NEW FARM</button>
-        <p>${readOnly ? 'Not saving (see the message at the top).' : lastSaved ? 'Saved ' + secs((Date.now() - lastSaved) / 1000) + ' ago. ' : ''}Saves stay in this browser; export one to keep a copy or move it.</p></div>
-      <div class="set"><span>DISPLAY</span>${[['bright', 'BRIGHTNESS', 'Brightness'], ['ui', 'UI SIZE', 'UI size']].map(([k, n, a]) => { const L = slideVals(k); return `<div class="vol vw"><span>${n}</span><div class="vtrack" data-slide="${k}" tabindex="0" role="slider" aria-label="${a}" aria-valuemin="${Math.round(L[0] * 100)}" aria-valuemax="${Math.round(L[L.length - 1] * 100)}"><i></i><u></u></div><b></b></div>`; }).join('')}<p>Brightness changes only the farm view. UI size is the size of buttons, panels and text. ${UI_SIZES.filter(uiFits).length < UI_SIZES.length ? 'Sizes that would not fit this screen are skipped.' : ''}</p></div>
-      <div class="set"><button class="sb" data-act="theme">THEME: ${theme().toUpperCase()}</button><button class="sb${nightLook ? ' on' : ''}" data-act="night">NIGHT LOOK: ${nightLook ? 'ON' : 'OFF'}</button><p>${dayPart()}. A day is ${DAY / 60} minutes of play; some critters only come out at night. Turning the look off keeps the clock.</p></div>
-      <div class="set"><button class="sb" data-act="gfx">GRAPHICS: ${gfxPref().toUpperCase()}</button><p>${gfxPref() === 'auto' ? 'Auto picks the look for this device and lowers it if the game runs slowly. Now: ' + (view ? view.gfx.tier : 'high').toUpperCase() + '.' : 'Low draws the least and saves power. High draws everything.'}</p></div>
-      <div class="set"><button class="sb${cinePref ? ' on' : ''}" data-act="cine">CINEMATIC CAMERA: ${cinePref ? 'ON' : 'OFF'}</button><p>When you rest, the camera drifts slowly around your farm.</p></div>
-      <div class="set"><p>Crops picked: ${fmt(s.stats.harvested)} · fish caught: ${fmt(s.stats.caught)} · trees chopped: ${fmt(s.stats.chopped || 0)} · rocks mined: ${fmt(s.stats.mined || 0)} · orders: ${fmt(s.stats.orders || 0)} · trips: ${fmt(s.stats.trips || 0)} · honey: ${fmt(s.stats.honey || 0)} · critters caught: ${fmt(s.stats.critters || 0)} · flowers planted: ${fmt(s.stats.flowers || 0)} · coins earned: ${fmt(s.stats.earned)} · food cooked: ${fmt(s.stats.cooked)} · ${VERSION}</p></div>`;
+    html = `<div class="set"><button class="sb" data-act="title">${t('ui.set.title')}</button><button class="sb" data-act="cam">${t('ui.set.cam')}</button><button class="sb" data-act="guide">${t('ui.set.guide')}</button><button class="sb wn" data-act="wnew">${t('ui.wn')}${logNew() ? `<i class="new">${t('ui.new')}</i>` : ''}</button><button class="sb" data-act="keys">${t('ui.set.controls')}</button></div>
+      <div class="set"><span>${t('ui.set.sound')}</span>${[['master', t('ui.set.master')], ['music', t('ui.set.music')], ['sfx', t('ui.set.effects')]].map(([k, n]) => `<div class="vol" data-vol="${k}"><span>${n}</span><div class="vtrack" role="slider" aria-label="${t('ui.set.volume', {name: n})}" aria-valuemin="0" aria-valuemax="100"><i></i><u></u></div><b></b></div>`).join('')}</div>
+      <div class="set"><button class="sb" data-act="export">${t('ui.set.export')}</button><button class="sb" data-act="import">${t('ui.set.import')}</button><button class="sb" data-act="paste">${t('ui.set.paste')}</button><button class="sb" data-act="reset">${t('ui.set.newFarm')}</button>
+        <p>${readOnly ? t('ui.set.notSaving') : lastSaved ? t('ui.set.savedAgo', {ago: secs((Date.now() - lastSaved) / 1000)}) : ''}${t('ui.set.savesStay')}</p></div>
+      <div class="set"><span>${t('ui.set.display')}</span>${[['bright', t('ui.set.bright'), t('ui.set.brightAria')], ['ui', t('ui.set.uiSize'), t('ui.set.uiSizeAria')]].map(([k, n, a]) => { const L = slideVals(k); return `<div class="vol vw"><span>${n}</span><div class="vtrack" data-slide="${k}" tabindex="0" role="slider" aria-label="${a}" aria-valuemin="${Math.round(L[0] * 100)}" aria-valuemax="${Math.round(L[L.length - 1] * 100)}"><i></i><u></u></div><b></b></div>`; }).join('')}<p>${t('ui.set.displayNote')} ${UI_SIZES.filter(uiFits).length < UI_SIZES.length ? t('ui.set.sizesSkipped') : ''}</p></div>
+      <div class="set"><button class="sb" data-act="theme">${t('ui.set.theme', {mode: td('ui.set.theme_', theme()).toUpperCase()})}</button><button class="sb${nightLook ? ' on' : ''}" data-act="night">${t('ui.set.night', {state: nightLook ? t('ui.on') : t('ui.off')})}</button><p>${t('ui.set.dayNote', {part: dayPart(), min: DAY / 60})}</p></div>
+      <div class="set"><button class="sb" data-act="gfx">${t('ui.set.gfx', {mode: td('ui.set.gfx_', gfxPref()).toUpperCase()})}</button><p>${gfxPref() === 'auto' ? t('ui.set.gfxAuto', {tier: td('ui.set.gfx_', (view ? view.gfx.tier : 'high')).toUpperCase()}) : t('ui.set.gfxFixed')}</p></div>
+      <div class="set"><button class="sb${cinePref ? ' on' : ''}" data-act="cine">${t('ui.set.cine', {state: cinePref ? t('ui.on') : t('ui.off')})}</button><p>${t('ui.set.cineNote')}</p></div>
+      <div class="set"><p>${t('ui.set.stats', {harvested: fmt(s.stats.harvested), caught: fmt(s.stats.caught), chopped: fmt(s.stats.chopped || 0), mined: fmt(s.stats.mined || 0), orders: fmt(s.stats.orders || 0), trips: fmt(s.stats.trips || 0), honey: fmt(s.stats.honey || 0), critters: fmt(s.stats.critters || 0), flowers: fmt(s.stats.flowers || 0), earned: fmt(s.stats.earned), cooked: fmt(s.stats.cooked), version: VERSION})}</p></div>`;
   }
   menuKey = key;
   const g = $('grid'), st = renderMenu.tab === tab ? g.scrollTop : 0, fk = document.activeElement && g.contains(document.activeElement) && document.activeElement.dataset.slide;
@@ -802,10 +858,8 @@ function renderMenu() {
 }
 let openPage = null;   // Journal: the collection page whose cards are showing
 let plantFilter = 'all', plantSort = 'level';   // the seed drawer: group tab and sort
-const CWHERE = {shop: 'SEED SHOP', woods: 'MOSSY WOODS', flowers: 'FLOWER MEADOW', rare: 'EXPEDITIONS', orchard: 'ORCHARD'};
-const TRAIT_WORD = {orchard: 'NO WATER', classic: 'CLASSIC', fast: 'FAST', big: 'SLOW AND BIG', regrows: 'REGROWS', night: 'NIGHT BLOOM', thirsty: 'THIRSTY', dry: 'DRY', bee: 'BEE FLOWER', pet: 'PET TREAT'};
-// cards are narrow: a key plant says INGREDIENT there, and the info pane names the recipe (long)
-const traitWord = (c, long) => c.trait === 'lucky' ? 'LUCKY ' + MUTATIONS[c.arg].name.toUpperCase() : c.trait === 'key' ? (long ? 'INGREDIENT OF ' + RECIPES[c.arg].name.toUpperCase() : 'INGREDIENT') : TRAIT_WORD[c.trait];
+const CWHERE = {shop: t('ui.where.shop'), woods: t('ui.where.woods'), flowers: t('ui.where.flowers'), rare: t('ui.where.rare'), orchard: t('ui.where.orchard')};
+// trait names and their one line (traitWord, traitText) live in data.js, shared with the Guide: cards are narrow, so a key plant says INGREDIENT there
 // volume sliders (Settings): patched in place, so a drag is never interrupted by a redraw
 function syncVol() {
   for (const v of document.querySelectorAll('.vol')) {
@@ -823,7 +877,7 @@ const briPref = () => { const v = +pref.get('bright', '1'); return v >= 0.5 && v
 const applyBright = () => { const b = briPref(), c = $('view'); if (c) c.style.filter = Math.abs(b - 1) < 1e-6 ? '' : `brightness(${b})`; };
 const slideVals = k => k === 'ui' ? UI_SIZES.filter(uiFits) : Array.from({length: 21}, (_, i) => Math.round((0.5 + i * 0.05) * 100) / 100);
 const slideIdx = (k, v = k === 'ui' ? window.uiSize || 1 : briPref()) => { const L = slideVals(k); let b = 0; L.forEach((x, i) => { if (Math.abs(x - v) < Math.abs(L[b] - v)) b = i; }); return b; };
-let slideDrag = null;
+let slideDrag = null, volDrag = null;
 function slideSet(k, i, commit) {   // pick step i; bright applies at once, ui only on commit
   const v = slideVals(k)[i];
   if (k === 'bright') { pref.set('bright', String(v)); applyBright(); }
@@ -831,39 +885,39 @@ function slideSet(k, i, commit) {   // pick step i; bright applies at once, ui o
   syncVol();
 }
 applyBright();
-// everything a skill unlocks, by level: [level, name, kind]
+// everything a skill unlocks, by level: [level, name, kind, text, art]
 function unlocksOf(k) {
-  const out = PERKS[k].map(([L, text]) => [L, text.split(':')[0], 'perk', text]);
-  if (k === 'farming') for (const c of CROPS) if (c.lvl > 1 && !c.rare) out.push([c.lvl, c.name, 'crop', `New crop: ${c.name}`]);
-  if (k === 'beekeeping') for (const c of ORCHARD) if (c.bk > 1) out.push([c.bk, c.name, 'crop', `New orchard plant: ${c.name}`]);
-  if (k === 'fishing') for (const f of FISH) if (f.lvl > 1) out.push([f.lvl, f.name, 'fish', `New fish: ${f.name}`]);
-  if (k === 'foraging') { for (const B of Object.values(BUSHES)) { if (B.lvl > 1) out.push([B.lvl, ITEMS[B.item].name, 'item', `Pick ${ITEMS[B.item].name.toLowerCase()}s`]); if (B.rare) out.push([B.rare.lvl, ITEMS[B.rare.item].name, 'item', `Rare find: ${ITEMS[B.rare.item].name}`]); } }
-  if (k === 'mining') for (const o of ORES) if (o.lvl > 1) out.push([o.lvl, ITEMS[o.id].name, 'item', `Rocks can hold ${ITEMS[o.id].name.toLowerCase()}`]);
+  const star = UI.star, out = PERKS[k].map(([L, text]) => [L, text.split(':')[0], 'perk', text, star]);
+  if (k === 'farming') for (const c of CROPS) if (c.lvl > 1 && !c.rare) out.push([c.lvl, c.name, 'crop', t('ui.perk.crop', {name: c.name}), produceArt(c)]);
+  if (k === 'beekeeping') for (const c of ORCHARD) if (c.bk > 1) out.push([c.bk, c.name, 'crop', t('ui.perk.orchard', {name: c.name}), produceArt(c)]);
+  if (k === 'fishing') for (const f of FISH) if (f.lvl > 1) out.push([f.lvl, f.name, 'fish', t('ui.perk.fish', {name: f.name}), f.art]);
+  if (k === 'foraging') { for (const B of Object.values(BUSHES)) { if (B.lvl > 1) out.push([B.lvl, ITEMS[B.item].name, 'item', t('ui.perk.pick', {name: ITEMS[B.item].name.toLowerCase()}), ITEMS[B.item].art]); if (B.rare) out.push([B.rare.lvl, ITEMS[B.rare.item].name, 'item', t('ui.perk.rare', {name: ITEMS[B.rare.item].name}), ITEMS[B.rare.item].art]); } }
+  if (k === 'mining') for (const o of ORES) if (o.lvl > 1) out.push([o.lvl, ITEMS[o.id].name, 'item', t('ui.perk.rock', {name: ITEMS[o.id].name.toLowerCase()}), ITEMS[o.id].art]);
   const tools = new Set();
   for (const [id, r] of Object.entries(RECIPES)) if (r.station === k && r.lvl > 1) {
-    if (r.out.tool) { const t = TIERS[r.out.tool[1]]; if (!tools.has(t)) { tools.add(t); out.push([r.lvl, t + ' tools', 'recipe', `${t} tools at the Workbench`]); } }
-    else out.push([r.lvl, r.name, 'recipe', `New recipe: ${r.name}`]);
+    if (r.out.tool) { const tier = TIERS[r.out.tool[1]]; if (!tools.has(tier)) { tools.add(tier); out.push([r.lvl, t('ui.perk.tools', {tier}), 'recipe', t('ui.perk.toolsAt', {tier}), toolArt(r.out.tool[0], r.out.tool[1])]); } }
+    else { const it = r.out.items && ITEMS[Object.keys(r.out.items)[0]]; out.push([r.lvl, r.name, 'recipe', t('ui.perk.recipe', {name: r.name}), it ? it.art : r.out.food ? ICON.food : star]); }
   }
-  if (k === 'catching') for (const id of CRITTER_ORDER) { const C = CRITTERS[id]; if (C.lvl > 1) out.push([C.lvl, C.name, 'critter', `New critter: ${C.name}${C.when === 'night' ? ' (at night)' : ''}`]); }
-  if (k === 'mining') out.push([PETS.mole.found[1], 'Mole', 'pet', 'Mole eggs in the Pets tab']);
-  if (k === 'brewing') out.push([PETS.beetle.found[1], 'Beetle', 'pet', 'Beetle eggs in the Pets tab']);
+  if (k === 'catching') for (const id of CRITTER_ORDER) { const C = CRITTERS[id]; if (C.lvl > 1) out.push([C.lvl, C.name, 'critter', C.when === 'night' ? t('ui.perk.critterNight', {name: C.name}) : t('ui.perk.critter', {name: C.name}), C.art[0]]); }
+  if (k === 'mining') out.push([PETS.mole.found[1], t('ui.perk.mole'), 'pet', t('ui.perk.moleEggs'), ['items8', 8, EGG_COL.mole, 0]]);
+  if (k === 'brewing') out.push([PETS.beetle.found[1], t('ui.perk.beetle'), 'pet', t('ui.perk.beetleEggs'), ['items8', 8, EGG_COL.beetle, 0]]);
   return out.sort((a, b) => a[0] - b[0]);
 }
 // what Farm levels open: land types and expeditions
 const farmUnlocks = () => [
-  [LANDS.meadow.fl, 'Land', 'Buy more land'],
-  ...EXPEDITION_ORDER.map(id => [EXPEDITIONS[id].fl, EXPEDITIONS[id].name, `Expedition: ${EXPEDITIONS[id].name}`]),
+  [LANDS.meadow.fl, t('ui.unlock.land'), t('ui.perk.land')],
+  ...EXPEDITION_ORDER.map(id => [EXPEDITIONS[id].fl, EXPEDITIONS[id].name, t('ui.perk.expedition', {name: EXPEDITIONS[id].name})]),
 ].sort((a, b) => a[0] - b[0]);
 // one-time rewards, as icons (Journal tab) or words (toasts)
 const rewardHtml = r => [r.coins ? coinI() + fmt(r.coins) : '', r.food ? foodI() + r.food : '', ...Object.entries(r.items || {}).map(([id, n]) => itemIco(id, 16) + n)].filter(Boolean).join(' ');
-const rewardText = r => [r.coins ? fmt(r.coins) + ' coins' : '', r.food ? r.food + ' food' : '', ...Object.entries(r.items || {}).map(([id, n]) => ITEMS[id].name.toLowerCase() + ' x' + n)].filter(Boolean).join(', ');
+const rewardText = r => [r.coins ? t('ui.reward.coins', {n: fmt(r.coins)}) : '', r.food ? t('ui.reward.food', {n: r.food}) : '', ...Object.entries(r.items || {}).map(([id, n]) => t('ui.reward.item', {name: ITEMS[id].name.toLowerCase(), n}))].filter(Boolean).join(', ');
 // a toast's reward: coins and food, and the items folded into one count when there are several kinds ("11 items")
 const rewardShort = r => { const it = Object.entries(r.items || {}), n = it.reduce((a, [, k]) => a + k, 0);
-  return [r.coins ? fmt(r.coins) + ' coins' : '', r.food ? r.food + ' food' : '', it.length > 1 ? n + ' items' : it.length ? ITEMS[it[0][0]].name.toLowerCase() + ' x' + n : ''].filter(Boolean).join(', '); };
+  return [r.coins ? t('ui.reward.coins', {n: fmt(r.coins)}) : '', r.food ? t('ui.reward.food', {n: r.food}) : '', it.length > 1 ? t('ui.reward.items', {n}) : it.length ? t('ui.reward.item', {name: ITEMS[it[0][0]].name.toLowerCase(), n}) : ''].filter(Boolean).join(', '); };
 // time of day, for Settings and the clock
 function dayPart() {
   const d = Math.floor(s.time / DAY) + 1, p = (s.time % DAY) / DAY, n = nightness(s.time);
-  return `Day ${d}, ${n >= 1 ? 'night' : n > 0 ? (p < 0.75 ? 'evening' : 'dawn') : p < 0.29 ? 'morning' : 'afternoon'}`;
+  return t('ui.day', {n: d, part: td('ui.part.', (n >= 1 ? 'night' : n > 0 ? (p < 0.75 ? 'evening' : 'dawn') : p < 0.29 ? 'morning' : 'afternoon'))});
 }
 let nightLook = pref.get('night', '1') !== '0';
 // graphics tier: bramble.gfx = auto | low | medium | high (per device, not in the farm save); bramble.gfx.auto = the tier Auto stepped down to; ?gfx=low|medium|high forces one for tests
@@ -891,22 +945,20 @@ function updateWallet() {
     updateWallet.f = f; updateWallet.c = c;
     // what the next level opens, by name ("SKILLS AT LV 2"); the phone plate drops the "+N"
     const names = nu ? nu.ids.map(id => unlockInfo(id).name.toUpperCase()) : [];
-    $('fl').querySelector('.ft').innerHTML = `<span>FARM LV ${fl}</span><span class="rw">${nu ? `<span class="on1">${names[0]}</span>${names.length > 1 ? `<i class="mo"> +${names.length - 1}</i>` : ''} AT LV ${nu.fl}` : 'ALL OPEN'}</span>`;
+    $('fl').querySelector('.ft').innerHTML = `<span>${t('ui.farm.lv', {n: fl})}</span><span class="rw">${nu ? `<span class="on1">${names[0]}</span>${names.length > 1 ? `<i class="mo"> +${names.length - 1}</i>` : ''}<span class="at"> ${t('ui.wallet.atLv', {n: nu.fl})}</span>` : t('ui.wallet.allOpen')}</span>`;
+    { const o = $('fl').querySelector('.on1'); if (o && o.offsetWidth && o.scrollWidth > o.clientWidth) { o.style.display = 'none'; const m = $('fl').querySelector('.mo'); if (m) m.style.display = 'none'; } }   // a name that does not fit is dropped whole (the tooltip has it), never cut to "WO..."
     $('fl').querySelector('.gbar i').style.width = (fneed ? Math.round(100 * fxp / fneed) : 100) + '%';
     $('fl').querySelector('.nx').innerHTML = nu ? nu.ids.slice(0, 4).map(id => ico(unlockInfo(id).art, 36, false)).join('') : '';
-    $('fl').title = nu ? `Farm level ${fl}. At level ${nu.fl}: ${nu.ids.map(id => unlockInfo(id).name).join(', ')}. All skill XP fills the Farm level bar.` : `Farm level ${fl}: everything is open.`;
+    $('fl').title = nu ? t('ui.wallet.tipNext', {lv: fl, next: nu.fl, list: nu.ids.map(id => unlockInfo(id).name).join(', ')}) : t('ui.wallet.tipAll', {lv: fl});
   }
-  const q = QTY[qtyI]; $('sell').disabled = s.food < 1;
-  const sk = `${s.food < 1}|${q}`; if (updateWallet.s !== sk) { updateWallet.s = sk;
-    $('sell').innerHTML = `SELL ${foodI()}<span class="to">${ico(UI.arrow, 14, false)}${coinI()}</span>`; $('sell').title = `Sell ${q} pet food for ${q * FOOD_PRICE} coins`; snapSell(); }
 }
 
 function missing(c) {
   const out = [];
-  if (s.coins < (c.coins || 0)) out.push(fmt(c.coins - s.coins) + ' coins');
-  if (s.food < (c.food || 0)) out.push(fmt(c.food - s.food) + ' food');
-  for (const [id, n] of Object.entries(c.items || {})) if ((s.items[id] || 0) < n) out.push((n - (s.items[id] || 0)) + ' ' + ITEMS[id].name.toLowerCase());
-  return out.length ? 'You need ' + out.join(', ') + ' more.' : '';
+  if (s.coins < (c.coins || 0)) out.push(t('ui.reward.coins', {n: fmt(c.coins - s.coins)}));
+  if (s.food < (c.food || 0)) out.push(t('ui.reward.food', {n: fmt(c.food - s.food)}));
+  for (const [id, n] of Object.entries(c.items || {})) if ((s.items[id] || 0) < n) out.push(t('ui.need.item', {n: n - (s.items[id] || 0), name: ITEMS[id].name.toLowerCase()}));
+  return out.length ? t('ui.need.more', {list: out.join(', ')}) : '';
 }
 
 // ---------- INFO panel ----------
@@ -917,15 +969,15 @@ const bbtn = (attrs, label, on = false, dis = false) => `<button class="tbtn${on
 const SELL_ARM_MS = 4000;
 let sellArm = null;   // {id, until}
 const sellArmed = b => !!sellArm && sellArm.id === b.id && performance.now() < sellArm.until;
-const refundHtml = r => costHtml(r).replace('FREE', coinI() + '0');
-const SELL_NO = {house: 'YOUR HOME', away: 'AWAY ON A TRIP', homes: 'PETS NEED IT'};
+const refundHtml = r => costHtml(r).replace(t('ui.cost.free'), coinI() + '0');
+const SELL_NO = {house: t('ui.sell.house'), away: t('ui.sell.away'), homes: t('ui.sell.homes')};
 function sellBtn(b) {
   const why = S.sellProblem(s, b), r = S.sellRefund(s, b), site = !!b.build;
-  if (why) return `<button class="tbtn sl" data-sellb="${b.id}" disabled><span>SELL</span><span class="c">${SELL_NO[why]}</span></button>`;
-  if (sellArmed(b)) return `<button class="tbtn sl arm" data-sellb="${b.id}"><span>${site ? 'CANCEL FOR' : 'SELL FOR'} ${refundHtml(r)}?</span><span>CONFIRM</span></button>`;
-  return `<button class="tbtn sl" data-sellb="${b.id}"><span>${site ? 'CANCEL BUILD' : 'SELL'}</span><span class="c">${refundHtml(r)}</span></button>`;
+  if (why) return `<button class="tbtn sl" data-sellb="${b.id}" disabled><span>${t('ui.sell.sell')}</span><span class="c">${SELL_NO[why]}</span></button>`;
+  if (sellArmed(b)) return `<button class="tbtn sl arm" data-sellb="${b.id}"><span>${site ? t('ui.sell.cancelFor') : t('ui.sell.sellFor')} ${refundHtml(r)}?</span><span>${t('ui.sell.confirm')}</span></button>`;
+  return `<button class="tbtn sl" data-sellb="${b.id}"><span>${site ? t('ui.sell.cancelBuild') : t('ui.sell.sell')}</span><span class="c">${refundHtml(r)}</span></button>`;
 }
-const actsRow = b => `<div class="acts"><div class="two"><button class="tbtn mv" data-move="${b.id}"><span>MOVE</span></button><button class="tbtn mv" data-rot="${b.id}"><span>ROTATE</span></button></div>${sellBtn(b)}</div>`;
+const actsRow = b => `<div class="acts"><div class="two"><button class="tbtn mv" data-move="${b.id}"><span>${t('ui.b.move')}</span></button><button class="tbtn mv" data-rot="${b.id}"><span>${t('ui.b.rotate')}</span></button></div>${sellBtn(b)}</div>`;
 // the SELL button's look follows the arm timer without redrawing the panel
 function syncSell() {
   const el = $('info').querySelector('[data-sellb]'); if (!el || !s) return;
@@ -940,318 +992,331 @@ function buildingBody(b) {
   const d = BUILDINGS[b.kind], head = `<div class="itext"><b>${ico(d.art, 28)}${d.label.toUpperCase()}</b>`;
   if (b.build) {
     const left = b.build.need - b.build.t;
-    return [b.id, 'site', Math.ceil(left)].join() + `|${head}Being built. It builds itself: nobody has to work on it.</div>
+    return [b.id, 'site', Math.ceil(left)].join() + `|${head}${t('ui.b.building')}</div>
       <div class="irow"><span>${ico(UI.clock, 18, false)}</span>${bar(b.build.t / b.build.need)}</div>
-      <div class="cells"><span class="w">${secs(left)} LEFT</span></div>`;
+      <div class="cells"><span class="w">${t('ui.b.left', {time: secs(left)})}</span></div>`;
   }
   if (b.rb) {   // moved: it does no work until it is rebuilt (storage and homes still count)
     const left = b.rb.t;
-    return [b.id, 'rb', Math.ceil(left)].join() + `|${head}Rebuilding at its new spot. It does no work until it is done.</div>
+    return [b.id, 'rb', Math.ceil(left)].join() + `|${head}${t('ui.b.rebuildNote')}</div>
       <div class="irow"><span>${ico(UI.clock, 18, false)}</span>${bar(1 - b.rb.t / b.rb.total)}</div>
-      <div class="cells"><span class="w">Rebuilding ${secs(left)}</span></div>`;
+      <div class="cells"><span class="w">${t('ui.b.rebuilding', {time: secs(left)})}</span></div>`;
   }
   if (b.kind === 'greenhouse') {
     const n = S.plots(s).filter(t => S.greenhouseNear(s, t)).length;
     return [b.id, 'gh', n].join() + `|${head}${d.blurb}</div>
-      <div class="cells"><span class="w">RANGE ${GREENHOUSE.range} CELLS</span><span class="w">PLOTS IN RANGE ${n}</span><span class="w">LUCK +${GREENHOUSE.luck}</span></div>`;
+      <div class="cells"><span class="w">${t('ui.b.range', {n: GREENHOUSE.range})}</span><span class="w">${t('ui.b.plotsInRange', {n})}</span><span class="w">${t('ui.b.luck', {n: GREENHOUSE.luck})}</span></div>`;
   }
   if (d.store) {
     const used = S.storedCount(s);
     return [b.id, used].join() + `|${head}${d.blurb}</div>
-      <div class="cells"><span class="w">${ico(UI.box, 18, false)} STORED ${fmt(used)}</span></div>${bbtn('data-goto="storage"', '<span>OPEN STORAGE</span>')}`;
+      <div class="cells"><span class="w">${ico(UI.box, 18, false)} ${t('ui.storage.stored', {n: fmt(used)})}</span></div>${bbtn('data-goto="storage"', `<span>${t('ui.b.openStorage')}</span>`)}`;
   }
   if (S.isWorkshop(b)) {   // Mill, Jam house, Press, Loom: a queue of goods, a level, an upgrade
     const L = b.lv, r = RECIPES[b.recipe], need = r ? S.recipeCount(r) : 0, working = !!r && b.items.length >= need, pick = r && S.recipePick(s, r), out = b.out || [];
     const pct = working ? Math.round(100 * b.t / r.time) : 0, full = !!r && out.length >= S.OUT_CAP, up = S.wsUpgradeCost(b), why = S.wsUpgradeProblem(s, b), at = L < WS_MAX ? WS_MADE[L] : 0, slots = wsSlots(L);
-    const status = !r ? 'Idle: add goods to the queue' : full ? 'Out box full: waiting for a pet to carry it to storage' : working ? `Making ${ITEMS[b.recipe].name.toLowerCase()}: ${pct}%` : b.reserved.length ? 'Ingredients on the way' : pick ? 'Waiting for a hauler' : 'Waiting for ingredients in storage';
+    const status = !r ? t('ui.status.idleWs') : full ? t('ui.status.outFull') : working ? t('ui.status.making', {name: ITEMS[b.recipe].name.toLowerCase(), pct}) : b.reserved.length ? t('ui.status.onWay') : pick ? t('ui.status.hauler') : t('ui.status.waitIng');
     const goods = TRADE.filter(g => g.ws === b.kind), probs = goods.map(g => S.recipeProblem(s, b, g.id));
     const needsOf = g => g.needs.map(([id, n]) => `<span class="cp">${itemIco(id, 16)}${n}</span>`).join('');
-    return [b.id, b.queue.join('.'), b.items.length, b.reserved.length, Math.round(20 * b.t / (r ? r.time : 1)), L, b.made, b.loop, !!pick, out.length, why, probs.join('.')].join() + `|${head}${status}.</div>
+    return [b.id, b.queue.join('.'), b.items.length, b.reserved.length, Math.round(20 * b.t / (r ? r.time : 1)), L, b.made, b.loop, !!pick, out.length, why, up ? payK({coins: up.coins, items: up.items}) : 0, probs.join('.')].join() + `|${head}${status}.</div>
       <div class="irow"><span>${ico(SKILLS.crafting.icon, 18)}</span>${bar(working ? b.t / r.time : 0)}</div>
-      <div class="cells"><span title="Workshop level">LEVEL ${L}/${WS_MAX}</span><span title="Goods made here">MADE ${fmt(b.made)}</span><span>QUEUE ${b.queue.length}/${slots}</span><span>SPEED x${wsSpeed(L).toFixed(2)}</span>${out.length ? `<span class="w">OUT BOX ${itemIco(out[0], 18)}${out.length}/${S.OUT_CAP}</span>` : ''}</div>
+      <div class="cells"><span title="${t('ui.ws.levelTip')}">${t('ui.ws.level', {a: L, b: WS_MAX})}</span><span title="${t('ui.ws.madeTip')}">${t('ui.ws.made', {n: fmt(b.made)})}</span><span>${t('ui.ws.queue', {a: b.queue.length, b: slots})}</span><span>${t('ui.ws.speed', {n: wsSpeed(L).toFixed(2)})}</span>${out.length ? `<span class="w">${t('ui.ws.outBox')} ${itemIco(out[0], 18)}${out.length}/${S.OUT_CAP}</span>` : ''}</div>
       ${L < WS_MAX ? `<div class="irow"><span>${ico(UI.star, 18, false)}</span>${bar(Math.min(1, b.made / at))}</div>` : ''}
-      ${b.queue.map((id, i) => bbtn(`data-wunq="${i}" data-id="${b.id}"`, `<span>${itemIco(id, 16)}${ITEMS[id].name.toUpperCase()}</span><span class="c">REMOVE</span>`, i === 0)).join('')}
-      ${b.queue.length ? bbtn(`data-wloop="${b.id}"`, `<span>REPEAT QUEUE</span><span class="c">${b.loop ? 'ON' : 'OFF'}</span>`, b.loop) : ''}
-      ${goods.map((g, i) => { const p = probs[i], tag = p === 'locked' ? ico(UI.lock, 16, false) + 'FARM LV ' + S.unlockLevel('rec:' + g.id) : p === 'level' ? ico(UI.lock, 16, false) + 'WORKSHOP LV ' + g.wl : needsOf(g);
+      ${b.queue.map((id, i) => bbtn(`data-wunq="${i}" data-id="${b.id}"`, `<span>${itemIco(id, 16)}${ITEMS[id].name.toUpperCase()}</span><span class="c">${t('ui.ws.remove')}</span>`, i === 0)).join('')}
+      ${b.queue.length ? bbtn(`data-wloop="${b.id}"`, `<span>${t('ui.ws.repeat')}</span><span class="c">${b.loop ? t('ui.on') : t('ui.off')}</span>`, b.loop) : ''}
+      ${goods.map((g, i) => { const p = probs[i], tag = p === 'locked' ? ico(UI.lock, 16, false) + t('ui.farm.lv', {n: S.unlockLevel('rec:' + g.id)}) : p === 'level' ? ico(UI.lock, 16, false) + t('ui.ws.lv', {n: g.wl}) : needsOf(g);
         return bbtn(`data-wq="${g.id}" data-id="${b.id}"`, `<span>${ico(g.art, 16)}${g.name.toUpperCase()}</span><span class="c">${tag}</span>`, false, !!p || b.queue.length >= slots); }).join('')}
-      ${L < WS_MAX ? bbtn(`data-wup="${b.id}"`, `<span>UPGRADE TO LV ${L + 1}</span><span class="c">${why === 'made' ? `${fmt(b.made)}/${at} GOODS` : why === 'locked' ? ico(UI.lock, 16, false) + 'FARM LV ' + S.unlockLevel('ws:' + (L + 1)) : costHtml({coins: up.coins, items: up.items})}</span>`, false, !!why) : ''}
-      <div class="itext small">A level adds a queue slot, cuts the time by 10% and opens more goods. Upgrades need planks and bricks. The farmer, or a pet on Hauling, carries the ingredients in and the goods out.</div>`;
+      ${L < WS_MAX ? bbtn(`data-wup="${b.id}"`, `<span>${t('ui.ws.upgrade', {n: L + 1})}</span><span class="c">${why === 'made' ? t('ui.ws.goods', {a: fmt(b.made), b: at}) : why === 'locked' ? ico(UI.lock, 16, false) + t('ui.farm.lv', {n: S.unlockLevel('ws:' + (L + 1))}) : costHtml({coins: up.coins, items: up.items}, true)}</span>`, false, !!why) : ''}
+      <div class="itext small">${t('ui.ws.note')}</div>`;
   }
   if (d.wagon) {   // Market wagon: 3 contracts of goods and crops
     const w = s.wagon, mk = S.makeableGoods(s).length;
-    const prizeOf = p => !p ? '' : p.kind === 'part' ? `<span class="w">PRIZE ${Object.entries(p.items).map(([id, n]) => itemIco(id, 16) + n).join('')}</span>` : p.kind === 'seed' ? `<span class="w">PRIZE ${S.cropById[p.id].name.toUpperCase()} SEED</span>` : `<span class="w">PRIZE FREE ${BUILDINGS[p.id].label.toUpperCase()}</span>`;
-    const rows = w.c.map(c => `<div class="order"><div class="cells">${c.gold ? '<span class="w">GOLD</span>' : ''}${c.lines.map(l => `<span class="w">${itemIco(l.item, 20)}${l.n} ${ITEMS[l.item].name.toUpperCase()} · HAVE ${fmt(s.items[l.item] || 0)}</span>`).join('')}</div>
-      <div class="cells"><span class="w">PAYS ${coinI()}${fmt(c.coins)}${c.xp ? ` · ${fmt(c.xp)} FARMING XP` : ''}</span>${prizeOf(c.prize)}<span class="w">${ico(UI.clock, 18, false)} ${secs(c.left)} LEFT</span></div>
-      ${bbtn(`data-wdeliver="${c.id}"`, '<span>DELIVER</span>', false, !!S.wagonProblem(s, c.id))}</div>`).join('');
+    const prizeOf = p => !p ? '' : p.kind === 'part' ? `<span class="w">${t('ui.wagon.prize')} ${Object.entries(p.items).map(([id, n]) => itemIco(id, 16) + n).join('')}</span>` : p.kind === 'seed' ? `<span class="w">${t('ui.wagon.prizeSeed', {name: S.cropById[p.id].name.toUpperCase()})}</span>` : `<span class="w">${t('ui.wagon.prizeFree', {name: BUILDINGS[p.id].label.toUpperCase()})}</span>`;
+    const rows = w.c.map(c => `<div class="order"><div class="cells">${c.gold ? `<span class="w">${t('ui.wagon.gold')}</span>` : ''}${c.lines.map(l => `<span class="w">${itemIco(l.item, 20)}${t('ui.wagon.line', {n: l.n, name: ITEMS[l.item].name.toUpperCase(), have: fmt(s.items[l.item] || 0)})}</span>`).join('')}</div>
+      <div class="cells"><span class="w">${t('ui.wagon.pays')} ${coinI()}${fmt(c.coins)}${c.xp ? ` · ${t('ui.wagon.xp', {n: fmt(c.xp)})}` : ''}</span>${prizeOf(c.prize)}<span class="w">${ico(UI.clock, 18, false)} ${t('ui.b.left', {time: secs(c.left)})}</span></div>
+      ${bbtn(`data-wdeliver="${c.id}"`, `<span>${t('ui.deliver')}</span>`, false, !!S.wagonProblem(s, c.id))}</div>`).join('');
     return [b.id, w.c.map(c => [c.id, Math.ceil(c.left / 5), c.lines.map(l => Math.min(l.n, s.items[l.item] || 0)).join('/')].join(':')).join(';'), mk, Math.ceil(w.gap / 5), w.c.length].join() + `|${head}${d.blurb}</div>
-      ${rows || `<div class="itext">${mk ? `No contracts now. The next one comes in about ${secs(Math.max(0, w.gap))}.` : 'No contracts yet. Build a Mill (or another workshop) and open a good to make: contracts only ask for goods you can make.'}</div>`}
-      <div class="itext small">A contract pays more than selling the goods and gives a lot of Farm XP. It leaves when its time runs out. Deliver from storage at once.</div>`;
+      ${rows || `<div class="itext">${mk ? t('ui.wagon.noneNow', {time: secs(Math.max(0, w.gap))}) : t('ui.wagon.noneYet')}</div>`}
+      <div class="itext small">${t('ui.wagon.note')}</div>`;
   }
   if (S.isStation(b)) {
     const r = RECIPES[b.recipe], need = r ? S.recipeCount(r) : 0, working = !!r && b.items.length >= need, sk = d.station, L = lv(sk);
-    const verb = {cooking: 'Cooking', crafting: 'Making', brewing: 'Brewing'}[sk];
+    const verb = {cooking: t('ui.verb.cooking'), crafting: t('ui.verb.crafting'), brewing: t('ui.verb.brewing')}[sk];
     const pick = r && S.recipePick(s, r);
     const out = b.out || [], full = !!r && !!r.out.items && out.length >= S.OUT_CAP;
-    const status = !r ? (b.kind === 'bench' ? 'Idle: nothing to make' : 'Stopped: no recipe')
-      : full ? 'Out box full: waiting for a pet to carry it to storage' : working ? `${verb}: ${Math.round(100 * b.t / r.time)}%` : b.reserved.length ? 'Ingredients on the way' : pick ? 'Waiting for a hauler' : 'Waiting for ingredients in storage';
+    const status = !r ? (b.kind === 'bench' ? t('ui.status.idleBench') : t('ui.status.stopped'))
+      : full ? t('ui.status.outFull') : working ? t('ui.status.verb', {verb, pct: Math.round(100 * b.t / r.time)}) : b.reserved.length ? t('ui.status.onWay') : pick ? t('ui.status.hauler') : t('ui.status.waitIng');
     // tool recipes: only the next tier of each tool shows (a tool is made once); recipes with fish wait for Fishing
     const fishOpen = S.isUnlocked(s, 'skill:fishing');
     const list = S.isStation(b) ? recipesFor(b.kind).filter(id => { const q = RECIPES[id]; return b.recipe === id || ((!q.out.tool || s.tools[q.out.tool[0]] === q.out.tool[1] - 1) && (fishOpen || !q.needs.some(n => n.kind === 'fish'))); }) : [];
-    const needs = r ? r.needs.map(q => `${q.id ? itemIco(q.id, 18) : ''}${q.n} ${q.id ? '' : (q.distinct ? 'different ' : '') + q.kind + (q.n > 1 ? 's' : '')}`).join(' + ') : '';
+    const needs = r ? r.needs.map(q => q.id ? `${itemIco(q.id, 18)}${q.n} ` : td('ui.need.', (q.distinct ? 'diff' : 'any') + (q.n > 1 ? 'Many' : 'One'), {n: q.n, kind: q.kind})).join(' + ') : '';
     return [b.id, b.recipe, b.items.join(), b.reserved.length, r ? Math.round(20 * b.t / r.time) : 0, L, !!pick, list.join(), JSON.stringify(s.tools), out.length, s.battle.recipes.join()].join() + `|${head}${status}.</div>
       <div class="irow"><span>${ico(SKILLS[sk].icon, 18)}</span>${bar(working ? b.t / r.time : need ? b.items.length / need : 0)}</div>
-      <div class="cells"><span class="w">${b.items.map(id => itemIco(id, 20)).join('') || 'EMPTY'}</span>${needs ? `<span class="w">NEEDS ${needs}</span>` : ''}${out.length ? `<span class="w">OUT BOX ${itemIco(out[0], 18)}${out.length}/${S.OUT_CAP}</span>` : ''}</div>
+      <div class="cells"><span class="w">${b.items.map(id => itemIco(id, 20)).join('') || t('ui.station.empty')}</span>${needs ? `<span class="w">${t('ui.station.needs')} ${needs}</span>` : ''}${out.length ? `<span class="w">${t('ui.ws.outBox')} ${itemIco(out[0], 18)}${out.length}/${S.OUT_CAP}</span>` : ''}</div>
       ${list.map(id => { const q = RECIPES[id], why = S.recipeProblem(s, b, id);
-        const tag = why === 'level' ? ico(UI.lock, 16, false) + 'LV ' + q.lvl : why === 'tool' ? 'OTHER BENCH' : why === 'ribbons' ? ico(UI.lock, 16, false) + 'RIBBONS' : q.time + 'S';
+        const tag = why === 'level' ? ico(UI.lock, 16, false) + t('ui.skills.lv', {n: q.lvl}) : why === 'tool' ? t('ui.station.otherBench') : why === 'ribbons' ? ico(UI.lock, 16, false) + t('ui.station.ribbons') : t('ui.station.secs', {n: q.time});
         return bbtn(`data-recipe="${id}" data-id="${b.id}"`, `<span>${q.out.tool ? ico(toolArt(...q.out.tool), 16) : ''}${q.name.toUpperCase()}</span><span class="c">${tag}</span>`, b.recipe === id, !!why); }).join('')}
-      ${list.some(id => S.recipeProblem(s, b, id) === 'ribbons') ? '<div class="itext small">Sold at the Ribbon Stall.</div>' : ''}
-      ${r ? bbtn(`data-recipe="-" data-id="${b.id}"`, '<span>STOP</span><span class="c">ITEMS GO BACK</span>') : ''}
+      ${list.some(id => S.recipeProblem(s, b, id) === 'ribbons') ? `<div class="itext small">${t('ui.station.ribbonStall')}</div>` : ''}
+      ${r ? bbtn(`data-recipe="-" data-id="${b.id}"`, `<span>${t('ui.station.stop')}</span><span class="c">${t('ui.station.itemsBack')}</span>`) : ''}
       <div class="itext small">${r ? r.blurb : d.blurb}</div>`;
   }
   if (b.kind === 'board') {
     const rows = s.orders.map(o => {
       const have = s.items[o.item] || 0, it = ITEMS[o.item];
       const reward = `${coinI()}${fmt(o.coins)}${o.bonus ? ' + ' + (o.bonus[0] === 'food' ? foodI() : itemIco(o.bonus[0], 18)) + o.bonus[1] : ''}`;
-      return `<div class="order"><div class="cells"><span class="w">${itemIco(o.item, 20)}${o.n} ${it.name.toUpperCase()} · YOU HAVE ${fmt(have)}</span><span class="w">PAYS ${reward} · ${o.xp} ${SKILLS[o.skill].name.toUpperCase()} XP</span></div>
-        ${o.state === 'deliver' ? `<div class="cells"><span class="w">A HAULER IS CARRYING IT (${o.items.length}/${o.n})</span></div>`
-          : bbtn(`data-deliver="${o.id}"`, `<span>DELIVER</span><span class="c">${itemIco(o.item, 16)}${o.n}</span>`, false, have < o.n)}
-        ${bbtn(`data-skip="${o.id}"`, '<span>SKIP</span>')}</div>`;
+      return `<div class="order"><div class="cells"><span class="w">${itemIco(o.item, 20)}${t('ui.order.line', {n: o.n, name: it.name.toUpperCase(), have: fmt(have)})}</span><span class="w">${t('ui.wagon.pays')} ${reward} · ${t('ui.order.xp', {n: o.xp, skill: SKILLS[o.skill].name.toUpperCase()})}</span></div>
+        ${o.state === 'deliver' ? `<div class="cells"><span class="w">${t('ui.order.carrying', {a: o.items.length, b: o.n})}</span></div>`
+          : bbtn(`data-deliver="${o.id}"`, `<span>${t('ui.deliver')}</span><span class="c">${itemIco(o.item, 16)}${o.n}</span>`, false, have < o.n)}
+        ${bbtn(`data-skip="${o.id}"`, `<span>${t('ui.order.skip')}</span>`)}</div>`;
     }).join('');
     return [b.id, JSON.stringify(s.orders.map(o => [o.id, o.state, o.items.length, s.items[o.item] || 0]))].join() + `|${head}${d.blurb}</div>
-      ${rows || '<div class="itext">No orders yet. Traders ask for things you have gathered or made before; a new order comes once a minute (up to 3).</div>'}
-      <div class="itext small">Haulers carry deliveries over (any pet on Hauling, or the farmer).</div>`;
+      ${rows || `<div class="itext">${t('ui.order.none')}</div>`}
+      <div class="itext small">${t('ui.order.note')}</div>`;
   }
   if (b.kind === 'ring') {   // the Battle Ring: every Sky Route run starts here (route, party, bag, meal, START), with the badges and the run status
     const vp = RUI.panel(s), bt = s.battle;
     return [b.id, bt.badges.length, bt.ribbons, vp.key].join() + `|${head}${d.blurb}</div>
-      <div class="cells"><span class="w">BADGES ${bt.badges.length}/${Object.keys(BADGES).length}</span><span class="w">RIBBONS ${fmt(bt.ribbons)}</span>${bt.run ? '<span class="w">A RUN IS ON</span>' : ''}</div>` + vp.html;
+      <div class="cells"><span class="w">${t('ui.ring.badges', {a: bt.badges.length, b: Object.keys(BADGES).length})}</span><span class="w">${t('ui.ring.ribbons', {n: fmt(bt.ribbons)})}</span>${bt.run ? `<span class="w">${t('ui.ring.run')}</span>` : ''}</div>` + vp.html;
   }
   if (b.kind === 'balloon') {
     if (s.trip) {
       const e = EXPEDITIONS[s.trip.to], crew = s.trip.crew.map(id => s.agents.find(a => a.id === id)).filter(Boolean);
-      return [b.id, 'trip', Math.ceil(e.time - s.trip.t)].join() + `|${head}Away at the ${e.name.toLowerCase()}.</div>
+      return [b.id, 'trip', Math.ceil(e.time - s.trip.t)].join() + `|${head}${t('ui.balloon.away', {name: e.name.toLowerCase()})}</div>
         <div class="irow"><span>${ico(UI.clock, 18, false)}</span>${bar(s.trip.t / e.time)}</div>
-        <div class="cells"><span class="w">BACK IN ${secs(e.time - s.trip.t)}</span><span class="w">${crew.map(a => ico(petArt(a), 18) + a.name.toUpperCase()).join(' ')}</span></div>
-        <div class="itext small">The trip only moves on while the game is open.</div>`;
+        <div class="cells"><span class="w">${t('ui.balloon.backIn', {time: secs(e.time - s.trip.t)})}</span><span class="w">${crew.map(a => ico(petArt(a), 18) + a.name.toUpperCase()).join(' ')}</span></div>
+        <div class="itext small">${t('ui.balloon.openNote')}</div>`;
     }
     const fl = S.farmLevel(s), dest = EXPEDITIONS[tripTo] ? tripTo : EXPEDITION_ORDER[0], e = EXPEDITIONS[dest];
     const pets = s.agents.filter(a => a.kind !== 'farmer'), crew = [...tripCrew].filter(id => pets.some(a => a.id === id && S.canCrew(a)));
     const why = S.tripProblem(s, dest, crew);
-    const msg = {level: `Needs Farm level ${e.fl} (you are ${fl}).`, crew: crew.length ? `Up to ${MAX_CREW} pets.` : 'A trip takes 1 to 3 pets.', food: `Needs ${e.food * crew.length} food.`}[why] || `${e.food * crew.length} food for the trip.`;
+    const msg = {level: t('ui.balloon.level', {n: e.fl, you: fl}), crew: crew.length ? t('ui.balloon.upTo', {n: MAX_CREW}) : t('ui.balloon.takes'), food: t('ui.balloon.needsFood', {n: e.food * crew.length})}[why] || t('ui.balloon.foodFor', {n: e.food * crew.length});
     return [b.id, dest, crew.join(), fl, s.food >= e.food * Math.max(1, crew.length), pets.map(a => a.mode + S.canCrew(a)).join(), (b.out || []).length].join() + `|${head}${d.blurb}</div>
-      ${(b.out || []).length ? `<div class="cells"><span class="w">LOOT TO CARRY ${b.out.slice(0, 6).map(id => itemIco(id, 18)).join('')} ${b.out.length}</span></div>` : ''}
+      ${(b.out || []).length ? `<div class="cells"><span class="w">${t('ui.balloon.loot')} ${b.out.slice(0, 6).map(id => itemIco(id, 18)).join('')} ${b.out.length}</span></div>` : ''}
       ${EXPEDITION_ORDER.map(id => { const x = EXPEDITIONS[id], lock = fl < x.fl;
-        return bbtn(`data-dest="${id}"`, `<span>${x.name.toUpperCase()}</span><span class="c">${lock ? ico(UI.lock, 16, false) + 'FL ' + x.fl : clock(x.time)}</span>`, dest === id); }).join('')}
+        return bbtn(`data-dest="${id}"`, `<span>${x.name.toUpperCase()}</span><span class="c">${lock ? ico(UI.lock, 16, false) + t('ui.balloon.fl', {n: x.fl}) : clock(x.time)}</span>`, dest === id); }).join('')}
       <div class="itext small">${lootText(e)}</div>
-      <div class="jobs">${pets.map(a => bbtn(`data-crew="${a.id}"`, `<span>${ico(petArt(a), 16)}${a.name.toUpperCase()}</span>`, crew.includes(a.id), !S.canCrew(a))).join('') || '<div class="itext">No pets yet.</div>'}</div>
-      ${bbtn('data-send="1"', `<span>SEND</span><span class="c">${foodI()}${e.food * crew.length}</span>`, false, !!why)}
-      <div class="itext small">${msg} Pets that are babies, tired or hungry can't go.</div>`;
+      <div class="jobs">${pets.map(a => bbtn(`data-crew="${a.id}"`, `<span>${ico(petArt(a), 16)}${a.name.toUpperCase()}</span>`, crew.includes(a.id), !S.canCrew(a))).join('') || `<div class="itext">${t('ui.balloon.noPets')}</div>`}</div>
+      ${bbtn('data-send="1"', `<span>${t('ui.balloon.send')}</span><span class="c">${foodI()}${e.food * crew.length}</span>`, false, !!why)}
+      <div class="itext small">${msg} ${t('ui.balloon.cant')}</div>`;
   }
   if (b.kind === 'yard') {
     const tr = s.agents.filter(a => a.kind !== 'farmer' && S.enabledWorks(a).includes('training'));
     return [b.id, tr.map(a => a.id + ':' + S.petLevel(a)).join()].join() + `|${head}${d.blurb}</div>
-      <div class="cells"><span class="w">${tr.length ? 'TRAINING: ' + tr.map(a => a.name.toUpperCase() + ' LV ' + S.petLevel(a)).join(', ') : 'NOBODY TRAINING'}</span></div>
-      <div class="itext small">Pets with the Training job practise here. Every ${PET_LV.yardTime} s of training is worth ${PET_LV.yard} pet XP.</div>${bbtn('data-goto="pets"', '<span>OPEN PETS</span>')}`;
+      <div class="cells"><span class="w">${tr.length ? t('ui.yard.training', {list: tr.map(a => a.name.toUpperCase() + ' ' + t('ui.skills.lv', {n: S.petLevel(a)})).join(', ')}) : t('ui.yard.nobody')}</span></div>
+      <div class="itext small">${t('ui.yard.note', {time: PET_LV.yardTime, xp: PET_LV.yard})}</div>${bbtn('data-goto="pets"', `<span>${t('ui.yard.openPets')}</span>`)}`;
   }
   if (b.kind === 'fishpond') {
     const who = s.agents.find(a => a.job && a.job.pond === b);
     return [b.id, b.farmer, who && who.id].join() + `|${head}${d.blurb}</div>
-      <div class="cells"><span class="w">${who ? (who.kind === 'farmer' ? 'YOU ARE' : who.name.toUpperCase() + ' IS') + ' FISHING' : 'NOBODY FISHING'}</span></div>
-      ${bbtn(`data-pondfarmer="${b.id}"`, `<span>FARMER FISHES HERE</span><span class="c">${b.farmer !== false ? 'ON' : 'OFF'}</span>`, b.farmer !== false)}
-      <div class="itext small">Pets with the Fishing job always fish. The farmer fishes when there is no farm work to do.</div>`;
+      <div class="cells"><span class="w">${who ? (who.kind === 'farmer' ? t('ui.pond.you') : t('ui.pond.pet', {name: who.name.toUpperCase()})) : t('ui.pond.nobody')}</span></div>
+      ${bbtn(`data-pondfarmer="${b.id}"`, `<span>${t('ui.pond.farmer')}</span><span class="c">${b.farmer !== false ? t('ui.on') : t('ui.off')}</span>`, b.farmer !== false)}
+      <div class="itext small">${t('ui.pond.note')}</div>`;
   }
   if (d.hive) {
     const fd = S.hiveFeed(s, b), rate = S.hiveRate(s, b), jars = Math.floor(b.honey), none = fd.n <= 0, hid = fd.honey, left = jars >= HIVE.max || none ? 0 : (Math.ceil(b.honey + 1e-9) - b.honey) / rate;
     return [b.id, jars, Math.round(fd.n * 4), hid, Math.round(left / 5)].join() + `|${head}${d.blurb}</div>
       <div class="irow"><span>${itemIco(hid, 18)}</span>${bar(b.honey / HIVE.max)}</div>
-      <div class="cells"><span class="w">${none ? 'NO ORCHARD IN REACH' : jars >= HIVE.max ? 'FULL' : 'NEXT JAR IN ' + secs(left)}</span><span class="w">${itemIco(hid, 16)}${ITEMS[hid].name.toUpperCase()}</span><span class="w">JARS ${jars}/${HIVE.max}</span></div>
-      <div class="itext small">${none ? `Plant an orchard plant on free grass within ${HIVE.reach} cells (Plant tab, ORCHARD). Bees only work on mature plants.` : `Mature orchard plants nearby feed it: more and better plants fill it faster, and the best one sets the honey (nectar ${+fd.n.toFixed(2)}, up to ${HIVE.flowers}).`} The farmer, or a pet on Foraging, collects the jars.</div>`;
+      <div class="cells"><span class="w">${none ? t('ui.hive.none') : jars >= HIVE.max ? t('ui.full') : t('ui.hive.next', {time: secs(left)})}</span><span class="w">${itemIco(hid, 16)}${ITEMS[hid].name.toUpperCase()}</span><span class="w">${t('ui.hive.jars', {a: jars, b: HIVE.max})}</span></div>
+      <div class="itext small">${none ? t('ui.hive.noneNote', {n: HIVE.reach}) : t('ui.hive.note', {nectar: +fd.n.toFixed(2), max: HIVE.flowers})} ${t('ui.hive.collect')}</div>`;
   }
   if (d.quarry) {
     const lvl = b.lv | 0, up = S.quarryUpCost(b), loads = Math.floor(b.ore), left = loads >= QUARRY.max ? 0 : (Math.ceil(b.ore + 1e-9) - b.ore) * S.quarryTime(s, b), can = !!up && S.canPay(s, up) && !S.quarryUpProblem(s, b);
-    return [b.id, loads, lvl, Math.round(left / 5), can].join() + `|${head}${d.blurb}</div>
+    return [b.id, loads, lvl, Math.round(left / 5), can, up ? payK(up) : 0].join() + `|${head}${d.blurb}</div>
       <div class="irow"><span>${itemIco('stone', 18)}</span>${bar(b.ore / QUARRY.max)}</div>
-      <div class="cells"><span class="w">${loads >= QUARRY.max ? 'FULL' : 'NEXT LOAD IN ' + secs(left)}</span><span class="w">LOADS ${loads}/${QUARRY.max}</span><span class="w">LEVEL ${lvl}/${QUARRY.up.length}</span></div>
-      ${up ? bbtn(`data-qup="${b.id}"`, `<span>UPGRADE</span><span class="c">${costHtml(up)}</span>`, false, !can) : '<div class="itext small">Fully upgraded.</div>'}
-      <div class="itext small">Each load is ${QUARRY.stone} stone and one roll for ore: iron, gems and fossils get likelier with Mining and with every upgrade. The farmer, or a pet on Mining, empties it.</div>`;
+      <div class="cells"><span class="w">${loads >= QUARRY.max ? t('ui.full') : t('ui.quarry.next', {time: secs(left)})}</span><span class="w">${t('ui.quarry.loads', {a: loads, b: QUARRY.max})}</span><span class="w">${t('ui.ws.level', {a: lvl, b: QUARRY.up.length})}</span></div>
+      ${up ? bbtn(`data-qup="${b.id}"`, `<span>${t('ui.quarry.upgrade')}</span><span class="c">${costHtml(up, true)}</span>`, false, !can) : `<div class="itext small">${t('ui.quarry.maxed')}</div>`}
+      <div class="itext small">${t('ui.quarry.note', {n: QUARRY.stone})}</div>`;
   }
   if (d.decor) return [b.id, S.charmOf(s)].join() + `|${head}${d.blurb}</div>
-    <div class="cells"><span class="w">CHARM +${d.decor}</span><span class="w">FARM CHARM ${S.charmOf(s)}</span><span class="w">PETS +${S.charmBonus(s)} WORK</span></div>
-    <div class="itext small">Every ${CHARM.per} charm, pets do one more job before they nap (up to +${CHARM.max}).</div>`;
+    <div class="cells"><span class="w">${t('ui.b.charmPlus', {n: d.decor})}</span><span class="w">${t('ui.b.farmCharm', {n: S.charmOf(s)})}</span><span class="w">${t('ui.b.petsWork', {n: S.charmBonus(s)})}</span></div>
+    <div class="itext small">${t('ui.b.charmNote', {per: CHARM.per, max: CHARM.max})}</div>`;
   if (d.arcade) {   // arcade cabinet: PLAY, best score and the bonus for beating it
     const cost = S.arcadeCost(s), ar = s.arcade, bn = ARCADE_BONUS[b.kind], run = ar.run, mine = run && run.cab === b.kind, can = mine || (s.coins >= cost && !run), got = ar.beat[b.kind], fixed = !CAB[b.kind].ready;
     return [b.id, ar.best[b.kind], got, ar.plays[b.kind], cost, can, mine, ar.tickets, fixed].join() + `|${head}${d.blurb}</div>
-      <div class="cells"><span class="w">BEST FLOOR ${ar.best[b.kind]}/${ARCADE.floors}</span><span class="w">RUNS ${fmt(ar.plays[b.kind])}</span><span class="w">TICKETS ${fmt(ar.tickets)}</span></div>
-      <div class="unl${got ? ' got' : ''}"><b>${got ? 'GOT' : 'BONUS'}</b>${bn.text}</div>
-      ${fixed ? '<div class="itext small">This cabinet is under repair. Come back soon.</div>' : bbtn(`data-play="${b.kind}"`, mine ? '<span>CONTINUE RUN</span>' : `<span>PLAY</span><span class="c">${coinI()}${fmt(cost)}</span>`, false, !can)}
-      <div class="itext small">A run is ${ARCADE.floors} floors. ${got ? 'You cleared it: the bonus is yours for good.' : 'Clear all ' + ARCADE.floors + ' floors and the bonus is yours for good.'} Floors you clear pay coins and tickets; tickets buy prizes at the Prize Counter.</div>`;
+      <div class="cells"><span class="w">${t('ui.arcade.best', {a: ar.best[b.kind], b: ARCADE.floors})}</span><span class="w">${t('ui.arcade.runs', {n: fmt(ar.plays[b.kind])})}</span><span class="w">${t('ui.arcade.tickets', {n: fmt(ar.tickets)})}</span></div>
+      <div class="unl${got ? ' got' : ''}"><b>${got ? t('ui.arcade.got') : t('ui.arcade.bonus')}</b>${bn.text}</div>
+      ${fixed ? `<div class="itext small">${t('ui.arcade.repair')}</div>` : `<div class="prim">${bbtn(`data-play="${b.kind}"`, mine ? `<span>${t('ui.arcade.continue')}</span>` : `<span>${t('ui.arcade.play')}</span><span class="c">${coinI()}${fmt(cost)}</span>`, false, !can)}</div>`}
+      <div class="itext small">${t('ui.arcade.run', {n: ARCADE.floors})} ${got ? t('ui.arcade.cleared') : t('ui.arcade.clearAll', {n: ARCADE.floors})} ${t('ui.arcade.pays')}</div>`;
   }
-  if (b.kind === 'nest') return [b.id, s.eggs.length, S.homesUsed(s), S.homesTotal(s)].join() + `|${head}${d.blurb}</div><div class="cells"><span class="w">HOMES ${S.homesUsed(s)}/${S.homesTotal(s)}</span><span class="w">EGGS: ${s.eggs.length}</span></div>${bbtn('data-goto="pets"', '<span>OPEN PETS</span>')}`;
+  if (b.kind === 'nest') return [b.id, s.eggs.length, S.homesUsed(s), S.homesTotal(s)].join() + `|${head}${d.blurb}</div><div class="cells"><span class="w">${t('ui.pets.homes', {a: S.homesUsed(s), b: S.homesTotal(s)})}</span><span class="w">${t('ui.nest.eggs', {n: s.eggs.length})}</span></div>${bbtn('data-goto="pets"', `<span>${t('ui.yard.openPets')}</span>`)}`;
   return b.id + `|${head}${d.blurb}</div>`;
 }
 // Plant Mastery in a plant's info: its stars, the picks to the next star and what that star gives (open from the Mastery level)
-const STAR_GIVES = [`+${Math.round(MASTERY.xp * 100)}% FARMING XP`, `+${Math.round(MASTERY.coin * 100)}% COINS`, 'A SIGN AND XP'];
+const STAR_GIVES = [t('ui.star.xp', {n: Math.round(MASTERY.xp * 100)}), t('ui.star.coins', {n: Math.round(MASTERY.coin * 100)}), t('ui.star.sign')];
 function masteryRow(c, have) {
   if (!have || !S.isUnlocked(s, 'sys:mastery')) return '';
   const st = S.masteryStars(s, c.id), n = S.pickedOf(s, c.id);
-  return `<div class="stl"><span>${starsHtml(st)}</span><b>${st >= 3 ? 'MASTERED' : fmt(n) + '/' + fmt(S.masteryNeedsOf(c.id)[st])}</b>${st < 3 ? `<span>STAR ${st + 1}</span><b>${STAR_GIVES[st]}</b>` : ''}</div>`;
+  return `<div class="stl"><span>${starsHtml(st)}</span><b>${st >= 3 ? t('ui.star.mastered') : fmt(n) + '/' + fmt(S.masteryNeedsOf(c.id)[st])}</b>${st < 3 ? `<span>${t('ui.star.n', {n: st + 1})}</span><b>${STAR_GIVES[st]}</b>` : ''}</div>`;
 }
 const RUI_BADGE = id => { const t = BADGES[id].text; return t + '.'; };
-const lootText = e => 'Brings back: ' + [...new Set(e.loot.map(([id]) => id.startsWith('seed:') ? 'rare seeds' : id.startsWith('egg:') ? PETS[id.slice(4)].name.toLowerCase() + ' eggs' : id === 'coins' ? 'coins' : ITEMS[id].name.toLowerCase()))].join(', ') + '.';
+const lootText = e => t('ui.loot.brings', {list: [...new Set(e.loot.map(([id]) => id.startsWith('seed:') ? t('ui.loot.seeds') : id.startsWith('egg:') ? t('ui.loot.eggs', {name: PETS[id.slice(4)].name.toLowerCase()}) : id === 'coins' ? t('ui.loot.coins') : ITEMS[id].name.toLowerCase()))].join(', ')});
 // the work-priority list of one pet or the farmer (ON/OFF, drag grips, sub-tasks): in the drawer's detail pane, and in the #tasks popover
 function worksHtml(a) {
   const d = PETS[a.kind], away = a.mode === 'away';
-  const subHtml = e => e.subs.length < 2 ? '' : `<div class="wsubs">${e.subs.map(x => `<div class="srow${x.on ? '' : ' off'}" data-w="${e.w}" data-j="${x.j}" data-id="${a.id}"><span class="wgrip" ${away ? '' : 'tabindex="0" role="button"'} aria-label="Move ${SUB_LABELS[x.j]}">${ico(UI.grip2, 16, false)}</span>${bbtn(`data-stog="${x.j}" data-w="${e.w}" data-id="${a.id}"`, `<span>${x.on ? 'ON' : 'OFF'}</span>`, x.on, away)}<span class="wn">${SUB_LABELS[x.j].toUpperCase()}</span></div>`).join('')}</div>`;
-  return a.works.map((e, i) => `<div class="wrow${e.on ? '' : ' off'}${away ? ' away' : ''}" data-w="${e.w}" data-id="${a.id}"><div class="wtop"><span class="wgrip" ${away ? '' : 'tabindex="0" role="button"'} aria-label="Move ${WORK_LABELS[e.w]}">${ico(UI.grip, 16, false)}</span>${bbtn(`data-tog="${e.w}" data-id="${a.id}"`, `<span>${e.on ? 'ON' : 'OFF'}</span>`, e.on, away)}<span class="wn"><span class="wk">${i + 1}</span>${WORK_LABELS[e.w].toUpperCase()}${d && e.w === d.fav ? ' ' + ico(ICON.heart, 14) : ''}</span></div>${subHtml(e)}</div>`).join('');
+  const subHtml = e => e.subs.length < 2 ? '' : `<div class="wsubs">${e.subs.map(x => `<div class="srow${x.on ? '' : ' off'}" data-w="${e.w}" data-j="${x.j}" data-id="${a.id}"><span class="wgrip" ${away ? '' : 'tabindex="0" role="button"'} aria-label="${t('ui.works.move', {name: SUB_LABELS[x.j]})}">${ico(UI.grip2, 16, false)}</span>${bbtn(`data-stog="${x.j}" data-w="${e.w}" data-id="${a.id}"`, `<span>${x.on ? t('ui.on') : t('ui.off')}</span>`, x.on, away)}<span class="wn">${SUB_LABELS[x.j].toUpperCase()}</span></div>`).join('')}</div>`;
+  return a.works.map((e, i) => `<div class="wrow${e.on ? '' : ' off'}${away ? ' away' : ''}" data-w="${e.w}" data-id="${a.id}"><div class="wtop"><span class="wgrip" ${away ? '' : 'tabindex="0" role="button"'} aria-label="${t('ui.works.move', {name: WORK_LABELS[e.w]})}">${ico(UI.grip, 16, false)}</span>${bbtn(`data-tog="${e.w}" data-id="${a.id}"`, `<span>${e.on ? t('ui.on') : t('ui.off')}</span>`, e.on, away)}<span class="wn"><span class="wk">${i + 1}</span>${WORK_LABELS[e.w].toUpperCase()}${d && e.w === d.fav ? ' ' + ico(ICON.heart, 14) : ''}</span></div>${subHtml(e)}</div>`).join('');
+}
+// a skill's pane: the level line, the XP bar (patched in place by syncSkills) and the rows "level -> what it opens": the ones you have are dim with a check, the next one is lit
+function skBlock(k) {
+  const n = skNums(k);
+  return `<div data-skp="${k}"><div class="hd"><span data-skl>${t('ui.skills.level', {lv: skText(n)})}</span><i class="hn" data-skx>${n.need ? t('ui.skills.xp', {a: fmt(Math.floor(n.xp)), b: fmt(n.need)}) : t('ui.skills.max')}</i></div><div class="irow"><span>${ico(UI.star, 18, false, '')}</span>${bar(skFrac(n))}</div></div>`;
+}
+function skRows(list, L, locked) {
+  const nx = locked ? null : list.find(u => u[0] > L);   // every row of the next level is lit
+  return list.map(u => { const got = !locked && u[0] <= L;
+    return `<div class="unl skr${got ? ' done' : nx && u[0] === nx[0] ? ' next' : ''}"><b>${t('ui.skills.lv', {n: u[0]})}</b><span class="uic">${ico(u[4], 20, false, '')}</span><span class="utx">${u[3]}</span><span class="uck">${got ? ico(UI.check, 20, false, '') : ''}</span></div>`; }).join('');
 }
 function infoFor(id, split = false) {
   if (!id) return null;
-  if (id.startsWith('tease:')) { const u = id.slice(6), a = unlockInfo(u); return [id, S.farmLevel(s)].join() + `|<div class="itext"><b>${ico(UI.lock, 20, false)}${a.name.toUpperCase()}</b>Opens at Farm level ${S.unlockLevel(u)} (you are ${S.farmLevel(s)}). All skill XP fills the Farm level bar.</div>`; }
+  if (id.startsWith('tease:')) { const u = id.slice(6), a = unlockInfo(u); return [id, S.farmLevel(s)].join() + `|<div class="itext"><b>${ico(UI.lock, 20, false)}${a.name.toUpperCase()}</b>${t('ui.info.opensAt', {n: S.unlockLevel(u), you: S.farmLevel(s)})}</div>`; }
   const [kind, v] = id.split(':');
   if (kind === 'tree') {
-    if (v === 'sapling') return [id, s.items.sapling | 0, tool === 'sapling'].join() + `|<div class="itext"><b>${itemIco('sapling', 24)}SAPLING</b>Grows into a wild tree on any free grass cell. Workers chop it for wood, and the stump grows back. A stored sapling is used first, else it costs ${SAPLING_COST} coins.</div>`;
+    if (v === 'sapling') return [id, s.items.sapling | 0, tool === 'sapling'].join() + `|<div class="itext"><b>${itemIco('sapling', 24)}${t('ui.tool.sapling')}</b>${t('ui.info.sapling', {n: SAPLING_COST})}</div>`;
     const B = BUSHES[v], own = s.cuts.includes(v);
-    return [id, own, tool === 'bush:' + v].join() + `|<div class="itext"><b>${itemIco(B.item, 24)}${B.name.toUpperCase()}</b>${own ? `Plants on any free grass cell for ${BUSH_PLANT} coins. It gives ${ITEMS[B.item].name.toLowerCase()} on a timer, and foragers pick it.` : `Buy a cutting once (${fmt(B.cut)} coins), then plant this bush on grass for ${BUSH_PLANT} coins each.`}</div>`;
+    return [id, own, tool === 'bush:' + v].join() + `|<div class="itext"><b>${itemIco(B.item, 24)}${B.name.toUpperCase()}</b>${own ? t('ui.info.bushOwn', {n: BUSH_PLANT, name: ITEMS[B.item].name.toLowerCase()}) : t('ui.info.bushBuy', {cut: fmt(B.cut), n: BUSH_PLANT})}</div>`;
   }
   if (kind === 'crop' || ((kind === 'plant' || kind === 'mast') && s.cropsFound[v])) {
     const c = S.cropById[v], have = s.crops.includes(v), lvLock = S.cropLocked(s, c), gl = !have && !lvLock ? S.cropAvailable(s, c) : null;
     if (kind === 'crop' && !have && S.cropAvailable(s, c).reason) return id + '|<div class="isil">' + ico(produceArt(c), 48) + '</div>';   // locked: only the silhouette
     if (c.orchard) {   // an orchard plant: grows, then fruits on a timer, never watered; its honey type is its own
       const bkLock = !!gl && gl.reason === 'skill';
-      return [id, have, tool === v, S.canPay(s, {coins: c.unlock}), lvLock, bkLock, lv('beekeeping'), S.canReplant(s), S.masteryStars(s, v), S.pickedOf(s, v)].join() + `|<div class="itext"><b>${ico(produceArt(c), 24)}${c.name.toUpperCase()} · ORCHARD</b>${c.desc} Feeds hives when mature.${have ? '' : lvLock ? ` Opens at Farm level ${c.lvl}.` : bkLock ? ` Needs Beekeeping level ${c.bk} (you are ${lv('beekeeping')}).` : ` Seeds unlock for ${fmt(c.unlock)} coins.`}</div><div class="stl">
-        <span>${ico(UI.clock, 18, false)}GROWS IN</span><b>${clock(c.grow)}</b><span>${ico(UI.clock, 18, false)}FRUIT EVERY</span><b>${clock(c.fruitEvery)}</b>
-        <span>${ico(ICON.drop, 18)}WATERING</span><b>NONE</b><span>${itemIco(c.honey, 18)}HONEY</span><b>${ITEMS[c.honey].name.toUpperCase()}</b>
-        <span>${ico(ICON.seeds, 18)}SEED COST</span><b>${S.seedCost(s, c) || 'FREE'}</b><span>${ico(produceArt(c), 18)}PICK GIVES</span><b>x${PLOT_YIELD}</b>
-        ${have && !S.canReplant(s) ? `<span>${ico(ICON.sign, 18)}REPLANTING</span><b>SEED SHED</b>` : ''}<span>${coinI()}SELLS FOR</span><b>${c.sell} each</b><span>${ico(UI.star, 18, false)}FARMING XP</span><b>${c.xp}</b><span>${foodI()}PET FOOD</span><b>${c.food}</b></div>${masteryRow(c, have)}`;
+      return [id, have, tool === v, S.canPay(s, {coins: c.unlock}), lvLock, bkLock, lv('beekeeping'), S.canReplant(s), S.masteryStars(s, v), S.pickedOf(s, v)].join() + `|<div class="itext"><b>${ico(produceArt(c), 24)}${t('ui.info.orchardName', {name: c.name.toUpperCase()})}</b>${c.desc} ${t('ui.info.feeds')}${have ? '' : lvLock ? ' ' + t('ui.info.opensFl', {n: c.lvl}) : bkLock ? ' ' + t('ui.info.needsBk', {n: c.bk, you: lv('beekeeping')}) : ' ' + t('ui.info.seedsUnlock', {n: fmt(c.unlock)})}</div><div class="stl">
+        <span>${ico(UI.clock, 18, false)}${t('ui.info.growsIn')}</span><b>${clock(c.grow)}</b><span>${ico(UI.clock, 18, false)}${t('ui.info.fruitEvery')}</span><b>${clock(c.fruitEvery)}</b>
+        <span>${ico(ICON.drop, 18)}${t('ui.info.watering')}</span><b>${t('ui.info.none')}</b><span>${itemIco(c.honey, 18)}${t('ui.info.honey')}</span><b>${ITEMS[c.honey].name.toUpperCase()}</b>
+        <span>${ico(ICON.seeds, 18)}${t('ui.info.seedCost')}</span><b>${S.seedCost(s, c) || t('ui.cost.free')}</b><span>${ico(produceArt(c), 18)}${t('ui.info.pickGives')}</span><b>x${PLOT_YIELD}</b>
+        ${have && !S.canReplant(s) ? `<span>${ico(ICON.sign, 18)}${t('ui.info.replanting')}</span><b>${t('ui.info.seedShed')}</b>` : ''}<span>${coinI()}${t('ui.info.sellsFor')}</span><b>${t('ui.info.each', {n: c.sell})}</b><span>${ico(UI.star, 18, false)}${t('ui.info.farmingXp')}</span><b>${c.xp}</b><span>${foodI()}${t('ui.info.petFood')}</span><b>${c.food}</b></div>${masteryRow(c, have)}`;
     }
     const gLock = !!gl && gl.reason === 'harvest';
-    const n = c.regrow || 1, cyc = c.grow * (1 + (n - 1) * (1 - REGROW_G)), cpm = Math.round((c.sell * PLOT_YIELD * n - (S.seedCost(s, c) || 0)) / cyc * 60);   // a plot's coins a minute: n harvests (a regrower regrows from 60%) minus one seed
-    const top = `<div class="itext"><b>${ico(produceArt(c), 24)}${c.name.toUpperCase()} · ${traitWord(c, true)}</b>${c.desc}${c.need ? ` Needs ${NEEDS[c.need].text}.` : ''}${have ? '' : lvLock ? ` Needs Farming level ${c.lvl} (you are ${lv('farming')}).` : gLock ? ' Harvest ' + gl.goal.map(g => `${g.n} ${S.cropById[g.id].name}`).join(' and ') + ' first.' : gl && gl.reason === 'rare' ? ' Found on expeditions.' : ` Seeds unlock for ${fmt(c.unlock)} coins.`}</div>`;
+    const n = c.regrow || 1, cyc = c.grow * (1 + (n - 1) * (1 - REGROW_G)), cpm = Math.round((c.sell * pickN(c) * n -(S.seedCost(s, c) || 0)) / cyc * 60);   // a plot's coins a minute: n harvests (a regrower regrows from 60%) minus one seed
+    const top = `<div class="itext"><b>${ico(produceArt(c), 24)}${c.name.toUpperCase()} · ${traitWord(c, true)}</b>${c.desc} ${traitText(c)}${c.need ? ' ' + t('ui.info.needs', {what: NEEDS[c.need].text}) : ''}${have ? '' : lvLock ? ' ' + t('ui.info.needsFarming', {n: c.lvl, you: lv('farming')}) : gLock ? ' ' + t('ui.info.harvestFirst', {list: gl.goal.map(g => `${g.n} ${S.cropById[g.id].name}`).join(t('ui.info.and'))}) : gl && gl.reason === 'rare' ? ' ' + t('ui.info.rare') : ' ' + t('ui.info.seedsUnlock', {n: fmt(c.unlock)})}</div>`;
     return [id, have, tool === v, S.canPay(s, {coins: c.unlock}), lvLock, gLock && gl.goal.map(g => g.have).join('/'), S.canReplant(s), S.masteryStars(s, v), S.pickedOf(s, v)].join() + '|' + top + `<div class="stl">
-      <span>${ico(UI.clock, 18, false)}GROWS IN</span><b>${clock(c.grow)}</b><span>${ico(ICON.drop, 18)}WATERINGS</span><b>x${Math.ceil(1 / WET_FOR)}</b>
-      <span>${ico(ICON.seeds, 18)}SEED COST</span><b>${S.seedCost(s, c) || 'FREE'}</b><span>${ico(produceArt(c), 18)}PICK GIVES</span><b>x${PLOT_YIELD}</b>
-      ${have && !S.canReplant(s) ? `<span>${ico(ICON.sign, 18)}REPLANTING</span><b>SEED SHED</b>` : ''}<span>${coinI()}SELLS FOR</span><b>${c.sell} each</b><span>${ico(UI.star, 18, false)}FARMING XP</span><b>${c.xp}</b><span>${foodI()}PET FOOD</span><b>${c.food}</b><span>${coinI()}PLOT EARNS</span><b>${cpm}/MIN</b></div>${masteryRow(c, have)}`;
+      <span>${ico(UI.clock, 18, false)}${t('ui.info.growsIn')}</span><b>${clock(c.grow)}</b><span>${ico(ICON.drop, 18)}${t('ui.info.waterings')}</span><b>${c.dry ? t('ui.info.none') : t('ui.tool.count', {n: Math.ceil(1 / (WET_FOR * (c.wetMul ?? 1)))})}</b>
+      <span>${ico(ICON.seeds, 18)}${t('ui.info.seedCost')}</span><b>${S.seedCost(s, c) || t('ui.cost.free')}</b><span>${ico(produceArt(c), 18)}${t('ui.info.pickGives')}</span><b>x${pickN(c)}</b>
+      ${have && !S.canReplant(s) ? `<span>${ico(ICON.sign, 18)}${t('ui.info.replanting')}</span><b>${t('ui.info.seedShed')}</b>` : ''}<span>${coinI()}${t('ui.info.sellsFor')}</span><b>${t('ui.info.each', {n: c.sell})}</b><span>${ico(UI.star, 18, false)}${t('ui.info.farmingXp')}</span><b>${c.xp}</b><span>${foodI()}${t('ui.info.petFood')}</span><b>${c.food}</b><span>${coinI()}${t('ui.info.plotEarns')}</span><b>${t('ui.info.perMin', {n: cpm})}</b></div>${masteryRow(c, have)}`;
   }
   if (kind === 'tool' && (v === 'axe' || v === 'pick')) {
-    const t = v === 'axe' ? 'axe' : 'pick', f = v === 'axe' ? 'trees' : 'rocks';
-    return [id, s.tools[t]].join() + `|<div class="itext"><b>${ico(toolArt(t, s.tools[t]), 24)}${TOOLS[t].name.toUpperCase()} (${TIERS[s.tools[t]].toUpperCase()})</b>Workers ${v === 'axe' ? 'chop the marked trees (Foraging)' : 'break the marked rocks (Mining)'}, and ${f} keep growing back for more. ${TOOLS[t].about}</div>`;
+    const tk = v === 'axe' ? 'axe' : 'pick', f = v === 'axe' ? 'trees' : 'rocks';
+    return [id, s.tools[tk]].join() + `|<div class="itext"><b>${ico(toolArt(tk, s.tools[tk]), 24)}${TOOLS[tk].name.toUpperCase()} (${TIERS[s.tools[tk]].toUpperCase()})</b>${t(v === 'axe' ? 'ui.info.axe' : 'ui.info.pick', {about: TOOLS[tk].about})}</div>`;
   }
-  if (kind === 'use') return [id, s.items[v] || 0].join() + `|<div class="itext"><b>${itemIco(v, 24)}${USES[v].name.toUpperCase()} x${fmt(s.items[v] || 0)}</b>${USES[v].about}</div>`;
-  if (kind === 'tool') return id + (v === 'hoe' ? `|<div class="itext"><b>${ico(hoeArt(), 24)}HOE</b>Turns grass on your land into plots: 2×2 cells of soil, one crop each, giving ${PLOT_YIELD} when picked. ${S.hoeCost(s)} coins a plot. Stone land can't be tilled.</div>`
-    : v === 'road' ? `|<div class="itext"><b>${ico(PATH_ART, 24)}PATH</b>Packed earth over empty grass or stone, ${ROAD.cost} coins a cell. Everyone walks ${ROAD.speed}x as fast on paths and takes them when that's quicker, so paths between fields, storage and wells pay off. Plots stay clear of them. The Clear tool removes a path.</div>`
-    : v === 'flower' ? `|<div class="itext"><b>${ico(FLOWER_ART, 24)}FLOWERS</b>Wild flowers for the grass, ${FLOWER_COST} coins a cell. They are pretty and pets walk over them. They do not grow on stone land or plots, and the hoe tills over them.</div>`
-    : v === 'net' ? `|<div class="itext"><b>${ico(NET_ART, 24)}BUG NET</b>Critters flutter around your farm while the game runs. When one is netted, the farmer walks over and swings. Catches pay coins and go in the Log. Catching ${lv('catching')}: some critters need a higher level, and some only come out at night.</div>`
-    : v === 'land' ? `|<div class="itext"><b>${ico(LAND_ART, 24)}LAND</b>Your farm grows in ${CHUNK.size}×${CHUNK.size} chunks. The faded land next to yours is for sale, and every new chunk costs more than the last.</div>`
-    : `|<div class="itext"><b>${ico(ICON.sign, 24)}CLEAR</b>Takes the crop off a plot; an empty plot goes back to grass. Also clears paths, bushes, flowers, stumps and rubble. Trees and rocks cost ${CLEAR_COST.tree} coins and go for good: no wood or stone, and they do not grow back.</div>`);
+  if (kind === 'use') return [id, s.items[v] || 0].join() + `|<div class="itext"><b>${itemIco(v, 24)}${t('ui.tool.use', {name: USES[v].name.toUpperCase(), n: fmt(s.items[v] || 0)})}</b>${USES[v].about}</div>`;
+  if (kind === 'tool') return id + (v === 'hoe' ? `|<div class="itext"><b>${ico(hoeArt(), 24)}${t('ui.tool.hoe')}</b>${t('ui.info.hoe', {yield: PLOT_YIELD, cost: S.hoeCost(s)})}</div>`
+    : v === 'road' ? `|<div class="itext"><b>${ico(PATH_ART, 24)}${t('ui.tool.path')}</b>${t('ui.info.road', {cost: ROAD.cost, speed: ROAD.speed})}</div>`
+    : v === 'flower' ? `|<div class="itext"><b>${ico(FLOWER_ART, 24)}${t('ui.build.flowers')}</b>${t('ui.info.flower', {cost: FLOWER_COST})}</div>`
+    : v === 'net' ? `|<div class="itext"><b>${ico(NET_ART, 24)}${t('ui.tool.net')}</b>${t('ui.info.net', {lv: lv('catching')})}</div>`
+    : `|<div class="itext"><b>${ico(ICON.sign, 24)}${t('ui.tool.clear')}</b>${t('ui.info.clear', {cost: CLEAR_COST.tree})}</div>`);
   if (kind === 'build') {
     const d = BUILDINGS[v], n = S.buildingsOf(s, v).length;
-    return [id, n, S.canPay(s, S.buildCost(s, v))].join() + `|<div class="itext"><b>${ico(d.art, 28)}${d.label.toUpperCase()}</b>${d.blurb}</div>
-      <div class="cells"><span class="w">${S.atBuildMax(s, v) ? 'MAX BUILT' : costHtml(S.buildCost(s, v))}</span><span class="w">${ico(UI.clock, 18, false)} BUILDS IN ${secs(S.buildTime(s, v))}</span><span class="w">BUILT: ${d.max ? `${n}/${d.max}` : n}</span>${d.decor ? `<span class="w">CHARM +${d.decor}</span>` : ''}</div>`;
+    return [id, n, payK(S.buildCost(s, v))].join() + `|<div class="itext"><b>${ico(d.art, 28)}${d.label.toUpperCase()}</b>${d.blurb}</div>
+      <div class="cells"><span class="w">${S.atBuildMax(s, v) ? t('ui.info.maxBuilt') : costHtml(S.buildCost(s, v), true)}</span>${d.decor ? `<span class="w">${t('ui.b.charmPlus', {n: d.decor})}</span>` : ''}</div>`;
   }
   if (kind === 'bld') { const b = s.buildings.find(b => b.id === +v); return b ? buildingInfo(b) : null; }
   if (kind === 'plot') { const r = plotInfo(v); if (!r) selP = null; return r; }
   if (kind === 'log') {
     const lid = id.slice(4), e = logEntry(lid); if (!e) return null;
     const C = e.kind === 'critter' && CRITTERS[lid.slice(2)], n = s.log[lid] || 0;
-    const about = C ? `Seen ${C.when === 'night' ? 'at night' : 'by day'} near ${C.near[0].map(k => NEAR_NAME[k] || k).join(', ')}. Needs Catching ${C.lvl}. Pays ${C.coins} coins.`
+    const about = C ? t('ui.info.seen', {when: C.when === 'night' ? t('ui.info.atNight') : t('ui.info.byDay'), list: C.near[0].map(k => NEAR_NAME[k] || k).join(', '), lv: C.lvl, n: C.coins})
       : e.kind === 'pet' ? PETS[lid.slice(2)].blurb : ITEM_DESC[lid] || '';
-    return [id, n].join() + `|<div class="itext"><b>${n ? ico(e.art, 24) : ico(UI.lock, 20, false)}${n ? e.name.toUpperCase() : '???'}</b>${n ? `${e.kind === 'critter' ? 'Caught' : e.kind === 'pet' ? 'Hatched' : 'Found'} ${fmt(n)} so far. ${about}` : C ? 'Not caught yet. ' + about : 'Not found yet.'}</div>`;
+    return [id, n].join() + `|<div class="itext"><b>${n ? ico(e.art, 24) : ico(UI.lock, 20, false)}${n ? e.name.toUpperCase() : t('ui.unknown')}</b>${n ? td('ui.info.soFar.', (e.kind === 'critter' ? 'critter' : e.kind === 'pet' ? 'pet' : 'other'), {n: fmt(n)}) + ' ' + about : C ? t('ui.info.notCaught') + ' ' + about : t('ui.log.notFound') + '.'}</div>`;
+  }
+  if (kind === 'item' && v === 'food') {   // no "keep new ones" mark: pets need it, and it is never picked up
+    const n = Math.floor(s.food);
+    return [id, n].join() + `|<div class="itext"><b>${foodI()}${t('ui.info.petFood')}</b>${t('ui.info.eatRest')}</div>
+      <div class="stl"><span>${t('ui.info.youHave')}</span><b>${t('ui.tool.count', {n: fmt(n)})}</b></div>`;
   }
   if (kind === 'item') {
     const it = ITEMS[v], n = s.items[v] || 0; if (!it) return null;
     const gathered = ['crop', 'fish', 'forage', 'fungus', 'wood', 'ore', 'gem'].includes(it.kind);
-    return [id, n, !!s.sell[v]].join() + `|<div class="itext"><b>${itemIco(v, 24)}${it.name.toUpperCase()}</b>${ITEM_DESC[v] || ''} ${gathered ? 'Selling pays half its value: you were paid in full when it came in.' : ''}</div>
-      <div class="stl"><span>YOU HAVE</span><b>x${fmt(n)}</b>${it.food ? `<span>${foodI()}PET FOOD EACH</span><b>${it.food}</b>` : ''}</div>
-      ${gathered ? bbtn(`data-keep="${v}"`, `<span>KEEP NEW ONES</span><span class="c">${s.sell[v] ? 'NO: SOLD WHEN PICKED' : 'YES'}</span>`, !s.sell[v]) : ''}`;
+    return [id, n, !!s.sell[v]].join() + `|<div class="itext"><b>${itemIco(v, 24)}${it.name.toUpperCase()}</b>${ITEM_DESC[v] || ''} ${gathered ? t('ui.info.sellHalf') : ''}</div>
+      <div class="stl"><span>${t('ui.info.youHave')}</span><b>${t('ui.tool.count', {n: fmt(n)})}</b>${it.food ? `<span>${foodI()}${t('ui.info.foodEach')}</span><b>${it.food}</b>` : ''}</div>
+      ${gathered ? bbtn(`data-keep="${v}"`, `<span>${t('ui.info.keep')}</span><span class="c">${s.sell[v] ? t('ui.info.keepNo') : t('ui.info.keepYes')}</span>`, !s.sell[v]) : ''}`;
   }
   if (kind === 'skill' && v === 'farm') {
-    const [fl, fxp, fneed] = S.farmLevelInfo(s), all = [...new Set(Object.values(UNLOCKS))].sort((a, b) => a - b);
-    const lvls = [...all.filter(l => l <= fl), ...all.filter(l => l > fl).slice(0, 2)];   // what is open, and only the next two levels
-    return [id, fl, fneed ? Math.round(fxp / 10) : 0].join() + `|<div class="itext"><b>${ico(['farmprops16', 16, 0, 0], 24)}FARM LEVEL ${fl}</b>All skill XP fills the Farm level bar. Each level opens new things${fneed ? ` (${fmt(fneed - fxp)} XP to level ${fl + 1})` : ''}.</div>${bar(fneed ? fxp / fneed : 1)}` +
-      lvls.map(l => `<div class="unl${l <= fl ? ' got' : ''}"><b>LV ${l}</b>${S.unlocksAt(l).map(id => unlockInfo(id).name).join(', ')}</div>`).join('') +
-      farmUnlocks().filter(u => u[0] <= fl).map(([ul, , text]) => `<div class="unl got"><b>LV ${ul}</b>${text}</div>`).join('');
+    const [fl] = S.farmLevelInfo(s), lvls = [...new Set([...Object.values(UNLOCKS), ...farmUnlocks().map(u => u[0])])].sort((a, b) => a - b);
+    const rows = lvls.flatMap(l => [...S.unlocksAt(l).map(unlockInfo), ...farmUnlocks().filter(u => u[0] === l).map(u => ({name: u[1], art: ICON.star}))].map(u => [l, '', 'farm', u.name, u.art]));   // one row per thing a level opens
+    return [id, fl].join() + `|<div class="skhead"><div class="itext"><b>${ico(['farmprops16', 16, 0, 0], 24)}${t('ui.info.farmLevel')}</b></div>${skBlock('farm')}</div><div class="itext">${t('ui.info.farmNote')}</div>` +
+      `<div class="hd"><span>${t('ui.info.unlocks')}</span></div>` + skRows(rows, fl, false);
   }
-  if (kind === 'skill' && v === 'tools') return [id, JSON.stringify(s.tools)].join() + `|<div class="itext"><b>${ico(toolArt('axe', s.tools.axe), 24)}TOOLS</b>Everyone shares your tools, so a better tier helps the farmer and every pet. Workbenches make the next tier.</div>` +
-    TOOL_ORDER.map(t => `<div class="unl got"><b>${ico(toolArt(t, s.tools[t]), 18)}</b>${TOOLS[t].name}: ${TIERS[s.tools[t]]}. ${TOOLS[t].about}</div>`).join('');
+  if (kind === 'skill' && v === 'tools') return [id, JSON.stringify(s.tools)].join() + `|<div class="itext"><b>${ico(toolArt('axe', s.tools.axe), 24)}${t('ui.skills.tools').toUpperCase()}</b>${t('ui.info.toolsNote')}</div>` +
+    TOOL_ORDER.map(tk => `<div class="unl got"><b>${ico(toolArt(tk, s.tools[tk]), 18)}</b>${t('ui.info.toolLine', {name: TOOLS[tk].name, tier: TIERS[s.tools[tk]], about: TOOLS[tk].about})}</div>`).join('');
   if (kind === 'skill') {
-    const L = lv(v);
-    return [id, L].join() + `|<div class="itext"><b>${ico(SKILLS[v].icon, 24)}${SKILLS[v].name.toUpperCase()} ${L}</b>${SKILLS[v].about} Pets earn half XP.</div>` +
-      unlocksOf(v).map(([ul, , , text]) => `<div class="unl${ul <= L ? ' got' : ''}"><b>LV ${ul}</b>${text}</div>`).join('');
+    const L = lv(v), on = S.isUnlocked(s, 'skill:' + v), at = S.unlockLevel('skill:' + v);
+    return [id, on ? L : 'x', on ? 0 : S.farmLevel(s)].join() + `|<div class="skhead"><div class="itext"><b>${on ? ico(SKILLS[v].icon, 24) : ico(UI.lock, 20, false)}${SKILLS[v].name.toUpperCase()}</b></div>${on ? skBlock(v) : ''}</div><div class="itext">${SKILLS[v].about}${on ? ' ' + t('ui.info.petsHalf') : ' ' + t('ui.info.opensAt', {n: at, you: S.farmLevel(s)})}</div>` +
+      `<div class="hd"><span>${t('ui.info.unlocks')}</span></div>` + skRows(unlocksOf(v), L, !on);
   }
-  if (kind === 'up') { const u = UPGRADES[v]; return [id, s.upgrades[v], S.canPay(s, u.cost)].join() + `|<div class="itext"><b>${ico(u.art, 24)}${u.label.toUpperCase()}</b>${u.blurb}</div>
-      <div class="cells"><span class="w">${s.upgrades[v] ? 'OWNED' : costHtml(u.cost)}</span></div>`; }
+  if (kind === 'up') { const u = UPGRADES[v]; return [id, s.upgrades[v], payK(u.cost)].join() + `|<div class="itext"><b>${ico(u.art, 24)}${u.label.toUpperCase()}</b>${u.blurb}</div>
+      <div class="cells"><span class="w">${s.upgrades[v] ? t('ui.build.owned') : costHtml(u.cost, true)}</span></div>`; }
   if (kind === 'egg' && S.eggLocked(s, v)) {
     const d = PETS[v];
     if (d.badge) return [id, s.battle.badges.join()].join() + `|<div class="itext"><b>${ico(UI.lock, 20, false)}${d.name.toUpperCase()}</b>${d.blurb}</div>
-      <div class="itext">Needs the ${BADGES[d.badge].name}, won from the Keeper of a Sky Route.</div>`;
+      <div class="itext">${t('ui.egg.needsBadge', {name: BADGES[d.badge].name})}</div>`;
     const [sk, L] = d.found;
     return [id, lv(sk)].join() + `|<div class="itext"><b>${ico(UI.lock, 20, false)}${d.name.toUpperCase()}</b>${d.blurb}</div>
-      <div class="itext">Not found yet. Its egg turns up on expeditions, or reach ${SKILLS[sk].name} ${L} (you are ${lv(sk)}).</div>`;
+      <div class="itext">${t('ui.egg.notFound', {skill: SKILLS[sk].name, n: L, you: lv(sk)})}</div>`;
   }
   if (kind === 'egg') {
     const d = PETS[v], c = S.eggCost(s, v), n = s.agents.filter(a => a.kind === v).length;
-    return [id, n, s.eggs.length, S.canPay(s, c), c.coins, S.homesTotal(s)].join() + `|<div class="itext"><b>${ico(d.art, 24)}${d.name.toUpperCase()}</b>${d.blurb}</div>
-      ${S.builtOf(s, 'nest').length ? (S.homesFree(s) > 0 ? '' : '<div class="itext">Every pet needs a home, and every Nest is taken.</div>') : '<div class="itext">Eggs hatch in a Nest, and the farm has none yet.</div>'}
-      <div class="cells"><span class="w">LOVES: ${WORKS[d.fav].toUpperCase()}</span><span class="w">${costHtml(c)}</span><span class="w">OWNED: ${n}${s.eggs.length ? ` · NEST: ${s.eggs.length}` : ''}</span><span class="w">HOMES ${S.homesUsed(s)}/${S.homesTotal(s)}</span></div>`;
+    return [id, n, s.eggs.length, payK(c), c.coins, S.homesTotal(s)].join() + `|<div class="itext"><b>${ico(d.art, 24)}${d.name.toUpperCase()}</b>${d.blurb}</div>
+      ${S.builtOf(s, 'nest').length ? (S.homesFree(s) > 0 ? '' : `<div class="itext">${t('ui.egg.full')}</div>`) : `<div class="itext">${t('ui.egg.noNest')}</div>`}
+      <div class="cells"><span class="w">${t('ui.egg.loves', {name: WORKS[d.fav].toUpperCase()})}</span><span class="w">${costHtml(c, true)}</span><span class="w">${t('ui.egg.owned', {n})}${s.eggs.length ? ` · ${t('ui.egg.nest', {n: s.eggs.length})}` : ''}</span><span class="w">${t('ui.pets.homes', {a: S.homesUsed(s), b: S.homesTotal(s)})}</span></div>`;
   }
   if (kind === 'pet' || kind === 'farmer') {
     const a = s.agents.find(a => a.id === +v); if (!a) return null;
     const d = PETS[a.kind], sc = d && S.trainCost(a.speedLv), cc = d && S.trainCost(a.carryLv);
-    const tb = (stat, lvl, c, label) => bbtn(`data-train="${stat}" data-id="${a.id}"`, `<span>${label} ${lvl}/${TRAIN.max}</span><span class="c">${lvl < TRAIN.max ? costHtml(c) : 'MAX'}</span>`, false, lvl >= TRAIN.max || !S.canPay(s, c));
+    const tb = (stat, lvl, c, label) => bbtn(`data-train="${stat}" data-id="${a.id}"`, `<span>${label} ${lvl}/${TRAIN.max}</span><span class="c">${lvl < TRAIN.max ? costHtml(c, true) : t('ui.max')}</span>`, false, lvl >= TRAIN.max || !S.canPay(s, c));
     const away = a.mode === 'away';
     // the world panel (split) keeps the pet's own info and a TASKS button; the work list lives in the #tasks popover (patchTasks)
-    const jobs = split ? `<div class="tsrow"><button class="tbtn tsk${tasksPop ? ' on' : ''}" data-tasks="tog" aria-pressed="${tasksPop}">${ico(UI.page, 16, false)}<span>TASKS</span></button></div>` : `<div class="works">${worksHtml(a)}</div>`;
-    if (!d) return [id, statusOf(a), worksKey(a), split && tasksPop].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}YOU</b>The farmer · ${statusOf(a)}</div>
+    const jobs = split ? `<div class="tsrow"><button class="tbtn tsk${tasksPop ? ' on' : ''}" data-tasks="tog" aria-pressed="${tasksPop}">${ico(UI.page, 16, false)}<span>${t('ui.pets.tasks')}</span></button></div>` : `<div class="works">${worksHtml(a)}</div>`;
+    if (!d) return [id, statusOf(a), worksKey(a), split && tasksPop].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}${t('ui.pets.you')}</b>${t('ui.pet.farmer', {status: statusOf(a)})}</div>
       ${jobs}`;
     const [pl, pxp, pneed] = S.petLevelInfo(a);
     const moodOn = S.isUnlocked(s, 'sys:mood'), funOn = S.isUnlocked(s, 'sys:fun'), trOn = S.isUnlocked(s, 'sys:traits');
     const mv = moodOn ? (a._mv ?? S.moodValue(s, a)) : null, tier = mv == null ? '' : S.moodTier(mv), shown = (a.traits || []).filter(t => TRAITS[t] && !TRAITS[t].later);
     const bonus = moodOn ? S.petBonuses(s, a) : [];
     const pk = RUI.pet(s, a);
-    return [pk.key, id, relAsk === a.id, away, statusOf(a), moodOn ? 'm' : a.energy, a.speedLv, a.carryLv, a.baby, worksKey(a), S.canPay(s, sc), S.canPay(s, cc), pl, Math.floor(pxp), tier, funOn, trOn, shown.join('+'), S.arcadeXpBonus(s), split && tasksPop].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}${a.name.toUpperCase()}</b>
-      <div class="psub"><span>${d.name.toUpperCase()}${a.baby ? ' BABY' : ''}</span><span>${statusOf(a).toUpperCase()}</span></div></div>
+    return [pk.key, id, relAsk === a.id, away, statusOf(a), moodOn ? 'm' : a.energy, a.speedLv, a.carryLv, a.baby, worksKey(a), payK(sc), payK(cc), pl, Math.floor(pxp), tier, funOn, trOn, shown.join('+'), S.arcadeXpBonus(s), split && tasksPop].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}${a.name.toUpperCase()}</b>
+      <div class="psub"><span>${a.baby ? t('ui.pet.baby', {name: d.name.toUpperCase()}) : d.name.toUpperCase()}</span><span>${statusOf(a).toUpperCase()}</span></div></div>
       ${jobs}
       ${moodOn ? petStatsHtml(a, funOn) : `<div class="irow"><span>${ico(ICON.heart, 18)}</span>${bar(Math.max(0, a.energy) / S.cyclesOf(a, s))}</div>`}
       ${bonus.map(b => `<div class="pb"><span>${b.text}</span><i>${b.src}</i></div>`).join('')}
       ${trOn ? shown.map(t => `<div class="pb tr"><b>${TRAITS[t].label.toUpperCase()}</b><span>${TRAITS[t].text}</span></div>`).join('') : ''}
-      ${moodOn && !funOn ? '<div class="pb dim">Fun and Social open at Farm level ' + S.unlockLevel('sys:fun') + '.</div>' : ''}
-      ${moodOn && !trOn ? '<div class="pb dim">Traits open at Farm level ' + S.unlockLevel('sys:traits') + '.</div>' : ''}
-      <div class="hd"><span>FARM LV ${pl}</span><i class="hn">${pneed ? `${fmt(Math.floor(pxp))}/${fmt(pneed)} XP` : 'MAX'}</i></div>
+      ${moodOn && !funOn ? `<div class="pb dim">${t('ui.pet.funOpens', {n: S.unlockLevel('sys:fun')})}</div>` : ''}
+      ${moodOn && !trOn ? `<div class="pb dim">${t('ui.pet.traitsOpen', {n: S.unlockLevel('sys:traits')})}</div>` : ''}
+      <div class="hd"><span>${t('ui.farm.lv', {n: pl})}</span><i class="hn">${pneed ? t('ui.skills.xp', {a: fmt(Math.floor(pxp)), b: fmt(pneed)}) : t('ui.skills.max')}</i></div>
       <div class="irow"><span>${ico(UI.star, 18, false)}</span>${bar(pneed ? pxp / pneed : 1)}</div>
-      <div class="cells"><span class="w">${ico(ICON.heart, 16)}${d.fav && WORKS[d.fav] ? `LOVES ${WORKS[d.fav].toUpperCase()}: +30% SPEED` : 'FAVOURITE WORK +30% SPEED'}</span><span class="w">${foodI()}EATS ${S.upkeepOf(a)} PER REST</span></div>
+      <div class="cells"><span class="w">${ico(ICON.heart, 16)}${d.fav && WORKS[d.fav] ? t('ui.pet.lovesSpeed', {name: WORKS[d.fav].toUpperCase()}) : t('ui.pet.favSpeed')}</span><span class="w">${foodI()}${t('ui.pet.eats', {n: S.upkeepOf(a)})}</span></div>
       ${pk.html}
-      ${away ? '' : tb('speed', a.speedLv, sc, 'SPEED') + tb('carry', a.carryLv, cc, 'CARRY ' + S.capOf(a))}
-      ${PET_LV.perks.map(([L, text]) => `<div class="unl${pl >= L ? ' got' : ''}"><b>LV ${L}</b>${text}</div>`).join('')}`;
+      ${away ? '' : tb('speed', a.speedLv, sc, t('ui.pet.speed')) + tb('carry', a.carryLv, cc, t('ui.pet.carry', {n: S.capOf(a)}))}
+      ${PET_LV.perks.map(([L, text]) => `<div class="unl${pl >= L ? ' got' : ''}"><b>${t('ui.skills.lv', {n: L})}</b>${text}</div>`).join('')}`;
   }
   return null;
 }
 // ---------- plant panel (a planted plot clicked in the world) ----------
 function plotInfo(key) {
-  const [x, z] = key.split(',').map(Number), t = S.tileAt(s, x, z);
-  if (!t || !t.crop) return null;
-  if (S.cropById[t.crop.id].orchard) return orchardInfo(key, t);
-  const c = t.crop, C = S.cropById[c.id], q = c.q | 0, G = GRADES[q], m = c.m || [], v = S.harvestValue(s, t), L = S.luckOf(s, t), ripe = c.g >= 1, pct = Math.floor(c.g * 100);
-  const sl = S.soilOf(t), soilRow = S.isUnlocked(s, 'sys:soil') ? (sl >= SOIL.max ? `<div class="itext small">SOIL Lv ${sl} (best)</div>` : `<button class="sb soilb${s.coins >= S.soilCost(sl) ? '' : ' dim'}" data-soil="${key}"><span>SOIL LV ${sl} -> ${Math.min(SOIL.max, sl + Math.floor(V.mods(s).soilMul))}</span><span>${coinI()}${fmt(S.soilCost(sl))}</span></button>`) : '';
-  const left = S.timeLeft(s, t), lg = S.canReplant(s) ? t.lg | 0 : 0;
-  const slots = Array.from({length: q}, (_, i) => m[i] ? `<div class="unl got"><b>${ico(MUTATIONS[m[i]].art, 18)}</b>${MUTATIONS[m[i]].name}: ${MUTATIONS[m[i]].text}</div>` : '<div class="unl"><b>-</b>Empty mutation slot</div>').join('');
-  const k = [key, c.id, q, m.join('.'), pct, Math.ceil(c.wet), t.fert, t.lg, S.canReplant(s), Math.round(L.total * 100), S.arcadeCoinMul(s), Math.ceil(left / 5), S.soilOf(t), s.coins >= S.soilCost(S.soilOf(t))].join();
-  return k + `|<div class="itext"><b>${ico(produceArt(C), 28)}${C.name.toUpperCase()}</b><span style="color:${q ? G.col : 'inherit'}">${G.name.toUpperCase()}</span> · ${ripe ? 'ripe, ready to pick' : 'growing'}</div>
+  const [x, z] = key.split(',').map(Number), tl = S.tileAt(s, x, z);
+  if (!tl || !tl.crop) return null;
+  if (S.cropById[tl.crop.id].orchard) return orchardInfo(key, tl);
+  const c = tl.crop, C = S.cropById[c.id], q = c.q | 0, G = GRADES[q], m = c.m || [], v = S.harvestValue(s, tl), L = S.luckOf(s, tl, null, C), ripe = c.g >= 1, pct = Math.floor(c.g * 100);
+  const sl = S.soilOf(tl), soilRow = S.isUnlocked(s, 'sys:soil') ? (sl >= SOIL.max ? `<div class="itext small">${t('ui.plot.soilBest', {n: sl})}</div>` : `<button class="sb soilb${s.coins >= S.soilCost(sl) ? '' : ' dim'}" data-soil="${key}"><span>${t('ui.plot.soilUp', {a: sl, b: Math.min(SOIL.max, sl + Math.floor(V.mods(s).soilMul))})}</span><span>${coinI()}${fmt(S.soilCost(sl))}</span></button>`) : '';
+  const left = S.timeLeft(s, tl), lg = S.canReplant(s) ? tl.lg | 0 : 0;
+  const slots = Array.from({length: q}, (_, i) => m[i] ? `<div class="unl got"><b>${ico(MUTATIONS[m[i]].art, 18)}</b>${MUTATIONS[m[i]].name}: ${MUTATIONS[m[i]].text}</div>` : `<div class="unl"><b>-</b>${t('ui.plot.emptySlot')}</div>`).join('');
+  const k = [key, c.id, q, m.join('.'), pct, Math.ceil(c.wet), tl.fert, tl.lg, S.canReplant(s), Math.round(L.total * 100), S.arcadeCoinMul(s), Math.ceil(left / 5), S.soilOf(tl), s.coins >= S.soilCost(S.soilOf(tl))].join();
+  return k + `|<div class="itext"><b>${ico(produceArt(C), 28)}${C.name.toUpperCase()}</b><span style="color:${q ? G.col : 'inherit'}">${G.name.toUpperCase()}</span> · ${ripe ? t('ui.plot.ripe') : t('ui.plot.growing')}</div>
     <div class="irow"><span>${ico(UI.clock, 18, false)}</span>${bar(c.g)}</div>
-    <div class="cells"><span class="w">${pct}%${ripe ? '' : ' · ' + secs(left) + ' LEFT'}</span><span class="w">${ico(ICON.drop, 18)} ${ripe ? 'GROWN' : c.wet > 0 ? 'WET ' + secs(c.wet) : 'DRY'}</span></div>
+    <div class="cells"><span class="w">${pct}%${ripe ? '' : ' · ' + t('ui.b.left', {time: secs(left)})}</span><span class="w">${ico(ICON.drop, 18)} ${ripe ? t('ui.plot.grown') : c.wet > 0 ? t('ui.plot.wet', {time: secs(c.wet)}) : t('ui.plot.dry')}</span></div>
     ${slots}
-    <div class="itext small"><b>LUCK x${L.total.toFixed(2)}</b>${L.parts.map(p => `${p[0]} +${p[1].toFixed(2)}`).join(', ')}. A Joyful pet adds +${MOOD.joyfulLuck} and a Green paw +${TRAITS.greenpaw.luck} when it plants. LINEAGE: ${lg ? GRADES[lg].name : 'none'}${S.canReplant(s) ? '' : ' (a Seed Shed keeps it)'}.</div>
-    <div class="itext"><b>IF PICKED NOW</b></div><div class="stl"><span>${ico(produceArt(C), 18)}CROPS</span><b>x${v.items}</b><span>${coinI()}COINS</span><b>${fmt(v.coins)}</b><span>${ico(UI.star, 18, false)}FARMING XP</span><b>${v.xp}</b>${v.food ? `<span>${foodI()}PET FOOD</span><b>+${v.food}</b>` : ''}${v.treats ? `<span>${itemIco('treat', 18)}TREATS</span><b>+${v.treats}</b>` : ''}</div>
+    <div class="itext small"><b>${t('ui.plot.luck', {n: L.total.toFixed(2)})}</b>${L.parts.map(p => `${p[0]} +${p[1].toFixed(2)}`).join(', ')}. ${t('ui.plot.luckNote', {joy: MOOD.joyfulLuck, paw: TRAITS.greenpaw.luck})} ${t('ui.plot.lineage', {name: lg ? GRADES[lg].name : t('ui.info.none').toLowerCase()})}${S.canReplant(s) ? '' : ' ' + t('ui.plot.shedKeeps')}.</div>
+    <div class="itext"><b>${t('ui.plot.ifPicked')}</b></div><div class="stl"><span>${ico(produceArt(C), 18)}${t('ui.plot.crops')}</span><b>${t('ui.tool.count', {n: v.items})}</b><span>${coinI()}${t('ui.plot.coins')}</span><b>${fmt(v.coins)}</b><span>${ico(UI.star, 18, false)}${t('ui.info.farmingXp')}</span><b>${v.xp}</b>${v.food ? `<span>${foodI()}${t('ui.info.petFood')}</span><b>+${v.food}</b>` : ''}${v.treats ? `<span>${itemIco('treat', 18)}${t('ui.plot.treats')}</span><b>+${v.treats}</b>` : ''}</div>
     ${soilRow}
-    <div class="itext small">Picking pays crop price x${+v.coinMul.toFixed(2)} (grade${v.soilMul > 1 ? ', Soil +' + Math.round((v.soilMul - 1) * 100) + '%' : ''}${m.includes('golden') ? ', Golden' : ''}${S.arcadeCoinMul(s) > 1 ? ', ' + ARCADE_BONUS.cab_reels.part + ' +' + Math.round((S.arcadeCoinMul(s) - 1) * 100) + '%' : ''}${v.almanacMul > 1 ? ', Almanac complete +' + Math.round((v.almanacMul - 1) * 100) + '%' : ''}) and Farming XP x${+v.xpMul.toFixed(2)}.</div>`;
+    <div class="itext small">${t('ui.plot.pays', {n: +v.coinMul.toFixed(2), parts: (v.soilMul > 1 ? ', ' + t('ui.plot.soilPlus', {n: Math.round((v.soilMul - 1) * 100)}) : '') + (m.includes('golden') ? ', ' + t('ui.plot.golden') : '') + (S.arcadeCoinMul(s) > 1 ? ', ' + t('ui.plot.arcadePlus', {part: ARCADE_BONUS.cab_reels.part, n: Math.round((S.arcadeCoinMul(s) - 1) * 100)}) : '') + (v.almanacMul > 1 ? ', ' + t('ui.plot.almanacPlus', {n: Math.round((v.almanacMul - 1) * 100)}) : ''), xp: +v.xpMul.toFixed(2)})}</div>`;
 }
 // an orchard plant's panel: growing to mature, then the fruit timer; no water, no grade
-function orchardInfo(key, t) {
-  const c = t.crop, C = S.cropById[c.id], mature = c.g >= 1, ripe = S.cropRipe(c), prog = mature ? c.f : c.g, left = S.timeLeft(s, t);
-  return [key, c.id, Math.floor(prog * 100), mature, ripe, Math.ceil(left / 5)].join() + `|<div class="itext"><b>${ico(produceArt(C), 28)}${C.name.toUpperCase()}</b>${!mature ? 'growing' : ripe ? 'fruit ripe, ready to pick' : 'mature: it feeds hives. The next fruit is growing'}</div>
+function orchardInfo(key, tl) {
+  const c = tl.crop, C = S.cropById[c.id], mature = c.g >= 1, ripe = S.cropRipe(c), prog = mature ? c.f : c.g, left = S.timeLeft(s, tl);
+  return [key, c.id, Math.floor(prog * 100), mature, ripe, Math.ceil(left / 5)].join() + `|<div class="itext"><b>${ico(produceArt(C), 28)}${C.name.toUpperCase()}</b>${!mature ? t('ui.plot.growing') : ripe ? t('ui.plot.fruitRipe') : t('ui.plot.mature')}</div>
     <div class="irow"><span>${ico(UI.clock, 18, false)}</span>${bar(prog)}</div>
-    <div class="cells"><span class="w">${Math.floor(prog * 100)}%${ripe ? '' : ' · ' + secs(left) + ' LEFT'}</span><span class="w">${ico(ICON.drop, 18)} NO WATER NEEDED</span></div>
-    <div class="stl"><span>${itemIco(C.honey, 18)}HONEY</span><b>${ITEMS[C.honey].name.toUpperCase()}</b><span>${ico(produceArt(C), 18)}PICK GIVES</span><b>x${PLOT_YIELD}</b><span>${coinI()}FRUIT SELLS</span><b>${C.sell} each</b></div>
-    <div class="itext small">It stays after every pick and ripens its next fruit. Hives within ${HIVE.reach} cells make honey from it once it is mature.</div>`;
+    <div class="cells"><span class="w">${Math.floor(prog * 100)}%${ripe ? '' : ' · ' + t('ui.b.left', {time: secs(left)})}</span><span class="w">${ico(ICON.drop, 18)} ${t('ui.plot.noWater')}</span></div>
+    <div class="stl"><span>${itemIco(C.honey, 18)}${t('ui.info.honey')}</span><b>${ITEMS[C.honey].name.toUpperCase()}</b><span>${ico(produceArt(C), 18)}${t('ui.info.pickGives')}</span><b>${t('ui.tool.count', {n: PLOT_YIELD})}</b><span>${coinI()}${t('ui.plot.fruitSells')}</span><b>${t('ui.info.each', {n: C.sell})}</b></div>
+    <div class="itext small">${t('ui.plot.orchardNote', {n: HIVE.reach})}</div>`;
 }
 // a tap on a planted plot (no tool in hand) opens its plant panel
 function plotTap(e) {
@@ -1265,9 +1330,9 @@ function plotTap(e) {
 let lgPage = 'fields';
 const lgSort = {fields: ['value', -1], almanac: ['crop', 1], arcade: ['cab', 1]};
 const LG_COLS = {
-  fields: [['crop', 'CROP'], ['grade', 'GRADE', 'GR'], ['mut', 'MUT'], ['grow', 'GROWN', 'GRO'], ['water', 'WATER'], ['time', 'LEFT'], ['value', 'VALUE', 'COIN'], ['soil', 'SOIL', 'SL']],
-  almanac: [['crop', 'CROP'], ['n', 'PICKED', 'PICK'], ['grade', 'BEST'], ['mut', 'MUT'], ['vpm', 'COINS/MIN', 'C/MIN']],
-  arcade: [['cab', 'CABINET', 'CAB'], ['plays', 'RUNS', 'RUN'], ['best', 'BEST'], ['beat', 'CLEARED', 'WON'], ['bonus', 'BONUS']],
+  fields: [['crop', t('ui.lg.fields.crop')], ['grade', t('ui.lg.fields.grade'), t('ui.lg.fields.grade.s')], ['mut', t('ui.lg.fields.mut')], ['grow', t('ui.lg.fields.grow'), t('ui.lg.fields.grow.s')], ['water', t('ui.lg.fields.water')], ['time', t('ui.lg.fields.time')], ['value', t('ui.lg.fields.value'), t('ui.lg.fields.value.s')], ['soil', t('ui.lg.fields.soil'), t('ui.lg.fields.soil.s')]],
+  almanac: [['crop', t('ui.lg.almanac.crop')], ['n', t('ui.lg.almanac.n'), t('ui.lg.almanac.n.s')], ['grade', t('ui.lg.almanac.grade')], ['mut', t('ui.lg.almanac.mut')], ['vpm', t('ui.lg.almanac.vpm'), t('ui.lg.almanac.vpm.s')]],
+  arcade: [['cab', t('ui.lg.arcade.cab'), t('ui.lg.arcade.cab.s')], ['plays', t('ui.lg.arcade.plays'), t('ui.lg.arcade.plays.s')], ['best', t('ui.lg.arcade.best')], ['beat', t('ui.lg.arcade.beat'), t('ui.lg.arcade.beat.s')], ['bonus', t('ui.lg.arcade.bonus')]],
 };
 const gemI = q => `<i class="gem" style="--gc:${GRADES[q].col}"></i>`;
 const cropCell = C => `${ico(produceArt(C), 24, false)}<b>${C.name.toUpperCase()}</b>`;
@@ -1275,25 +1340,25 @@ const lgCols = () => LG_COLS[lgPage].filter(c => c[0] !== 'soil' || S.isUnlocked
 function lgRows() {
   const out = [];
   if (lgPage === 'fields') {
-    for (const t of S.plots(s)) {
-      if (!t.crop) continue;
-      const c = t.crop, C = S.cropById[c.id], q = c.q | 0, m = c.m || [], v = S.harvestValue(s, t), ripe = S.cropRipe(c), left = ripe ? 0 : S.timeLeft(s, t), gp = C.orchard && c.g >= 1 ? c.f : c.g;   // an orchard plant: its fruit timer once mature
-      out.push({key: t.x + ',' + t.z, cells: {
+    for (const tl of S.plots(s)) {
+      if (!tl.crop) continue;
+      const c = tl.crop, C = S.cropById[c.id], q = c.q | 0, m = c.m || [], v = S.harvestValue(s, tl), ripe = S.cropRipe(c), left = ripe ? 0 : S.timeLeft(s, tl), gp = C.orchard && c.g >= 1 ? c.f : c.g;   // an orchard plant: its fruit timer once mature
+      out.push({key: tl.x + ',' + tl.z, cells: {
         crop: cropCell(C), grade: q ? `${gemI(q)}<b class="gn">${GRADES[q].name.toUpperCase()}</b>` : '<b class="dim">-</b>',
         mut: q ? Array.from({length: q}, (_, i) => m[i] ? ico(MUTATIONS[m[i]].art, 18, false) : '<i class="slot"></i>').join('') : '<b class="dim">-</b>',
-        grow: ripe ? 'RIPE' : Math.floor(gp * 100) + '%', water: ripe || C.orchard ? '-' : c.wet > 0 ? secs(c.wet) : 'DRY', time: ripe ? '-' : secs(left), value: `${coinI()}${fmt(v.coins)}`, soil: S.soilOf(t) ? '<i class="sl-l">SOIL </i>' + S.soilOf(t) : '<b class="dim">-</b>'},
-        sort: {crop: C.name, grade: q, mut: m.length, grow: gp, water: ripe ? -1 : c.wet, time: left, value: v.coins, soil: S.soilOf(t)}});
+        grow: ripe ? t('ui.lg.ripe') : Math.floor(gp * 100) + '%', water: ripe || C.orchard ? '-' : c.wet > 0 ? secs(c.wet) : t('ui.lg.dry'), time: ripe ? '-' : secs(left), value: `${coinI()}${fmt(v.coins)}`, soil: S.soilOf(tl) ? `<i class="sl-l">${t('ui.lg.soil')} </i>` + S.soilOf(tl) : '<b class="dim">-</b>'},
+        sort: {crop: C.name, grade: q, mut: m.length, grow: gp, water: ripe ? -1 : c.wet, time: left, value: v.coins, soil: S.soilOf(tl)}});
     }
   } else if (lgPage === 'arcade') {
     CABS.forEach((c, i) => {
       const d = BUILDINGS[c], ar = s.arcade, got = ar.beat[c], built = S.readyOf(s, c).length > 0;
-      out.push({key: c, cells: {cab: `${ico(d.art, 24, false)}<b${built ? '' : ' class="dim"'}>${d.label.toUpperCase()}</b>`, plays: fmt(ar.plays[c]), best: ar.best[c] + '/' + ARCADE.floors, beat: got ? '<b class="yes">YES</b>' : '<b class="dim">NO</b>',
+      out.push({key: c, cells: {cab: `${ico(d.art, 24, false)}<b${built ? '' : ' class="dim"'}>${d.label.toUpperCase()}</b>`, plays: fmt(ar.plays[c]), best: ar.best[c] + '/' + ARCADE.floors, beat: got ? `<b class="yes">${t('ui.lg.yes')}</b>` : `<b class="dim">${t('ui.lg.no')}</b>`,
         bonus: got ? `<b>${ARCADE_BONUS[c].text.toUpperCase()}</b>` : `<b class="dim">${ARCADE_BONUS[c].text.toUpperCase()}</b>`}, sort: {cab: i, plays: ar.plays[c], best: ar.best[c], beat: +got, bonus: +got}});
     });
   } else {
     for (const C of CROPS) {
       const al = s.almanac[C.id]; if (!al && !s.crops.includes(C.id)) continue;
-      const q = al ? al.q : 0, n = al ? al.n : 0, f = al ? al.m.length : 0, vpm = Math.round(C.sell * PLOT_YIELD * GRADES[q].coin / (C.grow / 60));
+      const q = al ? al.q : 0, n = al ? al.n : 0, f = al ? al.m.length : 0, vpm = Math.round(C.sell * pickN(C) * GRADES[q].coin / (C.grow / 60));
       out.push({key: C.id, cells: {crop: cropCell(C), n: fmt(n), grade: n ? `${gemI(q)}<b class="gn">${GRADES[q].name.toUpperCase()}</b>` : '<b class="dim">-</b>', mut: `${f}/${MUTATION_ORDER.length}`, vpm: `${coinI()}${fmt(vpm)}`},
         sort: {crop: C.name, n, grade: q, mut: f, vpm}});
     }
@@ -1305,7 +1370,7 @@ function renderLedger() {
   const g = $('grid'), cols = lgCols(), soilOn = lgPage === 'fields' && S.isUnlocked(s, 'sys:soil');
   let root = g.firstElementChild && g.firstElementChild.id === 'ledger' && g.firstElementChild.dataset.page === lgPage && !!g.firstElementChild.dataset.soil === soilOn ? g.firstElementChild : null;
   if (!root) {
-    g.innerHTML = `<div class="lg lg-${lgPage}${soilOn ? ' lg-soil' : ''}" id="ledger" data-page="${lgPage}"${soilOn ? ' data-soil="1"' : ''}><div class="lg-pages">${['fields', 'almanac', 'arcade'].map(p => `<button class="sb${lgPage === p ? ' on' : ''}" data-lpage="${p}">${p.toUpperCase()}</button>`).join('')}${soilOn ? '<button class="sb" data-lsoil="1">ALL PLOTS +1 SOIL</button>' : ''}</div>
+    g.innerHTML = `<div class="lg lg-${lgPage}${soilOn ? ' lg-soil' : ''}" id="ledger" data-page="${lgPage}"${soilOn ? ' data-soil="1"' : ''}><div class="lg-pages">${['fields', 'almanac', 'arcade'].map(p => `<button class="sb${lgPage === p ? ' on' : ''}" data-lpage="${p}">${td('ui.lg.page.', p)}</button>`).join('')}${soilOn ? `<button class="sb" data-lsoil="1">${t('ui.lg.allSoil')}</button>` : ''}</div>
       <div class="lg-row lg-head">${cols.map(([id, label, short]) => `<span class="c-${id}"><button data-lsort="${id}"><span class="l-long">${label}</span><span class="l-short">${short || label}</span><i class="ar"></i></button></span>`).join("")}</div><div class="lg-body"></div><div class="lg-empty"></div></div>`;
     root = g.firstElementChild; root._rows = new Map(); g.scrollTop = 0;
   }
@@ -1323,13 +1388,13 @@ function renderLedger() {
     if (body.children[i] !== el) body.insertBefore(el, body.children[i] || null);
   });
   for (const [k, el] of root._rows) if (!seen.has(k)) { el.remove(); root._rows.delete(k); }
-  const em = root.querySelector('.lg-empty'), msg = rows.length ? '' : lgPage === 'fields' ? 'Nothing planted. Plant a seed and it shows here.' : 'No crops yet.';
+  const em = root.querySelector('.lg-empty'), msg = rows.length ? '' : lgPage === 'fields' ? t('ui.lg.emptyFields') : t('ui.lg.emptyCrops');
   if (em.textContent !== msg) em.textContent = msg;
 }
 $('grid').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || !s) return;
   if (b.dataset.lpage) { lgPage = b.dataset.lpage; A.ui('click'); renderLedger(); }
-  else if (b.dataset.lsoil) { const n = S.buySoilAll(s); if (n) { toast(`Soil +1 on ${n} plot${n > 1 ? 's' : ''}.`); A.ui('buy'); renderLedger(); } else { toast('No plot you can upgrade now.'); A.ui('deny'); } }
+  else if (b.dataset.lsoil) { const n = S.buySoilAll(s); if (n) { toast(t(n > 1 ? 'ui.lg.soilMany' : 'ui.lg.soilOne', {n})); A.ui('buy'); renderLedger(); } else { toast(t('ui.lg.noUpgrade')); A.ui('deny'); } }
   else if (b.dataset.lsort) { const k = b.dataset.lsort, cur = lgSort[lgPage]; lgSort[lgPage] = cur[0] === k ? [k, -cur[1]] : [k, k === 'crop' || k === 'cab' ? 1 : -1]; A.ui('click'); renderLedger(); }
   else if (b.dataset.lfocus) { const [x, z] = b.dataset.lfocus.split(',').map(Number); selP = b.dataset.lfocus; selB = null; selected = null; view.focus(x + 1, z + 1); A.ui('select'); openMenu(false); }
 });
@@ -1349,17 +1414,29 @@ function fieldSummary() {
   const ids = CROPS.filter(c => rows[c.id]).map(c => c.id);
   const k = ids.map(id => [id, rows[id].ripe, rows[id].n, Math.round(rows[id].g / rows[id].n * 20)].join()).join(';') + s.stats.harvested + s.agents.length + fmt(s.stats.earned) + fmt(s.stats.cooked);
   return k + '|' + (ids.length ? ids.map(id => { const r = rows[id];
-    return `<div class="irow">${ico(produceArt(S.cropById[id]), 30)}<div><div class="n">${r.ripe}/${r.n} RIPE</div>${bar(r.g / r.n)}</div></div>`; }).join('')
-    : '<div class="itext">Nothing is growing yet. Planted crops show here.</div>') +
-    (s.stats.harvested || s.stats.earned > 50 ? `<div class="sumb"><div class="stl"><span>${ico(ICON.star, 18)}CROPS PICKED</span><b>${fmt(s.stats.harvested)}</b><span>${ico(ICON.heart, 18)}PETS</span><b>${s.agents.length - 1}</b>
-      <span>${coinI()}COINS EARNED</span><b>${fmt(s.stats.earned)}</b><span>${foodI()}FOOD COOKED</span><b>${fmt(s.stats.cooked)}</b></div></div>` : '');
+    return `<div class="irow">${ico(produceArt(S.cropById[id]), 30)}<div><div class="n">${t('ui.sum.ripe', {a: r.ripe, b: r.n})}</div>${bar(r.g / r.n)}</div></div>`; }).join('')
+    : `<div class="itext">${t('ui.sum.nothing')}</div>`) +
+    (s.stats.harvested || s.stats.earned > 50 ? `<div class="sumb"><div class="stl"><span>${ico(ICON.star, 18)}${t('ui.sum.picked')}</span><b>${fmt(s.stats.harvested)}</b><span>${ico(ICON.heart, 18)}${t('ui.sum.pets')}</span><b>${s.agents.length - 1}</b>
+      <span>${coinI()}${t('ui.sum.earned')}</span><b>${fmt(s.stats.earned)}</b><span>${foodI()}${t('ui.sum.cooked')}</span><b>${fmt(s.stats.cooked)}</b></div></div>` : '');
 }
 // fill a panel only when its key changes (a button is never rebuilt while nothing changed)
 function patchPanel(el, r, pre = '', post = '') {
   if (!r) { if (el._k !== '') { el._k = ''; if (el.id === 'info') showUI(el, false); else el.innerHTML = ''; } return; }
-  const i = r.indexOf('|'), key = r.slice(0, i) + post.length + pre;
+  const i = r.indexOf('|'), key = r.slice(0, i) + post + pre;   // the whole action bar is in the key: a cost part that turns green or red redraws it
   if (key === el._k) return; el._k = key;
-  el.innerHTML = pre + say(r.slice(i + 1)) + post; if (el.id === 'info') showUI(el, true);
+  if (el.id === 'info') {   // the text scrolls in .ibody; a building's button bar (.acts, last) sits under it, never over the text
+    let html = say(r.slice(i + 1)) + post; const pm = /<div class="prim">[\s\S]*?<\/button><\/div>/.exec(html);   // the main action (PLAY) moves into the fixed bar, above MOVE and ROTATE
+    if (pm && html.includes('<div class="acts">')) html = html.replace(pm[0], '').replace('<div class="acts">', '<div class="acts">' + pm[0]);
+    const k = html.lastIndexOf('<div class="acts">'), old = el.querySelector('.ibody'), st = old ? old.scrollTop : 0;
+    el.innerHTML = pre + '<div class="ibody">' + (k < 0 ? html : html.slice(0, k)) + '</div>' + (k < 0 ? '' : html.slice(k));
+    const nb = el.querySelector('.ibody'); if (nb.scrollHeight > nb.clientHeight + 1) nb.classList.add('sc'); if (st) nb.scrollTop = st; showUI(el, true); return;
+  }
+  if (el.id === 'detail') {   // the text scrolls in .dbody; the action bar (.dact) sits under it, never over the text
+    const old = el.querySelector('.dbody'), st = old ? old.scrollTop : 0;
+    el.innerHTML = '<div class="dbody">' + pre + say(r.slice(i + 1)) + '</div>' + post;
+    if (st) el.querySelector('.dbody').scrollTop = st; return;
+  }
+  el.innerHTML = pre + say(r.slice(i + 1)) + post;
 }
 // the TASKS popover: the work list of the selected pet or farmer, beside the world panel (top aligned, to its right). Where there is no room to the
 // right (phones, narrow windows) it covers the panel's area instead; its own X and the TASKS button close it. Rebuilt only when its key changes.
@@ -1369,7 +1446,7 @@ function patchTasks(a) {
   const key = [a.id, a.name, a.mode === 'away', worksKey(a)].join();
   if (key !== el._k) {
     el._k = key; const st = el.scrollTop;
-    el.innerHTML = say(`<div class="thead"><span>TASKS</span><button class="xbtn" data-tasks="x" aria-label="Close tasks">X</button></div><div class="works">${worksHtml(a)}</div>`);
+    el.innerHTML = say(`<div class="thead"><span>${t('ui.pets.tasks')}</span><button class="xbtn" data-tasks="x" aria-label="${t('ui.tasks.close')}">X</button></div><div class="works">${worksHtml(a)}</div>`);
     el.scrollTop = st;
   }
   showUI(el, true);
@@ -1381,18 +1458,18 @@ function patchTasks(a) {
 // the action button under a selected card (the card click does the same; this one also works on a touch screen)
 function actionFor(id) {
   const [kind, ...rest] = id.split(':'), v = rest.join(':'), go = (label, cost, can = true, dis = false) => `<button class="tbtn go${can ? '' : ' no'}" data-do="${id}" ${dis ? 'disabled' : ''}><span>${label}</span><span class="c">${cost || ''}</span></button>`;
-  if (kind === 'tree') { if (v === 'sapling') return go(tool === 'sapling' ? 'PUT AWAY' : 'PLANT TREES'); return s.cuts.includes(v) ? go(tool === 'bush:' + v ? 'PUT AWAY' : 'PLANT BUSHES') : go('BUY CUTTING', costHtml({coins: BUSHES[v].cut}), S.canPay(s, {coins: BUSHES[v].cut})); }
-  if (kind === 'crop') { const c = S.cropById[v]; if (s.crops.includes(v)) return go(tool === v ? 'PUT AWAY' : 'USE THIS SEED'); if (S.cropAvailable(s, c).reason) return ''; return go('UNLOCK SEEDS', costHtml({coins: c.unlock}), S.canPay(s, {coins: c.unlock})); }
-  if (kind === 'item') { const n = s.items[v] || 0; return ITEMS[v] ? `<div class="jobs">${bbtn(`data-sell="${v}" data-n="1"`, `<span>SELL 1</span><span class="c">${coinI()}${S.sellPrice(v)}</span>`, false, !n)}${bbtn(`data-sell="${v}" data-n="all"`, `<span>SELL ALL</span><span class="c">${coinI()}${fmt(S.sellPrice(v) * n)}</span>`, false, !n)}</div>` : ''; }
-  if (kind === 'tool' || kind === 'use') return go((kind === 'tool' ? tool === v : tool === 'use:' + v) ? 'PUT AWAY' : 'USE');
-  if (kind === 'build') { const d = BUILDINGS[v], max = S.atBuildMax(s, v), c = S.buildCost(s, v); return go(tool === 'build:' + v ? 'PUT AWAY' : 'PLACE IT', max ? 'MAX' : costHtml(c), S.canPay(s, c), max); }
-  if (kind === 'egg') { if (S.eggLocked(s, v)) return ''; const c = S.eggCost(s, v); return go('HATCH AN EGG', costHtml(c), S.canPay(s, c) && !S.eggProblem(s, v)); }
+  if (kind === 'tree') { if (v === 'sapling') return go(tool === 'sapling' ? t('ui.act.putAway') : t('ui.act.plantTrees')); return s.cuts.includes(v) ? go(tool === 'bush:' + v ? t('ui.act.putAway') : t('ui.act.plantBushes')) : go(t('ui.act.buyCutting'), costHtml({coins: BUSHES[v].cut}, true), S.canPay(s, {coins: BUSHES[v].cut})); }
+  if (kind === 'crop') { const c = S.cropById[v]; if (s.crops.includes(v)) return go(tool === v ? t('ui.act.putAway') : t('ui.act.useSeed')); if (S.cropAvailable(s, c).reason) return ''; return go(t('ui.act.unlockSeeds'), costHtml({coins: c.unlock}, true), S.canPay(s, {coins: c.unlock})); }
+  if (kind === 'item') { const n = storeN(v); return v === 'food' || ITEMS[v] ?`<div class="jobs">${bbtn(`data-sell="${v}" data-n="1"`, `<span>${t('ui.act.sell1')}</span><span class="c">${coinI()}${S.sellPrice(v)}</span>`, false, !n)}${bbtn(`data-sell="${v}" data-n="all"`, `<span>${t('ui.act.sellAll')}</span><span class="c">${coinI()}${fmt(S.sellPrice(v) * n)}</span>`, false, !n)}</div>` : ''; }
+  if (kind === 'tool' || kind === 'use') return go((kind === 'tool' ? tool === v : tool === 'use:' + v) ? t('ui.act.putAway') : t('ui.act.use'));
+  if (kind === 'build') { const d = BUILDINGS[v], max = S.atBuildMax(s, v), c = S.buildCost(s, v); return go(tool === 'build:' + v ? t('ui.act.putAway') : t('ui.act.place'), max ? t('ui.max') : costHtml(c, true), S.canPay(s, c), max); }
+  if (kind === 'egg') { if (S.eggLocked(s, v)) return ''; const c = S.eggCost(s, v); return go(t('ui.act.hatch'), costHtml(c, true), S.canPay(s, c) && !S.eggProblem(s, v)); }
   if (kind === 'pet') {   // letting a pet go is for good: RELEASE turns into a small question (YES / NO)
     const a = s.agents.find(a => a.id === +v); if (!a) return '';
-    if (relAsk === a.id && a.mode !== 'away') return `<div class="relq"><div class="itext"><b>RELEASE ${a.name.toUpperCase()}?</b></div><div class="rel2"><button class="tbtn sl" data-rel="yes" data-id="${a.id}"><span>YES</span></button><button class="tbtn" data-rel="no" data-id="${a.id}"><span>NO</span></button></div></div>`;
-    return `<button class="tbtn sl" data-rel="ask" data-id="${a.id}" ${a.mode === 'away' ? 'disabled' : ''}><span>RELEASE</span></button>`;
+    if (relAsk === a.id && a.mode !== 'away') return `<div class="relq"><div class="itext"><b>${t('ui.act.releaseAsk', {name: a.name.toUpperCase()})}</b></div><div class="rel2"><button class="tbtn sl" data-rel="yes" data-id="${a.id}"><span>${t('ui.lg.yes')}</span></button><button class="tbtn" data-rel="no" data-id="${a.id}"><span>${t('ui.lg.no')}</span></button></div></div>`;
+    return `<button class="tbtn sl" data-rel="ask" data-id="${a.id}" ${a.mode === 'away' ? 'disabled' : ''}><span>${t('ui.act.release')}</span></button>`;
   }
-  if (kind === 'up') return s.upgrades[v] ? '' : go('BUY', costHtml(UPGRADES[v].cost), S.canPay(s, UPGRADES[v].cost));
+  if (kind === 'up') return s.upgrades[v] ? '' : go(t('ui.buy'), costHtml(UPGRADES[v].cost, true), S.canPay(s, UPGRADES[v].cost));
   return '';
 }
 function renderInfo() {
@@ -1402,7 +1479,7 @@ function renderInfo() {
   if (selB) selP = null;
   const w = selB ? infoFor('bld:' + selB) : selP ? infoFor('plot:' + selP) : (selected && !(menuOpen && tab === 'pets') ? infoFor('pet:' + selected, true) : null);
   const wLive = !!(wDrag && wDrag.live);
-  if (!wLive) patchPanel($('info'), w, '<button class="xbtn ix" data-closeinfo="1" aria-label="Close">X</button>' + guideBtn(selB ? 'bld:' + selB : selP ? 'plot:' + selP : selected ? 'pet:' + selected : ''));   // never rebuilt under a dragged work card
+  if (!wLive) patchPanel($('info'), w, `<button class="xbtn ix" data-closeinfo="1" aria-label="${t('ui.close')}">X</button>` + guideBtn(selB ? 'bld:' + selB : selP ? 'plot:' + selP : selected ? 'pet:' + selected : ''));   // never rebuilt under a dragged work card
   if (!wLive) patchTasks(w && !selB && !selP && selected ? s.agents.find(a => a.id === selected) : null);
   syncRange();
   if (!menuOpen || wLive) return;
@@ -1420,6 +1497,8 @@ function renderInfo() {
   if (!r) r = tabSummary();
   const shownId = shown ? id : !shown && tool && moveId(tool) == null ? (S.cropById[tool] ? 'crop:' + tool : buildKind(tool) ? 'build:' + buildKind(tool) : useKind(tool) ? 'use:' + useKind(tool) : 'tool:' + tool) : null;
   patchPanel($('detail'), r, guideBtn(shownId), act);
+  const dd = $('detail'), dt = dd.querySelector('.dbody') || dd, sk = shownId && /^skill:/.test(shownId) ? shownId : null;   // a newly shown skill pane opens scrolled to its next unlock
+  if (dd._sk !== sk) { dd._sk = sk; const nx = sk && dt.querySelector('.skr.next'), hh = nx ? dt.querySelector('.skhead').offsetHeight : 0; dt.scrollTop = nx && !document.documentElement.classList.contains('mq-narrow') ? Math.max(0, Math.round((nx.getBoundingClientRect().top - dt.getBoundingClientRect().top) / uiZ()) + dt.scrollTop - hh - 4) : 0; }
   $('menu').classList.toggle('picked', !!(shown && id === selCard));   // phones: a picked card gets a taller detail pane
 }
 // the detail pane with nothing picked: a short summary of the tab and what a pick does (so the pane is never a blank)
@@ -1427,35 +1506,35 @@ const stRow = (label, v) => `<span>${label}</span><b>${v}</b>`;
 function tabSummary() {
   const hint = t => `<div class="itext small">${t}</div>`, box = (title, rows) => `<div class="sumb"><div class="itext"><b>${title}</b></div><div class="stl">${rows.join('')}</div></div>`;
   if (tab === 'storage') {
-    const ids = Object.keys(ITEMS).filter(id => s.items[id]), worth = ids.reduce((a, id) => a + s.items[id] * S.sellPrice(id), 0);
-    return [tab, ids.length, S.storedCount(s), worth].join() + '|' + box(`${ico(UI.box, 20, false)}STORAGE`, [stRow('KINDS', ids.length), stRow('STORED', fmt(S.storedCount(s))), stRow(coinI() + 'ALL WORTH', fmt(worth))]) +
-      hint('Everything the workers bring home waits here until it is sold or used.');
+    const ids = Object.keys(ITEMS).filter(id => s.items[id]), worth = ids.reduce((a, id) => a + s.items[id] * S.sellPrice(id), 0);   // pet food is not counted here (it is not stored stock)
+    return [tab, ids.length, S.storedCount(s), worth].join() + '|' + box(`${ico(UI.box, 20, false)}${t('ui.tab.storage.bar')}`, [stRow(t('ui.sum.kinds'), ids.length), stRow(t('ui.sum.stored'), fmt(S.storedCount(s))), stRow(coinI() + t('ui.sum.allWorth'), fmt(worth))]) +
+      hint(t('ui.sum.storageNote'));
   }
   if (tab === 'pets') {
     const pets = s.agents.filter(a => a.kind !== 'farmer'), nests = S.readyOf(s, 'nest').length;
-    return [tab, pets.length, s.eggs.length, S.homesUsed(s), nests, Math.floor(s.food)].join() + '|' + box(`${ico(ICON.heart, 20)}YOUR PETS`, [stRow('PETS', pets.length), stRow('HOMES', nests ? `${S.homesUsed(s)}/${S.homesTotal(s)}` : '-'), stRow('EGGS IN NEST', s.eggs.length), stRow(foodI() + 'PET FOOD', fmt(s.food))]) +
-      hint(nests ? 'Eggs hatch into pets, and each pet works the jobs it likes best.' : 'Eggs hatch in a Nest, and the farm has none yet.');
+    return [tab, pets.length, s.eggs.length, S.homesUsed(s), nests, Math.floor(s.food)].join() + '|' + box(`${ico(ICON.heart, 20)}${t('ui.sum.yourPets')}`, [stRow(t('ui.sum.pets'), pets.length), stRow(t('ui.sum.homes'), nests ? `${S.homesUsed(s)}/${S.homesTotal(s)}` : '-'), stRow(t('ui.sum.eggsInNest'), s.eggs.length), stRow(foodI() + t('ui.info.petFood'), fmt(s.food))]) +
+      hint(nests ? t('ui.sum.petsNote') : t('ui.egg.noNest'));
   }
   if (tab === 'farm') {
     const built = s.buildings.filter(b => !b.build).length, sites = s.buildings.length - built;
-    return [tab, built, sites, s.chunks.length, S.charmOf(s)].join() + '|' + box(`${ico(['farmprops16', 16, 0, 0], 20)}YOUR FARM`, [stRow('BUILDINGS', built), sites ? stRow('BEING BUILT', sites) : '', stRow('LAND CHUNKS', s.chunks.length), S.isUnlocked(s, 'build:seat') ? stRow('CHARM', S.charmOf(s)) : ''].filter(Boolean)) +
-      hint('Buildings go up on empty grass and build themselves.');
+    return [tab, built, sites, s.chunks.length, S.charmOf(s)].join() + '|' + box(`${ico(['farmprops16', 16, 0, 0], 20)}${t('ui.sum.yourFarm')}`, [stRow(t('ui.sum.buildings'), built), sites ? stRow(t('ui.sum.beingBuilt'), sites) : '', stRow(t('ui.sum.chunks'), s.chunks.length), S.isUnlocked(s, 'build:seat') ? stRow(t('ui.sum.charm'), S.charmOf(s)) : ''].filter(Boolean)) +
+      hint(t('ui.sum.farmNote'));
   }
   if (tab === 'log') {
     const done = GOALS.filter(g => goalDone(s, g)).length, pages = LOG_PAGES.filter(p => s.claimed['log:' + p.id] || pageDone(s, p)).length, found = LOG_PAGES.reduce((a, p) => a + p.ids.filter(id => s.log[id]).length, 0), all = LOG_PAGES.reduce((a, p) => a + p.ids.length, 0);
-    return [tab, done, pages, found].join() + '|' + box(`${ico(UI.page, 20, false)}PROGRESS`, [stRow('MILESTONES', `${done}/${GOALS.length}`), stRow('PAGES FULL', `${pages}/${LOG_PAGES.length}`), stRow('FOUND', `${found}/${all}`)]) +
-      hint('Each goal pays once, in coins or items. A full collection page pays too.');
+    return [tab, done, pages, found].join() + '|' + box(`${ico(UI.page, 20, false)}${t('ui.sum.progress')}`, [stRow(t('ui.sum.milestones'), `${done}/${GOALS.length}`), stRow(t('ui.sum.pagesFull'), `${pages}/${LOG_PAGES.length}`), stRow(t('ui.sum.found'), `${found}/${all}`)]) +
+      hint(t('ui.sum.logNote'));
   }
-  return tab + '|' + hint({skills: 'Every skill levels up with work and opens new crops, tools and recipes.'}[tab] || '');
+  return tab + '|' + hint({skills: t('ui.sum.skillsNote')}[tab] || '');
 }
 // ---------- pet stats: the pet sheet panel and the Pets tab SHEET view ----------
 // The numbers are not in any panel key: render once, then syncPetStats / syncPetTable patch widths, numbers and colours in
 // place every refresh, so a button is never rebuilt while a stat ticks.
 const moodCol = v => MOOD.tiers[S.moodTier(v)].col;
 function petStatsHtml(a, funOn) {
-  const mv = a._mv ?? S.moodValue(s, a), t = MOOD.tiers[S.moodTier(mv)];
+  const mv = a._mv ?? S.moodValue(s, a), tr = MOOD.tiers[S.moodTier(mv)];
   const row = id => { const v = Math.round(S.statValue(s, a, id)); return `<div class="ps" data-st="${id}"><span>${STATS[id].label.toUpperCase()}</span><div class="gbar${v < MOOD.glum ? ' red' : ''}"><i style="width:${v}%"></i></div><b>${v}</b></div>`; };
-  return `<div class="pst" data-pid="${a.id}"><div class="pm"><span>MOOD</span><span data-mw style="color:${t.col}">${t.label.toUpperCase()}</span><b data-mv>${Math.round(mv)}</b></div>
+  return `<div class="pst" data-pid="${a.id}"><div class="pm"><span>${t('ui.pets.mood')}</span><span data-mw style="color:${tr.col}">${tr.label.toUpperCase()}</span><b data-mv>${Math.round(mv)}</b></div>
     ${STAT_ORDER.filter(id => S.isUnlocked(s, STATS[id].unlock)).map(row).join('')}</div>`;
 }
 function syncPetStats() {
@@ -1472,11 +1551,11 @@ function syncPetStats() {
 }
 // One row per pet, sortable columns. Pure (state in, html out) so it can move to the Ledger later.
 const PCOLS = [
-  {id: 'name', label: 'NAME', w: 84, text: true}, {id: 'kind', label: 'KIND', w: 100, text: true}, {id: 'lv', label: 'FARM LV', w: 92}, {id: 'clv', label: 'FIGHT LV', w: 100},
-  {id: 'mood', label: 'MOOD', w: 76, open: 'sys:mood'}, {id: 'energy', label: 'ENERGY', w: 80},
-  {id: 'belly', label: 'BELLY', w: 66, open: 'sys:mood'}, {id: 'comfort', label: 'COMFORT', w: 90, open: 'sys:mood'},
-  {id: 'fun', label: 'FUN', w: 52, open: 'sys:fun'}, {id: 'social', label: 'SOCIAL', w: 72, open: 'sys:fun'},
-  {id: 'traits', label: 'TRAITS', w: 140, text: true, open: 'sys:traits'}, {id: 'job', label: 'JOB', w: 72, text: true},
+  {id: 'name', label: t('ui.pcol.name'), w: 84, text: true}, {id: 'kind', label: t('ui.pcol.kind'), w: 100, text: true}, {id: 'lv', label: t('ui.pcol.lv'), w: 92}, {id: 'clv', label: t('ui.pcol.clv'), w: 100},
+  {id: 'mood', label: t('ui.pcol.mood'), w: 76, open: 'sys:mood'}, {id: 'energy', label: t('ui.pcol.energy'), w: 80},
+  {id: 'belly', label: t('ui.pcol.belly'), w: 66, open: 'sys:mood'}, {id: 'comfort', label: t('ui.pcol.comfort'), w: 90, open: 'sys:mood'},
+  {id: 'fun', label: t('ui.pcol.fun'), w: 52, open: 'sys:fun'}, {id: 'social', label: t('ui.pcol.social'), w: 72, open: 'sys:fun'},
+  {id: 'traits', label: t('ui.pcol.traits'), w: 140, text: true, open: 'sys:traits'}, {id: 'job', label: t('ui.pcol.job'), w: 72, text: true},
 ];
 function petCell(s, a, id) {
   if (id === 'name') return {t: a.name};
@@ -1523,20 +1602,24 @@ function snapGrid() {
 }
 new ResizeObserver(snapGrid).observe($('grid'));
 // bars centred at the bottom or top: left:50% with translate(-50%) gives half pixels, so the bar's left edge is set here to an even number of CSS px (a whole UI pixel)
-// the SELL button centres its content: when the free space is not a multiple of 4 CSS px the icons land on half UI pixels, so --cx adds the 0 or 2 px that makes it whole
-function snapSell() {
-  const b = $('sell'); if (!b.offsetWidth) return; b.style.setProperty('--cx', '0px');
-  const rz = window.rectZ || 1, cs = getComputedStyle(b), rg = document.createRange(); rg.selectNodeContents(b);
-  const free = Math.round((b.getBoundingClientRect().width - rg.getBoundingClientRect().width) / rz - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
-  b.style.setProperty('--cx', (((4 - free % 4) % 4 + 4) % 4) + 'px');
-}
-new ResizeObserver(snapSell).observe($('sell'));
 const CENTRED = ['bottom', 'toolchip', 'goal', 'banner'].map($);
 function snapCentred() {
   const W = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--W')); if (!W) return;
-  for (const el of CENTRED) { const w = parseFloat(getComputedStyle(el).width); if (!w) continue; const x = Math.max(0, Math.floor((W - w) / 4) * 2) + 'px'; if (el.style.left !== x) el.style.left = x; }
+  for (const el of CENTRED) {
+    if (el.id === 'goal' && el.style.maxWidth) el.style.maxWidth = '';
+    const w = parseFloat(getComputedStyle(el).width); if (!w) continue;
+    let x = Math.max(0, Math.floor((W - w) / 4) * 2);
+    if (el.id === 'goal') {   // the goal chip shares the top row with the wallet at 900-1180 px wide: keep 8 px clear of it and of the version text, and shorten the chip to fit
+      const wl = $('wallet').getBoundingClientRect(), vr = $('ver').getBoundingClientRect();
+      if (wl.width && el.offsetTop < $('wallet').offsetTop + $('wallet').offsetHeight - 4) {   // layout position: the slide-in animation moves getBoundingClientRect up by 8 px, which made the chip on a phone look level with the wallet
+        const minX = Math.ceil((wl.right + 8) / 2) * 2;
+        if (x < minX) { x = minX; el.style.maxWidth = Math.max(120, Math.floor(((vr.width && vr.top < 60 ? vr.left : W - 8) - 8 - x) / 2) * 2) + 'px'; }
+      }
+    }
+    const px = x + 'px'; if (el.style.left !== px) el.style.left = px;
+  }
 }
-{ const ro = new ResizeObserver(snapCentred); for (const el of CENTRED) ro.observe(el); }
+{ const ro = new ResizeObserver(snapCentred); for (const el of CENTRED) ro.observe(el); ro.observe($('wallet')); }
 function syncPetTable() {
   const root = s && menuOpen && tab === 'pets' ? $('grid').querySelector('.ptab') : null; if (!root) return;
   petMore();
@@ -1553,17 +1636,17 @@ function syncPetTable() {
 const taskStruct = a => [a.id, a.name, a.baby, a.mode === 'away', a.works.map(e => e.w + (e.on ? '+' : '-') + e.subs.map(x => x.j).join('.')).join()];
 function pickWork(a, w) {   // the work becomes the top enabled one (on, first in the list); the others keep their place as fall-backs. DAY OFF turns every work off.
   if (a.mode === 'away') return;
-  if (w === 'off') { for (const e of a.works.filter(e => e.on)) S.toggleWork(s, a.id, e.w, false); toast(`${a.name}: day off.`); return; }
+  if (w === 'off') { for (const e of a.works.filter(e => e.on)) S.toggleWork(s, a.id, e.w, false); toast(t('ui.work.dayOffToast', {name: a.name})); return; }
   const e = a.works.find(e => e.w === w); if (!e) return;
   if (!e.on) S.toggleWork(s, a.id, w, true);
-  S.orderWorks(s, a.id, w, 0); toast(`${a.name}: ${WORK_LABELS[w].toLowerCase()} first.`);
+  S.orderWorks(s, a.id, w, 0); toast(t('ui.work.first', {name: a.name, work: WORK_LABELS[w].toLowerCase()}));
 }
 // the one-line "what the pets do now" pills above the cards: only with two or more pets (with one the card says it all)
 function taskSummary() {
   const n = new Map(), add = k => n.set(k, (n.get(k) || 0) + 1), pets = s.agents.filter(a => a.kind !== 'farmer');
   if (pets.length < 2) return '';
-  for (const a of pets) add(a.mode === 'away' ? 'AWAY' : a.mode === 'rest' || a.mode === 'tohome' ? 'RESTING' : S.workNow(a) ? WORK_LABELS[S.workNow(a)].toUpperCase() : 'DAY OFF');
-  return '<span class="tsl">PETS NOW</span>' + [...n].map(([k, v]) => `<span class="tc"><b>${v}</b>${k}</span>`).join('');
+  for (const a of pets) add(a.mode === 'away' ? t('ui.task.away') : a.mode === 'rest' || a.mode === 'tohome' ? t('ui.task.resting') : S.workNow(a) ? WORK_LABELS[S.workNow(a)].toUpperCase() : t('ui.task.dayOff'));
+  return `<span class="tsl">${t('ui.task.petsNow')}</span>` + [...n].map(([k, v]) => `<span class="tc"><b>${v}</b>${k}</span>`).join('');
 }
 // one card per worker. Header: icon, name, level, energy, what it does now. Body: one line per work in priority order (number, label button that puts the work first, its sub-task chips), then DAY OFF.
 // The label buttons use the same calls as the old work picker (pickWork), so the order and DAY OFF behave as before.
@@ -1573,11 +1656,11 @@ function taskRowHtml(a) {
   let rank = 0;
   const groups = [...a.works.filter(e => e.on), ...a.works.filter(e => !e.on)].map(e => `<div class="tgrp${e.on ? '' : ' off'}">${lbl(e.w, e.on ? ++rank : '-', WORK_LABELS[e.w].toUpperCase(), e === main)}${e.subs.length > 1 ? `<div class="tch">${e.subs.map(x =>
     `<button class="tchip${x.on ? ' on' : ''}" data-act="tsub" data-id="${a.id}" data-w="${e.w}" data-j="${x.j}" aria-pressed="${x.on}" ${away ? 'disabled' : ''}>${SUB_LABELS[x.j].toUpperCase()}</button>`).join('')}</div>` : ''}</div>`).join('');
-  const dayOff = `<div class="tgrp${main ? ' off' : ''}">${lbl('off', '', 'DAY OFF', !main)}</div>`;
+  const dayOff = `<div class="tgrp${main ? ' off' : ''}">${lbl('off', '', t('ui.task.dayOff'), !main)}</div>`;
   return `<div class="trow${selCard === id ? ' sel' : ''}${taskOpen === a.id ? ' open' : ''}" data-pid="${a.id}"><div class="tl1">
-    <button class="tname" data-slot="${id}" data-tip="${me ? 'You, the farmer' : a.name}">${ico(petArt(a), 32)}<span>${me ? 'YOU' : a.name.toUpperCase()}</span><b data-tlv>${me ? 'FARM ' : ''}LV ${me ? S.farmLevel(s) : S.petLevel(a)}</b></button>
+    <button class="tname" data-slot="${id}" data-tip="${me ? t('ui.pets.youTip') : a.name}">${ico(petArt(a), 32)}<span>${me ? t('ui.pets.you') : a.name.toUpperCase()}</span><b data-tlv>${me ? t('ui.farm.lv', {n: S.farmLevel(s)}) : t('ui.skills.lv', {n: S.petLevel(a)})}</b></button>
     ${me ? '<span class="ten"></span>' : `<div class="ten">${bar(Math.max(0, a.energy) / S.cyclesOf(a, s))}</div>`}
-    <span class="tst" data-tst>${statusOf(a)}</span><button class="tbtn tmore${taskOpen === a.id ? ' on' : ''}" data-act="tmore" data-id="${a.id}" aria-expanded="${taskOpen === a.id}">TASKS</button></div>
+    <span class="tst" data-tst>${statusOf(a)}</span><button class="tbtn tmore${taskOpen === a.id ? ' on' : ''}" data-act="tmore" data-id="${a.id}" aria-expanded="${taskOpen === a.id}">${t('ui.pets.tasks')}</button></div>
     <div class="tl2">${groups}${dayOff}</div></div>`;
 }
 function taskListHtml(s, farmer, pets) {
@@ -1585,14 +1668,14 @@ function taskListHtml(s, farmer, pets) {
 }
 function syncPetTasks() {
   const root = s && menuOpen && tab === 'pets' && petView === 'tasks' ? $('grid').querySelector('.tasks') : null; if (!root) return;
-  const put = (el, t) => { if (el && el.textContent !== t) el.textContent = t; };
+  const put = (el, tx) => { if (el && el.textContent !== tx) el.textContent = tx; };
   const sum = root.querySelector('.tsum'), h = taskSummary(); if (sum._k !== h) { sum._k = h; sum.innerHTML = h; }
   for (const row of root.querySelectorAll('.trow')) {
     const a = s.agents.find(x => x.id === +row.dataset.pid); if (!a) continue;
     if (a.kind !== 'farmer') {
-      put(row.querySelector('[data-tlv]'), 'LV ' + S.petLevel(a));
+      put(row.querySelector('[data-tlv]'), t('ui.skills.lv', {n: S.petLevel(a)}));
       const f = row.querySelector('.ten .gbar i'), w = Math.round(100 * Math.max(0, Math.min(1, a.energy / S.cyclesOf(a, s)))) + '%'; if (f && f.style.width !== w) f.style.width = w;
-    } else put(row.querySelector('[data-tlv]'), 'FARM LV ' + S.farmLevel(s));
+    } else put(row.querySelector('[data-tlv]'), t('ui.farm.lv', {n: S.farmLevel(s)}));
     put(row.querySelector('[data-tst]'), statusOf(a));
     for (const c of row.querySelectorAll('.tchip')) {
       const e = a.works.find(e => e.w === c.dataset.w), x = e && e.subs.find(x => x.j === c.dataset.j), on = !!(x && x.on);
@@ -1601,16 +1684,15 @@ function syncPetTasks() {
   }
 }
 const worksKey = a => S.workNow(a) + ':' + a.works.map(e => e.w + (e.on ? '+' : '-') + e.subs.map(x => x.j[0] + (x.on ? '+' : '-')).join('')).join();
-const workLabel = a => a.mode === 'away' ? 'Away' : S.workNow(a) ? WORK_LABELS[S.workNow(a)] : 'Day off';
+const workLabel = a => a.mode === 'away' ? t('ui.work.away') : S.workNow(a) ? WORK_LABELS[S.workNow(a)] : t('ui.work.dayOff');
 function statusOf(a) {
-  if (a.mode === 'rest') return 'resting';
-  if (a.mode === 'hungry') return s.food >= S.upkeepOf(a) ? 'going to eat' : 'hungry: needs ' + S.upkeepOf(a) + ' food';
-  if (a.mode === 'tohome') return 'tired, heading to bed';
-  if (!S.enabledWorks(a).length) return a.kind === 'farmer' ? 'idle: all work off' : 'day off';
-  if (a.mode === 'away') return 'away on an expedition';
-  if (a.mode === 'work') return a.job ? {harvest: 'harvesting', water: 'watering', plant: 'planting', haul: 'hauling', fish: 'fishing', store: 'storing',
-    chop: 'chopping a tree', mine: 'mining a rock', quarry: 'emptying the quarry', forage: 'foraging', train: 'training', play: 'playing', honey: 'collecting honey', collect: 'carrying made things to storage', net: 'catching a critter'}[a.job.kind] || 'working' : 'working';
-  return 'idle: nothing to do';
+  if (a.mode === 'rest') return t('ui.status.resting');
+  if (a.mode === 'hungry') return s.food >= S.upkeepOf(a) ? t('ui.status.toEat') : t('ui.status.hungry', {n: S.upkeepOf(a)});
+  if (a.mode === 'tohome') return t('ui.status.toBed');
+  if (!S.enabledWorks(a).length) return a.kind === 'farmer' ? t('ui.status.allOff') : t('ui.status.dayOff');
+  if (a.mode === 'away') return t('ui.status.away');
+  if (a.mode === 'work') return a.job ? (has('ui.job.' + a.job.kind) ? td('ui.job.', a.job.kind) : t('ui.job.working')) : t('ui.job.working');
+  return t('ui.status.nothing');
 }
 
 // ---------- the Guide book (js/guide.js, loaded on the first open) ----------
@@ -1620,7 +1702,7 @@ function guideOpen(id) {
   return guideP.then(gd => { utipHide(); return gd.open(id); });
 }
 // which Guide entry explains what an info pane shows (null: nothing to open). Ids are in js/guide-data.js.
-const GUIDE_TOOL = {hoe: 'hoe', road: 'hoe', clear: 'clear', axe: 'trees', pick: 'rocks', net: 'net', flower: 'flowers', land: 'buy-land', look: 'look'};
+const GUIDE_TOOL = {hoe: 'hoe', road: 'hoe', clear: 'clear', axe: 'trees', pick: 'rocks', net: 'net', flower: 'flowers', look: 'look'};
 function guideBld(k) { const d = BUILDINGS[k]; return !d ? null : k === 'hive' ? 'hive' : /^cab_/.test(k) ? 'cab-' + k.slice(4) : d.decor ? 'decor' : 'b-' + k; }
 function guideFor(id) {
   if (!id || !s) return null;
@@ -1637,7 +1719,7 @@ function guideFor(id) {
   if (k === 'log') return 'journal';
   return null;
 }
-const guideBtn = id => { const g = guideFor(id); return g ? `<button class="gbk" data-guide="${g}" data-tip="Open in the Guide" aria-label="Open in the Guide">${ico(UI.book, 20, false, '')}</button>` : ''; };
+const guideBtn = id => { const g = guideFor(id); return g ? `<button class="gbk" data-guide="${g}" data-tip="${t('ui.guide.open')}" aria-label="${t('ui.guide.open')}">${ico(UI.book, 20, false, '')}</button>` : ''; };
 
 // ---------- menu input ----------
 // the land map: one pixel canvas of chunks; a click on a chunk moves the camera there (js/landmap.js)
@@ -1668,51 +1750,57 @@ function pickSlot(id, sure) {
     const c = S.cropById[v];
     if (s.crops.includes(v)) { setTool(tool === v ? null : v); A.ui('select'); }
     else if (S.cropAvailable(s, c).reason) A.ui('deny');   // locked: a silhouette that tells nothing
-    else if (S.unlockCrop(s, v)) { toast(c.name + ' seeds unlocked.'); setTool(v); A.ui('buy'); }
-    else { toast(`Unlocks for ${fmt(c.unlock)} coins.`); A.ui('deny'); }
+    else if (S.unlockCrop(s, v)) { toast(t('ui.toast.seedsUnlocked', {name: c.name})); setTool(v); A.ui('buy'); }
+    else { toast(t('ui.toast.unlocksFor', {n: fmt(c.unlock)})); A.ui('deny'); }
     if (tool && s.tut < 2) openMenu(false);   // tutorial: get the menu out of the way of the field
     else if (tool && scrW() < 700) openMenu(false);
   } else if (kind === 'tree') {
     if (v === 'sapling') { setTool(tool === 'sapling' ? null : 'sapling'); A.ui('select'); }
     else if (s.cuts.includes(v)) { setTool(tool === 'bush:' + v ? null : 'bush:' + v); A.ui('select'); }
-    else if (S.cuttingProblem(s, v)) { toast(`${BUSHES[v].name} cuttings need Foraging.`); A.ui('deny'); }
-    else if (S.buyCutting(s, v)) { toast(`${BUSHES[v].name} cutting bought.`); setTool('bush:' + v); A.ui('buy'); }
-    else { toast(`A cutting costs ${fmt(BUSHES[v].cut)} coins.`); A.ui('deny'); }
+    else if (S.cuttingProblem(s, v)) { toast(t('ui.toast.cuttingForaging', {name: BUSHES[v].name})); A.ui('deny'); }
+    else if (S.buyCutting(s, v)) { toast(t('ui.toast.cuttingBought', {name: BUSHES[v].name})); setTool('bush:' + v); A.ui('buy'); }
+    else { toast(t('ui.toast.cuttingCost', {n: fmt(BUSHES[v].cut)})); A.ui('deny'); }
     if (tool && scrW() < 700) openMenu(false);
   } else if (kind === 'tool') {
-    const locked = v === 'land' ? !S.isUnlocked(s, 'build:land') : !S.toolUnlocked(s, v);
-    if (locked) { toast('That opens at a higher Farm level.'); A.ui('deny'); }
-    else { setTool(tool === v ? null : v); A.ui('select'); if (tool && (scrW() < 700 || v === 'land')) openMenu(false); }
+    if (!S.toolUnlocked(s, v)) { toast(t('ui.toast.higherLevel')); A.ui('deny'); }
+    else { setTool(tool === v ? null : v); A.ui('select'); if (tool && scrW() < 700) openMenu(false); }
   }
   else if (kind === 'use') {
-    if (!s.items[v]) { toast(`You have no ${USES[v].name.toLowerCase()}. ${v === 'sapling' ? 'Chopped trees sometimes drop one.' : 'It is brewed in a Cauldron.'}`); A.ui('deny'); }
+    if (!s.items[v]) { toast(t(v === 'sapling' ? 'ui.toast.noUseSapling' : 'ui.toast.noUse', {name: USES[v].name.toLowerCase()})); A.ui('deny'); }
     else { setTool(tool === 'use:' + v ? null : 'use:' + v); A.ui('select'); if (tool && scrW() < 700) openMenu(false); }
   }
   else if (kind === 'build') {
     const d = BUILDINGS[v];
-    if (!S.isUnlocked(s, 'build:' + v)) { toast(`${d.label} opens at Farm level ${S.unlockLevel('build:' + v)}.`); A.ui('deny'); }
-    else if (S.atBuildMax(s, v)) { toast(`${d.label}: ${d.max} is the most you can build.`); A.ui('deny'); }
+    if (!S.isUnlocked(s, 'build:' + v)) { toast(t('ui.toast.opensAt', {name: d.label, n: S.unlockLevel('build:' + v)})); A.ui('deny'); }
+    else if (S.atBuildMax(s, v)) { toast(t('ui.toast.mostBuild', {name: d.label, n: d.max})); A.ui('deny'); }
     else if (!S.canPay(s, S.buildCost(s, v))) { toast(missing(S.buildCost(s, v))); A.ui('deny'); }
     else { setTool(tool === 'build:' + v ? null : 'build:' + v); A.ui('select'); if (tool && scrW() < 700) openMenu(false); }
   }
   else if (kind === 'up') {
-    if (s.upgrades[v]) { toast('Already owned.'); A.ui('deny'); }
-    else if (S.buyUpgrade(s, v)) { toast(`${UPGRADES[v].label} unlocked!`); A.ui('buy'); } else { toast('Not enough coins yet.'); A.ui('deny'); }
+    if (s.upgrades[v]) { toast(t('ui.toast.owned')); A.ui('deny'); }
+    else if (S.buyUpgrade(s, v)) { toast(t('ui.toast.upgraded', {name: UPGRADES[v].label})); A.ui('buy'); } else { toast(t('ui.toast.noCoins')); A.ui('deny'); }
   }
   else if (kind === 'egg') {
-    if (S.eggLocked(s, v)) { toast(PETS[v].badge ? `${PETS[v].name} eggs need the ${BADGES[PETS[v].badge].name}.` : `${PETS[v].name} eggs aren't found yet: try an expedition, or reach ${SKILLS[PETS[v].found[0]].name} ${PETS[v].found[1]}.`); A.ui('deny'); }
-    else if (!S.builtOf(s, 'nest').length) { toast(S.buildingsOf(s, 'nest').length ? 'Your nest is still being built.' : 'Eggs need a nest, and the farm has none yet.'); A.ui('deny'); }
-    else if (S.eggProblem(s, v) === 'home') { toast('Every pet needs a home, and every Nest is taken.'); A.ui('deny'); }
-    else if (S.buyEgg(s, v)) { toast('Egg in the nest! It hatches soon.'); A.ui('buy'); } else { toast('Not enough coins or food yet.'); A.ui('deny'); }
+    if (S.eggLocked(s, v)) { toast(PETS[v].badge ? t('ui.toast.eggBadge', {name: PETS[v].name, badge: BADGES[PETS[v].badge].name}) : t('ui.toast.eggNotFound', {name: PETS[v].name, skill: SKILLS[PETS[v].found[0]].name, n: PETS[v].found[1]})); A.ui('deny'); }
+    else if (!S.builtOf(s, 'nest').length) { toast(S.buildingsOf(s, 'nest').length ? t('ui.toast.nestBuilding') : t('ui.toast.nestNone')); A.ui('deny'); }
+    else if (S.eggProblem(s, v) === 'home') { toast(t('ui.egg.full')); A.ui('deny'); }
+    else if (S.buyEgg(s, v)) { toast(t('ui.toast.egg')); A.ui('buy'); } else { toast(t('ui.toast.noCoinsFood')); A.ui('deny'); }
   }
   else if (kind === 'pet' || kind === 'farmer') { selected = +v; const a = s.agents.find(a => a.id === selected); if (a) view.focus(a.x, a.z); A.ui('select'); }
   else A.ui('select');   // item, log, skill: just shows its details
 }
+let dblSlot = {id: null, t: 0, tool: null, pick: 0};
 $('menu').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || b.disabled || e.target.closest('#detail') || b.id === 'menuX') return;
   if (b.dataset.guide) { A.ui('click'); guideOpen(b.dataset.guide); return; }
-  if (b.dataset.gotab !== undefined) { A.ui('click'); if (b.dataset.gotab) openMenu(true, b.dataset.gotab); return; }
-  if (b.dataset.slot) pickSlot(b.dataset.slot, false);
+  if (b.dataset.gotab !== undefined) { A.ui('click'); if (b.dataset.gotab) { if (b.dataset.dtab) dtabSet(b.dataset.gotab, b.dataset.dtab); openMenu(true, b.dataset.gotab); } return; }   // a tool goal opens the Build drawer on TOOLS
+  if (b.dataset.slot) {
+    // a second pick of the same card within 350 ms (double-click or double-tap) of a card that went into the hand folds the drawer and keeps it held
+    const id = b.dataset.slot, now = performance.now(), dbl = dblSlot.id === id && now - dblSlot.t < 350 && dblSlot.tool && tool === dblSlot.tool;
+    if (dbl) { dblSlot.id = null; A.ui('select'); openMenu(false); return; }
+    const before = tool; pickSlot(id, false);
+    dblSlot = {id, t: now, tool: tool && tool !== before ? tool : null, pick: tool && tool !== before ? now : dblSlot.pick};
+  }
   else if (b.dataset.act === 'topen') { const id = +b.dataset.id; taskPick = taskPick === id ? null : id; A.ui('click'); }
   else if (b.dataset.act === 'tmore') { const id = +b.dataset.id; taskOpen = taskOpen === id ? null : id; A.ui('click'); }
   else if (b.dataset.act === 'tpick') { taskPick = null; const a = s.agents.find(a => a.id === +b.dataset.id); if (a) pickWork(a, b.dataset.w); A.ui('click'); }
@@ -1737,10 +1825,8 @@ $('menu').addEventListener('click', e => {
   else if (b.dataset.act === 'night') { nightLook = !nightLook; pref.set('night', nightLook ? '1' : '0'); view.setNight(nightLook); A.ui('click'); }
   else if (b.dataset.act === 'export') exportSave();
   else if (b.dataset.act === 'import') $('importFile').click();
-  else if (b.dataset.act === 'paste') { askBox('Paste a farm save:', {input: true}).then(t => { if (t) importSave(t.trim()); }); }
-  else if (b.dataset.act === 'reset') { askBox('Start a new farm? It replaces this one: export it first (EXPORT SAVE) to keep it.').then(ok => { if (ok) { backup(); s = S.newGame(); save(); location.reload(); } }); return; }
-  else if (b.id === 'sell') { const n = S.sellFood(s, QTY[qtyI]); if (n) { toast(`Sold ${n} food for ${n * FOOD_PRICE} coins.`); updateWallet.k = ''; A.ui('buy'); } else A.ui('deny'); }
-  else if (b.id === 'qUp' || b.id === 'qDn') { qtyI = Math.max(0, Math.min(QTY.length - 1, qtyI + (b.id === 'qUp' ? 1 : -1))); $('qn').textContent = QTY[qtyI]; updateWallet.k = ''; A.ui('click'); }
+  else if (b.dataset.act === 'paste') { askBox(t('ui.ask.paste'), {input: true}).then(t => { if (t) importSave(t.trim()); }); }
+  else if (b.dataset.act === 'reset') { askBox(t('ui.ask.reset')).then(ok => { if (ok) { backup(); s = S.newGame(); save(); location.reload(); } }); return; }
   else return;
   save(); menuKey = ''; infoKey = ''; renderMenu(); renderInfo(); petMore(); gridMore();
 });
@@ -1750,7 +1836,6 @@ $('grid').addEventListener('click', e => {
   const [act, slot] = b.dataset.kb.split(':'); kbWait = kbWait && kbWait.at === b.dataset.kb ? null : {at: b.dataset.kb, act, slot: +slot}; kbPaint(); A.ui('click');
 });
 // volume sliders: drag on the track (patched in place, never redrawn while held)
-let volDrag = null;
 const volSet = (e, t) => { const r = t.getBoundingClientRect(), k = Math.max(0, Math.min(1, (e.clientX - r.left) / (r.width || 1))); A.setVolume(t.parentNode.dataset.vol, Math.round(k * 20) / 20); syncVol(); };
 // stepped sliders (brightness, UI size): the same track; the drag snaps to the nearest allowed step, UI size applies on release
 const slideAt = (e, t) => { const r = t.getBoundingClientRect(), n = slideVals(t.dataset.slide).length; return Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / (r.width || 1))) * (n - 1)); };
@@ -1759,9 +1844,9 @@ $('grid').addEventListener('pointerdown', e => {
   if (t.dataset.slide) { slideDrag = {t, i: slideAt(e, t)}; t.setPointerCapture(e.pointerId); t.focus({preventScroll: true}); slideSet(t.dataset.slide, slideDrag.i, false); return; }
   volDrag = t; t.setPointerCapture(e.pointerId); volSet(e, t);
 });
-$('grid').addEventListener('pointermove', e => { if (volDrag) volSet(e, volDrag); else if (slideDrag) { slideDrag.i = slideAt(e, slideDrag.t); slideSet(slideDrag.t.dataset.slide, slideDrag.i, false); } });
-const volEnd = () => { if (slideDrag) { const d = slideDrag; slideDrag = null; slideSet(d.t.dataset.slide, d.i, true); A.ui('click'); } else if (volDrag) { volDrag = null; A.ui('click'); } };
-$('grid').addEventListener('pointerup', volEnd); $('grid').addEventListener('pointercancel', volEnd);
+const volEnd = () => { menuKey = ''; if (slideDrag) { const d = slideDrag; slideDrag = null; slideSet(d.t.dataset.slide, d.i, true); A.ui('click'); } else if (volDrag) { volDrag = null; A.ui('click'); } };
+$('grid').addEventListener('pointermove', e => { if ((volDrag || slideDrag) && e.buttons === 0) { volEnd(); return; } if (volDrag) volSet(e, volDrag); else if (slideDrag) { slideDrag.i = slideAt(e, slideDrag.t); slideSet(slideDrag.t.dataset.slide, slideDrag.i, false); } });
+$('grid').addEventListener('pointerup', volEnd); $('grid').addEventListener('pointercancel', volEnd); $('grid').addEventListener('lostpointercapture', e => { if (e.target.closest && e.target.closest('.vtrack')) volEnd(); });
 $('grid').addEventListener('keydown', e => {   // arrow keys step a focused stepped slider (Home / End jump to the ends)
   const t = e.target.closest && e.target.closest('.vtrack[data-slide]'); if (!t) return;
   const k = t.dataset.slide, n = slideVals(k).length, d = {ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1}[e.key];
@@ -1777,40 +1862,40 @@ function panelClick(e) {
   if (d.guide) { A.ui('click'); guideOpen(d.guide); }
   else if (d.closeinfo) { selB = null; selP = null; if (!(menuOpen && tab === 'pets')) selected = null; A.ui('click'); }
   else if (d.tasks) { tasksPop = d.tasks === 'tog' ? !tasksPop : false; pref.set('tasks', tasksPop ? '1' : ''); A.ui('click'); }
-  else if (d.soil) { const [x, z] = d.soil.split(',').map(Number), t = S.tileAt(s, x, z); if (t && S.buySoil(s, t)) { toast(`Soil level ${S.soilOf(t)}.`); A.ui('buy'); } else { toast('Not enough coins.'); A.ui('deny'); } }
+  else if (d.soil) { const [x, z] = d.soil.split(',').map(Number), tl = S.tileAt(s, x, z); if (tl && S.buySoil(s, tl)) { toast(t('ui.toast.soilLevel', {n: S.soilOf(tl)})); A.ui('buy'); } else { toast(t('ui.toast.noCoinsShort')); A.ui('deny'); } }
   else if (d.do) { pickSlot(d.do, true); }
-  else if (d.train) { if (a && S.train(s, a, d.train)) { toast(`${a.name} trained!`); A.ui('buy'); } else A.ui('deny'); }
-  else if (d.tog) { if (a && S.toggleWork(s, a.id, d.tog)) toast(`${a.name}: ${WORK_LABELS[d.tog].toLowerCase()} ${a.works.find(e => e.w === d.tog).on ? 'on' : 'off'}.`); A.ui('click'); }
+  else if (d.train) { if (a && S.train(s, a, d.train)) { toast(t('ui.toast.trained', {name: a.name})); A.ui('buy'); } else A.ui('deny'); }
+  else if (d.tog) { if (a && S.toggleWork(s, a.id, d.tog)) toast(t(a.works.find(e => e.w === d.tog).on ? 'ui.toast.workOn' : 'ui.toast.workOff', {name: a.name, work: WORK_LABELS[d.tog].toLowerCase()})); A.ui('click'); }
   else if (d.stog) { if (a) S.toggleSub(s, a.id, d.w, d.stog); A.ui('click'); }
   else if (d.rel) {
     if (d.rel === 'ask') { if (a && a.kind !== 'farmer' && a.mode !== 'away') { relAsk = a.id; A.ui('click'); } else A.ui('deny'); }
     else if (d.rel === 'no') { relAsk = null; A.ui('click'); }
-    else if (a && S.releasePet(s, a.id)) { relAsk = null; selCard = null; if (selected === a.id) selected = null; menuKey = ''; infoKey = ''; toast(`${a.name} waves goodbye and hops off.`); A.ui('click'); }
+    else if (a && S.releasePet(s, a.id)) { relAsk = null; selCard = null; if (selected === a.id) selected = null; menuKey = ''; infoKey = ''; toast(t('ui.toast.released', {name: a.name})); A.ui('click'); }
     else { relAsk = null; A.ui('deny'); }
   }
   else if (d.recipe) {
     const bd = s.buildings.find(x => x.id === +d.id), r = d.recipe === '-' ? null : d.recipe;
-    if (bd && S.setRecipe(s, bd.id, r)) toast(r ? `${BUILDINGS[bd.kind].label}: ${RECIPES[r].name.toLowerCase()}.` : `${BUILDINGS[bd.kind].label} stopped.`);
+    if (bd && (S.setRecipe(s, bd.id, r) || (bd.recipe === r && r))) toast(r ? t('ui.toast.recipe', {name: BUILDINGS[bd.kind].label, recipe: RECIPES[r].name.toLowerCase()}) : t('ui.toast.stopped', {name: BUILDINGS[bd.kind].label}));
     A.ui('click');
   }
-  else if (d.wq) { if (S.queueRecipe(s, +d.id, d.wq)) { toast(`${ITEMS[d.wq].name} queued.`); A.ui('click'); } else A.ui('deny'); }
+  else if (d.wq) { if (S.queueRecipe(s, +d.id, d.wq)) { toast(t('ui.toast.queued', {name: ITEMS[d.wq].name})); A.ui('click'); } else A.ui('deny'); }
   else if (d.wunq) { A.ui(S.unqueueRecipe(s, +d.id, +d.wunq) ? 'click' : 'deny'); }
   else if (d.wloop) { const bd = s.buildings.find(x => x.id === +d.wloop); if (bd) S.setLoop(s, bd.id, !bd.loop); A.ui('click'); }
-  else if (d.wup) { const bd = s.buildings.find(x => x.id === +d.wup); if (bd && S.upgradeWorkshop(s, bd.id)) { toast(`${BUILDINGS[bd.kind].label} is level ${bd.lv}.`); A.ui('buy'); } else A.ui('deny'); }
-  else if (d.wdeliver) { if (S.deliverContract(s, +d.wdeliver)) { toast('Contract done.'); A.ui('buy'); } else A.ui('deny'); }
-  else if (d.keep) { S.setSell(s, d.keep, !s.sell[d.keep]); toast(s.sell[d.keep] ? `New ${ITEMS[d.keep].name.toLowerCase()} is sold when picked.` : `New ${ITEMS[d.keep].name.toLowerCase()} goes into storage.`); A.ui('click'); }
-  else if (d.deliver) { if (S.deliverOrder(s, +d.deliver)) { toast('A hauler will carry it to the board.'); A.ui('buy'); } else A.ui('deny'); }
+  else if (d.wup) { const bd = s.buildings.find(x => x.id === +d.wup); if (bd && S.upgradeWorkshop(s, bd.id)) { toast(t('ui.toast.wsLevel', {name: BUILDINGS[bd.kind].label, n: bd.lv})); A.ui('buy'); } else A.ui('deny'); }
+  else if (d.wdeliver) { if (S.deliverContract(s, +d.wdeliver)) { toast(t('ui.toast.contract')); A.ui('buy'); } else A.ui('deny'); }
+  else if (d.keep) { S.setSell(s, d.keep, !s.sell[d.keep]); toast(t(s.sell[d.keep] ? 'ui.toast.keepNo' : 'ui.toast.keepYes', {name: ITEMS[d.keep].name.toLowerCase()})); A.ui('click'); }
+  else if (d.deliver) { if (S.deliverOrder(s, +d.deliver)) { toast(t('ui.toast.hauler')); A.ui('buy'); } else A.ui('deny'); }
   else if (d.skip) { S.skipOrder(s, +d.skip); A.ui('click'); }
   else if (RUI.panelClick(d)) { /* the VOYAGE section (js/route-ui.js) did it */ }
   else if (d.dest) { tripTo = d.dest; A.ui('click'); }
-  else if (d.crew) { const id = +d.crew; A.ui('click'); if (tripCrew.has(id)) tripCrew.delete(id); else if (tripCrew.size < MAX_CREW) tripCrew.add(id); else toast(`Up to ${MAX_CREW} pets per trip.`); }
+  else if (d.crew) { const id = +d.crew; A.ui('click'); if (tripCrew.has(id)) tripCrew.delete(id); else if (tripCrew.size < MAX_CREW) tripCrew.add(id); else toast(t('ui.toast.crewMax', {n: MAX_CREW})); }
   else if (d.send) {
     const crew = [...tripCrew], why = S.tripProblem(s, tripTo, crew);
     if (!why && S.sendTrip(s, tripTo, crew)) { tripCrew.clear(); A.ui('buy'); }
-    else { A.ui('deny'); toast({balloon: 'Build the balloon first.', away: 'The balloon is already away.', level: `Needs Farm level ${EXPEDITIONS[tripTo].fl}.`, crew: 'Pick 1 to 3 pets that can go.', food: `Needs ${EXPEDITIONS[tripTo].food * crew.length} food.`}[why] || 'Can\'t go yet.'); }
+    else { A.ui('deny'); toast({balloon: t('ui.toast.tripBalloon'), away: t('ui.toast.tripAway'), level: t('ui.toast.tripLevel', {n: EXPEDITIONS[tripTo].fl}), crew: t('ui.toast.tripCrew'), food: t('ui.balloon.needsFood', {n: EXPEDITIONS[tripTo].food * crew.length})}[why] || t('ui.toast.tripNo')); }
   }
   else if (d.move) { const bd = s.buildings.find(x => x.id === +d.move); if (bd) { setTool('move:' + bd.id); selB = null; selP = null; selected = null; A.ui('select'); if (menuOpen) openMenu(false); } }
-  else if (d.rot) { const bd = s.buildings.find(x => x.id === +d.rot); if (bd && S.rotateBuilding(s, bd.id)) { A.ui('place'); infoKey = ''; renderInfo(); save(); } else { A.ui('deny'); toast('No room to turn it here.'); } }
+  else if (d.rot) { const bd = s.buildings.find(x => x.id === +d.rot); if (bd && S.rotateBuilding(s, bd.id)) { A.ui('place'); infoKey = ''; renderInfo(); save(); } else { A.ui('deny'); toast(t('ui.toast.noRoomTurn')); } }
   else if (d.sellb) {
     const bd = s.buildings.find(x => x.id === +d.sellb);
     if (!bd || S.sellProblem(s, bd)) A.ui('deny');
@@ -1818,13 +1903,13 @@ function panelClick(e) {
     else {
       const label = BUILDINGS[bd.kind].label, site = !!bd.build, r = S.sellBuilding(s, bd.id);
       sellArm = null;
-      if (r) { toast(site ? `${label} cancelled, cost refunded.` : `${label} sold.`); selB = null; A.ui('buy'); } else A.ui('deny');
+      if (r) { toast(site ? t('ui.toast.cancelled', {name: label}) : t('ui.toast.sold', {name: label})); selB = null; A.ui('buy'); } else A.ui('deny');
     }
   }
-  else if (d.cancel) { const bd = s.buildings.find(x => x.id === +d.cancel); if (bd && S.cancelBuild(s, bd.id)) { toast(`${BUILDINGS[bd.kind].label} cancelled, cost refunded.`); selB = null; } A.ui('click'); }
-  else if (d.qup) { if (S.upgradeQuarry(s, +d.qup)) { toast('Quarry upgraded!'); A.ui('buy'); } else { toast('Not enough coins, stone or planks yet.'); A.ui('deny'); } }
+  else if (d.cancel) { const bd = s.buildings.find(x => x.id === +d.cancel); if (bd && S.cancelBuild(s, bd.id)) { toast(t('ui.toast.cancelled', {name: BUILDINGS[bd.kind].label})); selB = null; } A.ui('click'); }
+  else if (d.qup) { if (S.upgradeQuarry(s, +d.qup)) { toast(t('ui.toast.quarryUp')); A.ui('buy'); } else { toast(t('ui.toast.quarryNo')); A.ui('deny'); } }
   else if (d.pondfarmer) { const bd = s.buildings.find(x => x.id === +d.pondfarmer); if (bd) S.setPondFarmer(s, bd.id, bd.farmer === false); A.ui('click'); }
-  else if (d.sell) { const n = S.sellItem(s, d.sell, d.n === 'all' ? Infinity : +d.n); if (n) { toast(`Sold for ${n} coins.`); A.ui('buy'); } else A.ui('deny'); }
+  else if (d.sell) { const n = S.sellItem(s, d.sell, d.n === 'all' ? Infinity : +d.n); if (n) { toast(t('ui.toast.soldFor', {n})); A.ui('buy'); } else A.ui('deny'); }
   else if (d.goto) { A.ui('click'); openMenu(true, d.goto); return; }
   else if (d.play) { arcUI.open(d.play); return; }
   else return;
@@ -1908,7 +1993,7 @@ function logNew() { const seen = pref.get('seenver', null); return seen !== null
 function syncLogNew() { $('tWn').querySelector('.new').hidden = !logNew(); tabsKey = ''; menuKey = ''; if (s) { updateTabs(); renderMenu(); } }
 function openLog() {
   const el = $('wnew'); A.ui('click');
-  if (!el._built) { el._built = true; $('wnList').innerHTML = CHANGELOG.map(c => `<section class="wnv"><h3><b>${/^\d/.test(c.v) ? 'V' : ''}${esc(c.v).toUpperCase()}</b><span>${esc(c.title).toUpperCase()}</span><i>${esc(c.date)}</i></h3><ul>${c.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul></section>`).join(''); }
+  if (!el._built) { el._built = true; $('wnList').innerHTML = CHANGELOG.map(c => `<section class="wnv"><h3><b>${/^\d/.test(c.v) ? t('ui.wn.v') : ''}${esc(c.v).toUpperCase()}</b><span>${esc(c.title).toUpperCase()}</span><i>${esc(c.date)}</i></h3><ul>${c.items.map(i => `<li>${esc(i)}</li>`).join('')}</ul></section>`).join(''); }
   showUI(el, true); $('wnList').scrollTop = 0; pref.set('seenver', VERSION); syncLogNew();
 }
 function closeLog() { showUI($('wnew'), false); A.ui('click'); }
@@ -1918,14 +2003,14 @@ if (pref.get('seenver', null) === null) pref.set('seenver', idx.list.length ? '0
 $('tWn').querySelector('.new').hidden = !logNew();
 // title menu: the live farm shows behind it; PLAY opens the farm list, a pick closes the menu (and opens the WELCOME card on a new farm)
 const esc = x => String(x).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
-const ago = at => { if (!at) return 'NEW'; const m = Math.max(0, (Date.now() - at) / 60000); return m < 1 ? 'JUST NOW' : m < 60 ? Math.floor(m) + ' MIN AGO' : m < 1440 ? Math.floor(m / 60) + ' H AGO' : Math.floor(m / 1440) + ' D AGO'; };
-const playT = sec => { const m = Math.floor(sec / 60); return m >= 60 ? Math.floor(m / 60) + ' H ' + (m % 60) + ' MIN' : m + ' MIN'; };
+const ago = at => { if (!at) return t('ui.new'); const m = Math.max(0, (Date.now() - at) / 60000); return m < 1 ? t('ui.ago.now') : m < 60 ? t('ui.ago.min', {n: Math.floor(m)}) : m < 1440 ? t('ui.ago.h', {n: Math.floor(m / 60)}) : t('ui.ago.d', {n: Math.floor(m / 1440)}); };
+const playT = sec => { const m = Math.floor(sec / 60); return m >= 60 ? t('ui.play.hm', {h: Math.floor(m / 60), m: m % 60}) : t('ui.play.m', {m}); };
 let pk = {};   // the picker's one open card: {mode: 'ren' | 'del' | 'busy', id}
 let openEl = new Set();   // farms open in other tabs (asked when the picker opens)
 function showTitle() {
   syncLogNew(); titled = true; const html = document.documentElement; html.classList.add('titled'); $('title').classList.remove('out');
   if (menuOpen) openMenu(false);
-  $('tPlay').firstChild.textContent = idx.list.length ? 'CONTINUE' : 'PLAY'; $('tVer').textContent = VER_LABEL;
+  $('tPlay').firstChild.textContent = idx.list.length ? t('ui.title.continue') : t('ui.title.play'); $('tVer').textContent = VER_LABEL;
   setPick(false);
 }
 function setPick(on) {
@@ -1939,12 +2024,12 @@ function renderSlots() {
   const L = $('tList'), top = L.scrollTop, list = byPlayed();
   L.innerHTML = list.length ? list.map(e => {
     const id = e.id, nm = esc(e.name);
-    if (pk.id === id && pk.mode === 'del') return `<div class="slot"><div class="slotc pf"><span>DELETE ${nm}? THIS CANNOT BE UNDONE.</span><div class="slotr"><button class="tbtn" data-a="keep">KEEP</button><button class="tbtn del" data-a="yes" data-id="${id}">DELETE</button></div></div></div>`;
-    if (pk.id === id && pk.mode === 'busy') return `<div class="slot"><div class="slotc pf"><span>${nm} IS OPEN IN ANOTHER TAB. CLOSE IT THERE FIRST.</span><div class="slotr"><button class="tbtn" data-a="keep">OK</button></div></div></div>`;
-    if (pk.id === id && pk.mode === 'ren') return `<div class="slot"><div class="slotc pf"><input class="sin" maxlength="20" value="${nm}" aria-label="Farm name"><div class="slotr"><button class="tbtn" data-a="keep">CANCEL</button><button class="tbtn go" data-a="ok" data-id="${id}">SAVE NAME</button></div></div></div>`;
-    const info = e.day ? `<span>DAY ${e.day} · LEVEL ${e.fl} · ${e.pets} PET${e.pets === 1 ? '' : 'S'}</span><span>${fmt(e.coins)} COINS · ${playT(e.play || 0)}</span>` : '<span>NO DETAILS YET</span>';
-    return `<div class="slot"><button class="tbtn slotb${id === curId ? ' cur' : ''}" data-a="pick" data-id="${id}"><b>${nm}</b>${info}<span class="ago">${openEl.has(id) ? 'OPEN IN ANOTHER TAB' : (e.at ? 'PLAYED ' : '') + ago(e.at)}</span></button><div class="sact"><button class="tbtn" data-a="ren" data-id="${id}" aria-label="Rename ${nm}">NAME</button><button class="tbtn del" data-a="del" data-id="${id}" aria-label="Delete ${nm}">DEL</button></div></div>`;
-  }).join('') : '<p class="slotnone">NO FARMS YET</p>';
+    if (pk.id === id && pk.mode === 'del') return `<div class="slot"><div class="slotc pf"><span>${t('ui.slot.deleteAsk', {name: nm})}</span><div class="slotr"><button class="tbtn" data-a="keep">${t('ui.slot.keep')}</button><button class="tbtn del" data-a="yes" data-id="${id}">${t('ui.slot.delete')}</button></div></div></div>`;
+    if (pk.id === id && pk.mode === 'busy') return `<div class="slot"><div class="slotc pf"><span>${t('ui.slot.busy', {name: nm})}</span><div class="slotr"><button class="tbtn" data-a="keep">${t('ui.ask.ok')}</button></div></div></div>`;
+    if (pk.id === id && pk.mode === 'ren') return `<div class="slot"><div class="slotc pf"><input class="sin" maxlength="20" value="${nm}" aria-label="${t('ui.slot.farmName')}"><div class="slotr"><button class="tbtn" data-a="keep">${t('ui.ask.cancel')}</button><button class="tbtn go" data-a="ok" data-id="${id}">${t('ui.slot.saveName')}</button></div></div></div>`;
+    const info = e.day ? `<span>${t(e.pets === 1 ? 'ui.slot.infoOne' : 'ui.slot.infoMany', {day: e.day, lv: e.fl, pets: e.pets})}</span><span>${t('ui.slot.coins', {n: fmt(e.coins), time: playT(e.play || 0)})}</span>` : `<span>${t('ui.slot.noDetails')}</span>`;
+    return `<div class="slot"><button class="tbtn slotb${id === curId ? ' cur' : ''}" data-a="pick" data-id="${id}"><b>${nm}</b>${info}<span class="ago">${openEl.has(id) ? t('ui.slot.otherTab') : e.at ? t('ui.slot.played', {ago: ago(e.at)}) : ago(e.at)}</span></button><div class="sact"><button class="tbtn" data-a="ren" data-id="${id}" aria-label="${t('ui.slot.renameAria', {name: nm})}">${t('ui.slot.name')}</button><button class="tbtn del" data-a="del" data-id="${id}" aria-label="${t('ui.slot.deleteAria', {name: nm})}">${t('ui.slot.del')}</button></div></div>`;
+  }).join('') : `<p class="slotnone">${t('ui.slot.none')}</p>`;
   L.scrollTop = top; $('tNew').disabled = idx.list.length >= SLOT_MAX;
   const inp = L.querySelector('.sin'); if (inp) { inp.focus(); inp.select(); }
 }
@@ -1978,7 +2063,7 @@ async function switchTo(id) {
       } catch (e) { idbFail(e); }
     }
     updIdx(i => { i.cur = id; }); saveBlocked = true; ss.set('bramble.tab', String(id)); ss.set('bramble.skiptitle', '1'); location.reload();
-  } catch (e) { switching = false; toast('Could not switch farms. Your farm is still saved.', 6000, 3); }
+  } catch (e) { switching = false; toast(t('ui.toast.switchFail'), 6000, 3); }
 }
 // a farm picked in the list: play it here. If another tab plays it, that tab saves and stops first.
 let picking = false;
@@ -1993,8 +2078,8 @@ async function pickFarm(id) {
 }
 function newFarm() {
   let id = null;
-  updIdx(i => { if (i.list.length < SLOT_MAX) { id = i.next++; i.list.push({id, name: 'FARM ' + id, made: Date.now(), at: 0}); } });
-  if (id == null) { toast(`${SLOT_MAX} farms is the most. Delete one first.`); return; }
+  updIdx(i => { if (i.list.length < SLOT_MAX) { id = i.next++; i.list.push({id, name: t('ui.farm.default', {n: id}), made: Date.now(), at: 0}); } });
+  if (id == null) { toast(t('ui.toast.farmsMax', {n: SLOT_MAX})); return; }
   if (curId == null && memClean) { curId = id; updIdx(i => { i.cur = id; }); ss.set('bramble.tab', String(id)); setKeys(); beginPlay(true); }   // the new farm already in memory is this farm
   else { ss.set('bramble.newfarm', '1'); switchTo(id); }
 }
@@ -2030,7 +2115,7 @@ function payGoals() {
   const got = checkGoals(s); if (!got.length) return;
   const sum = {coins: 0, food: 0, items: {}};
   for (const g of got) { sum.coins += g.reward.coins || 0; sum.food += g.reward.food || 0; for (const [id, n] of Object.entries(g.reward.items || {})) sum.items[id] = (sum.items[id] || 0) + n; }
-  toast(got.length === 1 ? `Milestone: ${got[0].text}! +${rewardShort(got[0].reward)}` : `${got.length} milestones done! +${rewardShort(sum)}`, 4500, 2);
+  toast(got.length === 1 ? t('ui.goal.one', {text: got[0].text, reward: rewardShort(got[0].reward)}) : t('ui.goal.many', {n: got.length, reward: rewardShort(sum)}), 4500, 2);
   menuKey = ''; infoKey = ''; updateWallet.k = ''; save(); A.ui('goal');
 }
 // the goal chip (top centre): the next open goal and what it pays; a click opens the Journal
@@ -2039,7 +2124,7 @@ function updateGoal() {
   const k = g ? g.id : '';
   if (updateGoal.k === k) return; updateGoal.k = k;
   if (!g) { showUI(el, false); return; }
-  el.innerHTML = `${ico(UI.page, 18, false)}<span><span class="nx">NEXT: </span>${g.text.toUpperCase()}</span><span class="rw">${rewardHtml(g.reward)}</span>`; showUI(el, true, true);   // a new goal slides in again
+  el.innerHTML = `${ico(UI.page, 18, false)}<span><span class="nx">${t('ui.goal.next')}</span>${g.text.toUpperCase()}</span><span class="rw">${rewardHtml(g.reward)}</span>`; showUI(el, true, true);   // a new goal slides in again
 }
 $('goal').onclick = () => { A.ui('click'); if (menuOpen && tab === 'log') openMenu(false); else openMenu(true, 'log'); };
 
@@ -2055,12 +2140,12 @@ function updateLevelUp() {
   for (let L = s.seenFL + 1; L <= fl; L++) { const ids = S.unlocksAt(L); if (ids.length) rows.push([L, ids]); }
   if (!rows.length) { s.seenFL = fl; save(); return; }   // a level that opens nothing: no card
   lvlShown = fl;
-  for (const [, ids] of rows) for (const id of ids) newSet.add(id);
+  for (const [, ids] of rows) for (const id of ids) if (id !== 'build:land') newSet.add(id);   // land has no card to mark NEW: its plus badges show on the farm
   tabsKey = ''; menuKey = '';
-  const where = id => { if (id.startsWith('tab:')) return 'NEW TAB'; const tb = TABS.find(x => x.id === tabOfId(id)); return tb ? 'IN ' + tb.label.toUpperCase() : ''; };   // where the player finds it
+  const where = id => { if (id === 'build:land') return t('ui.lvl.plus'); if (id.startsWith('tab:')) return t('ui.lvl.tab'); const tb = TABS.find(x => x.id === tabOfId(id)); return tb ? t('ui.lvl.in', {name: tb.label.toUpperCase()}) : ''; };   // where the player finds it
   const tile = id => { const u = unlockInfo(id); return `<div class="lu"><span class="ic">${ico(u.art, 36)}</span><span><b>${u.name.toUpperCase()}</b><i>${where(id)}</i></span></div>`; };
-  el.innerHTML = `<div class="lk0">LEVEL UP</div><div class="lh">${ico(UI.star, 20)}<span>FARM LEVEL ${fl}</span>${ico(UI.star, 20)}</div>` +
-    `<div class="ll">${rows.map(([L, ids]) => (rows.length > 1 ? `<div class="lv">LV ${L}</div>` : '') + ids.map(tile).join('')).join('')}</div><button class="tbtn go" id="lvlOk"><span>OK</span></button>`;
+  el.innerHTML = `<div class="lk0">${t('ui.lvl.up')}</div><div class="lh">${ico(UI.star, 20)}<span>${t('ui.lvl.farm', {n: fl})}</span>${ico(UI.star, 20)}</div>` +
+    `<div class="ll">${rows.map(([L, ids]) => (rows.length > 1 ? `<div class="lv">${t('ui.skills.lv', {n: L})}</div>` : '') + ids.map(tile).join('')).join('')}</div><button class="tbtn go" id="lvlOk"><span>${t('ui.ask.ok')}</span></button>`;
   showUI(el, true, true); A.ui('levelup');
 }
 $('lvl').addEventListener('click', e => { if (!e.target.closest('#lvlOk')) return; A.ui('click'); s.seenFL = S.farmLevel(s); lvlShown = 0; save(); showUI($('lvl'), false); });
@@ -2126,63 +2211,59 @@ const cv = $('view'), tip = $('tip');
 let drag = null, painted = new Set();
 function buildingTip(b) {
   const d = BUILDINGS[b.kind];
-  if (b.build) return `${d.label}: building, ${secs(b.build.need - b.build.t)} left`;
-  if (b.rb) return `${d.label}: rebuilding, ${secs(b.rb.t)} left`;
-  if (S.isStation(b)) return `${d.label}: ${b.recipe ? RECIPES[b.recipe].name.toLowerCase() : 'idle'}`;
-  if (b.kind === 'board') return `${d.label}: ${s.orders.length} order${s.orders.length === 1 ? '' : 's'}`;
-  if (b.kind === 'ring') return s.battle.run ? `${d.label}: a run is on` : `${d.label}: ready for a run`;
-  if (b.kind === 'balloon') return s.trip ? `${d.label}: away, back in ${secs(EXPEDITIONS[s.trip.to].time - s.trip.t)}` : `${d.label}: ready for a trip`;
-  if (d.store) return `${d.label}: ${S.storedCount(s)} stored`;
-  if (b.kind === 'fishpond') return `${d.label}: fishing spot`;
+  if (b.build) return t('ui.tip.building', {name: d.label, time: secs(b.build.need - b.build.t)});
+  if (b.rb) return t('ui.tip.rebuilding', {name: d.label, time: secs(b.rb.t)});
+  if (S.isStation(b)) return t('ui.tip.station', {name: d.label, what: b.recipe ? RECIPES[b.recipe].name.toLowerCase() : t('ui.tip.idle')});
+  if (b.kind === 'board') return t(s.orders.length === 1 ? 'ui.tip.orders.one' : 'ui.tip.orders.other', {name: d.label, n: s.orders.length});
+  if (b.kind === 'ring') return t(s.battle.run ? 'ui.tip.runOn' : 'ui.tip.runReady', {name: d.label});
+  if (b.kind === 'balloon') return s.trip ? t('ui.tip.tripAway', {name: d.label, time: secs(EXPEDITIONS[s.trip.to].time - s.trip.t)}) : t('ui.tip.tripReady', {name: d.label});
+  if (d.store) return t('ui.tip.stored', {name: d.label, n: S.storedCount(s)});
+  if (b.kind === 'fishpond') return t('ui.tip.fishing', {name: d.label});
   return d.label;
 }
-function tileInfo(tile, t) {
+function tileInfo(tile, tl) {
   if (!tile) return '';
-  if (!t) {
-    const [cx, cz] = S.chunkOf(tile.x, tile.z);
-    if (tool !== 'land' || !S.buyableChunks(s).some(c => c[0] === cx && c[1] === cz)) return '';
-    return `Land for sale: ${fmt(S.chunkCost(s).coins)} coins.`;
-  }
+  if (!tl) return '';
   const bk = buildKind(tool), mb = movingB(tool);
-  if (bk) { const g = snapTile(bk, t), why = S.placeProblem(s, bk, g.x, g.z, heldRot(tool)); return why ? placeText(bk, why) : `A free spot for the ${BUILDINGS[bk].label.toLowerCase()}`; }
-  if (mb) { const why = S.moveProblem(s, mb, t.x, t.z, moveR); return why ? placeText(mb.kind, why) : `A free spot for the ${BUILDINGS[mb.kind].label.toLowerCase()}`; }
-  const b = S.buildingAt(s, t.x, t.z);
+  if (bk) { const g = snapTile(bk, tl), why = S.placeProblem(s, bk, g.x, g.z, heldRot(tool)); return why ? placeText(bk, why) : t('ui.tip.freeSpot', {name: BUILDINGS[bk].label.toLowerCase()}); }
+  if (mb) { const why = S.moveProblem(s, mb, tl.x, tl.z, moveR); return why ? placeText(mb.kind, why) : t('ui.tip.freeSpot', {name: BUILDINGS[mb.kind].label.toLowerCase()}); }
+  const b = S.buildingAt(s, tl.x, tl.z);
   if (b) return buildingTip(b);
-  if (t.n) return featText(t);
-  if (t.road) return `Path: everyone walks ${ROAD.speed}x as fast here` + (tool === 'hoe' ? ' · no tilling under a path' : '');
-  if (!t.soil && tool === 'road') return `Grass: a path costs ${ROAD.cost} coins a cell`;
-  if (!t.soil && tool === 'flower') return `Grass: flowers cost ${FLOWER_COST} coins a cell`;
-  if (!t.soil) return useKind(tool) === 'sapling' || tool === 'sapling' ? `Grass: a sapling grows into a tree here${s.items.sapling > 0 ? '' : ` (${SAPLING_COST} coins)`}` : tool && tool.startsWith('bush:') ? `Grass: a ${BUSHES[tool.slice(5)].name.toLowerCase()} for ${BUSH_PLANT} coins` : S.cropById[tool] && S.cropById[tool].orchard ? 'Grass: room for an orchard plant (2 by 2)'
-    : tool === 'hoe' ? (S.canTill(s, t.x, t.z) ? `Grass: a plot costs ${S.hoeCost(s)} coins to till` : tillWhy(t)) : 'Grass: room for a plot';
-  const p = S.plotAt(s, t.x, t.z) || t, c = p.crop;   // the plot's crop, sign and fertilizer live on its corner cell
-  if (!c) return S.cropById[tool] ? `Empty plot: ready for ${S.cropById[tool].name}` : p.sign ? (S.canReplant(s) ? `Empty: ${S.cropById[p.sign].name} gets replanted here` : `Empty: replanting ${S.cropById[p.sign].name} needs a Seed Shed`) : 'Empty plot';
+  if (tl.n) return featText(tl);
+  if (tl.road) return t('ui.tip.path', {n: ROAD.speed}) + (tool === 'hoe' ? t('ui.tip.pathHoe') : '');
+  if (!tl.soil && tool === 'road') return t('ui.tip.grassPath', {n: ROAD.cost});
+  if (!tl.soil && tool === 'flower') return t('ui.tip.grassFlower', {n: FLOWER_COST});
+  if (!tl.soil) return useKind(tool) === 'sapling' || tool === 'sapling' ? t(s.items.sapling > 0 ? 'ui.tip.grassSapling' : 'ui.tip.grassSaplingCost', {n: SAPLING_COST}) : tool && tool.startsWith('bush:') ? t('ui.tip.grassBush', {name: BUSHES[tool.slice(5)].name.toLowerCase(), n: BUSH_PLANT}) : S.cropById[tool] && S.cropById[tool].orchard ? t('ui.tip.grassOrchard')
+    : tool === 'hoe' ? (S.canTill(s, tl.x, tl.z) ? t('ui.tip.grassTill', {n: S.hoeCost(s)}) : tillWhy(tl)) : t('ui.tip.grassPlot');
+  const p = S.plotAt(s, tl.x, tl.z) || tl, c = p.crop;   // the plot's crop, sign and fertilizer live on its corner cell
+  if (!c) return S.cropById[tool] ? t('ui.tip.emptyReady', {name: S.cropById[tool].name}) : p.sign ? (S.canReplant(s) ? t('ui.tip.emptyReplant', {name: S.cropById[p.sign].name}) : t('ui.tip.emptyShed', {name: S.cropById[p.sign].name})) : t('ui.tip.empty');
   const cr = S.cropById[c.id];
-  const fert = p.fert > 0 ? ` · fertilized (${p.fert})` : '';
-  if (cr.orchard) return c.g < 1 ? `${cr.name}: growing ${Math.round(c.g * 100)}% · no water needed` : S.cropRipe(c) ? `${cr.name}: fruit ripe! (${PLOT_YIELD} for ${cr.sell * PLOT_YIELD} coins)` : `${cr.name}: mature, feeds hives · fruit ${Math.round(c.f * 100)}%`;
-  if (c.g >= 1) return `${cr.name}: ripe! (${PLOT_YIELD} for ${cr.sell * PLOT_YIELD} coins)`;
-  return `${cr.name}: ${Math.round(c.g * 100)}% · ${c.wet > 0 ? 'watered' : 'needs water'}${fert}`;
+  const fert = p.fert > 0 ? t('ui.tip.fert', {n: p.fert}) : '';
+  if (cr.orchard) return c.g < 1 ? t('ui.tip.orGrow', {name: cr.name, pct: Math.round(c.g * 100)}) : S.cropRipe(c) ? t('ui.tip.orRipe', {name: cr.name, n: PLOT_YIELD, coins: cr.sell * PLOT_YIELD}) : t('ui.tip.orMature', {name: cr.name, pct: Math.round(c.f * 100)});
+  if (c.g >= 1) return t('ui.tip.ripe', {name: cr.name, n: pickN(cr), coins: cr.sell * pickN(cr)});
+  return t('ui.tip.growing', {name: cr.name, pct: Math.round(c.g * 100), wet: c.wet > 0 ? t('ui.tip.watered') : t('ui.tip.needsWater'), fert});
 }
 // why the hoe can't make a plot on the 2x2 block holding this grass cell
-function tillWhy(t) {
-  const cells = S.plotCells(s, t.x, t.z);
-  if (cells.some(c => !c)) return 'The land next to it is not bought yet';
-  if (cells.some(c => c.soil)) return 'Part of a plot already';
-  if (cells.some(c => c.b)) return 'A plot is 2×2 cells: a building is in the way';
-  if (cells.some(c => c.road)) return 'A plot is 2×2 cells: a path is in the way';
-  if (cells.some(c => c.n && c.n.k === 'bush')) return 'A plot is 2×2 cells: a bush is in the way';
-  if (cells.some(c => c.n && c.n.k !== 'flower')) return 'A plot is 2×2 cells: a tree or rock is in the way';
-  return 'Stone land can\'t be tilled';
+function tillWhy(tl) {
+  const cells = S.plotCells(s, tl.x, tl.z);
+  if (cells.some(c => !c)) return t('ui.till.next');
+  if (cells.some(c => c.soil)) return t('ui.till.part');
+  if (cells.some(c => c.b)) return t('ui.till.bld');
+  if (cells.some(c => c.road)) return t('ui.till.road');
+  if (cells.some(c => c.n && c.n.k === 'bush')) return t('ui.till.bush');
+  if (cells.some(c => c.n && c.n.k !== 'flower')) return t('ui.till.tree');
+  return t('ui.till.stone');
 }
-const PLACE_TEXT = {locked: 'Not open yet: it needs a higher Farm level', land: 'This land is not bought yet', busy: 'Needs empty grass (no plot, path, building, bush or tree)', tree: 'Too close to a tree or rock',
-  nosign: 'No Mastery sign to place: a plant needs 3 stars first', soil: 'A sprinkler needs a plot next to it', grid: 'A sprinkler takes one plot space: it goes on the plot grid'};
-const placeText = (bk, why) => PLACE_TEXT[why] || 'Needs empty grass here';
-function featText(t) {
-  if (tool === 'clear' && (t.n.k === 'tree' || t.n.k === 'rock') && S.featStage(t.n) > 0) return `${t.n.k === 'tree' ? 'Tree' : 'Rock'}: clear it for ${CLEAR_COST[t.n.k]} coins`;
-  const n = t.n, st = S.featStage(n), mark = n.mark ? ' · marked' : '';
-  if (n.k === 'tree') return ['Tree stump', 'Sapling', 'Young tree', 'Tree'][S.treeStage(n)] + mark + (st >= 3 ? (n.mark ? ': workers will chop it' : ': ready for the axe') : ': growing');
-  if (n.k === 'rock') return (st ? `Rock (${ITEMS[n.v] ? ITEMS[n.v].name.toLowerCase() : 'stone'})` : 'Rubble') + mark + (st ? (n.mark ? ': workers will mine it' : ': ready for the pickaxe') : ': a rock forms here again');
-  if (n.k === 'bush') { const B = BUSHES[n.v]; return `${B.name}: ${n.g >= 1 ? (n.o ? 'something rare! ' : '') + 'ripe, foragers pick it' : 'growing'}${B.lvl > lv('foraging') ? ` (needs Foraging ${B.lvl})` : ''}`; }
-  if (n.k === 'flower') return 'Wild flowers: bees love them';
+const PLACE_KEYS = {locked: 'ui.place.locked', land: 'ui.place.land', busy: 'ui.place.busy', tree: 'ui.place.tree', nosign: 'ui.place.nosign', soil: 'ui.place.soil', grid: 'ui.place.grid'};
+const placeText = (bk, why) => t(PLACE_KEYS[why] || 'ui.place.default');
+const sentence = text => t('ui.sentence', {text});
+function featText(tl) {
+  if (tool === 'clear' && (tl.n.k === 'tree' || tl.n.k === 'rock') && S.featStage(tl.n) > 0) return t('ui.feat.clear', {what: tl.n.k === 'tree' ? t('ui.feat.tree') : t('ui.feat.rock'), n: CLEAR_COST[tl.n.k]});
+  const n = tl.n, st = S.featStage(n), mark = n.mark ? t('ui.feat.marked') : '';
+  if (n.k === 'tree') return td('ui.feat.stage', S.treeStage(n)) + mark + (st >= 3 ? (n.mark ? t('ui.feat.chop') : t('ui.feat.axe')) : t('ui.feat.growing'));
+  if (n.k === 'rock') return (st ? t('ui.feat.rockOf', {name: ITEMS[n.v] ? ITEMS[n.v].name.toLowerCase() : t('ui.feat.stone')}) : t('ui.feat.rubble')) + mark + (st ? (n.mark ? t('ui.feat.mine') : t('ui.feat.pick')) : t('ui.feat.forms'));
+  if (n.k === 'bush') { const B = BUSHES[n.v]; return t('ui.feat.bush', {name: B.name, what: n.g >= 1 ? (n.o ? t('ui.feat.bushRare') : '') + t('ui.feat.bushRipe') : t('ui.feat.bushGrow'), need: B.lvl > lv('foraging') ? t('ui.feat.bushNeeds', {n: B.lvl}) : ''}); }
+  if (n.k === 'flower') return t('ui.feat.flower');
   return FEATURES[n.k] ? FEATURES[n.k].name : '';
 }
 let warned = '';
@@ -2192,17 +2273,17 @@ function paintAt(e) {
   if (!tool || look()) return;
   const picked = view.pick(e.clientX, e.clientY).tile; if (!picked) return;
   const tile = snapTile((buildKind(tool) || (movingB(tool) || {}).kind), picked);
-  const t = S.tileAt(s, tile.x, tile.z), bk = buildKind(tool);
+  const tl = S.tileAt(s, tile.x, tile.z), bk = buildKind(tool);
   // seeds, clear, fertilizer and tonic act on a whole plot: once per plot in a drag, like one cell before (the hoe starts a new plot on each free cell)
-  const po = plotTool(t) && S.plotAt(s, tile.x, tile.z), k = po ? 'p' + po.x + ',' + po.z : tile.x + ',' + tile.z; if (painted.has(k)) return; painted.add(k);
+  const po = plotTool(tl) && S.plotAt(s, tile.x, tile.z), k = po ? 'p' + po.x + ',' + po.z : tile.x + ',' + tile.z; if (painted.has(k)) return; painted.add(k);
   const mb = movingB(tool);
   if (moveId(tool) != null) {   // putting a held building down
     if (painted.size > 1) return;
     if (!mb) { setTool(null); return; }
-    const d = BUILDINGS[mb.kind], why = t ? S.moveProblem(s, mb, tile.x, tile.z, moveR) : 'land';
+    const d = BUILDINGS[mb.kind], why = tl ? S.moveProblem(s, mb, tile.x, tile.z, moveR) : 'land';
     if (!why && mb.x === tile.x && mb.z === tile.z && moveR === (mb.r || 0)) { setTool(null); selB = mb.id; infoKey = ''; renderInfo(); }
-    else if (!why && S.moveBuilding(s, mb.id, tile.x, tile.z, moveR)) { toast(`${d.label} moved.`); A.ui('place'); setTool(null); selB = mb.id; infoKey = ''; renderInfo(); save(); }
-    else { A.ui('deny'); toast(!t ? 'This land is not bought yet.' : placeText(mb.kind, why) + '.'); }
+    else if (!why && S.moveBuilding(s, mb.id, tile.x, tile.z, moveR)) { toast(t('ui.place.moved', {name: d.label})); A.ui('place'); setTool(null); selB = mb.id; infoKey = ''; renderInfo(); save(); }
+    else { A.ui('deny'); toast(!tl ? t('ui.place.landDot') : sentence(placeText(mb.kind, why))); }
     return;
   }
   if (bk) {   // the tool stays in hand while another one can be built; a drag places 1x1 buildings on each new free tile
@@ -2213,46 +2294,46 @@ function paintAt(e) {
       placedRun = placedRun && placedRun.bk === bk ? placedRun : {bk, n: 0}; placedRun.n++;
       A.ui('place');
       const max = S.atBuildMax(s, bk), cost = S.buildCost(s, bk), poor = !S.canPay(s, cost);
-      const done = placedRun.n === 1 ? `${d.label} placed. It builds itself in ${secs(s.buildings.at(-1).build ? s.buildings.at(-1).build.need : 0)}.` : `${placedRun.n} ${d.label}s placed.`;
-      if (max || poor) { setTool(null); toast(done + ' ' + (max ? `${d.max} is the most you can build.` : missing(cost))); }
+      const done = placedRun.n === 1 ? t('ui.place.placed', {name: d.label, time: secs(s.buildings.at(-1).build ? s.buildings.at(-1).build.need : 0)}) : t('ui.place.placedMany', {n: placedRun.n, name: d.label});
+      if (max || poor) { setTool(null); toast(t('ui.join', {a: done, b: max ? t('ui.place.most', {n: d.max}) : missing(cost)})); }
       else { toast(done); updateChip(); renderMenu(); }
-    } else if (painted.size === 1) { A.ui('deny'); toast(!t ? 'This land is not bought yet.' : !S.canPay(s, S.buildCost(s, bk)) ? missing(S.buildCost(s, bk)) : placeText(bk, why) + '.'); }
+    } else if (painted.size === 1) { A.ui('deny'); toast(!tl ? t('ui.place.landDot') : !S.canPay(s, S.buildCost(s, bk)) ? missing(S.buildCost(s, bk)) : sentence(placeText(bk, why))); }
     return;
   }
   if (tool === 'net') {
     if (painted.size > 1) return;
     const id = critterNear(e);
-    if (!id) { warnOnce(S.crittersOf(s).length ? 'No critter within reach of the net.' : 'No critters around right now. They come and go while the game runs.'); return; }
+    if (!id) { warnOnce(S.crittersOf(s).length ? t('ui.net.reach') : t('ui.net.none')); return; }
     S.netCritter(s, id); const c = S.crittersOf(s).find(c => c.id === id);
-    toast(`The farmer goes after the ${CRITTERS[c.k].name.toLowerCase()}...`, 2000); return;
+    toast(t('ui.net.go', {name: CRITTERS[c.k].name.toLowerCase()}), 2000); return;
   }
-  if (!t) { warnOnce('This land is not bought yet.'); return; }
+  if (!tl) { warnOnce(t('ui.place.landDot')); return; }
   if (tool === 'axe' || tool === 'pick') {
     const k = tool === 'axe' ? 'tree' : 'rock';
-    if (!t.n || t.n.k !== k) { if (painted.size === 1) warnOnce(tool === 'axe' ? 'The axe marks trees.' : 'The pickaxe marks rocks.'); return; }
-    if (painted.size === 1 || markOn === undefined) markOn = !t.n.mark;
-    S.markTile(s, t, tool, markOn); return;
+    if (!tl.n || tl.n.k !== k) { if (painted.size === 1) warnOnce(tool === 'axe' ? t('ui.warn.axe') : t('ui.warn.pick')); return; }
+    if (painted.size === 1 || markOn === undefined) markOn = !tl.n.mark;
+    S.markTile(s, tl, tool, markOn); return;
   }
   const uk = useKind(tool);
   if (uk) {
-    const r = S.useItem(s, uk, t);
-    if (r === 'none') { warnOnce(`No ${USES[uk].name.toLowerCase()} left.`); setTool(null); }
-    else if (!r) warnOnce(uk === 'fertilizer' ? (t.soil ? 'This plot is already fertilized.' : 'Fertilizer goes on a plot.') : uk === 'tonic' ? 'Tonic works on a growing crop or a young tree.'
-      : 'Saplings need empty grass, with no tree, rock or building right next to it.');
+    const r = S.useItem(s, uk, tl);
+    if (r === 'none') { warnOnce(t('ui.warn.noUse', {name: USES[uk].name.toLowerCase()})); setTool(null); }
+    else if (!r) warnOnce(uk === 'fertilizer' ? (tl.soil ? t('ui.warn.fertDone') : t('ui.warn.fertPlot')) : uk === 'tonic' ? t('ui.warn.tonic')
+      : t('ui.warn.sapling'));
     else if (!s.items[uk]) setTool(null);
     return;
   }
-  const r = S.paintTile(s, t, tool);
-  if (tool === 'road') { if (r === 'poor') warnOnce('Not enough coins for a path.'); else if (!r && painted.size === 1 && !t.road) warnOnce(t.soil ? 'Paths don\'t go on plots: clear the plot first.' : 'Paths go on empty grass or stone.'); return; }
-  if (tool === 'flower') { if (r === 'poor') warnOnce('Not enough coins for flowers.'); else if (!r && painted.size === 1) warnOnce('Flowers go on empty grass.'); return; }
-  if (tool === 'sapling' || (tool && tool.startsWith('bush:'))) { if (r === 'poor') warnOnce('Not enough coins for that.'); else if (!r && painted.size === 1) warnOnce(tool === 'sapling' ? 'Saplings need empty grass, with no tree, rock or building right next to it.' : 'Bushes go on empty grass.'); return; }
-  if (r === 'poor') warnOnce(tool === 'clear' ? 'Not enough coins to clear that.' : tool === 'hoe' ? 'Not enough coins to till.' : 'Not enough coins for that seed.');
-  else if (!r && tool === 'hoe' && !t.soil && !t.b && painted.size === 1) warnOnce(tillWhy(t) + '.');
-  else if (!r && tool === 'clear' && t.n && t.res) warnOnce('A pet is working on it.');
-  else if (!r && S.cropById[tool] && S.cropById[tool].orchard) warnOnce(t.soil && !t.gr ? 'Orchard plants grow on free grass, not on a plot.' : 'An orchard plant needs a free 2 by 2 patch of grass.');
-  else if (!r && S.cropById[tool] && S.cropById[tool].need && t.soil && !S.needMet(s, S.plotAt(s, t.x, t.z), S.cropById[tool])) warnOnce(NEEDS[S.cropById[tool].need].short + ': ' + NEEDS[S.cropById[tool].need].text);
-  else if (!r && S.cropById[tool] && !t.soil && !t.b) warnOnce('Seeds need a plot. Use the hoe (Plant tab) on grass first.');
-  if (r === true && S.cropById[tool] && s.tut < 2) { s.tut = 2; toast('Planted! Your farmer waters it and picks it when ripe: coins right away, and the crops go into storage.', 7500); }
+  const r = S.paintTile(s, tl, tool);
+  if (tool === 'road') { if (r === 'poor') warnOnce(t('ui.warn.pathPoor')); else if (!r && painted.size === 1 && !tl.road) warnOnce(tl.soil ? t('ui.warn.pathPlot') : t('ui.warn.pathGrass')); return; }
+  if (tool === 'flower') { if (r === 'poor') warnOnce(t('ui.warn.flowerPoor')); else if (!r && painted.size === 1) warnOnce(t('ui.warn.flowerGrass')); return; }
+  if (tool === 'sapling' || (tool && tool.startsWith('bush:'))) { if (r === 'poor') warnOnce(t('ui.warn.thatPoor')); else if (!r && painted.size === 1) warnOnce(tool === 'sapling' ? t('ui.warn.sapling') : t('ui.warn.bush')); return; }
+  if (r === 'poor') warnOnce(tool === 'clear' ? t('ui.warn.clearPoor') : tool === 'hoe' ? t('ui.warn.tillPoor') : t('ui.warn.seedPoor'));
+  else if (!r && tool === 'hoe' && !tl.soil && !tl.b && painted.size === 1) warnOnce(sentence(tillWhy(tl)));
+  else if (!r && tool === 'clear' && tl.n && tl.res) warnOnce(t('ui.warn.petWorking'));
+  else if (!r && S.cropById[tool] && S.cropById[tool].orchard) warnOnce(tl.soil && !tl.gr ? t('ui.warn.orchardPlot') : t('ui.warn.orchardRoom'));
+  else if (!r && S.cropById[tool] && S.cropById[tool].need && tl.soil && !S.needMet(s, S.plotAt(s, tl.x, tl.z), S.cropById[tool])) warnOnce(t('ui.warn.need', {short: NEEDS[S.cropById[tool].need].short, text: NEEDS[S.cropById[tool].need].text}));
+  else if (!r && S.cropById[tool] && !tl.soil && !tl.b) warnOnce(t('ui.warn.seedPlot'));
+  if (r === true && S.cropById[tool] && s.tut < 2) { s.tut = 2; toast(t('ui.toast.planted'), 7500); }
 }
 // the critter under the pointer, or the nearest one within a cell of it (they are small)
 function critterNear(e) {
@@ -2281,14 +2362,16 @@ cv.addEventListener('pointerdown', e => {
   if (pts.size === 2) {   // a second finger: pinch. What the first finger was about to do is dropped.
     if (drag && drag.mode === 'pan') view.endDrag();
     drag = null; pinch = {...pinchInfo(), turn: 0, turning: false, mx: 0, my: 0, zoom: 0, tilt: null}; view.startDrag();
-    view.setCursor(null); if (!ghostKind(tool)) view.setGhost(null); hideTip(); return;
+    view.setCursor(null); if (!ghostKind(tool)) view.setGhost(null); hideTip(); landClear(); return;
   }
   if (pts.size > 2) return;
   const touch = e.pointerType !== 'mouse';
   const {agent, building} = view.pick(e.clientX, e.clientY);
-  const mode = e.button === 2 ? 'orbit' : (e.button === 1 || e.shiftKey || idle() || tool === 'land') ? 'pan' : 'paint';
-  drag = {x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, far: 0, mode, agent, building, touch, wait: touch && mode === 'paint'};
-  painted = new Set(); placedRun = null; warned = ''; hideTip();
+  const plus = e.button === 0 ? view.plusAt(e.clientX, e.clientY, touch ? 32 : 20) : null;   // a land plus under the pointer: a tap on it buys, a drag from it pans
+  const mode = e.button === 2 ? 'orbit' : (e.button === 1 || e.shiftKey || idle() || plus) ? 'pan' : 'paint';
+  drag = {x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, far: 0, mode, agent, building, touch, plus, wait: touch && mode === 'paint'};
+  if (mode === 'paint' && touch && performance.now() - dblSlot.pick < 400) { drag.wait = drag.hold = true; }   // the second tap of a double-tap on a drawer card: it may aim the ghost, never act
+  painted = new Set(); placedRun = null; warned = ''; if (!plus) { hideTip(); if (touch) landClear(); }   // a tap elsewhere hides the price on a phone
   cv.classList.toggle('drag', mode !== 'paint');
   if (mode === 'pan') view.startDrag();
   if (mode === 'paint') { if (drag.wait) aimAt(e); else { minimizeSeed(); paintAt(e); } }
@@ -2318,14 +2401,18 @@ cv.addEventListener('pointermove', e => {
     if (drag.mode === 'orbit') view.orbit(dx, dy); else if (drag.mode === 'pan') view.pan(dx, dy);
     else if (drag.wait) {   // touch with a tool: a building or the net waits for the lift; other tools start painting
       aimAt(e);
-      if (drag.far >= TAP_PX.touch && !buildKind(tool) && tool !== 'net') { drag.wait = false; minimizeSeed(); paintAt({clientX: drag.x0, clientY: drag.y0}); paintAt(e); }
+      if (!drag.hold && drag.far >= TAP_PX.touch && !buildKind(tool) && tool !== 'net') { drag.wait = false; minimizeSeed(); paintAt({clientX: drag.x0, clientY: drag.y0}); paintAt(e); }
       return;
     } else paintAt(e);
+    if (!isTap(drag)) landClear();
     showUI(tip, false); view.setCursor(null); return;
   }
   if (e.pointerType === 'touch') return;   // a mouse or a hovering pen shows hover tips
   const {tile, building} = view.pick(e.clientX, e.clientY);
   hoverCell(tile, building);
+  const pl = view.plusAt(e.clientX, e.clientY, 20);   // resting on a land plus: the price shows above it
+  if (pl) { if (!landSel || landSel.cx !== pl.cx || landSel.cz !== pl.cz) landShow(pl); return; }
+  landClear();
   if (!look()) { showUI(tip, false); return; }   // popup text comes only from the magnifier
   const text = say(tipText(e));
   if (text) tip.textContent = text; showUI(tip, !!text);
@@ -2333,12 +2420,12 @@ cv.addEventListener('pointermove', e => {
 });
 // what's under the pointer, in words
 function tipText(e) {
-  const {tile, agent, building, critter} = view.pick(e.clientX, e.clientY), t = tile && S.tileAt(s, tile.x, tile.z);
+  const {tile, agent, building, critter} = view.pick(e.clientX, e.clientY), tl = tile && S.tileAt(s, tile.x, tile.z);
   const cr = critter ? S.crittersOf(s).find(c => c.id === critter) : tool === 'net' || coarse ? S.crittersOf(s).find(c => c.id === critterNear(e)) : null;
-  if (cr) { const C = CRITTERS[cr.k]; return s._net === cr.id ? `${C.name}: the farmer is on the way` : tool === 'net' ? `${C.name}: the farmer can net it` : `${C.name} · flutters about the farm`; }
-  if (agent) { const a = s.agents.find(a => a.id === agent); if (a) return a.kind === 'farmer' ? 'You, the farmer' : `${a.name} the ${PETS[a.kind].name.toLowerCase()} · ${statusOf(a)}`; }
+  if (cr) { const C = CRITTERS[cr.k]; return s._net === cr.id ? t('ui.tip.netGo', {name: C.name}) : tool === 'net' ? t('ui.tip.netCan', {name: C.name}) : t('ui.tip.flutter', {name: C.name}); }
+  if (agent) { const a = s.agents.find(a => a.id === agent); if (a) return a.kind === 'farmer' ? t('ui.pets.youTip') : t('ui.tip.pet', {name: a.name, kind: PETS[a.kind].name.toLowerCase(), status: statusOf(a)}); }
   if (building && idle()) { const b = s.buildings.find(b => b.id === building); if (b) return buildingTip(b); }
-  return tileInfo(tile, t);
+  return tileInfo(tile, tl);
 }
 // touch: a tap shows what's under the finger for a moment, above the finger so it isn't hidden
 function tapTip(e) {
@@ -2350,21 +2437,48 @@ function tapTip(e) {
   clearTimeout(tipT); tipT = setTimeout(hideTip, 2600);
 }
 function hideTip() { clearTimeout(tipT); showUI(tip, false); tip.style.whiteSpace = ''; tip.style.maxWidth = ''; if (view && idle()) view.setCursor(null); }
-cv.addEventListener('pointerleave', e => { if (e.pointerType === 'touch') return; showUI(tip, false); if (view) { view.setCursor(null); view.setGhost(null); view.highlightSale(null); hoverRange = null; syncRange(); } });
+// ---------- land for sale: the plus on the edge of a chunk (drawn by the view, see view.js plusAt) ----------
+// Hover (mouse) or a first tap (phone) shows the price above the plus; a click, or a second tap on the same plus, buys the chunk. The tip is
+// patched only when the price or the plus's place on screen changes.
+let landSel = null, landKey = '';   // landSel: {cx, cz}, the plus whose price is showing
+function landShow(pl) { landSel = {cx: pl.cx, cz: pl.cz}; landKey = ''; view.setPlusHot(pl.cx, pl.cz); landTip(pl); }
+function landClear() { if (!landSel) return; landSel = null; landKey = ''; view.setPlusHot(null, null); showUI(tip, false); }
+function landTip(pl) {
+  const c = S.chunkCost(s), k = c.coins + ':' + S.canPay(s, c) + ':' + g2(pl.x) + ':' + g2(pl.y) + ':' + uiZ();
+  if (k === landKey) return; landKey = k;
+  tip.innerHTML = `<span class="land"><span>${t('ui.land.new')}</span>${priceSub(c)}</span>`;
+  tip.style.whiteSpace = ''; tip.style.maxWidth = ''; showUI(tip, true);
+  // the tip keeps 10 css px clear of the badge and 6 clear of every other plus: above, else below, else beside it
+  const z = uiZ(), wc = tip.offsetWidth * z, hc = tip.offsetHeight * z, G = 10, M = 8, W = innerWidth, H = innerHeight, others = view.plusOthers(pl.cx, pl.cz), hb = pl.half + 6;
+  const cl = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const spots = [[cl(pl.x - wc / 2, M, W - wc - M), pl.y - pl.half - G - hc], [cl(pl.x - wc / 2, M, W - wc - M), pl.y + pl.half + G], [pl.x + pl.half + G, pl.y - hc / 2], [pl.x - pl.half - G - wc, pl.y - hc / 2]];
+  const free = ([x, y]) => x >= M && y >= M && x + wc <= W - M && y + hc <= H - M && others.every(([ox, oy]) => ox + hb < x || ox - hb > x + wc || oy + hb < y || oy - hb > y + hc);
+  const [tx, ty] = spots.find(free) || spots[0];
+  tip.style.left = g2(tx / z) + 'px'; tip.style.top = g2(ty / z) + 'px';
+}
+function landTick() {   // each frame while a price shows: follow the plus; drop it when the chunk is bought or the plus is hidden (far camera, off screen)
+  if (!landSel) return;
+  const pos = !S.ownsChunk(s, landSel.cx, landSel.cz) && view.plusPos(landSel.cx, landSel.cz);
+  if (pos) landTip(pos); else landClear();
+}
+function landBuy(cx, cz) {
+  if (S.buyChunk(s, cx, cz)) {
+    toast(t('ui.land.bought'), 6000);
+    view.redrawGround(s); view.landRise(s, cx, cz, A.fx); landClear();
+  } else { toast(t('ui.land.costs', {n: fmt(S.chunkCost(s).coins)})); landKey = ''; }
+}
+cv.addEventListener('pointerleave', e => { if (e.pointerType === 'touch') return; showUI(tip, false); if (view) { view.setCursor(null); view.setGhost(null); landClear(); hoverRange = null; syncRange(); } });
 // what the cell under the pointer would do with what's in your hand
 function hoverCell(tile, building) {   // (a building that sits on the plot grid snaps to it: snapTile)
   lastHover = {tile, building};
   const t = tile && S.tileAt(s, tile.x, tile.z), bk = buildKind(tool);
   { const gk = ghostKind(tool); hoverRange = gk && tile ? rangeFor(gk, tile.x, tile.z, heldRot(tool)) : null; syncRange(); }
-  const [cx, cz] = tile ? S.chunkOf(tile.x, tile.z) : [null, null];
-  const sale = tile && !t && tool === 'land' && S.buyableChunks(s).some(c => c[0] === cx && c[1] === cz);
-  view.highlightSale(sale ? cx : null, sale ? cz : null);
   if (bk) { const r = heldRot(tool), [fw, fd] = S.footprint(bk, r), g = snapTile(bk, tile), ok = !!g && S.canPlace(s, bk, g.x, g.z, r); view.setGhost(bk, g, ok, r); view.setCursor(g, ok, fw, fd); return; }
   const mb = movingB(tool);
   if (mb) { const [fw, fd] = S.footprint(mb.kind, moveR), g = snapTile(mb.kind, tile), ok = !!g && !S.moveProblem(s, mb, g.x, g.z, moveR); view.setGhost(mb.kind, g, ok, moveR); view.setCursor(g, ok, fw, fd); return; }
   view.setGhost(null);
   if (idle() && building) { const b = s.buildings.find(b => b.id === building); if (b) { view.setCursor({x: b.x, z: b.z}, true, b.fw, b.fd); return; } }
-  if (!t || tool === 'land') { view.setCursor(null); return; }
+  if (!t) { view.setCursor(null); return; }
   const uk = useKind(tool), p = S.plotAt(s, t.x, t.z), oc = S.cropById[tool] && S.cropById[tool].orchard;
   const empty = !t.soil && !t.b && !t.n && !t.road;
   const ok = idle() ? true : tool === 'hoe' ? S.canTill(s, t.x, t.z) : tool === 'road' ? empty : tool === 'clear' ? !!p || !!t.road || !!t.n
@@ -2398,10 +2512,14 @@ function endPointer(e) {
   const tap = isTap(drag);
   if (tap && e.button === 2 && moveId(tool) != null) { setTool(null); A.ui('click'); }   // right-click puts a held building back
   else if (drag.wait) {   // touch with a tool, never started painting: it acts where the finger lifts
-    if (tap || ghostKind(tool)) { if (tap) minimizeSeed(); paintAt(e); }
+    if (!drag.hold && (tap || ghostKind(tool))) { if (tap) minimizeSeed(); paintAt(e); }
     view.setCursor(null); view.setGhost(null);
   } else if (drag.touch && drag.mode === 'paint') view.setCursor(null);
-  if (tap && drag.agent) {
+  if (tap && drag.plus) {   // the plus on the edge of land for sale: a click buys; on a phone the first tap shows the price and the second tap on the same plus buys
+    const pl = drag.plus;
+    if (drag.touch && !(landSel && landSel.cx === pl.cx && landSel.cz === pl.cz)) { A.ui('select'); landShow(pl); }
+    else landBuy(pl.cx, pl.cz);
+  } else if (tap && drag.agent) {
     const a = s.agents.find(a => a.id === drag.agent);
     if (a) { selected = a.id; selB = null; selP = null; A.ui('select'); infoKey = ''; renderInfo(); }
     else if (drag.touch && look()) tapTip(e);
@@ -2412,19 +2530,6 @@ function endPointer(e) {
     // a planted plot was tapped: its plant panel is open
   } else if (tap && drag.touch && idle()) { if (look()) tapTip(e); if (selB || selP || selected) { selB = null; selP = null; selected = null; infoKey = ''; renderInfo(); } }
   else if (tap && idle() && e.button === 0 && (selB || selP || selected)) { selB = null; selP = null; selected = null; infoKey = ''; renderInfo(); }
-  else if (tap && tool === 'land' && e.button === 0) {
-    // with the land tool, a click on land for sale buys it
-    const {tile} = view.pick(e.clientX, e.clientY);
-    if (tile && !S.tileAt(s, tile.x, tile.z)) {
-      const [cx, cz] = S.chunkOf(tile.x, tile.z);
-      if (S.buyableChunks(s).some(c => c[0] === cx && c[1] === cz)) {
-        if (S.buyChunk(s, cx, cz)) {
-          toast('New land! Till it with the hoe and plant.', 6000);
-          view.redrawGround(s); view.landRise(s, cx, cz, A.fx); setTool(null); showUI(tip, false);
-        } else toast(`This land costs ${fmt(S.chunkCost(s).coins)} coins.`);
-      }
-    }
-  }
   drag = null; cv.classList.remove('drag'); save();
 }
 cv.addEventListener('pointerup', endPointer); cv.addEventListener('pointercancel', endPointer);
@@ -2468,45 +2573,55 @@ const arcEvent = e => { arcUI.event(e); menuKey = ''; infoKey = ''; };
 // Each tick catches up the real time since the last one. A gap longer than MAX_GAP (computer asleep, tab frozen or
 // discarded) doesn't count. While visible the catch-up is spread over frames so the page never stalls; while hidden
 // it runs in coarser 0.5 s steps. Loading a save never adds time.
-let lastSim = Date.now(), owed = 0;
-function simTick(maxSteps) {
+// Even steps (Binaya, 2026-11-28: stutter when idle): Date.now() gaps wander 1-3 ms from frame to frame, and walkers move by the step they
+// are given, so a pet's step was 3-5% uneven (stepCV 0.03-0.05; visible judder starts at 0.03). A drawn frame therefore steps the sim by
+// frameDt, the frame clock's dt (rAF timestamp snapped to the display refresh), the same dt the view uses. The real time stays in `owed` as the
+// budget: it is paid back at once only when it is more than SIM_CATCH ahead (a hitch, or the part of a long frame the clock's 0.1 s cap dropped).
+const SIM_SLACK = 0.03, SIM_CATCH = 0.06;
+let lastSim = Date.now(), owed = 0, lastFrameAt = 0;
+function simTick(maxSteps, frameDt = 0) {
   if (!s || !active) { lastSim = Date.now(); return; }
   const now = Date.now(); let gap = (now - lastSim) / 1000; lastSim = now;
   if (!(gap >= 0) || gap > MAX_GAP) gap = 0;
   owed = Math.min(MAX_GAP, owed + gap);
   const h = document.hidden ? 0.5 : 0.1;
+  if (frameDt > 0 && !document.hidden) {
+    const d = Math.min(frameDt, Math.max(0, owed + SIM_SLACK));   // never more than 30 ms ahead of the real time
+    if (d > 0) { S.step(s, d); owed -= d; }
+    if (owed < SIM_CATCH) return;
+  }
   for (let n = 0; owed > 1e-4 && n < maxSteps; n++) { const d = Math.min(h, owed); S.step(s, d); owed -= d; }
   if (document.hidden) { handleEvents(); A.onEvents(s.events); s.events.length = 0; }   // nothing draws them while hidden
 }
 // events the UI cares about (the view draws the rest)
 function handleEvents() {
   for (const e of s.events) {
-    if (e.type === 'built') { const d = BUILDINGS[e.kind]; toast(`${d.label} is built!`, 3500, 1); menuKey = ''; infoKey = ''; }
-    else if (e.type === 'level' && !e.skill) { toast(`${e.name} is fight level ${e.level}!`, 4000, 1); menuKey = ''; infoKey = ''; }   // a pet's level from a Sky Route run
-    else if (e.type === 'heat') { toast(`${ROUTES[e.route] ? ROUTES[e.route].name : 'Route'}: Heat ${e.heat} is open.`, 6000, 2); menuKey = ''; infoKey = ''; }
-    else if (e.type === 'badge') { toast(`${e.name} earned! ${RUI_BADGE(e.id)}`, 7000, 2); menuKey = ''; infoKey = ''; }
+    if (e.type === 'built') { const d = BUILDINGS[e.kind]; toast(t('ui.ev.built', {name: d.label}), 3500, 1); menuKey = ''; infoKey = ''; }
+    else if (e.type === 'level' && !e.skill) { toast(t('ui.ev.fight', {name: e.name, n: e.level}), 4000, 1); menuKey = ''; infoKey = ''; }   // a pet's level from a Sky Route run
+    else if (e.type === 'heat') { toast(t('ui.ev.heat', {name: ROUTES[e.route] ? ROUTES[e.route].name : t('ui.ev.route'), n: e.heat}), 6000, 2); menuKey = ''; infoKey = ''; }
+    else if (e.type === 'badge') { toast(t('ui.ev.badge', {name: e.name, text: RUI_BADGE(e.id)}), 7000, 2); menuKey = ''; infoKey = ''; }
     else if (e.type === 'voyage') { menuKey = ''; infoKey = ''; }
-    else if (e.type === 'ribbonBuy') { toast(`${RIBBON_STALL[e.id] ? RIBBON_STALL[e.id].name : 'Item'} bought.`); menuKey = ''; infoKey = ''; }
+    else if (e.type === 'ribbonBuy') { toast(t('ui.ev.bought', {name: RIBBON_STALL[e.id] ? RIBBON_STALL[e.id].name : t('ui.ev.item')})); menuKey = ''; infoKey = ''; }
     else if (e.type === 'level') {
       const news = unlocksOf(e.skill).filter(u => u[0] === e.lv).map(u => u[3]);
       const fl = e.fl ? farmUnlocks().filter(u => u[0] === e.fl).map(u => u[2]) : [];
-      toast(`${SKILLS[e.skill].name} level ${e.lv}!${news.length ? ' ' + news.join('. ') + '.' : ''}${e.fl ? ` Farm level ${e.fl}!${fl.length ? ' ' + fl.join('. ') + '.' : ''}` : ''}`, 6000, 2); menuKey = ''; infoKey = '';
+      toast(t('ui.ev.level', {name: SKILLS[e.skill].name, n: e.lv}) + (news.length ? ' ' + news.join('. ') + '.' : '') + (e.fl ? ' ' + t('ui.ev.farmLevel', {n: e.fl}) + (fl.length ? ' ' + fl.join('. ') + '.' : '') : ''), 6000, 2); menuKey = ''; infoKey = '';
     } else if (e.type === 'hatch' || e.type === 'release') { menuKey = ''; infoKey = ''; }
-    else if (e.type === 'tool') { toast(`New tool: ${RECIPES[e.tool + e.tier] ? RECIPES[e.tool + e.tier].name : TIERS[e.tier] + ' ' + e.tool}! ${TOOLS[e.tool].about}`, 6000, 2); menuKey = ''; infoKey = ''; }
-    else if (e.type === 'order') { menuKey = ''; infoKey = ''; if (e.done) toast(`Order done: ${ITEMS[e.done] ? ITEMS[e.done].name.toLowerCase() : 'delivered'}!`, 3000, 1); }
+    else if (e.type === 'tool') { toast(t('ui.ev.tool', {name: RECIPES[e.tool + e.tier] ? RECIPES[e.tool + e.tier].name : TIERS[e.tier] + ' ' + e.tool, about: TOOLS[e.tool].about}), 6000, 2); menuKey = ''; infoKey = ''; }
+    else if (e.type === 'order') { menuKey = ''; infoKey = ''; if (e.done) toast(t('ui.ev.order', {name: ITEMS[e.done] ? ITEMS[e.done].name.toLowerCase() : t('ui.ev.delivered')}), 3000, 1); }
     else if (e.type === 'trip') {
       menuKey = ''; infoKey = '';
-      if (e.go) toast('Up and away! The trip only moves on while the game is open.', 4000, 1);
+      if (e.go) toast(t('ui.ev.tripGo'), 4000, 1);
       else {
-        const got = Object.entries(e.loot || {}).map(([id, n]) => id === 'coins' ? n + ' coins' : id.startsWith('seed:') ? 'RARE SEED: ' + S.cropById[id.slice(5)].name : id.startsWith('egg:') ? PETS[id.slice(4)].name + ' egg' : ITEMS[id].name.toLowerCase() + ' x' + n);
-        toast(`The balloon is back from the ${EXPEDITIONS[e.to].name.toLowerCase()}: ${got.join(', ') || 'nothing this time'}.`, 9000, 2);
+        const got = Object.entries(e.loot || {}).map(([id, n]) => id === 'coins' ? t('ui.ev.lootCoins', {n}) : id.startsWith('seed:') ? t('ui.ev.lootSeed', {name: S.cropById[id.slice(5)].name}) : id.startsWith('egg:') ? t('ui.ev.lootEgg', {name: PETS[id.slice(4)].name}) : t('ui.ev.lootItem', {name: ITEMS[id].name.toLowerCase(), n}));
+        toast(t('ui.ev.tripBack', {name: EXPEDITIONS[e.to].name.toLowerCase(), list: got.join(', ') || t('ui.ev.nothing')}), 9000, 2);
       }
     }
-    else if (e.type === 'star') { toast(`${S.cropById[e.id].name}: Mastery star ${e.n}!`, 3500, 1); menuKey = ''; infoKey = ''; }
-    else if (e.type === 'mark') { toast(`${e.n} Mastery stars: ${e.text}!`, 5000, 2); menuKey = ''; infoKey = ''; }
+    else if (e.type === 'star') { toast(t('ui.ev.star', {name: S.cropById[e.id].name, n: e.n}), 3500, 1); menuKey = ''; infoKey = ''; }
+    else if (e.type === 'mark') { toast(t('ui.ev.mark', {n: e.n, text: e.text}), 5000, 2); menuKey = ''; infoKey = ''; }
     else if (e.type === 'wagon' || e.type === 'wsup' || e.type === 'contract') { menuKey = ''; infoKey = ''; }
     else if (e.type === 'arcade') arcEvent(e);
-    else if (e.type === 'new') { const en = logEntry(e.id); if (en) toast(`${en.kind === 'critter' ? 'New critter' : en.kind === 'pet' ? 'New pet' : 'New find'}: ${en.name}!`, 3000, 0); }
+    else if (e.type === 'new') { const en = logEntry(e.id); if (en) toast(t('ui.ev.new', {kind: t(en.kind === 'critter' ? 'ui.ev.newCritter' : en.kind === 'pet' ? 'ui.ev.newPet' : 'ui.ev.newFind'), name: en.name}), 3000, 0); }
   }
 }
 addEventListener('pagehide', () => save());
@@ -2519,12 +2634,12 @@ addEventListener('pageshow', e => { if (e.persisted) lastSim = Date.now(); });
 function tutTarget() {
   if (!s || s.tut >= 2 || titled || shownUI($('help'))) return null;   // wait until the welcome card is closed
   if (S.cropById[tool]) {
-    const t = S.plots(s).find(t => !t.crop); if (!t) return null;
-    const p = view.project(t.x + 1, 0.1, t.z + 1); return {x: p.x, y: p.y, text: 'EMPTY PLOT'};
+    const tl = S.plots(s).find(tl => !tl.crop); if (!tl) return null;
+    const p = view.project(tl.x + 1, 0.1, tl.z + 1); return {x: p.x, y: p.y, text: t('ui.tut.plot')};
   }
   if (menuOpen && tab === 'crops' && (dtabSel.crops || 'seeds') !== 'seeds' && !document.querySelector('[data-slot="crop:turnip"]')) { dtabSet('crops', 'seeds'); renderMenu(); }   // the first seed card lives in the SEEDS tab: switch to it
-  const [el, text] = !menuOpen ? [document.querySelector('.tab[data-tab="crops"]'), 'PLANT'] : tab !== 'crops' ? [document.querySelector('.tab[data-tab="crops"]'), 'PLANT']
-    : [document.querySelector('[data-slot="crop:turnip"]'), 'REDCAP, FREE'];
+  const [el, text] = !menuOpen ? [document.querySelector('.tab[data-tab="crops"]'), t('ui.tut.plant')] : tab !== 'crops' ? [document.querySelector('.tab[data-tab="crops"]'), t('ui.tut.plant')]
+    : [document.querySelector('[data-slot="crop:turnip"]'), t('ui.tut.redcap')];
   if (!el) return null;
   const r = el.getBoundingClientRect(), k = (window.rectZ || 1) / uiZ();   // updateTutorial divides by uiZ
   return {x: (r.left + r.width / 2) / k, y: (r.top + 2) / k, text};
@@ -2551,14 +2666,14 @@ function updateClock() {
 // One frame of work. The real loop calls tick() and the sim catches up on real time inside it; test mode calls tick(dt)
 // and the sim moves exactly dt (draw = false skips only the GPU draw, never the scene update).
 function tick(dt, draw = true, frameDt = 0) {
-  if (dt === undefined) simTick(40);   // up to 4 s of game per frame, so a catch-up never freezes the page
+  if (dt === undefined) { lastFrameAt = performance.now(); simTick(40, frameDt); }   // frame-pacing-ok: only says when the last frame ran. Up to 4 s of game per frame, so a catch-up never freezes the page
   else { vclock += dt; if (s && active) S.step(s, dt); testTimers(dt, draw); }
   updateTutorial(); updateWallet(); updateGoal(); updateClock(); updateLevelUp(); updateTabs();
   handleEvents(); A.onEvents(s.events);
   if (arcUI.on && draw) arcUI.frame(dt === undefined ? frameDt : dt);   // the cabinet runs on the game loop's snapped frame dt (one clock)
   const vdt = dt === undefined ? frameDt : Math.min(0.1, dt), bt = window.__pp && window.__pp.bt;
   if (bt && bt.on) bt.frame(vdt, draw);   // a battle (js/battle-ui.js, dev-only for now) is drawn INSTEAD of the farm: the farm draws nothing extra
-  else { syncAreas(); view.setCine(TEST && !cineForce ? null : titled ? 'title' : cinePref ? 'play' : null); const wd = draw && !(RUI && RUI.on) && !(GUI && GUI.on) && (dt !== undefined || arcUI.worldFrame()); view.render(s, selected, wd, vdt); if (wd && dt === undefined) arcUI.snapWorld(); }   // the Sky Route map covers the farm: nothing is drawn under it; the cabinet takes one picture of the farm and then the farm is not drawn while it is open (js/arcade-ui.js, arcFx)
+  else { syncAreas(); view.setCine(TEST && !cineForce ? null : titled ? 'title' : cinePref ? 'play' : null); const wd = draw && !(RUI && RUI.on) && !(GUI && GUI.on) && (dt !== undefined || arcUI.worldFrame()); view.showPlus(!titled); view.render(s, selected, wd, vdt); landTick(); if (wd && dt === undefined) arcUI.snapWorld(); }   // the Sky Route map covers the farm: nothing is drawn under it; the cabinet takes one picture of the farm and then the farm is not drawn while it is open (js/arcade-ui.js, arcFx)
 }
 // the view moves by the frame's own time (rAF timestamp snapped to the display refresh), so a pan glides evenly
 const frameClock = createFrameClock({maxDt: 0.1});
@@ -2594,12 +2709,16 @@ function frame(t) {
 }
 // test mode: the timers the real game runs with setInterval, on the virtual clock
 let goalT = 0, uiT = 0;
-function refreshUI() { if (RUI) RUI.chip(); renderMenu(); renderInfo(); updateChip(); syncSell(); syncPetStats(); syncPetTable(); syncPetTasks(); gridMore(); }
+function refreshUI() { if (RUI) RUI.chip(); renderMenu(); renderInfo(); updateChip(); syncSell(); syncPetStats(); syncPetTable(); syncPetTasks(); syncSkills(); gridMore(); }
 function testTimers(dt, last) {
   if ((goalT += dt) >= 1) { goalT = 0; payGoals(); }
   if ((uiT += dt) >= 0.2 || last) { uiT = 0; refreshUI(); }
 }
 
+// static text of index.html: data-t fills the text, data-t-title the tooltip, data-t-aria the aria-label (every key is in lang/<lang>/ui.json)
+for (const el of document.querySelectorAll('[data-t]')) el.textContent = t(el.dataset.t);
+for (const el of document.querySelectorAll('[data-t-title]')) el.title = t(el.dataset.tTitle);
+for (const el of document.querySelectorAll('[data-t-aria]')) el.setAttribute('aria-label', t(el.dataset.tAria));
 $('ver').textContent = VER_LABEL;
 Promise.all([loadSheets([...SHEETS, 'battleui8', 'battle16', 'battle32']), document.fonts.load('16px Bramble').catch(() => {}), document.fonts.load('16px "Bramble Small"').catch(() => {}), curId != null ? probe(curId) : new Set(), prepareSlot()]).then(([, , , open]) => {
   addSheet('ui8', uiSheet());
@@ -2607,10 +2726,10 @@ Promise.all([loadSheets([...SHEETS, 'battleui8', 'battle16', 'battle32']), docum
   s = load(); lastSim = Date.now(); owed = 0;
   RUI = initRouteUI({S, A, toast, secs, itemIco, itemName: id => ITEMS[id] ? ITEMS[id].name : id, save: () => save(), refresh() { menuKey = ''; infoKey = ''; },
     get s() { return s; }, get view() { return view; }});
-  if (lostSlot) { saveBlocked = true; banner('This farm could not be read from the browser storage. Reload the page to try again. Until then nothing here is saved.'); }
+  if (lostSlot) { saveBlocked = true; banner(t('ui.banner.lost')); }
   if (!agentPage && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});   // ask the browser not to clear the saved farms
-  if (s.notice && s.notice.ring) { const r = s.notice.ring; delete s.notice.ring; toast(r === 'built' ? 'Sky Route runs now start at the Battle Ring. A free one stands near the balloon.' : `Sky Route runs now start at the Battle Ring. You got ${fmt(r)} coins to build one.`, 9000, 3); save(true); }
-  if (s.notice && s.notice.dockRefund) { const n = s.notice.dockRefund; delete s.notice.dockRefund; toast(`Docks are now Fishing ponds: your ${n} coins for the docks were refunded.`, 7000, 3); save(true); }   // pri 3: shown first, milestones wait their turn
+  if (s.notice && s.notice.ring) { const r = s.notice.ring; delete s.notice.ring; toast(r === 'built' ? t('ui.notice.ringBuilt') : t('ui.notice.ringCoins', {n: fmt(r)}), 9000, 3); save(true); }
+  if (s.notice && s.notice.dockRefund) { const n = s.notice.dockRefund; delete s.notice.dockRefund; toast(t('ui.notice.dock', {n}), 7000, 3); save(true); }   // pri 3: shown first, milestones wait their turn
   view = createView(cv);
   { const q = GFX_PICKS.includes(gfxQuery) && gfxQuery !== 'auto' ? gfxQuery : null, c = ls.get('bramble.gfx.auto'); view.setGfx(q || (TEST && gfxPref() === 'auto' ? 'high' : gfxPref()), q || TEST ? 'high' : c || 'high'); }   // tests draw the same on every machine: High unless ?gfx= says otherwise
   for (const ev of ['pointerdown', 'keydown', 'wheel']) addEventListener(ev, () => view.cineTouch(), {capture: true, passive: true});   // any input (the farm, a panel, a key, the wheel) pauses the cinematic orbit and restarts its wait
@@ -2619,7 +2738,7 @@ Promise.all([loadSheets([...SHEETS, 'battleui8', 'battle16', 'battle32']), docum
   buildTabs(); setTool(null); openMenu(false);
   // sound starts on the first click, tap or key (browsers block it before); ?mute never starts it, so tests stay silent
   if (!new URLSearchParams(location.search).has('mute')) { const go = () => { removeEventListener('pointerdown', go, true); removeEventListener('keydown', go, true); A.init(); }; addEventListener('pointerdown', go, true); addEventListener('keydown', go, true); }
-  window.__pp = {get s() { return s; }, view, rt: RUI, lm: () => LM, guideOpen, get guide() { return GUI; }, guideFor, V, openMenu, dtab(d, v) { dtabSet(d, v); renderMenu(); }, setTool, get tool() { return tool; }, save, S, selB(id) { selB = id; infoKey = ''; renderInfo(); }, selA(id) { selected = id; selB = null; selP = null; infoKey = ''; renderInfo(); },
+  window.__pp = {get s() { return s; }, view, rt: RUI, lm: () => LM, guideOpen, get guide() { return GUI; }, guideFor, V, openMenu, dtab(d, v) { dtabSet(d, v); renderMenu(); }, setTool, get tool() { return tool; }, save, autosave, S, selB(id) { selB = id; infoKey = ''; renderInfo(); }, selA(id) { selected = id; selB = null; selP = null; infoKey = ''; renderInfo(); },
     cine(on) { cineForce = !!on; cinePref = !!on; return {title: titled, pref: cinePref}; },   // dev: switch the cinematic orbit on (also lets it run in a ?test page)
     get titled() { return titled; }, beginPlay,
     replace(txt) { saveBlocked = true; ls.set(KEY, txt); location.reload(); }};   // dev: load another save
@@ -2631,8 +2750,8 @@ Promise.all([loadSheets([...SHEETS, 'battleui8', 'battle16', 'battle32']), docum
     window.__pp.test = true; tick(0);
     return;
   }
-  setInterval(() => simTick(document.hidden ? 1e4 : 40), 100);
+  setInterval(() => { if (document.hidden || performance.now() - lastFrameAt > 300) simTick(document.hidden ? 1e4 : 40); }, 100);   // frame-pacing-ok: a visible page steps the sim in its frames (even steps); this only covers a hidden page or stalled frames
   setInterval(payGoals, 1000);
-  setInterval(() => { if (!(s._iso && !s._iso.has("autosave"))) save(); }, 5000); setInterval(backup, 5 * 60000); setInterval(refreshUI, 200);
+  setInterval(autosave, 60000); setInterval(backup, 5 * 60000); setInterval(refreshUI, 200);
   requestAnimationFrame(frame);
-}).catch(err => { $('err').textContent = 'Could not load the game: ' + err; $('err').style.display = 'block'; console.error(err); });
+}).catch(err => { $('err').textContent = t('ui.err.load', {err}); $('err').style.display = 'block'; console.error(err); });

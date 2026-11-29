@@ -314,6 +314,7 @@ def('dirt', 32, 32, c => {
 def('leaves', 32, 32, c => foliage(c, RAMP.leaf), {variants: 2});
 def('leavesM', 32, 32, c => foliage(c, RAMP.leafM));
 def('copperM', 16, 16, c => metal(c, RAMP.copper));
+def('goldM', 16, 16, c => metal(c, RAMP.gold));   // landmarks: gilded stone
 def('brew', 32, 32, c => { const R = ['#2a7a2c', '#3b9037', '#5fbf4a', '#8ee070', '#d4ff9c']; waterTex(c, R); for (const [x, y] of [[4, 4], [20, 12], [10, 22]]) c.rect(x, y, 2, 2, R[4]); });
 def('canvasR', 8, 8, c => { for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { const red = x < 4; const e = x % 4; c.px(x, y, red ? (e === 0 ? '#e85a48' : e === 3 ? '#9a1c24' : '#cf3a2c') : (e === 0 ? '#fff6e0' : e === 3 ? '#d8c0a0' : '#f6e4c4')); } });
 def('wicker', 16, 16, c => weave(c, ['#6e421c', '#9a6428', '#c98f3e', '#e2b060', '#f6d088']));
@@ -369,6 +370,7 @@ def('dial', 7, 7, c => {
 }, {local: true});
 def('sail', 8, 8, c => { c.fill('#f4e4c4'); for (let i = 0; i < 8; i++) { c.px(i, 0, '#a96a33'); c.px(0, i, '#a96a33'); c.px(i, 4, '#d8bc9c'); c.px(4, i, '#d8bc9c'); } c.px(2, 2, '#fff4dc'); c.px(6, 6, '#fff4dc'); });
 def('msBoard', 6, 6, c => { c.fill('#f4ecd8'); for (let i = 0; i < 6; i++) { c.px(i, 0, '#fff8e8'); c.px(0, i, '#fff8e8'); c.px(i, 5, '#d8c8a8'); c.px(5, i, '#d8c8a8'); } c.px(2, 2, '#ece0c4'); c.px(3, 3, '#ece0c4'); }, {local: true});   // mastery sign face: blank parchment
+def('clockF', 6, 6, c => grid(c, ['dddddd', 'dwwgwd', 'dwwdwd', 'dwddwd', 'dwwwwd', 'dddddd'], {d: '#241e22', w: '#f4ecd8', g: '#e0a830'}), {local: true});   // clock tower face: a dark rim, a gold 12, two hands
 
 // ---------- the atlas and the colour table ----------
 let ATLAS = null;
@@ -945,16 +947,6 @@ const MODELS = {
     for (const x of [1, 6]) k.box('beam', x, 0, 2, 1, 8, 1);                   // back legs run up into the backrest
     k.box('planks', 0, 3, 2, 8, 1, 4); k.box('planks', 0, 5, 2, 8, 1, 1); k.box('planks', 0, 7, 2, 8, 1, 1);
   }},
-  statue: {h: 13, make(k) {   // a marble cat sitting on a two-step plinth: haunches, an upright chest, two front legs, a head with pointed ears, eyes and nose, a tail curling up
-    k.box('stone', 0, 0, 0, 8, 1, 8); k.box('stone', 1, 1, 1, 6, 1, 6); k.box('marble', 1, 2, 1, 6, 1, 6);   // plinth
-    k.box('marble', 2, 3, 1, 4, 3, 4);                                                       // haunches
-    k.box('marble', 3, 3, 4, 2, 5, 2); k.box('marbleL', 3, 3, 6, 2, 3, 1);                   // chest and a lighter bib
-    k.box('marbleL', 2, 3, 5, 1, 3, 1); k.box('marbleL', 5, 3, 5, 1, 3, 1); k.box('marble', 2, 3, 6, 1, 1, 1); k.box('marble', 5, 3, 6, 1, 1, 1);   // front legs and paws
-    k.box('marble', 2, 8, 3, 4, 3, 4);                                                       // head
-    k.box('marble', 2, 11, 4, 1, 2, 2); k.box('marble', 5, 11, 4, 1, 2, 2); k.box('pink', 2, 11, 6, 1, 1, 1); k.box('pink', 5, 11, 6, 1, 1, 1);   // pointed ears, pink in front
-    k.box('dark', 2, 9, 7, 1, 1, 1); k.box('dark', 5, 9, 7, 1, 1, 1); k.box('pink', 3, 8, 7, 2, 1, 1);   // eyes and nose
-    k.box('marble', 6, 3, 1, 1, 1, 4); k.box('marble', 6, 4, 1, 1, 3, 1); k.box('marbleL', 6, 7, 1, 1, 1, 1);   // the tail along the side, then up
-  }},
   pond: {h: 6, make(k) {   // a stone rim of mixed heights with a dirt bank, water with two lily pads (one flowering, one with a frog), reeds with cattail heads
     k.cyl('dirt', 8, 0, 8, 7.4, 7.4, 1, 14);                                                   // the bank under the stones
     for (let i = 0; i < 14; i++) { const a = i / 14 * Math.PI * 2, tall = i % 4 === 1; k.rbox('cobble', R(8 + Math.cos(a) * 6.5), tall ? 1.5 : 1, R(8 + Math.sin(a) * 6.5), 3, tall ? 3 : 2, 3, 0, -a); }
@@ -1002,30 +994,33 @@ const MODELS = {
     for (const [x, y, w] of [[0, 9, 4], [12, 9, 4], [3, 10, 3], [10, 10, 3], [5, 11, 6]]) k.box('leaves', x, y, 2, w, 1, 4);
     for (const [x, y, z, t] of [[0, 3, 5, 'pink'], [2, 6, 2, 'white'], [14, 4, 2, 'pink'], [15, 7, 5, 'gold'], [3, 10, 6, 'white'], [11, 10, 2, 'pink'], [7, 12, 6, 'gold'], [5, 11, 2, 'pink'], [9, 11, 6, 'white']]) k.box(t, x, y, z, 1, 1, 1);
   }},
-  fountain: {h: 16, make(k) {
-    for (let i = 0; i < 20; i++) { const a = i / 20 * Math.PI * 2; k.rbox('cobble', 8 + Math.cos(a) * 6.6, 1.5, 8 + Math.sin(a) * 6.6, 2, 3, 3.4, 0, -a); }   // the basin wall
-    k.cyl('cobble', 8, 0, 8, 6, 6, 1); k.cyl('water', 8, 1, 8, 6, 6, 1);
-    k.cyl('marble', 8, 2, 8, 2.5, 3, 3);                                                    // pedestal
-    k.cyl('marble', 8, 5, 8, 5, 2.5, 1); k.cyl('water', 8, 6, 8, 4, 4, 1);                  // upper bowl and its water
-    k.cyl('marble', 8, 7, 8, 1, 1.5, 3); k.box('white', 7, 10, 7, 2, 1, 2); k.box('spray', 7, 11, 7, 2, 2, 2);   // spout and the jet
-    for (const [x, z] of [[3, 7], [12, 7], [7, 3], [7, 12]]) k.box('spray', x, 2, z, 1, 3, 1);   // water falling from the bowl
+  statue: {h: 13, make(k) { catStatue(k, 0, 0, 0, 'marble', 'marbleL', 'stone'); }},
+  fountain: {h: 16, make(k) { fountainOf(k, 'marble'); }},
+  windmill: {h: 22, make(k) { windmillOf(k, 'plaster'); }},
+  // landmarks (data.js LANDMARKS): the gilded versions and three new pieces
+  gold_cat: {h: 13, make(k) { catStatue(k, 0, 0, 0, 'goldM', 'gold', 'stone'); }},
+  gold_fountain: {h: 16, make(k) { fountainOf(k, 'goldM'); }},
+  gold_windmill: {h: 22, make(k) { windmillOf(k, 'goldM'); }},
+  scarecrow: {h: 20, make(k) {   // a stake on a stone foot, a blue patched shirt with straw sleeves, a sack head with a face, a golden hat
+    k.box('stone', 2, 0, 2, 4, 1, 4); k.box('beamH', 3, 1, 3, 2, 10, 2);                   // foot and stake
+    k.box('pinB', 2, 5, 2, 4, 6, 3); k.box('red', 3, 7, 5, 2, 2, 1);                        // shirt and a red patch
+    k.box('pinB', 0, 9, 3, 2, 2, 2); k.box('pinB', 6, 9, 3, 2, 2, 2);                       // sleeves
+    k.box('straw', 0, 7, 3, 2, 2, 2); k.box('straw', 6, 7, 3, 2, 2, 2);                     // straw poking out
+    k.box('burlap', 1, 11, 1, 6, 5, 6); k.box('dark', 2, 13, 7, 1, 1, 1); k.box('dark', 5, 13, 7, 1, 1, 1); k.box('pink', 3, 12, 7, 2, 1, 1);   // sack head, eyes, nose
+    k.box('dark', 2, 11, 7, 4, 1, 1);                                                       // stitched mouth
+    k.box('gold', 0, 16, 0, 8, 1, 8); k.box('red', 2, 17, 2, 4, 1, 4); k.box('goldM', 2, 18, 2, 4, 2, 4);   // hat: brim, red band, crown
   }},
-  windmill: {h: 22, make(k) {
-    k.cyl('stone', 8, 0, 8, 6.5, 6.5, 3);                                                   // foundation
-    k.cyl('plaster', 8, 3, 8, 4.5, 5.5, 10);                                                // tower
-    k.cyl('roofR', 8, 13, 8, 1, 5.5, 5);                                                    // cap
-    k.box('door', 6, 3, 12, 4, 6, 2); k.box('trim', 5, 3, 12, 1, 7, 2); k.box('trim', 10, 3, 12, 1, 7, 2); k.box('trim', 6, 9, 12, 4, 1, 2);
-    k.box('glass', 6, 10, 12, 3, 4, 2); k.box('trim', 5, 9, 12, 5, 1, 2);
-    k.box('beam', 7, 13, 13, 2, 2, 2);                                                      // the axle
-    k.anim.push(['sails', g => {   // built round the hub (0, 0), the mesh sits on the hub and turns
-      g.hub = [8, 14, 15];
-      for (let i = 0; i < 4; i++) {
-        const a = i * Math.PI / 2;
-        g.add('beam', new THREE.BoxGeometry(1 * S8, 9 * S8, 1 * S8).translate(0, 5.5 * S8, 0).rotateZ(a));
-        g.add('sail', new THREE.BoxGeometry(3 * S8, 6 * S8, 1 * S8).translate(2 * S8, 5 * S8, 0).rotateZ(a));
-      }
-      g.add('beam', new THREE.BoxGeometry(2 * S8, 2 * S8, 2 * S8));
-    }]);
+  clocktower: {h: 28, make(k) {   // a stone foot, a plaster shaft with a clock face on all four sides, a blue pyramid roof and a gold spire
+    k.box('stone', 0, 0, 0, 8, 2, 8); k.box('plaster', 1, 2, 1, 6, 18, 6);
+    k.box('trim', 1, 10, 1, 6, 1, 6); k.box('trim', 1, 19, 1, 6, 1, 6);                     // two light bands
+    k.box('clockF', 1, 12, 7, 6, 6, 1); k.box('clockF', 1, 12, 0, 6, 6, 1); k.box('clockF', 7, 12, 1, 1, 6, 6); k.box('clockF', 0, 12, 1, 1, 6, 6);
+    k.cyl('roofB', 4, 20, 4, 0.8, 5.2, 5); k.box('gold', 3, 25, 3, 2, 3, 2);
+  }},
+  monument: {h: 29, make(k) {   // three stone steps with a gold post at each corner, a marble pillar, and a gold cat on top
+    k.box('stone', 1, 0, 1, 14, 1, 14); k.box('stone', 2, 1, 2, 12, 1, 12); k.box('cobble', 3, 2, 3, 10, 1, 10);
+    for (const [x, z] of [[3, 3], [11, 3], [3, 11], [11, 11]]) k.box('goldM', x, 3, z, 2, 3, 2);
+    k.box('marbleL', 5, 3, 5, 6, 1, 6); k.box('marble', 6, 4, 6, 4, 13, 4); k.box('marbleL', 5, 17, 5, 6, 1, 6);
+    catStatue(k, 4, 15, 4, 'goldM', 'gold', 'goldM', true);
   }},
   gazebo: {h: 20, make(k) {   // open sides: deck, six posts, a low rail, a stepped pagoda roof
     k.box('planks', 1, 0, 1, 14, 1, 14); k.box('planksD', 6, 0, 15, 4, 1, 1);
@@ -1053,6 +1048,42 @@ function mastSign(k, frame, cap) {   // 1x1 mastery sign: a foot, a post, a fram
   k.box(frame, 0, 3, 2, 8, 8, 1);                      // the board frame
   k.box('msBoard', 1, 4, 3, 6, 6, 1);                  // BOARD FACE: blank flat square, front face at z = 4 px; the plant icon goes here
   k.box(cap, 0, 11, 2, 8, 1, 2);                       // the cap
+}
+function catStatue(k, ox, oy, oz, M, ML, PL, bare) {   // a marble cat sitting on a two-step plinth: haunches, an upright chest, two front legs, a head with pointed ears, eyes and nose, a tail curling up
+  const b = (t, x, y, z, w, h, d) => k.box(t, x + ox, y + oy, z + oz, w, h, d);   // M the body, ML its light parts, PL the plinth steps (bare: no plinth, the cat sits at oy + 3)
+  if (!bare) { b(PL, 0, 0, 0, 8, 1, 8); b(PL, 1, 1, 1, 6, 1, 6); b(M, 1, 2, 1, 6, 1, 6); }   // plinth
+  b(M, 2, 3, 1, 4, 3, 4);                                                       // haunches
+  b(M, 3, 3, 4, 2, 5, 2); b(ML, 3, 3, 6, 2, 3, 1);                   // chest and a lighter bib
+  b(ML, 2, 3, 5, 1, 3, 1); b(ML, 5, 3, 5, 1, 3, 1); b(M, 2, 3, 6, 1, 1, 1); b(M, 5, 3, 6, 1, 1, 1);   // front legs and paws
+  b(M, 2, 8, 3, 4, 3, 4);                                                       // head
+  b(M, 2, 11, 4, 1, 2, 2); b(M, 5, 11, 4, 1, 2, 2); b('pink', 2, 11, 6, 1, 1, 1); b('pink', 5, 11, 6, 1, 1, 1);   // pointed ears, pink in front
+  b('dark', 2, 9, 7, 1, 1, 1); b('dark', 5, 9, 7, 1, 1, 1); b('pink', 3, 8, 7, 2, 1, 1);   // eyes and nose
+  b(M, 6, 3, 1, 1, 1, 4); b(M, 6, 4, 1, 1, 3, 1); b(ML, 6, 7, 1, 1, 1, 1);   // the tail along the side, then up
+}
+function fountainOf(k, M) {   // M = the stone of the pedestal and bowl
+  for (let i = 0; i < 20; i++) { const a = i / 20 * Math.PI * 2; k.rbox('cobble', 8 + Math.cos(a) * 6.6, 1.5, 8 + Math.sin(a) * 6.6, 2, 3, 3.4, 0, -a); }   // the basin wall
+  k.cyl('cobble', 8, 0, 8, 6, 6, 1); k.cyl('water', 8, 1, 8, 6, 6, 1);
+  k.cyl(M, 8, 2, 8, 2.5, 3, 3);                                                    // pedestal
+  k.cyl(M, 8, 5, 8, 5, 2.5, 1); k.cyl('water', 8, 6, 8, 4, 4, 1);                  // upper bowl and its water
+  k.cyl(M, 8, 7, 8, 1, 1.5, 3); k.box('white', 7, 10, 7, 2, 1, 2); k.box('spray', 7, 11, 7, 2, 2, 2);   // spout and the jet
+  for (const [x, z] of [[3, 7], [12, 7], [7, 3], [7, 12]]) k.box('spray', x, 2, z, 1, 3, 1);   // water falling from the bowl
+}
+function windmillOf(k, T) {   // T = the tower
+  k.cyl('stone', 8, 0, 8, 6.5, 6.5, 3);                                                   // foundation
+  k.cyl(T, 8, 3, 8, 4.5, 5.5, 10);                                                // tower
+  k.cyl('roofR', 8, 13, 8, 1, 5.5, 5);                                                    // cap
+  k.box('door', 6, 3, 12, 4, 6, 2); k.box('trim', 5, 3, 12, 1, 7, 2); k.box('trim', 10, 3, 12, 1, 7, 2); k.box('trim', 6, 9, 12, 4, 1, 2);
+  k.box('glass', 6, 10, 12, 3, 4, 2); k.box('trim', 5, 9, 12, 5, 1, 2);
+  k.box('beam', 7, 13, 13, 2, 2, 2);                                                      // the axle
+  k.anim.push(['sails', g => {   // built round the hub (0, 0), the mesh sits on the hub and turns
+    g.hub = [8, 14, 15];
+    for (let i = 0; i < 4; i++) {
+      const a = i * Math.PI / 2;
+      g.add('beam', new THREE.BoxGeometry(1 * S8, 9 * S8, 1 * S8).translate(0, 5.5 * S8, 0).rotateZ(a));
+      g.add('sail', new THREE.BoxGeometry(3 * S8, 6 * S8, 1 * S8).translate(2 * S8, 5 * S8, 0).rotateZ(a));
+    }
+    g.add('beam', new THREE.BoxGeometry(2 * S8, 2 * S8, 2 * S8));
+  }]);
 }
 function octagon(cx, y, cz, r) {   // a flat 8-sided disc facing up, flat edges toward the axes (the sundial face)
   const pos = [], P = i => { const a = Math.PI / 8 + i * Math.PI / 4; return [(cx + Math.cos(a) * r) * S8, y * S8, (cz + Math.sin(a) * r) * S8]; };

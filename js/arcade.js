@@ -12,11 +12,12 @@
 //   Prize Counter pack n), packs [3 names], kits [item ids] (the starting-kit choice), removable(c) -> item ids a shop can remove,
 //   newFloor(c, rand) -> g (plain JSON), act(g, c, what, arg, rand) -> bool, step(g, c, dt, rand), score(g), done(g),
 //   draw(ctx, g, c, info, K) (the canvas view; K is the drawing kit from arcade-ui.js).
-//   Optional: won(g) -> bool (its own win rule instead of score >= target), stale(g) -> bool (a floor saved by an older version restarts, no charge), size [w, h] (its canvas, default 160 x 120), scoreWin: false (the screens do not show a score target).
+//   Optional: draftRemove: true (the draft also offers one free removal, act 'remove' with an id from removable(c); Seed Reels), won(g) -> bool (its own win rule instead of score >= target), bonusChips(g) -> n (chips a cleared floor pays on top of the score's, Pebble Drop: 1 per 2 pebbles left), stale(g) -> bool (a floor saved by an older version restarts, no charge), size [w, h] (its canvas, default 160 x 120), scoreWin: false (the screens do not show a score target).
 //   Presentation (optional, never read by the rules): juice(g, c, info, K) spawns sounds/pops/particles from state changes each frame,
 //   busy(g) -> bool (an animation plays: a tap on the screen then plays it at 3x), g.ts (time scale the UI sets: 0 hit-stop, 0.4 slow-mo,
 //   3 fast) that step() multiplies its animation clocks by. info = {now, cost, v (per-floor view scratch), fx (effects), dt}.
 // c (the run context) = {floor, target, heat, bosses: [ids on this floor], items: [ids taken], removed: [ids removed], packs: {n: bool}}.
+import {t} from './text.js';
 import * as peg from './arcade-peg.js';
 import * as reels from './arcade-reels.js';
 import * as cards from './arcade-cards.js';
@@ -27,29 +28,31 @@ export const ARCADE = {
   cost: {base: 20, grow: 1.12},   // coins per run = round(20 * 1.12 ^ Farm level)
   floors: 8, hearts: 1, chipStep: 0.1, chipCap: 5, shops: [3, 6], offers: 3, shopItems: 3, removeCost: 3, rerollCost: 2, bossTickets: 5,
   rar: {common: 70, rare: 25, legendary: 5}, price: {common: 3, rare: 6, legendary: 10},
-  heatMax: 5, heat: {target: 0.15, coin: 0.1, boss: 0.1},   // per Heat level h: floor targets x(1 + 0.15h) (linear; the old squared +15% made Heat 5 about 3x), the boss floor x(1 + 0.15 * boss * h), coin prizes +10%
-  pay: [0, 0, 0.2, 0.3, 0.35, 0.4, 0.5, 0.55, 3],         // coins as a multiple of the run cost, by the number of floors cleared (8 = full clear)
+  heatMax: 5, heat: {target: 0.15, coin: 0.03, boss: 0.1},   // per Heat level h: floor targets x(1 + 0.15h) (linear; the old squared +15% made Heat 5 about 3x), the boss floor x(1 + 0.15 * boss * h), coin prizes +10%
+  pay: [0, 0, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 1.0],        // the default table (every cabinet now has its own): coins as a multiple of the run cost, by the number of floors cleared (8 = full clear)
 };
 // What a full clear gives for good (first time): the old arcade bonuses, read by sim.js.
 export const ARCADE_BONUS = {
-  cab_drop: {text: 'Luck +0.2 on every plot', luck: 0.2, part: 'Pebble Drop', goal: 'clear all 8 floors'},
-  cab_reels: {text: 'Harvest coins +5%', coin: 0.05, part: 'Seed Reels', goal: 'clear all 8 floors'},
-  cab_hilo: {text: 'Pet XP +10%', xp: 0.1, part: 'High or Low', goal: 'clear all 8 floors'},
+  cab_drop: {luck: 0.2},
+  cab_reels: {coin: 0.05},
+  cab_hilo: {xp: 0.1},
 };
+for (const [c, b] of Object.entries(ARCADE_BONUS)) { b.text = t(`arcade.bonus.${c}.text`); b.part = t(`arcade.cab.${c}`); b.goal = t('arcade.bonus.goal'); }
 // The Prize Counter: tickets buy these for good. Shared ones first, then 3 charm packs and a starting kit per cabinet.
 export const PRIZES = [
-  {id: 'chips', name: 'Head start', text: 'Start every run with 3 chips.', cost: 15},
-  {id: 'reroll', name: 'Lucky start', text: 'One more free reroll in every run.', cost: 20},
-  {id: 'shop', name: 'Bigger shops', text: 'One more item in every shop.', cost: 30},
-  {id: 'pouch', name: 'Charm pouch', text: 'Start every run with a random common charm.', cost: 40},
-  {id: 'jar', name: 'Ticket jar', text: '25% more tickets.', cost: 50},
-  {id: 'haggle', name: 'Haggler', text: 'Shop items cost 1 chip less.', cost: 60},
-  {id: 'heart', name: 'Spare heart', text: 'Start every run with one more heart.', cost: 120},
+  {id: 'chips', cost: 15},
+  {id: 'reroll', cost: 20},
+  {id: 'shop', cost: 30},
+  {id: 'pouch', cost: 40},
+  {id: 'jar', cost: 50},
+  {id: 'haggle', cost: 60},
+  {id: 'heart', cost: 120},
 ];
+for (const p of PRIZES) { p.name = t(`arcade.prize.${p.id}.name`); p.text = t(`arcade.prize.${p.id}.text`); }
 for (const c of CABS) {
   const m = CAB[c];
-  [8, 25, 60].forEach((cost, i) => PRIZES.push({id: `pack${i + 1}_${c}`, cab: c, pack: i + 1, name: `${m.packs[i]} pack`, text: `Adds new charms to ${m.name}.`, cost}));
-  PRIZES.push({id: `kit_${c}`, cab: c, name: 'Starting kit', text: `Pick one of three strong charms at the start of every ${m.name} run.`, cost: 15});
+  [8, 25, 60].forEach((cost, i) => PRIZES.push({id: `pack${i + 1}_${c}`, cab: c, pack: i + 1, name: t('arcade.prize.pack.name', {pack: m.packs[i]}), text: t('arcade.prize.pack.text', {cab: m.name}), cost}));
+  PRIZES.push({id: `kit_${c}`, cab: c, name: t('arcade.prize.kit.name'), text: t('arcade.prize.kit.text', {cab: m.name}), cost: 15});
 }
 export const prizeById = Object.fromEntries(PRIZES.map(p => [p.id, p]));
 
@@ -79,7 +82,7 @@ export function normalizeArcade(raw) {   // a loaded save: keep what is valid, d
   const cm = A.run && CAB[A.run.cab];
   if (cm && cm.stale && cm.stale(A.run.g) && (A.run.phase === 'floor' || A.run.phase === 'floorend')) {   // a floor saved by an older version of its game: a new floor, no charge, no heart lost
     let sd = A.run.floor * 131 + A.run.heat * 7 + 1; const rnd = () => { sd = (Math.imul(sd, 1664525) + 1013904223) >>> 0; return sd / 4294967296; };
-    A.run.g = cm.newFloor(ctxOf(A.run), rnd);
+    A.run.target = Math.round(targetOf(A.run.cab, A.run.floor, A.run.heat)); A.run.g = cm.newFloor(ctxOf(A.run), rnd);   // the par may have changed with the new rules too
   }
   return A;
 }
@@ -138,7 +141,7 @@ function floorEnd(A, run, ev) {
   const m = CAB[run.cab], score = Math.floor(m.score(run.g)), t = run.target, ok = m.won ? m.won(run.g) : score >= t;   // a cabinet may have its own win rule (Pebble Drop: every target peg cleared); then `target` is only the par that chips are paid against
   const res = run.res = {ok, score, target: t, chips: 0, tickets: 0};
   if (ok) {
-    res.chips = Math.min(ARCADE.chipCap, Math.max(0, Math.floor((score / t - 1) / ARCADE.chipStep + 1e-9))); run.chips += res.chips;
+    res.chips = Math.min(ARCADE.chipCap, Math.max(0, Math.floor((score / t - 1) / ARCADE.chipStep + 1e-9))) + (m.bonusChips ? m.bonusChips(run.g) : 0); run.chips += res.chips;
     res.tickets = Math.round((1 + (run.floor === ARCADE.floors ? ARCADE.bossTickets : 0)) * (run.jar ? 1.25 : 1)); A.tickets += res.tickets; run.tickets += res.tickets;
     run.cleared = Math.max(run.cleared, run.floor);
   } else run.hearts--;
@@ -185,6 +188,10 @@ export function act(A, what, arg, rand) {
       if (what === 'reroll') {
         if (run.rerolls > 0) run.rerolls--; else if (run.chips >= ARCADE.rerollCost) run.chips -= ARCADE.rerollCost; else return null;
         run.offers = drawOffers(A, run, rand, offerCount(run)); return ev;
+      }
+      if (what === 'remove' && m.draftRemove && m.removable(ctxOf(run)).includes(arg)) {   // a cabinet with `draftRemove`: the draft also offers one free removal from its bag
+        const i = run.items.indexOf(arg); if (i >= 0) run.items.splice(i, 1); else run.removed.push(arg);
+        afterDraft(A, run, rand); return ev;
       }
       if (what === 'pick' && run.offers[arg]) take(run, run.offers[arg]); else if (what !== 'skip') return null;
       afterDraft(A, run, rand); return ev;

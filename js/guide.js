@@ -6,6 +6,7 @@
 import {iconCanvas} from './view.js';
 import {UNLOCKS, FARMER, PETS} from './data.js';
 import {CHAPTERS, ENTRIES, BY_ID, PLATES, unlockName} from './guide-data.js';
+import {t} from './text.js';   // the book's own words: lang/<lang>/guide.json (guide.*)
 
 const SRC = new URL(import.meta.url).search;   // the ?v= tag of this release
 const BOOK = ['ui8', 8, 11, 0], LOCK = ['ui8', 8, 0, 0], STAR = ['ui8', 8, 7, 0];
@@ -31,7 +32,7 @@ export function initGuide(ctx) {
   // ---- the page sequence: cover, contents, then per chapter its page(s) and the page(s) of every open entry ----
   // A text that does not fit one page flows on to the next page ("title (2)"), cut between blocks: a picture, a paragraph, a table row or a fact
   // line is never cut. Pages are laid out by measuring a hidden page of the real size (so the numbers follow the screen: phone, desktop, resize).
-  let M = null, mg = null, room = 300, sizeKey = '', gid = 0;
+  let M = null, mg = null, room = 300, roomH = 999, sizeKey = '', gid = 0;
   const PW = 144, PH = 96;   // every plate is 144 x 96 (tools/claude_guide_plates.cjs)
   const num = {c: {}, e: {}};
   const row = (G, r) => `<div class="gr"><div class="ga">${ico(r.art || BOOK)}</div><div><b>${esc(r.name)}</b>${mdLink(G, r.text)}</div></div>`;
@@ -47,7 +48,7 @@ export function initGuide(ctx) {
       else if (b.rows && b.rows.length) { const id = ++gid; b.rows.forEach((r, i) => A.push({pre: i ? '' : pre, grp: id, open: '<div class="grows">', close: '</div>', html: row(G, r)})); pre = ''; }
     }
     const see = (e.see || []).filter(id => BY_ID[id] && open_(G, BY_ID[id]));
-    if (see.length) A.push({html: `<h4>SEE ALSO</h4><div class="gsee">` + see.map(id => `<button class="gchip" data-gl="${id}">${esc(BY_ID[id].title.toUpperCase())}</button>`).join('') + '</div>'});
+    if (see.length) A.push({html: `<h4>${t('guide.seealso')}</h4><div class="gsee">` + see.map(id => `<button class="gchip" data-gl="${id}">${esc(BY_ID[id].title.toUpperCase())}</button>`).join('') + '</div>'});
     return A;
   }
   // fill pages from atoms: head = html of the first page, cont(n) = the top of page n; returns one html string per page
@@ -71,22 +72,22 @@ export function initGuide(ctx) {
     const G = g(); pages = [{t: 'cover'}];
     root.classList.toggle('one', isOne());
     M = document.createElement('div'); M.className = 'gpage L'; M.style.cssText = `position:absolute;left:0;top:0;width:${L.offsetWidth}px;height:${L.offsetHeight}px;visibility:hidden;pointer-events:none`;
-    M.innerHTML = '<div class="gin"></div><div class="gno">0</div>'; spread.appendChild(M); mg = M.firstChild; room = mg.clientWidth - 48; sizeKey = sizeNow();
+    M.innerHTML = '<div class="gin"></div><div class="gno">0</div>'; spread.appendChild(M); mg = M.firstChild; room = mg.clientWidth - 48; roomH = mg.clientHeight; sizeKey = sizeNow();
     const add = (meta, htmls) => htmls.forEach((html, part) => pages.push({...meta, html, part}));
     const crumb = (id, name) => `<button class="gcrumb" data-gt="${id}">${esc(name)}</button>`;
     const toc = CHAPTERS.map(c => { const es = ENTRIES.filter(e => e.ch === c.id), op = es.filter(e => open_(G, e));
       c.open = op.length > 0; c.lvl = Math.min(...es.map(lvlOf)); return c; });
-    add({t: 'toc'}, paginate('<h1>CONTENTS</h1>', n => `<div class="gcont">CONTENTS (${n})</div>`, toc.map(c => ({html: c.open
+    add({t: 'toc'}, paginate(`<h1>${t('guide.contents')}</h1>`, n => `<div class="gcont">${esc(t('guide.cont', {title: t('guide.contents'), n}))}</div>`, toc.map(c => ({html: c.open
       ? `<button class="gtoc" data-gt="${c.id}">${ico(c.art)}<span>${esc(c.name.toUpperCase())}</span><span class="n">{{c:${c.id}}}</span></button>`
-      : `<div class="gtoc lk">${ico(LOCK)}<span>???</span><span class="n">LV ${c.lvl}</span></div>`}))));
+      : `<div class="gtoc lk">${ico(LOCK)}<span>???</span><span class="n">${esc(t('guide.lv', {n: c.lvl}))}</span></div>`}))));
     for (const c of CHAPTERS) {
       const es = ENTRIES.filter(e => e.ch === c.id), op = es.filter(e => open_(G, e));
-      if (!op.length) { pages.push({t: 'chapter', ch: c.id, locked: true, part: 0, html: `<div class="gcrumb">CHAPTER</div><h1>???</h1><div class="glock">${ico(LOCK, 2, true)}<p>This chapter opens at Farm level ${c.lvl}.</p></div>`}); continue; }
-      add({t: 'chapter', ch: c.id}, paginate(`<div class="gcrumb">CHAPTER</div><h1>${ico(c.art, 2)}<span>${esc(c.name)}</span></h1>`, n => `<div class="gcrumb">CHAPTER</div><div class="gcont">${esc(c.name)} (${n})</div>`,
+      if (!op.length) { pages.push({t: 'chapter', ch: c.id, locked: true, part: 0, html: `<div class="gcrumb">${t('guide.chapter')}</div><h1>???</h1><div class="glock">${ico(LOCK, 2, true)}<p>${esc(t('guide.chapter.locked', {n: c.lvl}))}</p></div>`}); continue; }
+      add({t: 'chapter', ch: c.id}, paginate(`<div class="gcrumb">${t('guide.chapter')}</div><h1>${ico(c.art, 2)}<span>${esc(c.name)}</span></h1>`, n => `<div class="gcrumb">${t('guide.chapter')}</div><div class="gcont">${esc(t('guide.cont', {title: c.name, n}))}</div>`,
         es.map(e => ({html: open_(G, e) ? `<button class="gtoc" data-gl="${e.id}">${ico(e.art)}<span>${esc(e.title.toUpperCase())}</span><span class="n">{{e:${e.id}}}</span></button>`
-          : `<div class="gtoc lk">${ico(LOCK)}<span>???</span><span class="n">FARM LV ${lvlOf(e)}</span></div>`}))));
+          : `<div class="gtoc lk">${ico(LOCK)}<span>???</span><span class="n">${esc(t('guide.farmlv', {n: lvlOf(e)}))}</span></div>`}))));
       for (const e of op) add({t: 'entry', ch: c.id, e}, paginate(`${crumb(c.id, c.name.toUpperCase())}<h1>${ico(e.art)}<span>${esc(e.title)}</span></h1>`,
-        n => `${crumb(c.id, c.name.toUpperCase())}<div class="gcont">${esc(e.title)} (${n})</div>`, atomsOf(G, e)));
+        n => `${crumb(c.id, c.name.toUpperCase())}<div class="gcont">${esc(t('guide.cont', {title: e.title, n}))}</div>`, atomsOf(G, e)));
     }
     M.remove(); M = mg = null;
     pages.forEach((p, i) => { p.n = i; if (p.part === 0) { if (p.t === 'chapter') num.c[p.ch] = i; else if (p.t === 'entry') num.e[p.e.id] = i; } });
@@ -102,7 +103,7 @@ export function initGuide(ctx) {
     const e = BY_ID[id]; if (!e) return label || id;
     return `<button class="gl" data-gl="${id}">${open_(G, e) ? (label || esc(e.title)) : '???'}</button>`; });
   const fig = p => {
-    if (p.plate) { if (!PLATES.has(p.plate)) return ''; const k = PW * 2 <= room ? 2 : 1;
+    if (p.plate) { if (!PLATES.has(p.plate)) return ''; const k = PW * 2 <= room && PH * 2 + 140 <= roomH ? 2 : 1;   // big only when the page is wide and tall enough (a landscape phone page is about 200px tall)
       return `<figure class="gfig"><div class="gfr"><img class="gplate" data-plate="${p.plate}" alt="" style="width:${PW * k}px;height:${PH * k}px" src="guide/${p.plate}.png${SRC}"></div><figcaption>${esc(p.cap)}</figcaption></figure>`; }
     const arts = (p.sp || []).filter(Boolean); if (!arts.length) return '';
     return `<figure class="gfig"><div class="gfr gsp">${arts.map(a => ico(a, 2, true)).join('')}</div><figcaption>${esc(p.cap)}</figcaption></figure>`;
@@ -116,19 +117,19 @@ export function initGuide(ctx) {
   function pageHtml(p) {
     if (!p) return '<div class="gin"></div>';
     if (p.t === 'cover') {
-      return `<div class="gin gcover"><div class="gcv">${ico(BOOK, 4, true)}<h1>PET PATCH</h1><div class="gsub">THE GUIDE</div><div class="gsp2">${[FARMER.art, PETS.frog.art, PETS.raccoon.art].map(a => ico(a, 2, true)).join('')}</div>` +
-        `<p>Everything about the farm, in one book.</p></div></div>`;
+      return `<div class="gin gcover"><div class="gcv">${ico(BOOK, 4, true)}<h1>${t('guide.cover.title')}</h1><div class="gsub">${t('guide.cover.sub')}</div><div class="gsp2">${[FARMER.art, PETS.frog.art, PETS.raccoon.art].map(a => ico(a, 2, true)).join('')}</div>` +
+        `<p>${esc(t('guide.cover.tagline'))}</p></div></div>`;
     }
     return `<div class="gin">${fill(p.html)}</div><div class="gno">${p.n}</div>`;
   }
 
   // ---- the shell, built once ----
   function shell() {
-    root = document.createElement('div'); root.id = 'guide'; root.setAttribute('role', 'dialog'); root.setAttribute('aria-label', 'Guide');
-    root.innerHTML = `<div class="gbook"><div class="ghead"><button class="tbtn" data-g="back"><span>BACK</span></button><button class="tbtn" data-g="toc"><span>CONTENTS</span></button>` +
-      `<span class="gttl">${ico(BOOK)}GUIDE</span><button class="xbtn" data-g="close" aria-label="Close">X</button></div>` +
+    root = document.createElement('div'); root.id = 'guide'; root.setAttribute('role', 'dialog'); root.setAttribute('aria-label', t('guide.aria'));
+    root.innerHTML = `<div class="gbook"><div class="ghead"><button class="tbtn" data-g="back"><span>${t('guide.back')}</span></button><button class="tbtn" data-g="toc"><span>${t('guide.contents')}</span></button>` +
+      `<span class="gttl">${ico(BOOK)}${t('guide.title')}</span><button class="xbtn" data-g="close" aria-label="${esc(t('guide.close'))}">X</button></div>` +
       `<div class="gtabs"></div><div class="gspread"><div class="gpage L"></div><div class="gspine"></div><div class="gpage R"></div></div>` +
-      `<div class="gfoot"><button class="tbtn" data-g="prev"><span>PREV</span></button><span class="gpg"></span><button class="tbtn" data-g="next"><span>NEXT</span></button></div></div>`;
+      `<div class="gfoot"><button class="tbtn" data-g="prev"><span>${t('guide.prev')}</span></button><span class="gpg"></span><button class="tbtn" data-g="next"><span>${t('guide.next')}</span></button></div></div>`;
     document.body.appendChild(root);
     L = root.querySelector('.L'); R = root.querySelector('.R'); spread = root.querySelector('.gspread'); tabsEl = root.querySelector('.gtabs');
     root.addEventListener('click', e => {
@@ -151,13 +152,13 @@ export function initGuide(ctx) {
       if (im.complete && !im.naturalWidth) im.closest('figure').remove();
     });
     const last = pages[Math.min(pages.length - 1, cur + span() - 1)], first = pages[cur], chId = (first.ch || last.ch);
-    root.querySelector('.gpg').textContent = (span() === 2 && pages[cur + 1] ? first.n + ' - ' + last.n : first.n) + ' OF ' + (pages.length - 1);
+    root.querySelector('.gpg').textContent = span() === 2 && pages[cur + 1] ? t('guide.page.range', {from: first.n, to: last.n, total: pages.length - 1}) : t('guide.page.one', {n: first.n, total: pages.length - 1});
     root.querySelector('[data-g="prev"]').disabled = cur <= 0; root.querySelector('[data-g="next"]').disabled = cur + span() >= pages.length;
     root.querySelector('[data-g="back"]').disabled = !hist.length;
     tabsEl.querySelectorAll('.gtab').forEach(t => t.classList.toggle('on', t.dataset.gt === chId));
   }
   function tabs() {
-    tabsEl.innerHTML = CHAPTERS.map(c => `<button class="gtab" data-gt="${c.id}" ${c.open ? '' : 'data-lk="1" '}data-tip="${c.open ? esc(c.name) : '???'}" aria-label="${c.open ? esc(c.name) : 'Locked'}">${ico(c.open ? c.art : LOCK)}</button>`).join('');
+    tabsEl.innerHTML = CHAPTERS.map(c => `<button class="gtab" data-gt="${c.id}" ${c.open ? '' : 'data-lk="1" '}data-tip="${c.open ? esc(c.name) : '???'}" aria-label="${c.open ? esc(c.name) : esc(t('guide.locked'))}">${ico(c.open ? c.art : LOCK)}</button>`).join('');
   }
   // go to page index i (the leaf turns toward it); dir: -1 back, 1 forward, 0 by index
   function show(i, dir = 0, push = false) {

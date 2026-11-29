@@ -4,7 +4,7 @@
 //
 // Flow: choices(R) -> enter(R, id) -> (battle: endBattle | camp: camp / leave | shop: buy / leave | event: eventChoice | forage: done)
 //       -> pickBoon (after an elite, if R.pendingBoons) -> choices(R) ... -> Keeper (win ends the run) -> endRun(R).
-import {ROUTES, RUN, BADGES, BOONS, BOON_IDS, RUN_ITEMS, SHOP_POOL, SHOP_POOLS, FORAGE, FORAGE_FALLBACK, EVENTS, EVENT_POOL} from './route-data.js';
+import {ROUTES, RUN, BADGES, BOONS, BOON_IDS, RUN_ITEMS, SHOP_POOL, SHOP_POOLS, FORAGE, FORAGE_FALLBACK, EVENTS, EVENT_POOL, heatCap} from './route-data.js';
 
 const SUMKEYS = new Set(['healAfter', 'pepStart', 'pepGain', 'critAdd', 'shieldAdd', 'acornMul', 'statusResist']);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -148,7 +148,7 @@ export function genMap(route, seed, heat = 0) {
 
 // ---------- a run ----------
 export function newRun({route, party, bag = [], meal = null, seed = 1, heat = 0, hpMax = {}}) {
-  const h = clamp(Math.floor(heat) || 0, 0, RUN.heatMax);
+  const h = clamp(Math.floor(heat) || 0, 0, heatCap(route));
   return {
     v: 1, route, heat: h, seed, rng: streamOf(seed + 1).s, map: genMap(route, seed, h),
     at: null, row: -1, pending: null, over: false, won: false, result: null, flew: false,
