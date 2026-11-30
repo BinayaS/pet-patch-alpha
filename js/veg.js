@@ -153,11 +153,12 @@ export const REG = {   // [x, y, w, h] in the vegetation atlas
   berry: i => [97 + i * 8, 50, 4, 4],         // a berry (0) or a bloom (1), 4 x 4 px, on the bushes
   ivy: i => [i * 10, 64, 8, IVY_LEN[i]],       // hanging ivy strips, 8 px wide
   // small lawn things, all at 16 px per unit (one fine pixel size, PX_S), 14 px wide, bottom-aligned in their cell: 0 tuft, 1 small tuft, 2 tall tuft, 3 sprout,
-  // 4 white flower, 5 pink flower, 6 dandelion, 7 pebble, 8 mushrooms, 9 glowcaps, 10 small pebble, 11 crystal facets (14 x 14)
+  // 4 white flower, 5 pink flower, 6 dandelion, 7 pebble, 8 mushrooms, 9 glowcaps, 10 small pebble, 11 crystal facets (14 x 14),
+  // 12 mushroom buttons, 6 px (a patch that has not ripened yet)
   deco: i => [(i % 8) * 16 + 1, (i < 8 ? 96 : 112) + 15 - DH[i], 14, DH[i]],
   rock: i => [i * 28, 128, 28, 28],             // rock face textures, 28 px (a 20 px window is cut from it): 0 stone, 1 copper, 2 iron, 3 gem, 4 fossil
 };
-const DH = [9, 6, 13, 9, 12, 12, 11, 5, 9, 10, 4, 14];
+const DH = [9, 6, 13, 9, 12, 12, 11, 5, 9, 10, 4, 14, 6];
 export const IVY_LEN = [16, 20, 24, 24, 28, 32, 32, 32];
 const OAK = [[106, 168, 70], [150, 200, 90], [72, 130, 58], [54, 102, 52]], PINE = [[70, 142, 104], [112, 180, 130], [44, 104, 86], [30, 76, 68]], BIRCH = [[172, 206, 84], [208, 232, 108], [128, 172, 70], [92, 136, 56]];
 const BUSH = [[96, 164, 66], [136, 196, 86], [68, 126, 56], [52, 98, 52]], HERB = [[100, 176, 138], [146, 210, 166], [70, 134, 108], [52, 100, 88]];
@@ -282,6 +283,13 @@ function toadstools(g, x0, yb, cap, capHi, capLo, spot, stemC) {   // two little
   };
   one(4, 7, 3, 4); one(10, 5, 2, 3);
 }
+function buttons(g, x0, yb) {   // a mushroom patch before it ripens: three closed brown button caps on short stems, 6 px tall
+  const P = px(g), cap = '#b47c4c', hi = '#e0b482', lo = '#76462a', stem = ['#eee2c4', '#c8b894'], one = (cx, w, hs, hc) => {
+    for (let y = 0; y < hs; y++) { P(x0 + cx, yb - y, stem[0]); if (w > 3) P(x0 + cx - 1, yb - y, stem[1]); }
+    for (let y = 0; y < hc; y++) { const ww = y === hc - 1 ? Math.max(0, (w >> 1) - 1) : w >> 1; for (let x = -ww; x <= ww; x++) P(x0 + cx + x, yb - hs - y, y === 0 ? lo : (y === hc - 1 || (x < 0 && y > 0)) ? hi : cap); }
+  };
+  one(3, 5, 1, 3); one(8, 5, 2, 4); one(12, 3, 1, 2);
+}
 function crystalTile(g, x0, y0) {   // 14 x 14: long facets from light (top left) to deep teal
   const P = px(g), C = ['#d4fbff', '#7fe6f4', '#3ab4d2', '#1f7fa8'];
   for (let y = 0; y < 14; y++) for (let x = 0; x < 14; x++) { const t = ((x * 2 + y) % 12) / 12, f = (x + y * 3) % 7 === 0 ? 0.25 : 0; P(x0 + x, y0 + y, C[Math.min(3, Math.floor(Math.min(0.999, t + f) * 4))]); }
@@ -327,6 +335,7 @@ export function vegAtlas() {
   [dx, dy] = at(9); toadstools(g, dx, dy, '#3ee0d4', '#b8fff0', '#1a9aa6', '#ffffff', ['#d0f6ee', '#86c8c2']);
   [dx, dy] = at(10); pebble(g, dx, dy, 6, 4);
   crystalTile(g, REG.deco(11)[0], REG.deco(11)[1]);
+  [dx, dy] = at(12); buttons(g, dx, dy);
   for (let i = 0; i < 5; i++) rockTile(g, i * 28, 128, rg, i);
   return vegCache = c;
 }
@@ -452,7 +461,7 @@ export function crossed(vb, kind, x, z, seed, sw) {
 // ivy: one hanging card. (x, z) the middle of its top edge, (tx, tz) along the wall, y0 the top; len in units from the variant
 export function ivy(vb, x, z, tx, tz, nx, nz, y0, variant, w) {
   const reg = REG.ivy(variant), len = reg[3] / 8, ao = t => 0.55 + 0.45 * t;   // 8 px wide strips at 8 px per unit: always 1 unit wide
-  vb.card2([x, y0 - len, z], [tx, 0, tz], [0, 1, 0], 1, len, reg, 1.15, [nx, 0.15, nz], ao, 0, t => (1 - t) * len, 1);
+  vb.card2([x, y0 - len, z], [tx, 0, tz], [0, 1, 0], 1, len, reg, 0, [nx, 0.15, nz], ao, 0, t => (1 - t) * len, 1);
 }
 // an edge tuft: a fern, grass or flower clump on the lip (or poking out of the wall), leaning out over the edge. (x, y, z) its foot; (nx, nz) the way out; (tx, tz) along the edge;
 // lean 0 = upright, 1 = nearly flat out. Two cards (one along the edge, one across it) so it has some volume.

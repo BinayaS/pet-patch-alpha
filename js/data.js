@@ -37,9 +37,9 @@ export const ROAD = {cost: 3, speed: 2};   // 2 (was 1.5 until v1.29.1): a path 
 // ---------- land (v1.24: one land type) ----------
 // Every chunk is grass. The old land types (woods, stone, flowers) are gone: a save made before v1.24 turns every chunk
 // into meadow (migration 26) and keeps its trees, rocks, bushes and flowers. LANDS.meadow stays as the one entry the
-// old code paths read (fl = Farm level needed to buy land, the same as UNLOCKS['build:land']). Ids are saved.
+// old code paths read (fl = the Farming level needed to buy land, the same as UNLOCKS['build:land']). Ids are saved.
 export const LANDS = {
-  meadow:  {fl: 6, soil: true},
+  meadow:  {fl: 10, soil: true},
 };
 fillText(LANDS, 'data.land', ['name', 'label']);
 // What a new chunk holds (seeded: a hash of the chunk key and the farm seed, so a chunk always looks the same): how many of
@@ -76,7 +76,7 @@ export const BUSHES = {
   berry:    {item: 'berry',    n: 2, grow: 40, lvl: 1, xp: 4, cut: 150, art: [W(0, 0), W(1, 0)]},
   herb:     {item: 'herb',     n: 1, grow: 60, lvl: 3, xp: 6, cut: 300, art: [W(2, 0), W(3, 0)]},
   mushroom: {item: 'mushroom', n: 1, grow: 50, lvl: 1, xp: 5, cut: 250, art: [null, W(4, 0)],
-             rare: {item: 'glowcap', lvl: 8, chance: 0.15, xp: 14, art: W(5, 0)}},
+             rare: {item: 'glowcap', lvl: 12, chance: 0.15, xp: 14, art: W(5, 0)}},
 };
 fillText(BUSHES, 'data.bush', ['name']);
 
@@ -202,49 +202,80 @@ export const BUILD_CAT = {
   ...Object.fromEntries(DECOR_ORDER.map(k => [k, 'decor'])),
 };
 export const buildCat = k => BUILD_CAT[k] || BUILD_TABS[0][0];
-// ---------- unlock ladder (v1.4) ----------
-// What the player sees opens up one Farm level at a time, so a new farm starts small: plant, pick, sell. Farm level =
-// 1 + every level gained in any skill. Anything not listed here is open from the start (level 1). Locked things are
-// hidden in the menu; only the next level's unlocks are shown as a teaser. Ids: tab:<menu tab>, skill:<skill>,
-// build:<building or 'land'>, tool:<Tools-tab tool>, item:<USES item>, egg:<pet>. Land types keep their own `fl`
-// (LANDS), expeditions theirs (EXPEDITIONS); keep those in step with this table.
+// ---------- skill unlocks (Binaya, 2026-11-29: "get rid of the overall farm level and instead move to skill based leveling and unlocking") ----------
+// Every unlock belongs to ONE skill and needs a level in it, like RuneScape's skill guides. There is no overall level. Farming is
+// open from the start; every other skill opens at a level of an earlier skill (a small skill tree: the 'skill:<id>' rows below).
+// A skill's first tool, station or egg opens with the skill (level 1 of it), so every open skill can gain XP. Anything not listed is
+// open from the start (tab:farm, tool:clear, tab:skills). Ids: tab:<menu tab>, skill:<skill>, build:<building or 'land'>,
+// tool:<Tools-tab tool>, item:<USES item>, egg:<pet>, sys:<system>, rec:<trade good>, ws:<workshop level>. Ids are saved and used
+// everywhere: never rename one. Row = [skill, level] or [skill, level, alsoSkill, alsoLevel] (a second requirement, used rarely).
+// The levels were picked with tools/pace.mjs --legacy --unlocks: each id opens at about the minute it opened under the old Farm level
+// (claude_SKILL_UNLOCKS_PLAN.md has the table). Land (LANDS), expeditions (EXPEDITIONS) and grades (GRADES) keep their own level.
 export const UNLOCKS = {
-  'tab:skills': 2, 'tool:clear': 1,
-  'tab:farm': 3, 'build:crate': 3, 'tool:path': 3,
-  'build:well': 4, 'tab:ledger': 4, 'sys:grades': 4,
-  'tab:pets': 5, 'build:nest': 5, 'egg:frog': 5, 'build:pot': 5, 'skill:cooking': 5,   // pets and their food open together
-  'build:land': 6, 'build:fpot': 6,
-  'build:kennel': 7, 'sys:mood': 7, 'build:shed': 7, 'egg:raccoon': 7,
-  'skill:foraging': 8, 'tool:axe': 8, 'item:sapling': 8, 'sys:mutations': 8, 'sys:soil': 11,
-  'build:bench': 9, 'sys:fun': 9, 'build:playmat': 9, 'skill:crafting': 9, 'build:fence': 9, 'build:seat': 9,
-  'egg:hedgehog': 10, 'sys:traits': 10, 'build:fishpond': 10, 'skill:fishing': 10,   // fishing comes later: the first hours are farming, cooking and foraging
-  'build:board': 11,
-  'build:greenhouse': 12,
-  'skill:mining': 13, 'tool:pick': 13, 'build:quarry': 13, 'build:lamp': 13, 'egg:snail': 13,
-  'build:cauldron': 15, 'skill:brewing': 15, 'item:fertilizer': 15, 'item:tonic': 15, 'build:statue': 15,
-  'build:sprinkler': 17, 'build:yard': 17,
-  'build:balloon': 19,
-  'build:cab_drop': 6, 'build:cab_reels': 10, 'build:cab_hilo': 14,
-  'skill:beekeeping': 22, 'build:hive': 22, 'skill:catching': 22, 'tool:net': 22, 'tool:flower': 22, 'build:pond': 22,
-  'build:gnome': 8, 'build:birdbath': 9, 'build:sundial': 11, 'build:topiary': 13, 'build:arch': 16, 'build:fountain': 18, 'build:windmill': 20, 'build:gazebo': 23,
-  // Plant Mastery (FL12) and Workshops (Part 7 of claude_MIDGAME_PLAN.md). Every Farm level from 24 to 50 opens something:
-  // rec:<good> = that trade good's recipe (a workshop also needs the level in the recipe's `wl`), ws:<n> = workshop upgrades to level n.
-  'sys:mastery': 12, 'build:msign': 12,
-  'build:mill': 24,
-  'build:wagon': 25, 'ws:2': 25,
-  'rec:canesugar': 26, 'rec:potatostarch': 27,
-  'build:jamhouse': 28,
-  'rec:peachpreserve': 29, 'ws:3': 30, 'rec:sunseedmeal': 31,
-  'build:press': 32,
-  'rec:fizzjam': 33, 'rec:lemonade': 34, 'rec:sunseedoil': 35,
-  'build:loom': 36,
-  'rec:rosedye': 37, 'rec:inkdye': 38, 'ws:4': 39, 'rec:goldmeal': 40, 'rec:frostjelly': 41, 'rec:meloncooler': 42, 'rec:basket': 43,
-  'sys:prizes': 44,
-  'ws:5': 45, 'rec:plumconserve': 46, 'rec:mooncider': 47, 'rec:quilt': 48,
-  'sys:gold': 49, 'build:msign_gold': 50,
-  // Landmarks (the late-game coin sink): the first copies open here, the dearer copies absorb what a rich farm earns later
-  'build:gold_cat': 26, 'build:scarecrow': 29, 'build:gold_fountain': 33, 'build:clocktower': 37, 'build:gold_windmill': 42, 'build:monument': 47,
+  // farming
+  'skill:building': ['farming', 3], 'tab:ledger': ['farming', 5], 'build:well': ['farming', 5], 'sys:grades': ['farming', 5],
+  'skill:cooking': ['farming', 7], 'skill:petcare': ['farming', 7], 'build:land': ['farming', 10], 'sys:mutations': ['farming', 15],
+  'skill:foraging': ['farming', 15], 'skill:fishing': ['farming', 19], 'sys:soil': ['farming', 20], 'build:greenhouse': ['farming', 21],
+  'sys:mastery': ['farming', 21], 'build:msign': ['farming', 21], 'build:shed': ['farming', 25], 'build:sprinkler': ['farming', 31],
+  'build:wagon': ['farming', 48], 'sys:prizes': ['farming', 50, 'petcare', 34], 'sys:gold': ['farming', 50, 'petcare', 37],
+  'build:msign_gold': ['farming', 50, 'petcare', 38],
+  // building
+  'build:crate': ['building', 1], 'tool:path': ['building', 1], 'build:fpot': ['building', 3], 'build:cab_drop': ['building', 3],
+  'build:gnome': ['building', 4], 'build:fence': ['building', 5], 'build:seat': ['building', 5], 'build:birdbath': ['building', 5],
+  'build:board': ['building', 6], 'build:sundial': ['building', 6], 'build:cab_reels': ['building', 6], 'build:lamp': ['building', 7],
+  'build:topiary': ['building', 7], 'build:cab_hilo': ['building', 8], 'build:statue': ['building', 11], 'build:arch': ['building', 12],
+  'build:fountain': ['building', 16], 'build:windmill': ['building', 16], 'build:gazebo': ['building', 18], 'build:gold_cat': ['building', 25],
+  'build:scarecrow': ['building', 34], 'build:gold_fountain': ['building', 38], 'build:clocktower': ['building', 42],
+  'build:gold_windmill': ['building', 44], 'build:monument': ['building', 48],
+  // petcare
+  'tab:pets': ['petcare', 1], 'build:nest': ['petcare', 1], 'egg:frog': ['petcare', 1], 'build:kennel': ['petcare', 3], 'sys:mood': ['petcare', 3],
+  'egg:raccoon': ['petcare', 3], 'sys:fun': ['petcare', 5], 'build:playmat': ['petcare', 5], 'egg:hedgehog': ['petcare', 6],
+  'sys:traits': ['petcare', 6], 'egg:snail': ['petcare', 8], 'build:yard': ['petcare', 12], 'build:ring': ['petcare', 12],
+  'build:balloon': ['petcare', 14],
+  // cooking
+  'build:pot': ['cooking', 1], 'skill:brewing': ['cooking', 13],
+  // foraging
+  'tool:axe': ['foraging', 1], 'item:sapling': ['foraging', 1], 'skill:crafting': ['foraging', 5], 'skill:mining': ['foraging', 9],
+  'skill:catching': ['foraging', 25], 'skill:beekeeping': ['foraging', 25],
+  // crafting
+  'build:bench': ['crafting', 1], 'build:mill': ['crafting', 24], 'ws:2': ['crafting', 25], 'rec:canesugar': ['crafting', 26],
+  'rec:potatostarch': ['crafting', 29], 'build:jamhouse': ['crafting', 31], 'rec:peachpreserve': ['crafting', 33], 'ws:3': ['crafting', 35],
+  'rec:sunseedmeal': ['crafting', 37], 'build:press': ['crafting', 38], 'rec:fizzjam': ['crafting', 39], 'rec:lemonade': ['crafting', 40],
+  'rec:sunseedoil': ['crafting', 41], 'build:loom': ['crafting', 42], 'rec:rosedye': ['crafting', 43], 'rec:inkdye': ['crafting', 44],
+  'ws:4': ['crafting', 45], 'rec:goldmeal': ['crafting', 46], 'rec:frostjelly': ['crafting', 47], 'rec:meloncooler': ['crafting', 48],
+  'rec:basket': ['crafting', 49], 'ws:5': ['crafting', 50], 'rec:plumconserve': ['crafting', 50, 'petcare', 35],
+  'rec:mooncider': ['crafting', 50, 'petcare', 36], 'rec:quilt': ['crafting', 50, 'building', 48],
+  // fishing
+  'build:fishpond': ['fishing', 1],
+  // mining
+  'tool:pick': ['mining', 1], 'build:quarry': ['mining', 1],
+  // brewing
+  'build:cauldron': ['brewing', 1], 'item:fertilizer': ['brewing', 1], 'item:tonic': ['brewing', 1],
+  // beekeeping
+  'build:hive': ['beekeeping', 1], 'tool:flower': ['beekeeping', 1],
+  // catching
+  'tool:net': ['catching', 1], 'build:pond': ['catching', 1],
 };
+export const unlockReq = id => { const r = UNLOCKS[id]; return r ? {skill: r[0], lvl: r[1], also: r[2] ? {skill: r[2], lvl: r[3]} : null} : null; };
+// everything one skill opens, by level: [{id, lvl, kind}]. kind 'unlock' = a row of UNLOCKS (the id is the UNLOCKS id, and it includes the
+// skills this one opens); the content gates that already exist come as ids with a prefix, so they never clash: 'crop:<id>' (Farming),
+// 'fish:<id>' (Fishing), 'ore:<id>' (Mining), 'bush:<kind>' and 'bush:<kind>:rare' (Foraging), 'critter:<id>' (Catching),
+// 'recipe:<key>' (Cooking, Crafting, Brewing stations), 'orchard:<id>' (Beekeeping). Nothing here is new content: it lists what the
+// skill's level already gates, so the skill guide can show something every few levels. Only 'unlock' rows go through isUnlocked.
+const KIND_ORDER = {unlock: 0, crop: 1, orchard: 1, fish: 1, ore: 1, bush: 1, critter: 1, recipe: 2};
+export function skillUnlocks(skill) {
+  const out = [], add = (id, lvl, kind) => { if (lvl >= 1) out.push({id, lvl, kind}); };
+  for (const id of Object.keys(UNLOCKS)) if (UNLOCKS[id][0] === skill) add(id, UNLOCKS[id][1], 'unlock');
+  if (skill === 'farming') for (const c of CROPS) if (!c.orchard && !c.rare) add('crop:' + c.id, c.lvl, 'crop');
+  if (skill === 'fishing') for (const f of FISH) add('fish:' + f.id, f.lvl, 'fish');
+  if (skill === 'mining') for (const o of ORES) add('ore:' + o.id, o.lvl, 'ore');
+  if (skill === 'foraging') for (const k of Object.keys(BUSHES)) { add('bush:' + k, BUSHES[k].lvl, 'bush'); if (BUSHES[k].rare) add('bush:' + k + ':rare', BUSHES[k].rare.lvl, 'bush'); }
+  if (skill === 'catching') for (const k of CRITTER_ORDER) add('critter:' + k, CRITTERS[k].lvl, 'critter');
+  if (skill === 'beekeeping') for (const c of ORCHARD) add('orchard:' + c.id, c.bk, 'orchard');
+  for (const k of Object.keys(RECIPES)) if (RECIPES[k].station === skill && !UNLOCKS['rec:' + k]) add('recipe:' + k, RECIPES[k].lvl, 'recipe');
+  return out.sort((a, b) => a.lvl - b.lvl || KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || (a.id < b.id ? -1 : 1));
+}
+
 // ---------- pet stats, mood and traits (v1.7, depth design section 4) ----------
 // Stats run 0..100. Mood is the weighted mean of the UNLOCKED stats; before Farm level 7 there is no mood at all.
 export const STAT_ORDER = ['energy', 'belly', 'comfort', 'fun', 'social'];
@@ -297,37 +328,100 @@ export const HIVE = {max: 5, reach: 3, base: 0.2, per: 0.12, flowers: 10, jar: 6
 export const UPGRADES = {};
 
 // ---------- activities (skills) ----------
+// Skill icons: goods8 rows 11-12 (art/goods8/gen_skills.py) and Pet care (7,1); no other thing uses these pictures.
 // Levels 1-50. XP to go from level L to L+1. The farmer earns full XP, pets half (they are the idle engine).
 export const SKILLS = {
-  farming:  {icon: ['crops8', 8, 4, 0]},
-  fishing:  {icon: ['fish8', 8, 0, 0]},
-  cooking:  {icon: ['items8', 8, 1, 2]},
-  foraging: {icon: G(2, 0)},
-  crafting: {icon: G(1, 0)},
-  mining:   {icon: G(1, 1)},
-  brewing:  {icon: G(1, 2)},
-  beekeeping: {icon: G(4, 2)},
-  catching: {icon: G(5, 3)},
+  farming:  {icon: G(0, 11)},
+  fishing:  {icon: G(1, 11)},
+  cooking:  {icon: G(2, 11)},
+  foraging: {icon: G(3, 11)},
+  crafting: {icon: G(4, 11)},
+  mining:   {icon: G(5, 11)},
+  brewing:  {icon: G(6, 11)},
+  beekeeping: {icon: G(7, 11)},
+  catching: {icon: G(0, 12)},
+  building: {icon: G(1, 12)},   // a hammer
+  petcare:  {icon: G(7, 1)},   // a paw
 };
 fillText(SKILLS, 'data.skill', ['name', 'about']);
 
-export const SKILL_ORDER = ['farming', 'fishing', 'cooking', 'foraging', 'crafting', 'mining', 'brewing', 'beekeeping', 'catching'];
+export const SKILL_ORDER = ['farming', 'fishing', 'cooking', 'foraging', 'crafting', 'mining', 'brewing', 'beekeeping', 'catching', 'building', 'petcare'];
 export const MAX_LEVEL = 50;
+// XP of the two skills that have no crop to pick (tuned with tools/pace.mjs --legacy --unlocks, see claude_SKILL_UNLOCKS_PLAN.md):
+// Building XP = per x the coins a building or decor cost when you place it (at least min), plus `path` per tile of the first `pathMax` tiles of path.
+// Pet care XP = hatching an egg, a pet's meal, a pet's level-up, training a pet.
+// Above `knee` coins the XP grows only with the square root of the price, so a landmark (millions of coins) does not jump a skill to 50.
+export const BUILDING_XP = {per: 0.1, min: 1, knee: 4000, path: 0.5, pathMax: 60};
+export const buildingXP = coins => Math.max(BUILDING_XP.min, Math.round(coins <= BUILDING_XP.knee ? coins * BUILDING_XP.per : BUILDING_XP.knee * BUILDING_XP.per * Math.sqrt(coins / BUILDING_XP.knee)));
+export const PETCARE_XP = {hatch: 20, meal: 1, level: 8, train: 6};
+// The old Farm level was a number in the economy (order size, wagon contract, arcade price). lvEq(skill, level) = the Farm level the same
+// minute of play had when the skill is at that level, totalEq(Total level) likewise (points read from tools/pace.mjs --legacy --unlocks;
+// the levels between are interpolated). They only keep the old pace of those numbers; nothing opens by them.
+const interp = (pts, x) => {
+  if (x <= pts[0][0]) return pts[0][1];
+  for (let i = 1; i < pts.length; i++) if (x <= pts[i][0]) { const [a, b] = pts[i - 1], [c, d] = pts[i]; return b + (d - b) * (x - a) / (c - a); }
+  return pts[pts.length - 1][1];
+};
+const FARMING_EQ = [[1, 1], [2, 2], [3, 3], [5, 4], [7, 5], [10, 6], [15, 8], [19, 10], [21, 12], [27, 15], [31, 17], [35, 19], [38, 20], [41, 21], [43, 22], [47, 25], [50, 30]];
+const OTHER_EQ = [[1, 5], [3, 8], [5, 10], [8, 12], [12, 15], [15, 17], [19, 19], [22, 20], [25, 21], [27, 22], [31, 25], [36, 30], [40, 35], [44, 40], [48, 45], [50, 50]];
+const TOTAL_EQ = [[1, 1], [2, 2], [4, 3], [7, 4], [11, 5], [14, 6], [28, 8], [45, 10], [57, 12], [98, 15], [122, 17], [147, 19], [163, 20], [214, 25], [246, 30], [265, 35], [336, 40], [365, 45], [380, 50]];
+export const lvEq = (skill, L) => Math.round(interp(skill === 'farming' ? FARMING_EQ : OTHER_EQ, L));
+export const totalEq = total => Math.round(interp(TOTAL_EQ, total));
 export const xpToNext = L => Math.round(40 * Math.pow(1.13, L - 1));
 export const PET_XP = 0.5;
-// Farm level comes from the TOTAL XP earned in every skill (so opening a new skill never makes it jump). FARM_XP[L] =
-// total XP needed to be at Farm level L (FARM_XP[1] = 0). Tuned with tools/pace.mjs to the pacing plan; XP of the first
-// minutes is Farming only, later every skill adds to it.
-export const FARM_XP = [
-  0, 0, 30, 80, 220, 400, 680, 1140, 1695, 2330,
-  2960, 3625, 4565, 5836, 8205, 11555, 14850, 20430, 26540, 33785,
-  49155, 71590, 88305, 108855, 130210, 148735, 175395, 204520, 239745, 280050,
-  325940, 361000, 402290, 442210, 488445, 541150, 596340, 657250, 722685, 799740,
-  881905, 977150, 1079190, 1185740, 1305375, 1434485, 1581005, 1734910, 1911790, 2100370,
-  2311515,
-];
+// The Farm level system that existed before 2026-11-29, FROZEN: the save migration (v38 -> v39) turns it into the set of ids a save
+// keeps, and tools/pace.mjs keeps its bot on the same progress curve. Never edit. farmXp[L] = total XP of every skill at Farm level L;
+// unlocks = id -> the Farm level it needed.
+export const LEGACY = {
+  farmXp: [
+    0, 0, 30, 80, 220, 400, 680, 1140, 1695, 2330,
+    2960, 3625, 4565, 5836, 8205, 11555, 14850, 20430, 26540, 33785,
+    49155, 71590, 88305, 108855, 130210, 148735, 175395, 204520, 239745, 280050,
+    325940, 361000, 402290, 442210, 488445, 541150, 596340, 657250, 722685, 799740,
+    881905, 977150, 1079190, 1185740, 1305375, 1434485, 1581005, 1734910, 1911790, 2100370,
+    2311515,
+  ],
+  unlocks: {
+    'tab:skills': 2, 'tool:clear': 1,
+    'tab:farm': 1, 'build:crate': 3, 'tool:path': 3,
+    'build:well': 4, 'tab:ledger': 4, 'sys:grades': 4,
+    'tab:pets': 5, 'build:nest': 5, 'egg:frog': 5, 'build:pot': 5, 'skill:cooking': 5,   // pets and their food open together
+    'build:land': 6, 'build:fpot': 6,
+    'build:kennel': 7, 'sys:mood': 7, 'egg:raccoon': 7,
+    'skill:foraging': 8, 'tool:axe': 8, 'item:sapling': 8, 'sys:mutations': 8, 'sys:soil': 11,
+    'build:bench': 9, 'sys:fun': 9, 'build:playmat': 9, 'skill:crafting': 9, 'build:fence': 9, 'build:seat': 9,
+    'egg:hedgehog': 10, 'sys:traits': 10, 'build:fishpond': 10, 'skill:fishing': 10,   // fishing comes later: the first hours are farming, cooking and foraging
+    'build:board': 11,
+    'build:greenhouse': 12,
+    'skill:mining': 13, 'tool:pick': 13, 'build:quarry': 13, 'build:lamp': 13, 'egg:snail': 13,
+    'build:shed': 14,   // crop automation (replanting) opens at about 45-60 minutes of play (Binaya, 2026-11-29: "Automation comes in a bit too early")
+    'build:cauldron': 15, 'skill:brewing': 15, 'item:fertilizer': 15, 'item:tonic': 15, 'build:statue': 15,
+    'build:sprinkler': 17, 'build:yard': 17, 'build:ring': 17,   // the Battle Ring opens with the Training Yard (Binaya, 2026-11-29: "locked behind a farm level. Unlocked later on")
+    'build:balloon': 19,
+    'build:cab_drop': 6, 'build:cab_reels': 10, 'build:cab_hilo': 14,
+    'skill:beekeeping': 22, 'build:hive': 22, 'skill:catching': 22, 'tool:net': 22, 'tool:flower': 22, 'build:pond': 22,
+    'build:gnome': 8, 'build:birdbath': 9, 'build:sundial': 11, 'build:topiary': 13, 'build:arch': 16, 'build:fountain': 18, 'build:windmill': 20, 'build:gazebo': 23,
+    // Plant Mastery (FL12) and Workshops (Part 7 of claude_MIDGAME_PLAN.md). Every Farm level from 24 to 50 opens something:
+    // rec:<good> = that trade good's recipe (a workshop also needs the level in the recipe's `wl`), ws:<n> = workshop upgrades to level n.
+    'sys:mastery': 12, 'build:msign': 12,
+    'build:mill': 24,
+    'build:wagon': 25, 'ws:2': 25,
+    'rec:canesugar': 26, 'rec:potatostarch': 27,
+    'build:jamhouse': 28,
+    'rec:peachpreserve': 29, 'ws:3': 30, 'rec:sunseedmeal': 31,
+    'build:press': 32,
+    'rec:fizzjam': 33, 'rec:lemonade': 34, 'rec:sunseedoil': 35,
+    'build:loom': 36,
+    'rec:rosedye': 37, 'rec:inkdye': 38, 'ws:4': 39, 'rec:goldmeal': 40, 'rec:frostjelly': 41, 'rec:meloncooler': 42, 'rec:basket': 43,
+    'sys:prizes': 44,
+    'ws:5': 45, 'rec:plumconserve': 46, 'rec:mooncider': 47, 'rec:quilt': 48,
+    'sys:gold': 49, 'build:msign_gold': 50,
+    // Landmarks (the late-game coin sink): the first copies open here, the dearer copies absorb what a rich farm earns later
+    'build:gold_cat': 26, 'build:scarecrow': 29, 'build:gold_fountain': 33, 'build:clocktower': 37, 'build:gold_windmill': 42, 'build:monument': 47,
+  },
+};
 // What each level unlocks (shown in the Skills tab). Crop, fish and recipe gates read their own `lvl`.
-export const PERKS = Object.fromEntries(Object.entries({farming: [5, 8], fishing: [4, 8], cooking: [5, 9], foraging: [5, 10], crafting: [5, 9], mining: [4, 9], brewing: [5, 9], beekeeping: [4, 8], catching: [4, 8]}).map(([skill, lvs]) => [skill, lvs.map((l, i) => [l, t(`data.perk.${skill}.${i + 1}`)])]));
+export const PERKS = Object.fromEntries(Object.entries({farming: [5, 8], fishing: [4, 8], cooking: [5, 9], foraging: [5, 10], crafting: [5, 9], mining: [4, 9], brewing: [5, 9], beekeeping: [4, 8], catching: [4, 8], building: [], petcare: []}).map(([skill, lvs]) => [skill, lvs.map((l, i) => [l, t(`data.perk.${skill}.${i + 1}`)])]));
 export const perkOn = (skill, lv, i) => lv >= PERKS[skill][i][0];
 
 // Crops. grow = seconds of watered time to ripen (a quarter longer since v1.3: a plot gives 2 crops); a watering
@@ -464,8 +558,8 @@ CROPS.push(...GLASS);
 // Retirement"): a shop or land plant of Farming level 12 or more also needs lifetime harvests (the Almanac's PICKED count)
 // of earlier plants, one plant below level 30 and two from level 30. Early plants, the classic 8 and rare seeds have none.
 // c.goal = [[plantId, count], ...]. Never a rare or land plant as a requirement. Changing a row only moves a gate.
-export const goalCount = L => {
-  const P = [[12, 20], [20, 60], [30, 150], [44, 300]], i = Math.max(1, P.findIndex(p => p[0] >= L)), [a, b] = [P[i - 1], P[i] || P[P.length - 1]];
+export const goalCount = L => {   // x3 since 2026-11-30 (Binaya: "waaaaaay to low")
+  const P = [[12, 60], [20, 180], [30, 450], [44, 900]], i = Math.max(1, P.findIndex(p => p[0] >= L)), [a, b] = [P[i - 1], P[i] || P[P.length - 1]];
   const n = a[1] + (b[1] - a[1]) * Math.min(1, Math.max(0, (L - a[0]) / (b[0] - a[0])));
   return n < 100 ? Math.round(n / 5) * 5 : Math.round(n / 10) * 10;
 };
@@ -499,7 +593,7 @@ export const ORCHARD = [
 ].map(([id, honey], i) => {
   const tier = i + 1, sell = Math.round(8 * 1.3 ** tier);
   return {id, name: t(`data.orchard.${id}.name`), fruit: t(`data.orchard.${id}.fruit`), honey, honeyName: t(`data.orchard.${id}.honey`), desc: t(`data.orchard.${id}.desc`), group: 'orchard', family: 'orchard', trait: 'orchard', arg: null, orchard: true, dry: true, tm: 1, ord: tier,
-    lvl: UNLOCKS['build:hive'], bk: ORCHARD_BK[i], grow: 180 + 60 * tier, fruitEvery: 80 + 15 * tier, sell, food: 2 + tier, xp: 8 + 4 * tier,
+    lvl: 22, bk: ORCHARD_BK[i], grow: 180 + 60 * tier, fruitEvery: 80 + 15 * tier, sell, food: 2 + tier, xp: 8 + 4 * tier,
     seed: sell * PLOT_YIELD * 2, unlock: round2(2000 * 1.9 ** i), nectar: 1 + 0.25 * (tier - 1), honeyValue: Math.round(12 * 1.35 ** (tier - 1)), art: ['orchard8', 8, 0, i]};
 });// Sky fish. lvl = Fishing level needed, w = how common, value = coins when caught, xp = Fishing XP.
 export const FISH = [
@@ -591,7 +685,7 @@ export const TRADE_BY_ID = Object.fromEntries(TRADE.map(g => [g.id, g]));
 // 3 contracts of 2-3 lines (trade goods you can make, and a crop), each open `time` s of game time. It pays `pay` x the lines' full value in coins,
 // Farming XP of `xp` x the XP the current Farm level takes (x lines / 2.5), and from Farm level `sys:prizes` sometimes a prize (`prize` chance; before that only an upgrade part). Golden contracts
 // (Farm level `sys:gold`, 1 in 5) pay x1.5 more and always carry a prize. A new contract appears `gap` s after one ends.
-export const WAGON = {slots: 3, time: [1800, 3600], gap: 120, pay: 1.5, xp: 0.05, prize: 0.3, goldChance: 0.2, goldMul: 1.5, target: fl => 120 + 14 * fl};
+export const WAGON = {slots: 3, time: [1800, 3600], gap: 120, pay: 1.5, xp: 0.1, prize: 0.3, goldChance: 0.2, goldMul: 1.5, target: fl => 120 + 14 * fl};
 // prizes: a rare seed (a rare crop you do not have), a free decor building, or an upgrade part (planks and bricks for the workshops)
 export const WAGON_DECOR = ['fpot', 'gnome', 'birdbath', 'sundial', 'topiary', 'arch'];
 export const WAGON_PARTS = [{plank: 8, brick: 6}, {plank: 12, brick: 10}, {plank: 20, brick: 16}];
@@ -649,9 +743,9 @@ export const TOOL_ORDER = ['hoe', 'can', 'axe', 'pick', 'rod'];
 export const TIERS = [0, 1, 2].map(i => t(`data.tier.${i}`));
 export const toolArt = (tool, tier) => G(TOOLS[tool].col, 3 + tier);
 const TIER_NEEDS = [null, [['plank', 3], ['copper', 4]], [['plank', 3], ['iron', 4], ['copper', 2]]];
-const TIER_LVL = [0, 2, 6], TIER_TIME = [0, 30, 45], TIER_XP = [0, 20, 45];
+const TIER_LVL = [0, 2, 6], TIER2_LVL = {hoe: 8, can: 11, axe: 14, pick: 17, rod: 20}, TIER_TIME = [0, 30, 45], TIER_XP = [0, 20, 45];
 for (const tl of TOOL_ORDER) for (let k = 1; k < TIERS.length; k++) RECIPES[tl + k] = {
-  station: 'crafting', lvl: TIER_LVL[k], needs: TIER_NEEDS[k].map(([id, n]) => ({id, n})),
+  station: 'crafting', lvl: k === 2 ? TIER2_LVL[tl] : TIER_LVL[k], needs: TIER_NEEDS[k].map(([id, n]) => ({id, n})),
   time: TIER_TIME[k], out: {tool: [tl, k]}, xp: TIER_XP[k], blurb: TOOLS[tl].about,
 };
 // Brick (Part 7b): the workshops' upgrades need bricks, so the bench bakes them from stone.
@@ -672,11 +766,11 @@ export const WET_FOR = 0.55;
 // A plant's grade (crop.q 0..3) is rolled when it is planted: P(Special) = .01 L, P(Rare) = .03 L, P(Uncommon) = .10 L, else Common,
 // where L = luck = 1 + .03 x Farming level + fertilized plot + Greenhouse in range + .25 x the grade of the last harvest on that
 // plot (kept only while a Seed Shed replants it). A grade that is not open yet counts as the best open one. coin / xp = what a
-// harvest pays x. fl = Farm level that opens it (Special needs a Greenhouse in range instead). col = gem and text colour.
+// harvest pays x. fl = the Farming level that opens it (Special needs a Greenhouse in range instead). col = gem and text colour.
 export const GRADES = [
   {id: 'common',   col: '#d8d4c4', p: 0,    coin: 1,   xp: 1,    fl: 1},
-  {id: 'uncommon', col: '#7bd66b', p: 0.10, coin: 1.5, xp: 1.25, fl: 4},
-  {id: 'rare',     col: '#5aa8ff', p: 0.03, coin: 2.5, xp: 1.5,  fl: 8},
+  {id: 'uncommon', col: '#7bd66b', p: 0.10, coin: 1.5, xp: 1.25, fl: 5},
+  {id: 'rare',     col: '#5aa8ff', p: 0.03, coin: 2.5, xp: 1.5,  fl: 15},
   {id: 'special',  col: '#ffc94a', p: 0.01, coin: 4,   xp: 2,    fl: 0},
 ];
 fillList(GRADES, 'data.grade', ['name']);
@@ -744,27 +838,27 @@ export const WORK_LABELS = {...WORKS, catching: t('data.work.catching')};
 export const WORK_SUBS = {farming: ['harvest', 'plant', 'water'], foraging: ['chop', 'honey', 'forage'], hauling: ['haul', 'collect'], catching: ['net'], mining: ['mine', 'quarry'], fishing: ['fish'], training: ['train']};
 export const SUB_LABELS = Object.fromEntries(['harvest', 'plant', 'water', 'chop', 'honey', 'forage', 'haul', 'collect', 'net', 'mine', 'quarry', 'fish', 'train'].map(k => [k, t(`data.sub.${k}`)]));
 export const PETS = {
-  frog:     {role: 'water', fav: 'fishing',   cycles: 5, speed: 1.1, cap: 4, capStep: 2, art: ['pets8', 8, 0, 0],
+  frog:     {role: 'water', fav: 'fishing',   cycles: 5, speed: 1.1, cap: 1, water: 4, art: ['pets8', 8, 0, 0],
              egg: {coins: 40, food: 10}},
-  raccoon:  {role: 'harvest', fav: 'hauling', cycles: 6, speed: 1.2, cap: 1, capStep: 1, art: ['pets8', 8, 0, 2],
+  raccoon:  {role: 'harvest', fav: 'hauling', cycles: 6, speed: 1.2, cap: 1, water: 1, art: ['pets8', 8, 0, 2],
              egg: {coins: 70, food: 15}},
-  hedgehog: {role: 'haul', fav: 'farming',    cycles: 4, speed: 1.0, cap: 1, capStep: 1, art: ['pets8', 8, 0, 4],
+  hedgehog: {role: 'haul', fav: 'farming',    cycles: 4, speed: 1.0, cap: 1, water: 1, art: ['pets8', 8, 0, 4],
              egg: {coins: 110, food: 20}},
-  snail:    {role: 'plant', fav: 'farming',   cycles: 4, speed: 0.7, cap: 2, capStep: 1, art: ['pets8', 8, 0, 6],
+  snail:    {role: 'plant', fav: 'farming',   cycles: 4, speed: 0.7, cap: 1, water: 2, art: ['pets8', 8, 0, 6],
              egg: {coins: 300, food: 50}},
   // found: their eggs are only sold once one has been found on an expedition, or at the skill level in `found`
-  mole:     {role: null, fav: 'mining',     cycles: 5, speed: 1.0, cap: 2, capStep: 1, art: ['pets8', 8, 0, 8],
+  mole:     {role: null, fav: 'mining',     cycles: 5, speed: 1.0, cap: 1, water: 2, art: ['pets8', 8, 0, 8],
              egg: {coins: 400, food: 60}, found: ['mining', 10]},
-  beetle:   {role: null, fav: 'foraging',   cycles: 7, speed: 0.9, cap: 3, capStep: 1, art: ['pets8', 8, 0, 10],
+  beetle:   {role: null, fav: 'foraging',   cycles: 7, speed: 0.9, cap: 2, water: 3, art: ['pets8', 8, 0, 10],
              egg: {coins: 450, food: 70}, found: ['brewing', 6]},
 };
 fillText(PETS, 'data.pet', ['name', 'blurb']);
 // The Sky and Fire egg pets (Sky Routes phase 4). They are in PETS only while PHASE4 is on (route-data.js). Their eggs are sold once the badge
 // is owned (`badge`, read by sim.js eggLocked). Art: pets8 adult rows 12 and 14, the baby row below; egg colours: items8 cols 6 and 7.
 const BADGE_PETS = {
-  sparrow:    {role: null, fav: 'hauling', cycles: 5, speed: 1.25, cap: 2, capStep: 1, art: ['pets8', 8, 0, 12],
+  sparrow:    {role: null, fav: 'hauling', cycles: 5, speed: 1.25, cap: 1, water: 2, art: ['pets8', 8, 0, 12],
                egg: {coins: 600, food: 90}, badge: 'sprout'},
-  salamander: {role: null, fav: 'mining',  cycles: 6, speed: 1.05, cap: 3, capStep: 1, art: ['pets8', 8, 0, 14],
+  salamander: {role: null, fav: 'mining',  cycles: 6, speed: 1.05, cap: 1, water: 3, art: ['pets8', 8, 0, 14],
                egg: {coins: 700, food: 100}, badge: 'kiln'},
 };
 fillText(BADGE_PETS, 'data.pet', ['name', 'blurb']);
@@ -781,7 +875,52 @@ export const REST_TIME = 16;
 
 export const TRAIN = {max: 5, coins: lv => Math.round(60 * Math.pow(1.7, lv)), food: lv => 10 + 6 * lv, speedStep: 0.25};
 
-export const FARMER = {speed: 1.7, water: 4, carry: 2, art: ['farmer8', 8, 0, 0]};
+export const FARMER = {speed: 1.7, water: 4, carry: 1, art: ['farmer8', 8, 0, 0]};   // carry 1 at the start (Binaya, 2026-11-30)
+// ---------- skill trees (Binaya, 2026-11-30: "expand the skill tree to the pets as well. Each pet type gets its own specific skill tree") ----------
+// One tree for the farmer and one for every pet kind (it replaces pet training). A node = {id, x, y, size, fx, links}: x, y in art pixels from the
+// middle of the tree screen (the start node is 0,0), size 'small' | 'notable' | 'key', fx what it adds, links the ids it touches (both ways).
+// A node can be learned when it touches a learned node (grow out from the start, any branch). Each costs 1 point: a pet earns 1 point per pet
+// level above 1, the farmer 1 per Farming level above 1. Saved as a.tree = the learned ids (['start', ...]); ids are content ids, never rename them.
+// fx keys: carry (+items), speed (+fraction of walk speed), trips (+trips before rest), water (+can), fast (+fraction of work speed; work = one
+// work, none = every work), yield (+items from a chopped tree or broken rock; work = 'foraging' | 'mining'), xp (+fraction of Farming XP, farmer).
+export const TREE_SIZE = 240, TREE_NODE_R = {start: 13, key: 11, notable: 8, small: 5};
+const RING = [{carry: 1}, {speed: 0.25}, {trips: 1}, {carry: 1}, {speed: 0.25}, {fast: 0.25}];   // the shared core ring, clockwise from the top
+const F_RING = [{carry: 1}, {speed: 0.1}, {trips: 1}, {carry: 1}, {speed: 0.1}, {fast: 0.15}];   // the farmer's ring: gentler speeds (it starts quicker than a pet)
+const wk = (work, fast) => ({work, fast}), yd = (work, n) => ({work, yield: n});
+// branch: at = the ring node it grows from (0-5), fx = its nodes outward; the last one is the notable (or the key when key: true), named data.tree.<kind>.b<i>
+const SPECS = {
+  farmer:     {ring: F_RING, br: [{at: 0, key: true, fx: [{carry: 1}, {carry: 1}, {carry: 2}]}, {at: 2, fx: [{water: 2}, {water: 2}, {water: 4}]}, {at: 4, fx: [{speed: 0.1}, {xp: 0.1}, {speed: 0.1}, {speed: 0.15}]}]},
+  frog:       {br: [{at: 1, key: true, fx: [{water: 2}, {water: 2}, {water: 2}, {water: 4}]}, {at: 4, fx: [wk('fishing', 0.25), wk('fishing', 0.25), {speed: 0.2}]}]},
+  raccoon:    {br: [{at: 1, key: true, fx: [{carry: 1}, wk('hauling', 0.25), {carry: 1}, {carry: 1}]}, {at: 4, fx: [wk('farming', 0.2), wk('farming', 0.2), {speed: 0.2}]}]},
+  hedgehog:   {br: [{at: 1, fx: [wk('farming', 0.25), wk('farming', 0.25), {carry: 1}]}, {at: 4, key: true, fx: [wk('hauling', 0.2), {carry: 1}, {carry: 1}, {speed: 0.2}]}]},
+  snail:      {br: [{at: 1, key: true, fx: [wk('farming', 0.25), wk('farming', 0.25), {trips: 1}, wk('farming', 0.3)]}, {at: 4, fx: [{carry: 1}, {water: 1}, {trips: 1}]}]},
+  mole:       {br: [{at: 1, fx: [wk('mining', 0.25), wk('mining', 0.25), yd('mining', 1)]}, {at: 4, key: true, fx: [{carry: 1}, wk('mining', 0.2), {trips: 1}, {speed: 0.2}]}]},
+  beetle:     {br: [{at: 1, key: true, fx: [wk('foraging', 0.25), wk('foraging', 0.25), yd('foraging', 1), yd('foraging', 1)]}, {at: 4, fx: [{carry: 1}, {carry: 1}, {trips: 1}]}]},
+  sparrow:    {br: [{at: 1, key: true, fx: [{carry: 1}, wk('hauling', 0.25), {speed: 0.15}, {carry: 1}]}, {at: 4, fx: [{speed: 0.15}, {speed: 0.15}, {trips: 1}]}]},
+  salamander: {br: [{at: 1, fx: [wk('mining', 0.25), wk('mining', 0.25), yd('mining', 1)]}, {at: 4, key: true, fx: [{carry: 1}, {speed: 0.15}, {fast: 0.2}, {fast: 0.2}]}]},
+};
+function makeTree(kind, spec) {
+  // clean pixel lines (Binaya, 2026-11-30: "These circles, lines, and the pixel art in general is not clean"): every link runs straight up/down
+  // or at exactly 2:1 (2 pixels across per pixel down), so its pixel steps are even. Ring node i sits in direction DIRS[i]; a branch keeps going that way.
+  const DIRS = [[0, -1], [2, -1], [2, 1], [0, 1], [-2, 1], [-2, -1]];
+  const ringAt = i => { const [dx, dy] = DIRS[i]; return dx ? [14 * dx, 14 * dy] : [0, 28 * dy]; };
+  const stepOf = i => { const [dx, dy] = DIRS[i]; return dx ? [8 * dx, 8 * dy] : [0, 18 * dy]; };
+  const nodes = [{id: 'start', x: 0, y: 0, size: 'start', fx: {}, links: []}], by = {start: nodes[0]};
+  const add = (id, x, y, size, fx, name) => { const n = {id, x, y, size, fx, links: [], name}; nodes.push(n); by[id] = n; return n; };
+  const link = (p, q) => { by[p].links.push(q); by[q].links.push(p); };
+  const ring = spec.ring || RING;
+  ring.forEach((fx, i) => { const [x, y] = ringAt(i); add('r' + i, x, y, 'small', fx); link('start', 'r' + i); });
+  for (let i = 0; i < 6; i++) link('r' + i, 'r' + (i + 1) % 6);
+  spec.br.forEach((b, bi) => {
+    let prev = 'r' + b.at;
+    b.fx.forEach((fx, j) => {
+      const last = j === b.fx.length - 1, id = 'b' + bi + '_' + j, [rx, ry] = ringAt(b.at), [sx, sy] = stepOf(b.at), x = rx + sx * (j + 1), y = ry + sy * (j + 1);
+      add(id, x, y, last ? (b.key ? 'key' : 'notable') : 'small', fx, last ? t(`data.tree.${kind}.b${bi}`) : null); link(prev, id); prev = id;
+    });
+  });
+  return {nodes, by};
+}
+export const TREES = Object.fromEntries(Object.entries(SPECS).map(([k, sp]) => [k, makeTree(k, sp)]));
 export const HIT_TIME = 0.55;      // seconds per axe or pick hit
 
 
@@ -852,13 +991,13 @@ export const ORDERS = {slots: 3, every: 60, pay: 1.8, xp: 0.6, bonus: 0.2, n: fl
   bonusItems: [['food', 6], ['sapling', 2], ['fertilizer', 3], ['tonic', 1]]};
 
 // ---------- expeditions ----------
-// fl = Farm level needed; time in s (the game must be running); food per pet. loot: [item id, weight, count range];
+// fl = the Pet care level needed; time in s (the game must be running); food per pet. loot: [item id, weight, count range];
 // special loot: 'seed:<crop>' (unlocks a rare crop), 'egg:<pet>' (a free egg and the pet in the Hatchery), 'coins'.
 // Each pet rolls `rolls` times, +1 every 5 pet levels.
 export const EXPEDITIONS = {
-  grove:  {fl: 19, time: 180, food: 4, rolls: 3, loot: [['wood', 6, [3, 6]], ['sapling', 3, [1, 2]], ['berry', 5, [2, 5]],
+  grove:  {fl: 14, time: 180, food: 4, rolls: 3, loot: [['wood', 6, [3, 6]], ['sapling', 3, [1, 2]], ['berry', 5, [2, 5]],
            ['herb', 4, [1, 3]], ['glowcap', 1, [1, 1]], ['seed:moonmelon', 0.8, [1, 1]], ['seed:auroracap', 0.5, [1, 1]], ['seed:prismcorn', 0.5, [1, 1]], ['seed:wyrmfruit', 0.4, [1, 1]], ['egg:beetle', 0.6, [1, 1]], ['coins', 4, [30, 80]]]},
-  quarry: {fl: 21, time: 360, food: 6, rolls: 3, loot: [['stone', 5, [3, 6]], ['copper', 5, [2, 4]], ['iron', 4, [1, 3]],
+  quarry: {fl: 17, time: 360, food: 6, rolls: 3, loot: [['stone', 5, [3, 6]], ['copper', 5, [2, 4]], ['iron', 4, [1, 3]],
            ['gem', 1.5, [1, 1]], ['fossil', 1.5, [1, 1]], ['seed:skyplum', 0.8, [1, 1]], ['seed:phoenixbell', 0.5, [1, 1]], ['seed:gemroot', 0.4, [1, 1]], ['seed:wispbloom', 0.3, [1, 1]], ['egg:mole', 0.8, [1, 1]], ['coins', 3, [60, 140]]]},
 };
 fillText(EXPEDITIONS, 'data.expedition', ['name']);
@@ -892,5 +1031,4 @@ export const CRITTER_ORDER = Object.keys(CRITTERS);
 // max = critters flying at once; every = seconds between new ones; life and hop (seconds between moves) ranges.
 export const CATCH = {max: 4, every: 12, life: [50, 90], hop: [4, 9], swing: 0.6, chance: lv => Math.min(0.95, 0.55 + 0.03 * (lv - 1))};
 export const FLOWER_COST = 6;
-export const CLEAR_COST = {tree: 25, rock: 25};   // coins for the Clear tool to remove a living tree or a rock for good (no wood or stone, nothing grows back)
 export const NET_ART = G(5, 3), FLOWER_ART = G(7, 2);   // Build TOOLS tab icons   // coins to plant a clump of wild flowers on grass (Build tab, TOOLS)

@@ -4,8 +4,8 @@
 // Pictures: the game's sprites at 2 UI pixels per art pixel (iconCanvas, nearest) and plates (public/guide/<id>.png, made by tools/claude_guide_plates.cjs,
 // shown at a whole-number scale; a missing plate hides its picture). Text is the entry's `body(g)` from guide-data.js, so numbers are always live.
 import {iconCanvas} from './view.js';
-import {UNLOCKS, FARMER, PETS} from './data.js';
-import {CHAPTERS, ENTRIES, BY_ID, PLATES, unlockName} from './guide-data.js';
+import {unlockReq, FARMER, PETS} from './data.js';
+import {CHAPTERS, ENTRIES, BY_ID, PLATES, unlockName, lockText, lockIcon} from './guide-data.js';
 import {t} from './text.js';   // the book's own words: lang/<lang>/guide.json (guide.*)
 
 const SRC = new URL(import.meta.url).search;   // the ?v= tag of this release
@@ -24,10 +24,9 @@ const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches || /[?
 export function initGuide(ctx) {
   const {S, A} = ctx;
   let cssDead = false, root = null, L, R, spread, tabsEl, pages = [], cur = 0, hist = [], on = false, leafT = 0;
-  const g = () => { const s = ctx.s; return {s, S, fl: S.farmLevel(s), lv: k => S.levelOf(s, k), have: id => S.isUnlocked(s, id), name: unlockName,
-    nextFl() { let b = 0; for (const id in UNLOCKS) if (UNLOCKS[id] > this.fl && (!b || UNLOCKS[id] < b)) b = UNLOCKS[id]; return b; }}; };
-  const open_ = (G, e) => e.u ? G.have(e.u) : G.fl >= (e.fl || 1);
-  const lvlOf = e => e.u ? UNLOCKS[e.u] || 1 : e.fl || 1;
+  const g = () => { const s = ctx.s; return {s, S, lv: k => S.levelOf(s, k), have: id => S.isUnlocked(s, id), name: unlockName}; };
+  const open_ = (G, e) => e.u ? G.have(e.u) : G.lv(e.sk || 'farming') >= (e.fl || 1);
+  const lvlOf = e => e.u ? (unlockReq(e.u) || {lvl: 1}).lvl : e.fl || 1;
 
   // ---- the page sequence: cover, contents, then per chapter its page(s) and the page(s) of every open entry ----
   // A text that does not fit one page flows on to the next page ("title (2)"), cut between blocks: a picture, a paragraph, a table row or a fact
@@ -74,16 +73,16 @@ export function initGuide(ctx) {
     const add = (meta, htmls) => htmls.forEach((html, part) => pages.push({...meta, html, part}));
     const crumb = (id, name) => `<button class="gcrumb" data-gt="${id}">${esc(name)}</button>`;
     const toc = CHAPTERS.map(c => { const es = ENTRIES.filter(e => e.ch === c.id), op = es.filter(e => open_(G, e));
-      c.open = op.length > 0; c.lvl = Math.min(...es.map(lvlOf)); return c; });
+      c.open = op.length > 0; const low = es.reduce((a, e) => lvlOf(e) < lvlOf(a) ? e : a); c.lock = lockText(low); c.lockArt = lockIcon(low); return c; });
     add({t: 'toc'}, paginate(`<h1>${t('guide.contents')}</h1>`, n => `<div class="gcont">${esc(t('guide.cont', {title: t('guide.contents'), n}))}</div>`, toc.map(c => ({html: c.open
       ? `<button class="gtoc" data-gt="${c.id}">${ico(c.art)}<span>${esc(c.name.toUpperCase())}</span><span class="n">{{c:${c.id}}}</span></button>`
-      : `<div class="gtoc lk">${ico(LOCK)}<span>???</span><span class="n">${esc(t('guide.lv', {n: c.lvl}))}</span></div>`}))));
+      : `<div class="gtoc lk">${ico(c.lockArt)}<span>???</span><span class="n">${esc(c.lock)}</span></div>`}))));
     for (const c of CHAPTERS) {
       const es = ENTRIES.filter(e => e.ch === c.id), op = es.filter(e => open_(G, e));
-      if (!op.length) { pages.push({t: 'chapter', ch: c.id, locked: true, part: 0, html: `<div class="gcrumb">${t('guide.chapter')}</div><h1>???</h1><div class="glock">${ico(LOCK, 2, true)}<p>${esc(t('guide.chapter.locked', {n: c.lvl}))}</p></div>`}); continue; }
+      if (!op.length) { pages.push({t: 'chapter', ch: c.id, locked: true, part: 0, html: `<div class="gcrumb">${t('guide.chapter')}</div><h1>???</h1><div class="glock">${ico(LOCK, 2, true)}<p>${esc(t('guide.chapter.locked', {n: c.lock}))}</p></div>`}); continue; }
       add({t: 'chapter', ch: c.id}, paginate(`<div class="gcrumb">${t('guide.chapter')}</div><h1>${ico(c.art, 2)}<span>${esc(c.name)}</span></h1>`, n => `<div class="gcrumb">${t('guide.chapter')}</div><div class="gcont">${esc(t('guide.cont', {title: c.name, n}))}</div>`,
         es.map(e => ({html: open_(G, e) ? `<button class="gtoc" data-gl="${e.id}">${ico(e.art)}<span>${esc(e.title.toUpperCase())}</span><span class="n">{{e:${e.id}}}</span></button>`
-          : `<div class="gtoc lk">${ico(LOCK)}<span>???</span><span class="n">${esc(t('guide.farmlv', {n: lvlOf(e)}))}</span></div>`}))));
+          : `<div class="gtoc lk">${ico(lockIcon(e))}<span>???</span><span class="n">${esc(lockText(e))}</span></div>`}))));
       for (const e of op) add({t: 'entry', ch: c.id, e}, paginate(`${crumb(c.id, c.name.toUpperCase())}<h1>${ico(e.art)}<span>${esc(e.title)}</span></h1>`,
         n => `${crumb(c.id, c.name.toUpperCase())}<div class="gcont">${esc(t('guide.cont', {title: e.title, n}))}</div>`, atomsOf(G, e)));
     }

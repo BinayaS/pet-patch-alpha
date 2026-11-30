@@ -1,19 +1,19 @@
 // The Guide's content (js/guide.js draws it as a book). DATA-DRIVEN: only the explanations are written by hand. Every name, number, unlock
 // level and list is read from the data tables (data.js, goals.js, route-data.js, arcade.js) when a page is drawn, so the Guide never
 // goes stale. ADD A CHAPTER: one object in CHAPTERS and entries with `ch` set to its id (Mastery and Workshops are examples, a few entries each). ADD AN ENTRY: one object in ENTRIES:
-//   {id, ch, title, art, u?: an UNLOCKS id (data.js) | fl?: Farm level, pics: [picture...], body: g => [block...], see?: [entry ids]}
-// An entry with `u` or `fl` is a LOCKED page (a lock and the level, no name) until the player reaches that Farm level.
+//   {id, ch, title, art, u?: an UNLOCKS id (data.js) | fl?: a level in skill sk (Farming when not set), pics: [picture...], body: g => [block...], see?: [entry ids]}
+// An entry with `u` or `fl` is a LOCKED page (a lock and the level, no name) until the player reaches that skill level.
 // pics: {sp: [art...], cap} = the game's own sprites at 2 UI pixels per art pixel | {plate: id, cap} = public/guide/<id>.png (made by
 //   tools/claude_guide_plates.cjs; a missing file simply hides the picture).
 // blocks: a string = a paragraph ([[id]] or [[id|label]] is a link to another entry); {h: 'HEADING'}; {facts: [[label, value, art?]...]};
-//   {rows: [{art, name, text}...]}; {tip: 'text'}. g = {s, S, fl (Farm level), lv(skill), have(id), nextFl(), name(unlockId)}.
+//   {rows: [{art, name, text}...]}; {tip: 'text'}. g = {s, S, lv(skill), have(unlockId), name(unlockId)}.
 // ALL TEXT lives in lang/<lang>/guide.json: guide.<entry id>.title, .cap.N (picture captions), .pN (paragraphs), .hN (headings), .factN.label / .value,
-// .rowN.name / .text, .tip. Shared words (coins, minutes, Farm level, ...) are guide.* keys near the top of the json.
+// .rowN.name / .text, .tip. Shared words (coins, minutes, skill level, ...) are guide.* keys near the top of the json.
 // No control hints in any text (CLAUDE.md): say what things do, not which key or button to press.
-import {CROPS, ORCHARD, FISH, PETS, ICON, produceArt, cropStage, EGG_COL, BUILDINGS, BUILD_ORDER, DECOR_ORDER, UNLOCKS, ITEMS, SKILLS, SKILL_ORDER, PERKS, RECIPES, RECIPE_ORDER,
+import {CROPS, ORCHARD, FISH, PETS, ICON, produceArt, cropStage, EGG_COL, BUILDINGS, BUILD_ORDER, DECOR_ORDER, UNLOCKS, unlockReq, ITEMS, SKILLS, SKILL_ORDER, PERKS, RECIPES, RECIPE_ORDER,
   STATIONS, WORKS, WORK_LABELS, FARMER, TOOLS, TOOL_ORDER, TIERS, toolArt, USES, EXPEDITIONS, EXPEDITION_ORDER, MAX_CREW, PET_LV, ORES, ROCK_STONE, BUSHES,
-  CRITTERS, CRITTER_ORDER, CATCH, CHARM, HIVE, FLOWER_COST, CLEAR_COST, GRADES, MUTATIONS, MUTATION_ORDER, MUTATION, SOIL, MOOD, STATS, STAT_ORDER, TRAITS, TRAIN, PLAY,
-  PLOT_YIELD, CHUNK, ROAD, HOE_COST, WET_FOR, REGROW_HARVESTS, REGROW_G, NIGHT_GROW, DAY_GROW, BEE_PER, BEE_MAX, LUCKY_MUL, FARM_XP, MAX_LEVEL, PET_XP, FOOD_PRICE, SELL_RATE, START,
+  CRITTERS, CRITTER_ORDER, CATCH, CHARM, HIVE, FLOWER_COST, GRADES, MUTATIONS, MUTATION_ORDER, MUTATION, SOIL, MOOD, STATS, STAT_ORDER, TRAITS, TRAIN, PLAY,
+  PLOT_YIELD, CHUNK, ROAD, HOE_COST, WET_FOR, REGROW_HARVESTS, REGROW_G, NIGHT_GROW, DAY_GROW, BEE_PER, BEE_MAX, LUCKY_MUL, MAX_LEVEL, PET_XP, FOOD_PRICE, SELL_RATE, START,
   DAY, HATCH_TIME, BABY_TRIPS, EGG_GROWTH, REST_TIME, FISHING, TREE_YIELD, TREE_STAGE, FEATURES, GOAL_PLANTS, goalCount, baseGrow, ORDERS, FLOWERS, SCATTER, NEEDS, QUARRY, BUSH_PLANT, SAPLING_COST, MASTERY, masteryNeeds, MASTERY_MARKS, MASTERY_TITLE, STAR_ART,
   TRAIT_WORD, traitText, WORKSHOP_ORDER, WS_MULT, WS_MADE, WS_MAX, wsSlots, wsSpeed, wsUpgrade, TRADE, WAGON, WAGON_DECOR, WAGON_PARTS, BUILD_TABS, ITEM_TABS} from './data.js';
 import {GOALS, LOG_PAGES} from './goals.js';
@@ -36,7 +36,9 @@ const kindWord = k => t(`guide.kind.${k}`);
 const needText = r => r.needs.map(n => n.kind ? (n.n > 1 ? qty(n.n, kindWord(n.kind)) : kindWord(n.kind)) : qty(n.n, itemName(n.id).toLowerCase())).join(', ');
 const outText = r => r.out.food ? t('guide.out.food') : r.out.tool ? t('guide.out.tool', {tier: TIERS[r.out.tool[1]].toLowerCase(), tool: TOOLS[r.out.tool[0]].name.toLowerCase()}) : Object.entries(r.out.items).map(([id, n]) => qty(n, itemName(id).toLowerCase())).join(', ');
 const recipeArt = r => r.out.food ? ICON.food : r.out.tool ? toolArt(r.out.tool[0], r.out.tool[1]) : ITEMS[Object.keys(r.out.items)[0]].art;
-const farmLevel = n => t('guide.farmlevel', {n});
+// "FARMING LV 10" for one skill level, and for an UNLOCKS id (a second skill joins with +)
+export const lvText = (skill, n) => t('guide.req', {skill: SKILLS[skill].name.toUpperCase(), n});
+export const reqText = id => { const r = unlockReq(id); return r ? lvText(r.skill, r.lvl) + (r.also ? ' + ' + lvText(r.also.skill, r.also.lvl) : '') : ''; };
 const cells = (w, d) => t('guide.cells', {w, d});
 const andList = a => a.length === 2 ? t('guide.and', {a: a[0], b: a[1]}) : a.join(', ');
 const range = a => a[0] === a[1] ? String(a[0]) : t('guide.range', {a: a[0], b: a[1]});
@@ -48,13 +50,13 @@ export function unlockName(id) {
 const knownCrops = g => CROPS.filter(c => g.s.cropsFound[c.id] || g.s.crops.includes(c.id));
 const growth = c => [cropStage(c, 0), cropStage(c, 1), cropStage(c, 2), cropStage(c, 3), produceArt(c)];
 const eggArt = k => ['items8', 8, EGG_COL[k], 0];
-const petsOpen = g => Object.keys(PETS).filter(k => !UNLOCKS['egg:' + k] || g.fl >= UNLOCKS['egg:' + k]);   // eggs on sale at this Farm level (found-only pets join when found)
+const petsOpen = g => Object.keys(PETS).filter(k => g.have('egg:' + k));   // eggs on sale now (found-only pets join when found)
 const secPerJar = n => HIVE.jar / (HIVE.base + HIVE.per * Math.min(HIVE.flowers, n));
 
 // ---------- chapters (the side tabs and the contents page) ----------
 export const CHAPTERS = [
   {id: 'start', art: ICON.sign},
-  {id: 'plants', art: produceArt(CROPS[0])},
+  {id: 'plants', art: SKILLS.farming.icon},
   {id: 'orchard', art: ITEMS.honey.art},
   {id: 'trees', art: ITEMS.sapling.art},
   {id: 'pets', art: ['items8', 8, 0, 0]},
@@ -82,7 +84,7 @@ const bld = k => BUILDINGS[k];
 const buildFacts = k => {
   const b = bld(k), u = UNLOCKS['build:' + k];
   return [[t('guide.bfact.cost'), costText(b.cost(0)), ICON.coin], [t('guide.bfact.time'), t('guide.secs', {n: Math.round(b.time(0))}), UIA.clock], [t('guide.bfact.many'), b.max ? t('guide.bfact.one') : t('guide.bfact.unlimited'), UIA.box],
-    ...(u ? [[t('guide.bfact.opens'), farmLevel(u), UIA.lock]] : []), [t('guide.bfact.size'), cells(b.fw, b.fd)]];
+    ...(u ? [[t('guide.bfact.opens'), reqText('build:' + k), UIA.lock]] : []), [t('guide.bfact.size'), cells(b.fw, b.fd)]];
 };
 
 // ---------- the entries ----------
@@ -99,14 +101,11 @@ E({id: 'money', ch: 'start', title: t('guide.money.title'), art: ICON.coin, pics
     {facts: [[t('guide.money.fact1.label'), t('guide.money.fact1.value', {pct: pct(SELL_RATE)}), UIA.box], [t('guide.money.fact2.label'), coins(FOOD_PRICE), ICON.food]]}]});
 E({id: 'level', ch: 'start', title: t('guide.level.title'), art: UIA.star, pics: [{sp: [UIA.star, UIA.lock], cap: t('guide.level.cap.1')}],
   body: g => {
-    const have = [], ids = Object.keys(UNLOCKS).filter(id => !/^sys:|^item:|^egg:/.test(id) || true).sort((a, b) => UNLOCKS[a] - UNLOCKS[b]);
-    for (const id of ids) if (UNLOCKS[id] <= g.fl && UNLOCKS[id] > 1) have.push(UNLOCKS[id] + '|' + g.name(id));
-    const by = {}; for (const h of have) { const [l, n] = h.split('|'); (by[l] = by[l] || []).push(n); }
-    const nx = g.nextFl();
+    const rows = SKILL_ORDER.filter(k => g.S.skillOpen(g.s, k)).map(k => { const nx = g.S.nextUnlocks(g.s, k).filter(u => u.kind === 'unlock').slice(0, 3).map(u => g.name(u.id));
+      return {art: SKILLS[k].icon, name: t('guide.skills.rowname', {name: SKILLS[k].name, lv: g.lv(k)}), text: nx.length ? t('guide.level.next', {list: nx.join(', ')}) : t('guide.level.all')}; });
     return [t('guide.level.p1', {pct: pct(PET_XP)}), t('guide.level.p2'),
-      {facts: [[t('guide.level.fact1.label'), String(g.fl), UIA.star], [t('guide.level.fact2.label'), String(MAX_LEVEL)]]},
-      {h: t('guide.level.h1')}, {rows: Object.keys(by).map(l => ({art: UIA.star, name: farmLevel(l), text: by[l].join(', ')}))},
-      nx ? t('guide.level.more', {n: nx}) : t('guide.level.all')];
+      {facts: [[t('guide.level.fact1.label'), String(g.S.totalLevel(g.s)), UIA.star], [t('guide.level.fact2.label'), String(MAX_LEVEL)]]},
+      {h: t('guide.level.h1')}, {rows}];
   }});
 E({id: 'hoe', ch: 'start', title: t('guide.hoe.title'), art: toolArt('hoe', 0), pics: [{sp: [toolArt('hoe', 0), SOIL_ART, PATH_ART], cap: t('guide.hoe.cap.1')}],
   body: g => [t('guide.hoe.p1', {n: HOE_COST}), t('guide.hoe.p2', {cost: ROAD.cost, speed: ROAD.speed}), t('guide.hoe.p3'),
@@ -140,7 +139,7 @@ E({id: 'water', ch: 'plants', title: t('guide.water.title'), art: ICON.drop, pic
     {facts: [[t('guide.water.fact1.label'), t('guide.water.fact1.value', {pct: pct(WET_FOR)}), ICON.drop], [t('guide.water.fact2.label'), t('guide.water.fact2.value'), toolArt('can', 1)]]}]});
 E({id: 'grades', ch: 'plants', title: t('guide.grades.title'), art: ['goods8', 8, 3, 1], u: 'sys:grades', pics: [{sp: [produceArt(CROPS[0]), produceArt(CROPS[0]), produceArt(CROPS[0]), produceArt(CROPS[0])], cap: t('guide.grades.cap.1')}],
   body: g => [t('guide.grades.p1'),
-    {rows: GRADES.filter(q => !q.fl || q.fl <= g.fl || q.id === 'special').map(q => ({art: produceArt(CROPS[0]), name: q.name, text: t(q.id === 'special' ? 'guide.grades.rowtext.special' : 'guide.grades.rowtext', {coin: q.coin, xp: q.xp}), col: q.col}))},
+    {rows: GRADES.filter(q => !q.fl || q.fl <= g.lv('farming') || q.id === 'special').map(q => ({art: produceArt(CROPS[0]), name: q.name, text: t(q.id === 'special' ? 'guide.grades.rowtext.special' : 'guide.grades.rowtext', {coin: q.coin, xp: q.xp}), col: q.col}))},
     t('guide.grades.p2'),
     {tip: t('guide.grades.tip')}]});
 E({id: 'mutations', ch: 'plants', title: t('guide.mutations.title'), art: MUTATIONS.golden.art, u: 'sys:mutations', pics: [{sp: MUTATION_ORDER.map(m => MUTATIONS[m].art), cap: t('guide.mutations.cap.1')}],
@@ -162,7 +161,7 @@ E({id: 'regrow', ch: 'plants', title: t('guide.regrow.title'), art: ['crops8', 8
     {facts: [[t('guide.regrow.fact1.label'), String(REGROW_HARVESTS), produceArt(CROPS[1])], [t('guide.regrow.fact2.label'), pct(REGROW_G)]]}]});
 E({id: 'night', ch: 'plants', title: t('guide.night.title'), art: ['crops8', 8, 3, 5], pics: [{plate: 'night', cap: t('guide.night.cap.1')}],
   body: g => [t('guide.night.p1', {night: NIGHT_GROW, day: DAY_GROW, min: DAY / 60}), t('guide.night.p2')]});
-E({id: 'goals', ch: 'plants', title: t('guide.goals.title'), art: ['crops8', 8, 4, 0], fl: 8, pics: [{sp: [CROPS[3].art, ICON.sign, CROPS[4].art], cap: t('guide.goals.cap.1')}],
+E({id: 'goals', ch: 'plants', title: t('guide.goals.title'), art: ['crops8', 8, 4, 0], fl: 15, pics: [{sp: [CROPS[3].art, ICON.sign, CROPS[4].art], cap: t('guide.goals.cap.1')}],
   body: g => [t('guide.goals.p1'), t('guide.goals.p2', {list: [12, 20, 30, 44].map(l => goalCount(l)).join(', ')}),
     {facts: [[t('guide.goals.fact1.label'), String(Object.keys(GOAL_PLANTS).length), ICON.sign]]},
     t('guide.goals.p3')]});
@@ -194,8 +193,7 @@ E({id: 'bushes', ch: 'trees', title: t('guide.bushes.title'), art: ITEMS.berry.a
 E({id: 'flowers', ch: 'trees', title: t('guide.flowers.title'), art: ['goods8', 8, 7, 2], u: 'tool:flower', pics: [{sp: FLOWERS.map((f, i) => ['wild8', 8, 6 + (i % 2), 1 + (i >> 1)]).slice(0, 2).concat([['goods8', 8, 7, 2]]), cap: t('guide.flowers.cap.1')}],
   body: g => [t('guide.flowers.p1', {n: FLOWER_COST}), t('guide.flowers.p2')]});
 E({id: 'clear', ch: 'trees', title: t('guide.clear.title'), art: ICON.sign, pics: [{sp: [ICON.sign, ITEMS.wood.art, ITEMS.stone.art], cap: t('guide.clear.cap.1')}],
-  body: g => [t('guide.clear.p1'), t('guide.clear.p2', {n: CLEAR_COST.tree}),
-    {facts: [[t('guide.clear.fact1.label'), coins(CLEAR_COST.tree), ITEMS.wood.art], [t('guide.clear.fact2.label'), coins(CLEAR_COST.rock), ITEMS.stone.art]]}]});
+  body: g => [t('guide.clear.p1'), t('guide.clear.p2')]});
 
 // ===== Pets =====
 E({id: 'hatching', ch: 'pets', title: t('guide.hatching.title'), art: ['items8', 8, 0, 0], u: 'tab:pets', pics: [{plate: 'nest', cap: t('guide.hatching.cap.1')}, {sp: [], cap: t('guide.hatching.cap.2'), eggs: true}],
@@ -210,7 +208,7 @@ E({id: 'pet-care', ch: 'pets', title: t('guide.pet-care.title'), art: ICON.food,
   body: g => [t('guide.pet-care.p1'), t('guide.pet-care.p2', {per: CHARM.per, max: CHARM.max}),
     {facts: [[t('guide.pet-care.fact1.label'), t('guide.secs', {n: REST_TIME}), UIA.clock], [t('guide.pet-care.fact2.label', {per: CHARM.per}), t('guide.pet-care.fact2.value', {max: CHARM.max})]]}]});
 E({id: 'moods', ch: 'pets', title: t('guide.moods.title'), art: ICON.heart, u: 'sys:mood', pics: [{sp: [ICON.heart, ICON.food, ICON.star], cap: t('guide.moods.cap.1')}],
-  body: g => [t('guide.moods.p1', {list: STAT_ORDER.filter(k => g.fl >= UNLOCKS[STATS[k].unlock]).map(k => STATS[k].label).join(', ')}),
+  body: g => [t('guide.moods.p1', {list: STAT_ORDER.filter(k => g.have(STATS[k].unlock)).map(k => STATS[k].label).join(', ')}),
     {rows: Object.values(MOOD.tiers).map(tier => { const base = tier.speed ? t('guide.moods.bonus', {speed: pct(tier.speed), xp: pct(tier.xp)}) : t('guide.moods.nobonus'); return {art: ICON.heart, name: tier.label, text: tier.item ? t('guide.moods.itemchance', {text: base, item: pct(tier.item)}) : base}; })},
     t('guide.moods.p2')]});
 E({id: 'traits-pets', ch: 'pets', title: t('guide.traits-pets.title'), art: ICON.star, u: 'sys:traits', pics: [{sp: [ICON.star, ICON.heart], cap: t('guide.traits-pets.cap.1')}],
@@ -229,7 +227,7 @@ E({id: 'training', ch: 'pets', title: t('guide.training.title'), art: BUILDINGS.
 E({id: 'skills', ch: 'skills', title: t('guide.skills.title'), art: UIA.star, u: 'tab:skills', pics: [{sp: SKILL_ORDER.map(k => SKILLS[k].icon), cap: t('guide.skills.cap.1')}],
   body: g => [t('guide.skills.p1', {max: MAX_LEVEL}),
     t('guide.skills.p2', {pct: pct(PET_XP)}),
-    {rows: SKILL_ORDER.map(k => { const u = UNLOCKS['skill:' + k]; return u && u > g.fl ? {art: UIA.lock, name: '???', text: farmLevel(u)} : {art: SKILLS[k].icon, name: t('guide.skills.rowname', {name: SKILLS[k].name, lv: g.lv(k)}), text: SKILLS[k].about}; })}]});
+    {rows: SKILL_ORDER.map(k => { return !g.have('skill:' + k) ? {art: UIA.lock, name: '???', text: reqText('skill:' + k)} : {art: SKILLS[k].icon, name: t('guide.skills.rowname', {name: SKILLS[k].name, lv: g.lv(k)}), text: SKILLS[k].about}; })}]});
 for (const k of SKILL_ORDER) E({id: 'skill-' + k, ch: 'skills', title: SKILLS[k].name, art: SKILLS[k].icon, u: UNLOCKS['skill:' + k] ? 'skill:' + k : 'tab:skills', pics: [{sp: [SKILLS[k].icon], cap: SKILLS[k].name.toUpperCase()}],
   body: g => [SKILLS[k].about, t('guide.skills.yourlevel', {n: g.lv(k)}), {h: t('guide.skills.h1')}, {rows: PERKS[k].map(([l, tx]) => ({art: g.lv(k) >= l ? UIA.star : UIA.lock, name: t('guide.level', {n: l}), text: tx}))},
     t(`guide.skillnote.${k}`)]});
@@ -245,16 +243,16 @@ E({id: 'mastery', ch: 'mastery', title: t('guide.mastery.title'), art: STAR_ART.
   }});
 E({id: 'mastery-marks', ch: 'mastery', title: t('guide.mastery-marks.title'), art: STAR_ART.gold, u: 'sys:mastery', pics: [{sp: [STAR_ART.full, ICON.coin, STAR_ART.seal], cap: t('guide.mastery-marks.cap.1')}],
   body: g => [t('guide.mastery-marks.p1'),
-    {rows: MASTERY_MARKS.map(m => ({art: g.s && g.fl >= UNLOCKS['sys:mastery'] ? STAR_ART.full : STAR_ART.empty, name: t('guide.mastery-marks.rowname', {n: m.n}), text: coins(m.reward.coins) + (m.perk ? ' · ' + m.text : '')}))},
+    {rows: MASTERY_MARKS.map(m => ({art: g.s && g.have('sys:mastery') ? STAR_ART.full : STAR_ART.empty, name: t('guide.mastery-marks.rowname', {n: m.n}), text: coins(m.reward.coins) + (m.perk ? ' · ' + m.text : '')}))},
     t('guide.mastery-marks.p2', {seeds: pct(1 - MASTERY.seeds), pets: pct(MASTERY.pets - 1)})]});
 
 // ===== Buildings =====
-E({id: 'build', ch: 'buildings', title: t('guide.build.title'), art: ITEMS.plank.art, u: 'tab:farm', pics: [{plate: 'farm', cap: t('guide.build.cap.1')}],
+E({id: 'build', ch: 'buildings', title: t('guide.build.title'), art: ITEMS.plank.art, u: 'build:crate', pics: [{plate: 'farm', cap: t('guide.build.cap.1')}],
   body: g => [t('guide.build.p1'), t('guide.build.p2'), t('guide.build.p3')]});
-E({id: 'rotate', ch: 'buildings', title: t('guide.rotate.title'), art: bld('shed').art, u: 'tab:farm', pics: [{sp: [bld('shed').art, bld('well').art], cap: t('guide.rotate.cap.1')}],
+E({id: 'rotate', ch: 'buildings', title: t('guide.rotate.title'), art: bld('shed').art, u: 'build:crate', pics: [{sp: [bld('shed').art, bld('well').art], cap: t('guide.rotate.cap.1')}],
   body: g => [t('guide.rotate.p1'),
     {rows: [{art: ICON.sign, name: t('guide.rotate.row1.name'), text: t('guide.rotate.row1.text')}, {art: bld('crate').art, name: t('guide.rotate.row2.name'), text: t('guide.rotate.row2.text')}]}]});
-E({id: 'tabs', ch: 'buildings', title: t('guide.tabs.title'), art: UIA.box, u: 'tab:farm', pics: [{sp: [bld('bench').art, bld('quarry').art, bld('pot').art], cap: t('guide.tabs.cap.1')}],
+E({id: 'tabs', ch: 'buildings', title: t('guide.tabs.title'), art: UIA.box, u: 'build:crate', pics: [{sp: [bld('bench').art, bld('quarry').art, bld('pot').art], cap: t('guide.tabs.cap.1')}],
   body: g => [t('guide.tabs.p1'),
     {rows: [{art: ITEMS.plank.art, name: t('guide.tabs.row1.name'), text: BUILD_TABS.map(tb => tb[1]).join(', ')}, {art: UIA.box, name: t('guide.tabs.row2.name'), text: ITEM_TABS.map(tb => tb[1]).join(', ')}, {art: ICON.seeds, name: t('guide.tabs.row3.name'), text: t('guide.tabs.row3.text', {shade: NEEDS.shade.tab, bloom: NEEDS.bloom.tab})}]}]});
 const SKIP = new Set(['hive', 'cab_drop', 'cab_reels', 'cab_hilo']);
@@ -264,7 +262,7 @@ for (const k of BUILD_ORDER) if (!SKIP.has(k)) E({id: 'b-' + k, ch: 'buildings',
   body: g => [bld(k).blurb, ...(HOW[k] || []), {facts: buildFacts(k)}]});
 E({id: 'decor', ch: 'buildings', title: t('guide.decor.title'), art: bld('lamp').art, u: 'build:fence', pics: [{sp: DECOR_ORDER.slice(0, 8).map(k => bld(k).art), cap: t('guide.decor.cap.1')}],
   body: g => [t('guide.decor.p1', {per: CHARM.per, max: CHARM.max}),
-    {rows: DECOR_ORDER.filter(k => !UNLOCKS['build:' + k] || g.fl >= UNLOCKS['build:' + k]).map(k => ({art: bld(k).art, name: bld(k).label, text: t('guide.decor.rowtext', {cost: costText(bld(k).cost(0)), n: bld(k).decor})}))},
+    {rows: DECOR_ORDER.filter(k => g.have('build:' + k)).map(k => ({art: bld(k).art, name: bld(k).label, text: t('guide.decor.rowtext', {cost: costText(bld(k).cost(0)), n: bld(k).decor})}))},
     t('guide.decor.p2')]});
 
 // ===== Cooking, crafting & brewing =====
@@ -289,7 +287,7 @@ E({id: 'brewing', ch: 'cooking', title: t('guide.brewing.title'), art: ITEMS.fer
 // ===== Workshops & the Market Wagon =====
 E({id: 'workshops', ch: 'workshops', title: t('guide.workshops.title'), art: bld('mill').art, u: 'build:mill', pics: [{sp: WORKSHOP_ORDER.map(k => bld(k).art), cap: WORKSHOP_ORDER.map(k => bld(k).label.toUpperCase()).join(', ')}, {sp: TRADE.filter((x, i) => i % 5 === 0).slice(0, 5).map(x => x.art), cap: t('guide.workshops.cap.2')}],
   body: g => [t('guide.workshops.p1'),
-    {rows: WORKSHOP_ORDER.map(k => g.fl >= UNLOCKS['build:' + k] ? {art: bld(k).art, name: bld(k).label, text: t('guide.workshops.rowtext', {blurb: bld(k).blurb, n: UNLOCKS['build:' + k]})} : {art: UIA.lock, name: '???', text: farmLevel(UNLOCKS['build:' + k])})},
+    {rows: WORKSHOP_ORDER.map(k => g.have('build:' + k) ? {art: bld(k).art, name: bld(k).label, text: t('guide.workshops.rowtext', {blurb: bld(k).blurb, n: reqText('build:' + k)})} : {art: UIA.lock, name: '???', text: reqText('build:' + k)})},
     t('guide.workshops.p2'),
     {h: t('guide.workshops.h1')}, {rows: WS_MADE.map((m, i) => { const slots = t(wsSlots(i + 1) === 1 ? 'guide.queueslot.one' : 'guide.queueslot.other', {n: wsSlots(i + 1)}), time = (1 - 0.1 * i).toFixed(1);
       return {art: bld('mill').art, name: t('guide.level', {n: i + 1}), text: i ? t('guide.workshops.lvtext.up', {slots, time, made: m, cost: costText(wsUpgrade('mill', i))}) : t('guide.workshops.lvtext', {slots, time})}; })},
@@ -298,8 +296,8 @@ E({id: 'workshops', ch: 'workshops', title: t('guide.workshops.title'), art: bld
 E({id: 'wagon', ch: 'workshops', title: t('guide.wagon.title'), art: bld('wagon').art, u: 'build:wagon', pics: [{sp: [bld('wagon').art, ICON.coin, ITEMS.plank.art], cap: t('guide.wagon.cap.1')}],
   body: g => [bld('wagon').blurb, t('guide.wagon.p1', {n: WAGON.slots, a: mins(WAGON.time[0]), b: mins(WAGON.time[1]), c: mins(WAGON.gap)}),
     t('guide.wagon.p2', {n: WAGON.pay}),
-    {rows: [{art: UIA.lock, name: g.fl >= UNLOCKS['sys:prizes'] ? t('guide.wagon.row1.name') : '???', text: g.fl >= UNLOCKS['sys:prizes'] ? t('guide.wagon.row1.text', {decor: WAGON_DECOR.map(k => bld(k).label.toLowerCase()).join(', '), p1: WAGON_PARTS[0].plank, p2: WAGON_PARTS[2].plank, b1: WAGON_PARTS[0].brick, b2: WAGON_PARTS[2].brick}) : farmLevel(UNLOCKS['sys:prizes'])},
-      {art: UIA.lock, name: g.fl >= UNLOCKS['sys:gold'] ? t('guide.wagon.row2.name') : '???', text: g.fl >= UNLOCKS['sys:gold'] ? t('guide.wagon.row2.text', {n: Math.round(1 / WAGON.goldChance), mul: WAGON.goldMul}) : farmLevel(UNLOCKS['sys:gold'])}]},
+    {rows: [{art: UIA.lock, name: g.have('sys:prizes') ? t('guide.wagon.row1.name') : '???', text: g.have('sys:prizes') ? t('guide.wagon.row1.text', {decor: WAGON_DECOR.map(k => bld(k).label.toLowerCase()).join(', '), p1: WAGON_PARTS[0].plank, p2: WAGON_PARTS[2].plank, b1: WAGON_PARTS[0].brick, b2: WAGON_PARTS[2].brick}) : reqText('sys:prizes')},
+      {art: UIA.lock, name: g.have('sys:gold') ? t('guide.wagon.row2.name') : '???', text: g.have('sys:gold') ? t('guide.wagon.row2.text', {n: Math.round(1 / WAGON.goldChance), mul: WAGON.goldMul}) : reqText('sys:gold')}]},
     {facts: [[t('guide.wagon.fact1.label'), String(WAGON.slots)], [t('guide.wagon.fact2.label'), t('guide.wagon.fact2.value', {n: WAGON.pay}), ICON.coin]].concat(buildFacts('wagon').slice(0, 2))}]});
 
 // ===== Mining =====
@@ -364,9 +362,9 @@ E({id: 'trips', ch: 'trips', title: t('guide.trips.title'), art: bld('balloon').
   body: g => [t('guide.trips.p1', {n: MAX_CREW}),
     t('guide.trips.p2'),
     {facts: [[t('guide.trips.fact1.label'), t('guide.trips.fact1.value', {n: MAX_CREW}), PETS.frog.art], [t('guide.trips.fact2.label'), String(PET_LV.trip), UIA.star]]}]});
-for (const k of EXPEDITION_ORDER) { const X = EXPEDITIONS[k]; E({id: k === 'grove' ? 'grove' : 'quarry-trip', ch: 'trips', title: X.name, art: k === 'grove' ? ITEMS.sapling.art : ITEMS.stone.art, fl: X.fl, pics: [{sp: X.loot.filter(l => ITEMS[l[0]]).slice(0, 4).map(l => ITEMS[l[0]].art), cap: X.name.toUpperCase()}],
+for (const k of EXPEDITION_ORDER) { const X = EXPEDITIONS[k]; E({id: k === 'grove' ? 'grove' : 'quarry-trip', ch: 'trips', title: X.name, art: k === 'grove' ? ITEMS.sapling.art : ITEMS.stone.art, sk: 'petcare', fl: X.fl, pics: [{sp: X.loot.filter(l => ITEMS[l[0]]).slice(0, 4).map(l => ITEMS[l[0]].art), cap: X.name.toUpperCase()}],
   body: g => [t(`guide.trip.${k}`),
-    t('guide.trip.p2', {time: mins(X.time), food: X.food}), {facts: [[t('guide.trip.fact1.label'), farmLevel(X.fl), UIA.lock], [t('guide.trip.fact2.label'), mins(X.time), UIA.clock], [t('guide.trip.fact3.label'), String(X.food), ICON.food]]}]}); }
+    t('guide.trip.p2', {time: mins(X.time), food: X.food}), {facts: [[t('guide.trip.fact1.label'), lvText('petcare', X.fl), UIA.lock], [t('guide.trip.fact2.label'), mins(X.time), UIA.clock], [t('guide.trip.fact3.label'), String(X.food), ICON.food]]}]}); }
 
 // ===== Sky Route & battles =====
 E({id: 'route', ch: 'sky', title: t('guide.route.title'), art: ITEMS.iron_shell.art, u: 'build:ring', pics: [{plate: 'ring', cap: t('guide.route.cap.1')}, {sp: [PETS.frog.art, PETS.raccoon.art, PETS.hedgehog.art], cap: t('guide.route.cap.2')}],
@@ -390,8 +388,8 @@ E({id: 'badges', ch: 'sky', title: t('guide.badges.title'), art: ITEMS.fossil_ch
 // ===== Arcade =====
 E({id: 'arcade', ch: 'arcade', title: t('guide.arcade.title'), art: ICON.star, u: 'build:cab_drop', pics: [{plate: 'arcade', cap: t('guide.arcade.cap.1')}],
   body: g => [t('guide.arcade.p1', {n: ARCADE.floors, shops: andList(ARCADE.shops)}),
-    t('guide.arcade.p2', {n: playCost(g.fl)}),
-    {facts: [[t('guide.arcade.fact1.label'), String(ARCADE.floors)], [t('guide.arcade.fact2.label'), String(ARCADE.hearts)], [t('guide.arcade.fact3.label'), coins(playCost(g.fl)), ICON.coin], [t('guide.arcade.fact4.label'), t('guide.arcade.fact4.value', {max: ARCADE.heatMax})]]}]});
+    t('guide.arcade.p2', {n: g.S.arcadeCost(g.s)}),
+    {facts: [[t('guide.arcade.fact1.label'), String(ARCADE.floors)], [t('guide.arcade.fact2.label'), String(ARCADE.hearts)], [t('guide.arcade.fact3.label'), coins(g.S.arcadeCost(g.s)), ICON.coin], [t('guide.arcade.fact4.label'), t('guide.arcade.fact4.value', {max: ARCADE.heatMax})]]}]});
 for (const c of CABS) E({id: 'cab-' + c.slice(4), ch: 'arcade', title: bld(c).label, art: bld(c).art, u: 'build:' + c, pics: [{plate: 'arcade', cap: bld(c).label.toUpperCase()}],
   body: g => [bld(c).blurb, {facts: buildFacts(c)}, t('guide.cab.p1', {n: ARCADE.floors, text: ARCADE_BONUS[c].text.toLowerCase()})]});
 E({id: 'arcade-prizes', ch: 'arcade', title: t('guide.arcade-prizes.title'), art: ICON.star, u: 'build:cab_drop', pics: [{sp: [ICON.star, ICON.coin], cap: t('guide.arcade-prizes.cap.1')}],
@@ -404,4 +402,7 @@ E({id: 'arcade-bonus', ch: 'arcade', title: t('guide.arcade-bonus.title'), art: 
 // the plates that exist in public/guide/ (tools/claude_guide_plates.cjs); an entry may ask for another plate and it is simply left out
 export const PLATES = new Set('arcade balloon bench board cauldron crate farm fishpond greenhouse hive house kennel nest night orchard playmat pot rocks shed sprinkler well woods yard'.split(' '));
 export const BY_ID = Object.fromEntries(ENTRIES.map(e => [e.id, e]));
-export const lockLevel = e => e.u ? UNLOCKS[e.u] || 1 : e.fl || 1;
+// what a locked entry needs, as text ("FARMING LV 10"); e.u = an UNLOCKS id, else e.fl = a level in skill e.sk (Farming when not set)
+export const lockText = e => e.u ? reqText(e.u) : lvText(e.sk || 'farming', e.fl || 1);
+// the icon of the skill a locked entry waits for (shown in front of its "FARMING LV 10")
+export const lockIcon = e => SKILLS[e.u ? (unlockReq(e.u) || {skill: 'farming'}).skill : e.sk || 'farming'].icon;

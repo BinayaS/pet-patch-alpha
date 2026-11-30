@@ -114,7 +114,25 @@ function play(name, vol = 1, rate = 1) {
 function playLater(name, vol, ms) { setTimeout(() => play(name, vol), ms); }
 
 export function fx(name, vol = 1, rate = 1) { if (name in SFX) play(name, vol, rate); }   // a named one-shot at a pitch (the land-rise wave)
-export function ui(name) { const s = UI_MAP[name]; if (s) play(s); }
+// Skill tree sounds are made in code (no files): notes = [start s, pitch Hz, length s, level]. learn = a short rising chime (E5 A5 E6 + a high
+// sparkle), tick = a very quiet short blip (60 ms apart at most), reset = two soft falling notes.
+const SYN = {
+  learn: [[0, 659, 0.38, 0.5], [0.075, 880, 0.38, 0.5], [0.15, 1319, 0.55, 0.45], [0.2, 2637, 0.3, 0.12]],
+  tick: [[0, 1760, 0.045, 0.1]],
+  reset: [[0, 587, 0.3, 0.4], [0.11, 392, 0.45, 0.4]],
+};
+let synAt = 0;
+function synth(name) {
+  if (!ctx || hidden) return;
+  const now = ctx.currentTime; if (now - synAt < 0.06 && name === 'tick') return; if (name === 'tick') synAt = now;
+  for (const [d, f, len, v] of SYN[name]) {
+    const o = ctx.createOscillator(), g = ctx.createGain(), t0 = now + d;
+    o.type = 'triangle'; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t0); g.gain.linearRampToValueAtTime(v * 0.35, t0 + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t0 + len);
+    o.connect(g); g.connect(sfxBus); o.start(t0); o.stop(t0 + len + 0.02);
+  }
+}
+export function ui(name) { if (SYN[name]) return synth(name); const s = UI_MAP[name]; if (s) play(s); }
 
 const GOLD = /^\+\d+$/;
 export function onEvents(events) {

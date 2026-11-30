@@ -145,12 +145,12 @@ function pet(s, a) {
   const c = V.candidates(s).find(x => x.id === a.id), mv = c ? c.moves : [];
   const [cl, cx, cn] = C.S.combatLevelInfo(a);
   const key = [cl, Math.floor(cx), a.hold, held.map(id => id + s.items[id]).join(), mv.join(), a.mode === 'away'].join('~');
-  let h = `<div class="hd"><span>${T('route.ui.fight_lv', {n: cl})}</span><i class="hn">${cn ? T('route.ui.xp_of', {xp: Math.floor(cx), need: cn}) : T('route.ui.max')}</i></div><div class="irow"><span>${ui(IC.pep, false)}</span>${bar(cn ? cx / cn : 1)}</div><div class="hd"><span>${T('route.ui.held_hd')}</span></div>`;
+  let h = `<div class="isec"><div class="hd sh"><span>${T('route.ui.fight_lv', {n: cl})}</span><i class="hn">${cn ? T('route.ui.xp_of', {xp: Math.floor(cx), need: cn}) : T('route.ui.max')}</i></div><div class="irow"><span>${ui(IC.pep, false)}</span>${bar(cn ? cx / cn : 1)}</div><div class="hd"><span>${T('route.ui.held_hd')}</span></div>`;
   if (a.hold) h += `<div class="itext small">${esc(heldFact(a.hold))}</div>` + btn(`data-vhold="-" data-id="${a.id}"`, `<span>${C.itemIco(a.hold, 20)}${esc(HELD[a.hold].name.toUpperCase())}</span><span class="c">${T('route.ui.take_off')}</span>`, {on: true, dis: a.mode === 'away'});
   else h += `<div class="itext small">${T('route.ui.holds_nothing')}</div>`;
   if (held.length) h += '<div class="vy-routes">' + held.map(id => btn(`data-vhold="${id}" data-id="${a.id}"`, `<span>${C.itemIco(id, 20)}${esc(HELD[id].name.toUpperCase())} ${s.items[id]}</span><span class="c">${a.hold ? T('route.ui.swap') : T('route.ui.give')}</span>`, {dis: a.mode === 'away'})).join('') + '</div>';
   h += `<div class="hd"><span>${T('route.ui.battle_hd')}</span><span class="vrb">${pb.types.map(typeI).join('')}</span></div><div class="vmv">` + mv.map(id => { const m = MOVES[id];
-    return `<div class="vm"><span class="vn">${typeI(m.type)}${esc(m.name.toUpperCase())}</span><span class="vq">${m.power ? T('route.ui.pow', {n: m.power}) : T('route.ui.knack')}</span></div>`; }).join('') + '</div>';
+    return `<div class="vm"><span class="vn">${typeI(m.type)}${esc(m.name.toUpperCase())}</span><span class="vq">${m.power ? T('route.ui.pow', {n: m.power}) : T('route.ui.knack')}</span></div>`; }).join('') + '</div></div>';
   return {key, html: h};
 }
 function panelClick(d) {

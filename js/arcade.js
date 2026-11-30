@@ -25,7 +25,7 @@ import * as cards from './arcade-cards.js';
 export const CABS = ['cab_drop', 'cab_reels', 'cab_hilo'];
 export const CAB = {cab_drop: peg, cab_reels: reels, cab_hilo: cards};
 export const ARCADE = {
-  cost: {base: 20, grow: 1.12},   // coins per run = round(20 * 1.12 ^ Farm level)
+  cost: {base: 20, grow: 1.12},   // coins per run = round(20 * 1.12 ^ totalEq(Total level))
   floors: 8, hearts: 1, chipStep: 0.1, chipCap: 5, shops: [3, 6], offers: 3, shopItems: 3, removeCost: 3, rerollCost: 2, bossTickets: 5,
   rar: {common: 70, rare: 25, legendary: 5}, price: {common: 3, rare: 6, legendary: 10},
   heatMax: 5, heat: {target: 0.15, coin: 0.03, boss: 0.1},   // per Heat level h: floor targets x(1 + 0.15h) (linear; the old squared +15% made Heat 5 about 3x), the boss floor x(1 + 0.15 * boss * h), coin prizes +10%
@@ -56,7 +56,7 @@ for (const c of CABS) {
 }
 export const prizeById = Object.fromEntries(PRIZES.map(p => [p.id, p]));
 
-export const playCost = farmLevel => Math.round(ARCADE.cost.base * Math.pow(ARCADE.cost.grow, farmLevel));
+export const playCost = lv => Math.round(ARCADE.cost.base * Math.pow(ARCADE.cost.grow, lv));   // lv = the old Farm level number (sim.js totalEq of the Total level)
 export const targetOf = (cab, floor, heat) => Math.round(CAB[cab].targets[floor - 1] * (1 + ARCADE.heat.target * heat * (floor === ARCADE.floors ? ARCADE.heat.boss : 1)));
 export const itemOf = (cab, id) => CAB[cab].items.find(i => i.id === id);
 export const has = (A, id) => !!A.unlocks[id];

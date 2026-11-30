@@ -1,15 +1,16 @@
 // Wires the model, the view and the UI together. The sim runs while the game is open (in front or in a background
 // tab), never while it is closed. The UI copies the layout of Rusty's Retirement: a 3D farm diorama on the "desktop", a
 // blue wallet bar, a right-docked menu with a stamped tab column, a vertical tab label, a grid of slots and a dark INFO panel.
-import {SHEETS, CROPS, ORCHARD, FISH, PETS, TRAIN, ICON, produceArt, EGG_COL, BUILDINGS, BUILD_ORDER, UPGRADES, FOOD_PRICE, WET_FOR,
-  MAX_GAP, ITEMS, SKILLS, SKILL_ORDER, PERKS, RECIPES, WORKS, WORK_LABELS, SUB_LABELS, FARMER, LANDS, NEEDS, QUARRY, SAPLING_COST, BUSH_PLANT, TOOLS, TOOL_ORDER, TIERS, toolArt, USES, ITEM_DESC, EXPEDITIONS,
-  EXPEDITION_ORDER, MAX_CREW, PET_LV, recipesFor, ORES, BUSHES, FEATURES, CRITTERS, CRITTER_ORDER, DECOR_ORDER, BUILD_TABS, buildCat, ITEM_TABS, itemTab, CHARM, HIVE, FLOWER_COST, CLEAR_COST,
+import {SHEETS, CROPS, ORCHARD, FISH, PETS, ICON, produceArt, EGG_COL, BUILDINGS, BUILD_ORDER, UPGRADES, FOOD_PRICE, WET_FOR,
+  MAX_GAP, ITEMS, SKILLS, SKILL_ORDER, PERKS, RECIPES, WORKS, WORK_LABELS, SUB_LABELS, FARMER,LANDS, NEEDS, QUARRY, SAPLING_COST, BUSH_PLANT, TOOLS, TOOL_ORDER, TIERS, toolArt, USES, ITEM_DESC, EXPEDITIONS,
+  EXPEDITION_ORDER, MAX_CREW, PET_LV, recipesFor, ORES, BUSHES, FEATURES, CRITTERS, CRITTER_ORDER, DECOR_ORDER, BUILD_TABS, buildCat, ITEM_TABS, itemTab, CHARM, HIVE, FLOWER_COST,
   NET_ART, FLOWER_ART, DAY, nightness, isNight, ROAD, PLOT_YIELD, CHUNK, UNLOCKS, GRADES, MUTATIONS, MUTATION_ORDER, GREENHOUSE, GH_GRID, SOIL, MOOD, STATS, STAT_ORDER, TRAITS, REGROW_G, pickN, traitWord, traitText,
-  MASTERY, MASTERY_MARKS, STAR_ART, WS_MADE, WS_MAX, wsSlots, wsSpeed, WAGON, TRADE, TRADE_BY_ID, MAX_LEVEL, FARM_XP} from './data.js';
+  MASTERY, MASTERY_MARKS, STAR_ART, WS_MADE, WS_MAX, wsSlots, wsSpeed, WAGON, TRADE, TRADE_BY_ID, MAX_LEVEL} from './data.js';
 import {GOALS, LOG_PAGES, logEntry, checkGoals, goalDone, pageDone, nextGoals} from './goals.js';
 import * as S from './sim.js';
 import * as A from './audio.js';
 import {loadSheets, createView, iconCanvas, addSheet} from './view.js';
+if (window.bootP) bootP(0.5);   // the game code is in: the loading bar (index.html)
 import {CABS, CAB, ARCADE_BONUS, ARCADE} from './arcade.js';
 import {initRouteUI} from './route-ui.js';
 import {BADGES, RIBBON_STALL, ROUTES} from './route-data.js';
@@ -21,6 +22,7 @@ import {t, has} from './text.js';
 const td = (prefix, key, vars) => t(prefix + key, vars);   // a key made from a prefix and a variable part (the key check reads only whole literal keys)
 import {CHANGELOG} from './changelog.js';
 import {initLandMap} from './landmap.js';
+import {initTreeUI} from './tree-ui.js';
 
 if (typeof THREE === 'undefined') { document.getElementById('err').style.display = 'block'; throw new Error('three.js missing'); }
 
@@ -30,7 +32,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.32.0';
+const VERSION = 'v1.33.0';
 const VER_LABEL = t('ui.ver', {v: VERSION});   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -125,7 +127,7 @@ addEventListener('keydown', e => {   // capture phase: while a slot waits, this 
 // A small list in localStorage (bramble.slots) holds each farm's name and summary, so the picker never opens a whole save.
 // The old single save (bramble.save) becomes slot 1; its keys stay until slot 1 has saved once. ?dev and ?test pages use slot 1.
 const SLOT_MAX = 99, IDX = 'bramble.slots', LEGACY = ['bramble.save', 'bramble.save.bak', 'bramble.save.broken'];
-const metaOf = st => ({day: Math.floor(st.time / DAY) + 1, fl: S.farmLevel(st), coins: Math.floor(st.coins), pets: st.agents.filter(a => a.kind !== 'farmer').length, play: Math.floor(st.time)});
+const metaOf = st => ({day: Math.floor(st.time / DAY) + 1, fl: S.totalLevel(st), coins: Math.floor(st.coins), pets: st.agents.filter(a => a.kind !== 'farmer').length, play: Math.floor(st.time)});
 const readIdx = () => { try { const j = JSON.parse(ls.get(IDX)); if (j && Array.isArray(j.list)) return j; } catch (e) {} return null; };
 let idx = readIdx();
 const writeIdx = () => { const r = ls.set(IDX, JSON.stringify(idx)); if (r !== true && !writeIdx.w) { writeIdx.w = 1; toast(t('ui.save.listFail'), 7000, 3); } };
@@ -363,6 +365,8 @@ const UI_CELLS = [
   ['kkkkkkkk', 'kyydydyk', 'kybdydyk', 'kbbdydyk', 'kybdyoyk', 'kyydyoyk', 'kyydydyk', 'kkkkkkkk'],   // 13 folded map (the land map)
   ['........', '......ee', '.....ee.', 'e...ee..', 'ee.ee...', '.eee....', '..e.....', '........'],   // 14 check mark (an unlock you have)
   ['kkkkkkkk', 'kogggook', 'kogggook', 'kooooook', 'kohhhhok', 'kohhhhok', 'kohhhhok', 'kkkkkkkk'],   // 15 floppy disk (the autosave mark)
+  ['...w....', '...w....', '.wwwww..', '.wwwww..', '..www...', '..www...', '...w....', '........'],   // 16 arrow pointing down (an open work group; cell 5 points right for a folded one)
+  ['.....kk.', '....kyyk', '...kyyk.', '..kyyk..', '.kyyk...', 'kookk...', 'kokk....', 'kkk.....'],   // 17 pencil (rename)
 ];
 const UI_PAL = {e: '#4f9d4a', b: '#8ed0e8', h: '#ffffff', k: '#3b3435', o: '#ec8b2e', d: '#9c4a1c', g: '#6f6861', y: '#f2c14e', w: '#4b4446'};
 function uiSheet() {
@@ -371,7 +375,7 @@ function uiSheet() {
   return c;
 }
 const UI = {lock: ['ui8', 8, 0, 0], gear: ['ui8', 8, 1, 0], wrench: ['ui8', 8, 2, 0], clock: ['ui8', 8, 3, 0], menu: ['ui8', 8, 4, 0], arrow: ['ui8', 8, 5, 0],
-  box: ['ui8', 8, 6, 0], star: ['ui8', 8, 7, 0], page: ['ui8', 8, 8, 0], grip: ['ui8', 8, 9, 0], grip2: ['ui8', 8, 10, 0], book: ['ui8', 8, 11, 0], mag: ['ui8', 8, 12, 0], map: ['ui8', 8, 13, 0], check: ['ui8', 8, 14, 0], save: ['ui8', 8, 15, 0]};
+  box: ['ui8', 8, 6, 0], star: ['ui8', 8, 7, 0], page: ['ui8', 8, 8, 0], grip: ['ui8', 8, 9, 0], grip2: ['ui8', 8, 10, 0], book: ['ui8', 8, 11, 0], mag: ['ui8', 8, 12, 0], map: ['ui8', 8, 13, 0], check: ['ui8', 8, 14, 0], save: ['ui8', 8, 15, 0], arrowDown: ['ui8', 8, 16, 0], pencil: ['ui8', 8, 17, 0]};
 const icoMemo = new Map();
 // icon names for the hover tooltip: art key -> name, filled once from the data tables (the first name set for a key wins, so hand names come first)
 const artNames = new Map();
@@ -464,7 +468,7 @@ function toolInfo(tl) {
   if (tl === 'flower') return [FLOWER_ART, t('ui.tool.flower'), '', `<span>${coinI()}${FLOWER_COST}</span>`];
   if (tl === 'net') return [NET_ART, t('ui.tool.net'), '', ''];
   if (tl === 'look') return [UI.mag, t('ui.tool.look'), '', ''];
-  return [ICON.sign, t('ui.tool.clear'), '', `<span>${t('ui.tool.tree')} ${coinI()}${CLEAR_COST.tree}</span><span>${t('ui.tool.rock')} ${coinI()}${CLEAR_COST.rock}</span>`];
+  return [ICON.sign, t('ui.tool.clear'), '', ''];
 }
 // the panel's pieces are built once; changing tools or numbers patches text and icons in place (a tap is never lost to a re-render)
 const chip = $('toolchip');
@@ -477,7 +481,7 @@ function updateChip() {
   const pt = document.querySelector('.tab[data-tab="crops"]'), held = S.cropById[tool] ? tool : '';   // the Plant tab shows the seed in your hand
   if (pt && pt._held !== held) {
     pt._held = held; pt.classList.toggle('held', !!held);
-    pt.querySelector('.ti').innerHTML = ico(produceArt(held ? S.cropById[held] : CROPS[0]), 30, false);
+    pt.querySelector('.ti').innerHTML = ico(held ? produceArt(S.cropById[held]) : SKILLS.farming.icon, 30, false);   // the Farming icon, not a crop's (Binaya, 2026-11-30: "This should be using the new farming icon")
   }
   if (!tool) { chip._tool = null; return; }
   tcRot.hidden = !ghostKind(tool);   // a building in your hand can be turned
@@ -504,7 +508,17 @@ function setTool(t) {
   chip._k = null; updateChip(); syncChip();
   if (view) { view.showGrid(!!tool && !look()); view.setMoving(movingB(tool) ? moveId(tool) : null); if (!ghostKind(tool)) view.setGhost(null); }
   menuKey = ''; infoKey = '';
+  // The drawer steps aside while you work (Binaya, 2026-11-30: "the menu doesn't keep getting in the way when the player is trying to place
+  // things in the world"): picking a tool that acts on the world tucks the drawer away; putting the tool down (Esc, the pill's X, right-click,
+  // the tool running out) brings it back on the same tab and scroll, ready for the next pick. Opening or closing a tab yourself ends this.
+  // On touch the drawer stays open at the pick, so a tap can just read a card's details (Binaya, 2026-11-30: "Having the menu hide when
+  // I single tap a plant is going to be frustrating if I want to just look at the details"); the first press on the world tucks it away.
+  if (tool && !look() && menuOpen && !touchPick) { stow = {tab, sc: $('grid').scrollTop}; openMenu(false, undefined, true); }
+  else if (!tool && stow) { const st = stow; stow = null; openMenu(true, st.tab, true); $('grid').scrollTop = st.sc; }
 }
+let stow = null;   // {tab, sc}: the drawer was tucked away for a held tool; null otherwise
+let touchPick = false;   // the last press was a finger or pen (not a mouse): picking a tool then leaves the drawer open
+addEventListener('pointerdown', e => { touchPick = e.pointerType !== 'mouse'; }, true);
 chip.addEventListener('click', e => {
   e.stopPropagation();
   if (e.target.closest('.tc-stop')) { A.ui('click'); setTool(null); }
@@ -523,11 +537,11 @@ function rotateHeld() {
 // Only what is open shows (S.isUnlocked); each tab ends with ONE dim teaser card for the next locked thing.
 // ids are kept from v1.0 ('crops' is the Plant tab) so old links in the code and tutorial still work
 const TABS = [
-  {id: 'crops', label: t('ui.tab.crops.label'), bar: t('ui.tab.crops.bar'), icon: () => produceArt(CROPS[0])},
+  {id: 'crops', label: t('ui.tab.crops.label'), bar: t('ui.tab.crops.bar'), icon: () => SKILLS.farming.icon},
+  {id: 'farm', label: t('ui.tab.farm.label'), bar: t('ui.tab.farm.bar'), icon: () => ['farmprops16', 16, 0, 0]},
+  {id: 'pets', label: t('ui.tab.pets.label'), bar: t('ui.tab.pets.bar'), icon: () => ['items8', 8, 0, 0]},
   {id: 'storage', label: t('ui.tab.storage.label'), bar: t('ui.tab.storage.bar'), icon: () => UI.box},
   {id: 'skills', label: t('ui.tab.skills.label'), bar: t('ui.tab.skills.bar'), icon: () => UI.star},
-  {id: 'pets', label: t('ui.tab.pets.label'), bar: t('ui.tab.pets.bar'), icon: () => ['items8', 8, 0, 0]},
-  {id: 'farm', label: t('ui.tab.farm.label'), bar: t('ui.tab.farm.bar'), icon: () => ['farmprops16', 16, 0, 0]},
   {id: 'ledger', label: t('ui.tab.ledger.label'), bar: t('ui.tab.ledger.bar'), icon: () => ['goods8', 8, 3, 1]},
   {id: 'log', label: t('ui.tab.log.label'), bar: t('ui.tab.log.bar'), icon: () => UI.page},
   {id: 'map', label: t('ui.tab.map.label'), bar: t('ui.tab.map.bar'), icon: () => UI.map},   // not a drawer tab: it opens the land map (js/landmap.js)
@@ -560,15 +574,45 @@ function unlockInfo(id) {
   if (k === 'sys') return {name: {mood: t('ui.unlock.mood'), fun: t('ui.unlock.fun'), traits: t('ui.unlock.traits')}[v] || id, art: ICON.heart};
   return {name: id, art: ICON.star};
 }
-// the next locked thing a tab hides: the lowest Farm level above yours among the ids `test` accepts
+// what a locked thing needs. reqText: plain words for toasts and tooltips ("FARMING LV 15", plus " + CRAFTING LV 47" for a second skill).
+// lvTag / reqHtml: the same as the skill icon + "LV 15" (full: "FARMING LV 15"). Every lock in the game is made here, never by hand.
+const reqText = id => { const r = S.unlockReq(id); if (!r) return ''; const one = q => t('ui.skill.lv', {skill: SKILLS[q.skill].name.toUpperCase(), n: q.lvl}); return one(r) + (r.also ? ' + ' + one(r.also) : ''); };
+const lvTag = (skill, n, full = false) => `<span class="rq">${ico(SKILLS[skill].icon, 16, false, '')}${full ? t('ui.skill.lv', {skill: SKILLS[skill].name.toUpperCase(), n}) : t('ui.skills.lv', {n})}</span>`;
+// a level need on a card, in two lines: the skill icon and name, then LV n (Binaya, 2026-11-30: an icon alone "doesn't explain that it means farming level")
+const lvTwo = (skill, n) => `<span class="lvc"><span class="rq">${ico(SKILLS[skill].icon, 16, false, '')}${SKILLS[skill].name.toUpperCase()}</span><span>${t('ui.skills.lv', {n})}</span></span>`;
+const reqHtml = (id, full = false) => { const r = S.unlockReq(id); return r ? `<span class="rqs">${lvTag(r.skill, r.lvl, full)}${r.also ? lvTag(r.also.skill, r.also.lvl, full) : ''}</span>` : ''; };
+// How to unlock a plant (Binaya, 2026-11-30: "Show some info or details on how to unlock plants. If what's needed is hidden then show
+// the hidden version."): every requirement with its progress, [{lbl, short, prog, done}]. A plant named in a harvest goal that is itself
+// still a silhouette in the drawer is shown the same way: its silhouette and ???.
+const plantSeen = id => s.crops.includes(id) || !S.cropAvailable(s, S.cropById[id]).reason;
+const silIco = (art, n) => `<i class="silI">${ico(art, n)}</i>`;
+function cropReqs(c) {
+  const out = [], lvReq = (skill, n) => { const h = lv(skill); out.push({lbl: lvTag(skill, n, true), top: `<span class="rq">${ico(SKILLS[skill].icon, 16, false, '')}${SKILLS[skill].name.toUpperCase()}</span>`, bot: t('ui.skills.lv', {n}), card: `<span class="rq">${ico(UI.lock, 16, false, '')}${ico(SKILLS[skill].icon, 16, false, '')}${t('ui.skills.lv', {n})}</span>`, prog: `${Math.min(h, n)}/${n}`, done: h >= n}); };
+  if (c.rare) out.push({lbl: `<span class="rq">${ico(UI.map, 16, false, '')}${t('ui.info.reqTrip')}</span>`, top: `<span class="rq">${ico(UI.map, 16, false, '')}${t('ui.info.reqTrip')}</span>`, bot: '', prog: '', done: false});
+  else if (c.orchard) { const r = S.unlockReq('build:hive'); if (r) lvReq(r.skill, r.lvl); if (r && r.also) lvReq(r.also.skill, r.also.lvl); if (c.bk) lvReq('beekeeping', c.bk); }
+  // a goal plant: "PICK CURLFERN" over "8/10"; its name alone read as this card's own name (Binaya, 2026-11-30: "this saying curlfern too is confusing").
+  // The picks come before the Farming level, so a locked card names the plant before it in the line (Binaya, 2026-11-30: "linear unlock").
+  for (const g of S.cropGoal(s, c)) {
+    const G = S.cropById[g.id], seen = plantSeen(g.id), ic = seen ? ico(produceArt(G), 16) : silIco(produceArt(G), 16);
+    out.push({lbl: `<span class="rq">${ic}${t('ui.info.reqPick', {name: seen ? G.name.toUpperCase() : t('ui.unknown')})}</span>`, top: `<span class="rq">${ic}${t('ui.info.reqPick', {name: seen ? G.name.toUpperCase() : t('ui.unknown')})}</span>`, bot: `${g.have}/${g.n}`, card: `<span class="rq">${ico(UI.lock, 16, false, '')}${ic}${g.have}/${g.n}</span>`, prog: `${g.have}/${g.n}`, done: g.done});
+  }
+  if (!c.rare && !c.orchard) lvReq('farming', c.lvl);
+  return out;
+}
+// the next locked thing a tab hides: among the ids `test` accepts whose skill is open, the one fewest levels away
 function teaserId(test) {
-  const fl = S.farmLevel(s); let best = null;
-  for (const id in UNLOCKS) if (test(id) && UNLOCKS[id] > fl && (!best || UNLOCKS[id] < UNLOCKS[best])) best = id;
+  let best = null, bd = 1e9;
+  for (const id in UNLOCKS) {
+    if (!test(id) || S.isUnlocked(s, id)) continue;
+    const r = S.unlockReq(id); if (!S.skillOpen(s, r.skill)) continue;
+    const d = r.lvl - S.levelOf(s, r.skill); if (d < bd) { bd = d; best = id; }
+  }
   return best;
 }
 const teaserCard = id => { const u = unlockInfo(id);
-  return card({id: 'tease:' + id, icon: ico(u.art, 36), name: u.name.toUpperCase(), sub: `<span class="lk">${ico(UI.lock, 20, false)}${t('ui.farm.lv', {n: S.unlockLevel(id)})}</span>`, state: 'tease'}); };
-function openMenu(open, t) {
+  return card({id: 'tease:' + id, icon: ico(u.art, 36), name: u.name.toUpperCase(), sub: (r => r ? `<span class="lk">${lvTwo(r.skill, r.lvl)}${r.also ? lvTwo(r.also.skill, r.also.lvl) : ''}</span>` : '')(S.unlockReq(id)), state: 'tease'}); };
+function openMenu(open, t, auto) {
+  if (!auto) stow = null;   // you opened or closed a tab yourself: the drawer stays as you left it
   if (t && !tabOpen(t)) t = 'crops';
   const wasOpen = menuOpen; if (wasOpen && t && t !== tab) { clearNew(tab); if (tab === 'pets' && selCard && /^(pet|farmer):/.test(selCard)) selected = null; }
   menuOpen = open; if (t) tab = t; if (!open || tab !== 'settings') { keysOpen = false; kbStop(); }
@@ -583,8 +627,10 @@ function openMenu(open, t) {
   if (!menuOpen) { selCard = null; hover = null; renderMenu.tab = null; }
   menuKey = ''; infoKey = ''; tabsKey = ''; renderMenu(); renderInfo(); updateTabs(); syncChip(); gridMore();
 }
+const BAR_TOP = 5;   // the first 5 of TABS (used most) are the top row of the hotbar; the rest are the smaller bottom row
 function buildTabs() {
-  $('tabs').innerHTML = TABS.map(tb => `<button class="tab${tb.id === 'settings' ? ' gear' : ''}" data-tab="${tb.id}" data-tip="${tb.label}" aria-label="${tb.label}"><span class="ti">${ico(tb.icon(), 30, false, '')}</span>${tb.bar ? `<span class="tl">${tb.bar}</span>` : ''}<i class="new" hidden>${t('ui.new')}</i></button>`).join('');
+  const btn = tb => `<button class="tab${tb.id === 'settings' ? ' gear' : ''}" data-tab="${tb.id}" data-tip="${tb.label}" aria-label="${tb.label}"><span class="ti">${ico(tb.icon(), 30, false, '')}</span>${tb.bar ? `<span class="tl">${tb.bar}</span>` : ''}<i class="new" hidden>${t('ui.new')}</i></button>`;
+  $('tabs').innerHTML = `<div class="hrow">${TABS.slice(0, BAR_TOP).map(btn).join('')}</div><div class="hrow sm">${TABS.slice(BAR_TOP).map(btn).join('')}</div>`;
 }
 // patch the hotbar in place: which tabs are open, which is on, which carry a NEW badge
 let tabsKey = '';
@@ -592,7 +638,7 @@ function updateTabs() {
   if (!s) return;
   const key = TABS.map(t => tabOpen(t.id) + ':' + newSet.has('tab:' + t.id)).join() + menuOpen + tab + tool + logNew();
   if (key === tabsKey) return; tabsKey = key;
-  for (const b of $('tabs').children) {
+  for (const b of $('tabs').querySelectorAll('.tab')) {
     const id = b.dataset.tab; b.hidden = !tabOpen(id); b.classList.toggle('on', id === 'look' ? tool === 'look' : menuOpen && tab === id);
     b.querySelector('.new').hidden = id === 'settings' ? !logNew() : !newSet.has('tab:' + id) || (menuOpen && tab === id);
   }
@@ -618,9 +664,10 @@ function plantedCounts() { const m = {}; let soil = 0; for (const t of S.plots(s
 const lv = k => S.levelOf(s, k);
 let menuKey = '';
 // the Skills tab: the numbers of one entry ('farm', 'tools' or a skill id): level, its top, XP into the level and XP the level takes (0 at the top)
-const FARM_MAX = FARM_XP.length - 1, TOOLS_MAX = TOOL_ORDER.length * (TIERS.length - 1);
+const TOTAL_ART = ['goods8', 8, 3, 7];   // the trophy: the Total level tile (the house reads like a building)
+const TOTAL_MAX = SKILL_ORDER.length * MAX_LEVEL, TOOLS_MAX = TOOL_ORDER.length * (TIERS.length - 1);
 function skNums(k) {
-  if (k === 'farm') { const [L, xp, need] = S.farmLevelInfo(s); return {L, max: FARM_MAX, xp, need}; }
+  if (k === 'farm') { const L = S.totalLevel(s); return {L, max: TOTAL_MAX, xp: L, need: TOTAL_MAX}; }   // the Total level: shown only, it opens nothing
   if (k === 'tools') { const L = TOOL_ORDER.reduce((a, t) => a + s.tools[t], 0); return {L, max: TOOLS_MAX, xp: L, need: TOOLS_MAX}; }
   const [L, xp, need] = S.levelInfo(s, k); return {L, max: MAX_LEVEL, xp, need};
 }
@@ -642,7 +689,7 @@ function syncSkills() {
 function renderMenu() {
   if (!menuOpen || !s) return;
   if (volDrag || slideDrag) return;   // a redraw would detach the held track; volEnd clears menuKey so it redraws after release
-  const pets = s.agents.filter(a => a.kind !== 'farmer'), fl = S.farmLevel(s), nk = [...newSet].join();
+  const pets = s.agents.filter(a => a.kind !== 'farmer'), fl = S.totalLevel(s), nk = [...newSet].join();
   let key, html = '';
   $('menu').dataset.tab = tab; $('menu').classList.toggle('tbl', tab === 'pets' && petView !== 'cards' && pets.length > 0); $('menu').classList.toggle('tsk', tab === 'pets' && petView === 'tasks' && pets.length > 0);   // the sheet needs a wider drawer
   newCard = new Set([...newSet].map(id => { const [k, v] = id.split(':'); return k === 'tool' ? (v === 'path' ? 'tool:road' : 'tool:' + v) : k === 'item' ? 'use:' + v : id; }));
@@ -675,8 +722,9 @@ function renderMenu() {
     // every plant shows; one not bought yet is greyed, one that cannot be bought now is only a silhouette
     for (const c of list) {
       const have = s.crops.includes(c.id), tr = `<span class="tr">${traitWord(c)}</span>` + (c.gh ? `<span class="tr" title="${t('ui.gh.glassTip')}">${ico(BUILDINGS.greenhouse.art, 16, false, '')}</span>` : ''), why = have ? null : S.cropAvailable(s, c).reason;
-      // a plant that cannot be bought yet shows only its silhouette: no name, reason or goal (Binaya, 2026-11-28: "Make locked plants not show any information. only an Silhouette.")
-      if (why) { html += card({id: 'crop:' + c.id, icon: ico(produceArt(c), 32), name: '', state: 'locked sil'}); continue; }
+      // a plant that cannot be bought yet: its silhouette, no name (Binaya, 2026-11-28), and the first thing still needed to unlock it (Binaya, 2026-11-30)
+      // a locked card shows a lock, the icon and the number only (Binaya, 2026-11-30: "Just use the icon with numbers and a lock symbol"); the info pane keeps the words
+      if (why) { const nx = cropReqs(c).find(r => !r.done); html += card({id: 'crop:' + c.id, icon: ico(produceArt(c), 32), name: nx ? nx.card || nx.top : '', sub: nx && !nx.card ? nx.bot : '', state: 'locked sil'}); continue; }
       html += card({id: 'crop:' + c.id, icon: ico(produceArt(c), 32), name: c.name.toUpperCase(), lvb: have && m[c.id] ? m[c.id] : '', extra: (have && mOn ? `<span class="sts">${starsHtml(S.masteryStars(s, c.id))}</span>` : ''),
         sub: have ? tr + (c.seed ? priceSub({coins: S.seedCost(s, c)}) : t('ui.cost.free')) : tr + `<span>${t('ui.buy')} ${costHtml({coins: c.unlock}, true)}</span>`,
         act: tool === c.id, state: have ? '' : 'grey', title: have ? t('ui.plant.titleHave', {name: c.name}) : t('ui.plant.titleBuy', {name: c.name, n: c.unlock})});
@@ -701,17 +749,17 @@ function renderMenu() {
       sub: s.sell[id] ? t('ui.storage.soldOnPick') : coinI() + S.sellPrice(id), title: s.sell[id] ? t('ui.storage.notKept', {name: storeName(id)}) : storeName(id)});
     if (!ids.length && !gone.length) html += `<div class="note">${t('ui.storage.empty')}</div>`;
   } else if (tab === 'skills') {
-    // a grid of icon tiles (Binaya, 2026-11-28): Farm level, Tools, then every skill; a locked skill is grey with the Farm level that opens it.
+    // a grid of icon tiles (Binaya, 2026-11-28): Total level, Tools, then every skill; a locked skill is grey with the skill level that opens it.
     // The numbers and bars are patched in place by syncSkills (XP ticks never redraw the grid), so a click is never lost.
     key = JSON.stringify([tab, selCard, fl, nk, TOOL_ORDER.map(t => s.tools[t])]);
     if (key === menuKey) return;
     const tile = (id, art, big, title, nums) => card({id, icon: ico(art, 32, true, '', big), name: '', state: 'skt', title, bar: skFrac(nums), sub: `<span class="skn">${skText(nums)}</span>`});
-    html += tile('skill:farm', ['farmprops16', 16, 0, 0], 1, t('ui.skills.farm'), skNums('farm'));
+    html += tile('skill:farm', TOTAL_ART, 2, t('ui.skills.farm'), skNums('farm'));
     html += tile('skill:tools', toolArt('axe', s.tools.axe), 2, t('ui.skills.tools'), skNums('tools'));
     for (const k of SKILL_ORDER) {
-      const at = S.unlockLevel('skill:' + k);
+      const at = reqText('skill:' + k);
       html += S.isUnlocked(s, 'skill:' + k) ? tile('skill:' + k, SKILLS[k].icon, 2, SKILLS[k].name, skNums(k))
-        : card({id: 'skill:' + k, icon: ico(SKILLS[k].icon, 32, true, '', 2), name: '', state: 'skt grey', title: t('ui.skills.opens', {name: SKILLS[k].name, n: at}), sub: `<span class="lk">${ico(UI.lock, 20, false, '')}${t('ui.skills.lv', {n: at})}</span>`});
+        : card({id: 'skill:' + k, icon: ico(SKILLS[k].icon, 32, true, '', 2), name: '', state: 'skt grey', title: t('ui.skills.opens', {name: SKILLS[k].name, req: at}), sub: (r => r ? `<span class="lk">${lvTwo(r.skill, r.lvl)}${r.also ? lvTwo(r.also.skill, r.also.lvl) : ''}</span>` : '')(S.unlockReq('skill:' + k))});
     }
   } else if (tab === 'pets') {
     const farmer = s.agents.find(a => a.kind === 'farmer');
@@ -726,7 +774,7 @@ function renderMenu() {
     for (const k of kinds) {
       const c = S.eggCost(s, k), n = pets.filter(a => a.kind === k).length, locked = S.eggLocked(s, k);
       eggs += card({id: 'egg:' + k, icon: ico(['items8', 8, EGG_COL[k], 0], 32), name: PETS[k].name.toUpperCase(), lvb: n || '', state: locked ? 'locked' : (!nests || homeFull || !S.canPay(s, c)) ? 'dim' : '',
-        sub: locked ? (PETS[k].badge ? t('ui.pets.needsBadge') : t('ui.pets.notFound')) : priceSub(c), title: locked ? (PETS[k].badge ? t('ui.pets.titleBadge', {name: PETS[k].name, badge: BADGES[PETS[k].badge].name}) : t('ui.pets.titleNotFound', {name: PETS[k].name})) : t('ui.art.egg', {name: PETS[k].name})});
+        sub: locked ? (PETS[k].badge ? t('ui.pets.needsBadge') : lvTwo(PETS[k].found[0], PETS[k].found[1])) : priceSub(c), title: locked ? (PETS[k].badge ? t('ui.pets.titleBadge', {name: PETS[k].name, badge: BADGES[PETS[k].badge].name}) : t('ui.pets.titleNotFound', {name: PETS[k].name})) : t('ui.art.egg', {name: PETS[k].name})});
     }
     const tz = teaserId(id => id.startsWith('egg:')); if (tz) eggs += teaserCard(tz);
     let mine = hd(`${ico(ICON.heart, 20)} ${t('ui.pets.count', {n: pets.length})}`, pets.length ? `<span class="pv"><button class="sb${areasOn ? ' on' : ''}" data-act="areas" data-tip="${t('ui.pets.areasTip')}">${t('ui.pets.areas')}</button><button class="sb${petView === 'cards' ? ' on' : ''}" data-act="pview" data-v="cards">${t('ui.pets.cards')}</button><button class="sb${petView === 'sheet' ? ' on' : ''}" data-act="pview" data-v="sheet">${t('ui.pets.sheet')}</button><button class="sb${petView === 'tasks' ? ' on' : ''}" data-act="pview" data-v="tasks">${t('ui.pets.tasks')}</button></span>` : '');
@@ -747,7 +795,7 @@ function renderMenu() {
     const hasIn = c => Object.keys(UPGRADES).length && c === BUILD_TABS[0][0] || [...blds, ...decor].some(k => buildCat(k) === c);
     // the TOOLS tab comes last (hoe, path, clear, axe, pickaxe, flowers, bug net); the dim teaser of the next locked tool sits in it
     const toolsOn = ['hoe', 'road', 'clear', 'axe', 'pick', 'flower', 'net'].some(t => S.toolUnlocked(s, t)), tzTool = teaserId(id => id.startsWith('tool:'));
-    const tabsVis = BUILD_TABS.filter(([c]) => hasIn(c) || c === tzCat && !BUILD_TABS.some(([o]) => hasIn(o))).map(([id, label]) => ({id, label, fresh: [...blds, ...decor].some(k => buildCat(k) === id && newCard.has('build:' + k))}));
+    const tabsVis = BUILD_TABS.filter(([c]) => hasIn(c) || c === tzCat && !toolsOn && !BUILD_TABS.some(([o]) => hasIn(o))).map(([id, label]) => ({id, label, fresh: [...blds, ...decor].some(k => buildCat(k) === id && newCard.has('build:' + k))}));
     if (toolsOn) tabsVis.push({id: 'tools', label: t('ui.build.tools'), fresh: [...newCard].some(id => id.startsWith('tool:'))});
     const cur = dtabPick('farm', tabsVis);
     key = JSON.stringify([tab, cur, tabsVis.map(t => t.id + t.fresh), tool, s.chunks.length, s.upgrades, fl, selCard, [...blds, ...decor].map(k => [S.buildingsOf(s, k).length, payK(S.buildCost(s, k))]), Object.entries(UPGRADES).map(([k, u]) => payK(u.cost)), s.coins >= 1, S.charmOf(s), nk, S.nextSignPlant(s), S.masteryPerk(s, 'gold'),
@@ -758,7 +806,7 @@ function renderMenu() {
       const T = (t, id, icon, name, sub, title) => { if (S.toolUnlocked(s, t)) html += card({id, icon, name, sub, act: tool === t, title}); };
       T('hoe', 'tool:hoe', ico(hoeArt(), 32), t('ui.tool.hoe'), priceSub({coins: S.hoeCost(s)}), t('ui.build.hoeTip'));
       T('road', 'tool:road', ico(PATH_ART, 32), t('ui.tool.path'), priceSub({coins: ROAD.cost}), t('ui.build.pathTip'));
-      T('clear', 'tool:clear', ico(ICON.sign, 32), t('ui.tool.clear'), t('ui.cost.free'), t('ui.build.clearTip', {n: CLEAR_COST.tree}));
+      T('clear', 'tool:clear', ico(ICON.sign, 32), t('ui.tool.clear'), t('ui.cost.free'), t('ui.build.clearTip'));
       T('axe', 'tool:axe', ico(toolArt('axe', s.tools.axe), 32), t('ui.tool.axe'), TIERS[s.tools.axe].toUpperCase(), t('ui.build.axeTip'));
       T('pick', 'tool:pick', ico(toolArt('pick', s.tools.pick), 32), t('ui.tool.pick'), TIERS[s.tools.pick].toUpperCase(), t('ui.build.pickTip'));
       T('flower', 'tool:flower', ico(FLOWER_ART, 32), t('ui.build.flowers'), priceSub({coins: FLOWER_COST}), t('ui.build.flowerTip'));
@@ -894,6 +942,8 @@ applyBright();
 // everything a skill unlocks, by level: [level, name, kind, text, art]
 function unlocksOf(k) {
   const star = UI.star, out = PERKS[k].map(([L, text]) => [L, text.split(':')[0], 'perk', text, star]);
+  for (const u of S.skillUnlocks(k)) { if (u.kind !== 'unlock') continue; const i = unlockInfo(u.id); out.push([u.lvl, i.name, 'unlock', t('ui.perk.unlock', {name: i.name}), i.art]); }   // what UNLOCKS (data.js) opens at each level
+  if (k === 'petcare') for (const id of EXPEDITION_ORDER) out.push([EXPEDITIONS[id].fl, EXPEDITIONS[id].name, 'unlock', t('ui.perk.expedition', {name: EXPEDITIONS[id].name}), ICON.star]);
   if (k === 'farming') for (const c of CROPS) if (c.lvl > 1 && !c.rare) out.push([c.lvl, c.name, 'crop', t('ui.perk.crop', {name: c.name}), produceArt(c)]);
   if (k === 'beekeeping') for (const c of ORCHARD) if (c.bk > 1) out.push([c.bk, c.name, 'crop', t('ui.perk.orchard', {name: c.name}), produceArt(c)]);
   if (k === 'fishing') for (const f of FISH) if (f.lvl > 1) out.push([f.lvl, f.name, 'fish', t('ui.perk.fish', {name: f.name}), f.art]);
@@ -909,11 +959,6 @@ function unlocksOf(k) {
   if (k === 'brewing') out.push([PETS.beetle.found[1], t('ui.perk.beetle'), 'pet', t('ui.perk.beetleEggs'), ['items8', 8, EGG_COL.beetle, 0]]);
   return out.sort((a, b) => a[0] - b[0]);
 }
-// what Farm levels open: land types and expeditions
-const farmUnlocks = () => [
-  [LANDS.meadow.fl, t('ui.unlock.land'), t('ui.perk.land')],
-  ...EXPEDITION_ORDER.map(id => [EXPEDITIONS[id].fl, EXPEDITIONS[id].name, t('ui.perk.expedition', {name: EXPEDITIONS[id].name})]),
-].sort((a, b) => a[0] - b[0]);
 // one-time rewards, as icons (Journal tab) or words (toasts)
 const rewardHtml = r => [r.coins ? coinI() + fmt(r.coins) : '', r.food ? foodI() + r.food : '', ...Object.entries(r.items || {}).map(([id, n]) => itemIco(id, 16) + n)].filter(Boolean).join(' ');
 const rewardText = r => [r.coins ? t('ui.reward.coins', {n: fmt(r.coins)}) : '', r.food ? t('ui.reward.food', {n: r.food}) : '', ...Object.entries(r.items || {}).map(([id, n]) => t('ui.reward.item', {name: ITEMS[id].name.toLowerCase(), n}))].filter(Boolean).join(', ');
@@ -937,11 +982,13 @@ const UI_SIZES = [0.5, 1, 1.5, 2];   // no 75%: on a 1x screen it gives 1.5 devi
 const uiZ = () => window.uiZ || 1, scrW = () => innerWidth / uiZ();
 const uiFits = v => v <= 1 || Math.round(2 * v * (devicePixelRatio || 1)) <= (window.uiMaxN || 1e9);   // a size is skipped when its device px per UI pixel is more than the screen takes
 let showDone = false;   // Log tab: finished milestones folded away
-const nextUnlock = (k, L) => unlocksOf(k).find(u => u[0] > L);
-// the status plate (top left): coins, pet food once pets are open, the Farm level bar and what opens next
+// the status plate (top left): coins, pet food once pets are open, and the skill you last gained XP in (its level, bar and next unlock)
+let hudSkill = 'farming'; const hudXp = {};
+function hudPick() { for (const k of SKILL_ORDER) { const x = s.skills[k].xp; if (hudXp[k] !== undefined && x > hudXp[k]) hudSkill = k; hudXp[k] = x; } return hudSkill; }
 function updateWallet() {
-  const pf = S.isUnlocked(s, 'tab:pets'), f = pf ? `${foodI()}${fmt(s.food)}` : '', c = `${coinI()}${fmt(s.coins)}`, [fl, fxp, fneed] = S.farmLevelInfo(s), nu = S.nextUnlock(s);
-  const k = f + c + '|' + fl + '|' + (nu ? nu.fl : 0) + '|' + (fneed ? Math.round(100 * fxp / fneed) : 100);
+  const pf = S.isUnlocked(s, 'tab:pets'), f = pf ? `${foodI()}${fmt(s.food)}` : '', c = `${coinI()}${fmt(s.coins)}`, hk = hudPick(), [fl, fxp, fneed] = S.levelInfo(s, hk), left = S.nextUnlocks(s, hk).filter(u => u.kind === 'unlock');
+  const nu = left.length ? {fl: left[0].lvl, ids: left.filter(u => u.lvl === left[0].lvl).map(u => u.id)} : null;
+  const k = f + c + '|' + hk + '|' + fl + '|' + (nu ? nu.fl + nu.ids.join() : 0) + '|' + (fneed ? Math.round(100 * fxp / fneed) : 100);
   if (updateWallet.k !== k) {
     updateWallet.k = k;
     $('wFood').innerHTML = f; $('wCoins').innerHTML = c;
@@ -951,11 +998,13 @@ function updateWallet() {
     updateWallet.f = f; updateWallet.c = c;
     // what the next level opens, by name ("SKILLS AT LV 2"); the phone plate drops the "+N"
     const names = nu ? nu.ids.map(id => unlockInfo(id).name.toUpperCase()) : [];
-    $('fl').querySelector('.ft').innerHTML = `<span>${t('ui.farm.lv', {n: fl})}</span><span class="rw">${nu ? `<span class="on1">${names[0]}</span>${names.length > 1 ? `<i class="mo"> +${names.length - 1}</i>` : ''}<span class="at"> ${t('ui.wallet.atLv', {n: nu.fl})}</span>` : t('ui.wallet.allOpen')}</span>`;
-    { const o = $('fl').querySelector('.on1'); if (o && o.offsetWidth && o.scrollWidth > o.clientWidth) { o.style.display = 'none'; const m = $('fl').querySelector('.mo'); if (m) m.style.display = 'none'; } }   // a name that does not fit is dropped whole (the tooltip has it), never cut to "WO..."
+    $('fl').querySelector('.ft').innerHTML = `<span>${ico(SKILLS[hk].icon, 16, false, '')}${t('ui.skill.lv', {skill: SKILLS[hk].name.toUpperCase(), n: fl})}</span><span class="rw">${nu ? `<span class="on1">${names[0]}</span>${names.length > 1 ? `<i class="mo"> +${names.length - 1}</i>` : ''}<span class="at"> <span class="atw">${t('ui.wallet.at')} </span>${t('ui.wallet.atLv', {n: nu.fl})}</span>` : `<span class="at">${t('ui.wallet.allOpen')}</span>`}</span>`;
+    { const rw = $('fl').querySelector('.rw');   // never clip a word: the next unlock shows whole or not at all (the tooltip has it)
+      const fits = () => { const L = rw.getBoundingClientRect().left - 0.5; return [...rw.children].every(c => c.style.display === 'none' || (c.getBoundingClientRect().left >= L && c.scrollWidth <= c.clientWidth + 0.5)); };
+      if (!fits()) rw.style.display = 'none'; }
     $('fl').querySelector('.gbar i').style.width = (fneed ? Math.round(100 * fxp / fneed) : 100) + '%';
     $('fl').querySelector('.nx').innerHTML = nu ? nu.ids.slice(0, 4).map(id => ico(unlockInfo(id).art, 36, false)).join('') : '';
-    $('fl').title = nu ? t('ui.wallet.tipNext', {lv: fl, next: nu.fl, list: nu.ids.map(id => unlockInfo(id).name).join(', ')}) : t('ui.wallet.tipAll', {lv: fl});
+    $('fl').title = nu ? t('ui.wallet.tipNext', {skill: SKILLS[hk].name, lv: fl, req: reqText(nu.ids[0]), list: nu.ids.map(id => unlockInfo(id).name).join(', ')}) : t('ui.wallet.tipAll', {skill: SKILLS[hk].name, lv: fl});
   }
 }
 
@@ -1033,9 +1082,9 @@ function buildingBody(b) {
       ${L < WS_MAX ? `<div class="irow"><span>${ico(UI.star, 18, false)}</span>${bar(Math.min(1, b.made / at))}</div>` : ''}
       ${b.queue.map((id, i) => bbtn(`data-wunq="${i}" data-id="${b.id}"`, `<span>${itemIco(id, 16)}${ITEMS[id].name.toUpperCase()}</span><span class="c">${t('ui.ws.remove')}</span>`, i === 0)).join('')}
       ${b.queue.length ? bbtn(`data-wloop="${b.id}"`, `<span>${t('ui.ws.repeat')}</span><span class="c">${b.loop ? t('ui.on') : t('ui.off')}</span>`, b.loop) : ''}
-      ${goods.map((g, i) => { const p = probs[i], tag = p === 'locked' ? ico(UI.lock, 16, false) + t('ui.farm.lv', {n: S.unlockLevel('rec:' + g.id)}) : p === 'level' ? ico(UI.lock, 16, false) + t('ui.ws.lv', {n: g.wl}) : needsOf(g);
+      ${goods.map((g, i) => { const p = probs[i], tag = p === 'locked' ? reqHtml('rec:' + g.id) : p === 'level' ? ico(UI.lock, 16, false) + t('ui.ws.lv', {n: g.wl}) : needsOf(g);
         return bbtn(`data-wq="${g.id}" data-id="${b.id}"`, `<span>${ico(g.art, 16)}${g.name.toUpperCase()}</span><span class="c">${tag}</span>`, false, !!p || b.queue.length >= slots); }).join('')}
-      ${L < WS_MAX ? bbtn(`data-wup="${b.id}"`, `<span>${t('ui.ws.upgrade', {n: L + 1})}</span><span class="c">${why === 'made' ? t('ui.ws.goods', {a: fmt(b.made), b: at}) : why === 'locked' ? ico(UI.lock, 16, false) + t('ui.farm.lv', {n: S.unlockLevel('ws:' + (L + 1))}) : costHtml({coins: up.coins, items: up.items}, true)}</span>`, false, !!why) : ''}
+      ${L < WS_MAX ? bbtn(`data-wup="${b.id}"`, `<span>${t('ui.ws.upgrade', {n: L + 1})}</span><span class="c">${why === 'made' ? t('ui.ws.goods', {a: fmt(b.made), b: at}) : why === 'locked' ? reqHtml('ws:' + (L + 1)) : costHtml({coins: up.coins, items: up.items}, true)}</span>`, false, !!why) : ''}
       <div class="itext small">${t('ui.ws.note')}</div>`;
   }
   if (d.wagon) {   // Market wagon: 3 contracts of goods and crops
@@ -1063,7 +1112,7 @@ function buildingBody(b) {
       <div class="irow"><span>${ico(SKILLS[sk].icon, 18)}</span>${bar(working ? b.t / r.time : need ? b.items.length / need : 0)}</div>
       <div class="cells"><span class="w">${b.items.map(id => itemIco(id, 20)).join('') || t('ui.station.empty')}</span>${needs ? `<span class="w">${t('ui.station.needs')} ${needs}</span>` : ''}${out.length ? `<span class="w">${t('ui.ws.outBox')} ${itemIco(out[0], 18)}${out.length}/${S.OUT_CAP}</span>` : ''}</div>
       ${list.map(id => { const q = RECIPES[id], why = S.recipeProblem(s, b, id);
-        const tag = why === 'level' ? ico(UI.lock, 16, false) + t('ui.skills.lv', {n: q.lvl}) : why === 'tool' ? t('ui.station.otherBench') : why === 'ribbons' ? ico(UI.lock, 16, false) + t('ui.station.ribbons') : t('ui.station.secs', {n: q.time});
+        const tag = why === 'level' ? lvTag(sk, q.lvl) : why === 'tool' ? t('ui.station.otherBench') : why === 'ribbons' ? ico(UI.lock, 16, false) + t('ui.station.ribbons') : t('ui.station.secs', {n: q.time});
         return bbtn(`data-recipe="${id}" data-id="${b.id}"`, `<span>${q.out.tool ? ico(toolArt(...q.out.tool), 16) : ''}${q.name.toUpperCase()}</span><span class="c">${tag}</span>`, b.recipe === id, !!why); }).join('')}
       ${list.some(id => S.recipeProblem(s, b, id) === 'ribbons') ? `<div class="itext small">${t('ui.station.ribbonStall')}</div>` : ''}
       ${r ? bbtn(`data-recipe="-" data-id="${b.id}"`, `<span>${t('ui.station.stop')}</span><span class="c">${t('ui.station.itemsBack')}</span>`) : ''}
@@ -1095,14 +1144,14 @@ function buildingBody(b) {
         <div class="cells"><span class="w">${t('ui.balloon.backIn', {time: secs(e.time - s.trip.t)})}</span><span class="w">${crew.map(a => ico(petArt(a), 18) + a.name.toUpperCase()).join(' ')}</span></div>
         <div class="itext small">${t('ui.balloon.openNote')}</div>`;
     }
-    const fl = S.farmLevel(s), dest = EXPEDITIONS[tripTo] ? tripTo : EXPEDITION_ORDER[0], e = EXPEDITIONS[dest];
+    const fl = S.levelOf(s, 'petcare'), dest = EXPEDITIONS[tripTo] ? tripTo : EXPEDITION_ORDER[0], e = EXPEDITIONS[dest];
     const pets = s.agents.filter(a => a.kind !== 'farmer'), crew = [...tripCrew].filter(id => pets.some(a => a.id === id && S.canCrew(a)));
     const why = S.tripProblem(s, dest, crew);
     const msg = {level: t('ui.balloon.level', {n: e.fl, you: fl}), crew: crew.length ? t('ui.balloon.upTo', {n: MAX_CREW}) : t('ui.balloon.takes'), food: t('ui.balloon.needsFood', {n: e.food * crew.length})}[why] || t('ui.balloon.foodFor', {n: e.food * crew.length});
     return [b.id, dest, crew.join(), fl, s.food >= e.food * Math.max(1, crew.length), pets.map(a => a.mode + S.canCrew(a)).join(), (b.out || []).length].join() + `|${head}${d.blurb}</div>
       ${(b.out || []).length ? `<div class="cells"><span class="w">${t('ui.balloon.loot')} ${b.out.slice(0, 6).map(id => itemIco(id, 18)).join('')} ${b.out.length}</span></div>` : ''}
       ${EXPEDITION_ORDER.map(id => { const x = EXPEDITIONS[id], lock = fl < x.fl;
-        return bbtn(`data-dest="${id}"`, `<span>${x.name.toUpperCase()}</span><span class="c">${lock ? ico(UI.lock, 16, false) + t('ui.balloon.fl', {n: x.fl}) : clock(x.time)}</span>`, dest === id); }).join('')}
+        return bbtn(`data-dest="${id}"`, `<span>${x.name.toUpperCase()}</span><span class="c">${lock ? lvTag('petcare', x.fl) : clock(x.time)}</span>`, dest === id); }).join('')}
       <div class="itext small">${lootText(e)}</div>
       <div class="jobs">${pets.map(a => bbtn(`data-crew="${a.id}"`, `<span>${ico(petArt(a), 16)}${a.name.toUpperCase()}</span>`, crew.includes(a.id), !S.canCrew(a))).join('') || `<div class="itext">${t('ui.balloon.noPets')}</div>`}</div>
       ${bbtn('data-send="1"', `<span>${t('ui.balloon.send')}</span><span class="c">${foodI()}${e.food * crew.length}</span>`, false, !!why)}
@@ -1160,10 +1209,22 @@ function masteryRow(c, have) {
 const RUI_BADGE = id => { const t = BADGES[id].text; return t + '.'; };
 const lootText = e => t('ui.loot.brings', {list: [...new Set(e.loot.map(([id]) => id.startsWith('seed:') ? t('ui.loot.seeds') : id.startsWith('egg:') ? t('ui.loot.eggs', {name: PETS[id.slice(4)].name.toLowerCase()}) : id === 'coins' ? t('ui.loot.coins') : ITEMS[id].name.toLowerCase()))].join(', ')});
 // the work-priority list of one pet or the farmer (ON/OFF, drag grips, sub-tasks): in the drawer's detail pane, and in the #tasks popover
+// which work groups show their sub-tasks: one set for every pet and the farmer, a UI preference in localStorage (not in the save). A group is folded unless its id is in the set.
+const taskUnfold = new Set((() => { try { const v = JSON.parse(ls.get('bramble.ui.taskFold') || '[]'); return Array.isArray(v) ? v.filter(x => typeof x === 'string') : []; } catch (e) { return []; } })());
+function taskFoldToggle(w) {
+  if (taskUnfold.has(w)) taskUnfold.delete(w); else taskUnfold.add(w);
+  try { localStorage.setItem('bramble.ui.taskFold', JSON.stringify([...taskUnfold])); } catch (e) {}
+}
+const foldable = e => e.subs.length >= 2;
 function worksHtml(a) {
   const d = PETS[a.kind], away = a.mode === 'away';
-  const subHtml = e => e.subs.length < 2 ? '' : `<div class="wsubs">${e.subs.map(x => `<div class="srow${x.on ? '' : ' off'}" data-w="${e.w}" data-j="${x.j}" data-id="${a.id}"><span class="wgrip" ${away ? '' : 'tabindex="0" role="button"'} aria-label="${t('ui.works.move', {name: SUB_LABELS[x.j]})}">${ico(UI.grip2, 16, false)}</span>${bbtn(`data-stog="${x.j}" data-w="${e.w}" data-id="${a.id}"`, `<span>${x.on ? t('ui.on') : t('ui.off')}</span>`, x.on, away)}<span class="wn">${SUB_LABELS[x.j].toUpperCase()}</span></div>`).join('')}</div>`;
-  return a.works.map((e, i) => `<div class="wrow${e.on ? '' : ' off'}${away ? ' away' : ''}" data-w="${e.w}" data-id="${a.id}"><div class="wtop"><span class="wgrip" ${away ? '' : 'tabindex="0" role="button"'} aria-label="${t('ui.works.move', {name: WORK_LABELS[e.w]})}">${ico(UI.grip, 16, false)}</span>${bbtn(`data-tog="${e.w}" data-id="${a.id}"`, `<span>${e.on ? t('ui.on') : t('ui.off')}</span>`, e.on, away)}<span class="wn"><span class="wk">${i + 1}</span>${WORK_LABELS[e.w].toUpperCase()}${d && e.w === d.fav ? ' ' + ico(ICON.heart, 14) : ''}</span></div>${subHtml(e)}</div>`).join('');
+  const subHtml = e => !foldable(e) || !taskUnfold.has(e.w) ? '' : `<div class="wsubs">${e.subs.map(x => `<div class="srow${x.on ? '' : ' off'}" data-w="${e.w}" data-j="${x.j}" data-id="${a.id}"><span class="wgrip" ${away ? '' : 'tabindex="0" role="button"'} aria-label="${t('ui.works.move', {name: SUB_LABELS[x.j]})}">${ico(UI.grip2, 16, false)}</span>${bbtn(`data-stog="${x.j}" data-w="${e.w}" data-id="${a.id}"`, `<span>${x.on ? t('ui.on') : t('ui.off')}</span>`, x.on, away)}<span class="wn">${SUB_LABELS[x.j].toUpperCase()}</span></div>`).join('')}</div>`;
+  const foldHtml = e => {
+    if (!foldable(e)) return '';
+    const open = taskUnfold.has(e.w), n = e.subs.filter(x => x.on).length;
+    return `<span class="wfold" data-fold="${e.w}" role="button" aria-expanded="${open}">${!open && n < e.subs.length ? `<span class="wcnt">${n}/${e.subs.length}</span>` : ''}${ico(open ? UI.arrowDown : UI.arrow, 16, false)}</span>`;
+  };
+  return a.works.map((e, i) => `<div class="wrow${e.on ? '' : ' off'}${away ? ' away' : ''}" data-w="${e.w}" data-id="${a.id}"><div class="wtop"><span class="wgrip" ${away ? '' : 'tabindex="0" role="button"'} aria-label="${t('ui.works.move', {name: WORK_LABELS[e.w]})}">${ico(UI.grip, 16, false)}</span>${bbtn(`data-tog="${e.w}" data-id="${a.id}"`, `<span>${e.on ? t('ui.on') : t('ui.off')}</span>`, e.on, away)}<span class="wn"${foldable(e) ? ` data-fold="${e.w}"` : ''}><span class="wk">${i + 1}</span>${WORK_LABELS[e.w].toUpperCase()}${d && e.w === d.fav ? ' ' + ico(ICON.heart, 14) : ''}</span>${foldHtml(e)}</div>${subHtml(e)}</div>`).join('');
 }
 // a skill's pane: the level line, the XP bar (patched in place by syncSkills) and the rows "level -> what it opens": the ones you have are dim with a check, the next one is lit
 function skBlock(k) {
@@ -1177,7 +1238,7 @@ function skRows(list, L, locked) {
 }
 function infoFor(id, split = false) {
   if (!id) return null;
-  if (id.startsWith('tease:')) { const u = id.slice(6), a = unlockInfo(u); return [id, S.farmLevel(s)].join() + `|<div class="itext"><b>${ico(UI.lock, 20, false)}${a.name.toUpperCase()}</b>${t('ui.info.opensAt', {n: S.unlockLevel(u), you: S.farmLevel(s)})}</div>`; }
+  if (id.startsWith('tease:')) { const u = id.slice(6), a = unlockInfo(u), r = S.unlockReq(u); return [id, S.totalLevel(s)].join() + `|<div class="itext"><b>${ico(UI.lock, 20, false)}${a.name.toUpperCase()}</b>${t('ui.info.opensAt', {req: reqHtml(u, true), you: S.levelOf(s, r.skill)})}</div>`; }
   const [kind, v] = id.split(':');
   if (kind === 'tree') {
     if (v === 'sapling') return [id, s.items.sapling | 0, tool === 'sapling'].join() + `|<div class="itext"><b>${itemIco('sapling', 24)}${t('ui.tool.sapling')}</b>${t('ui.info.sapling', {n: SAPLING_COST})}</div>`;
@@ -1186,7 +1247,11 @@ function infoFor(id, split = false) {
   }
   if (kind === 'crop' || ((kind === 'plant' || kind === 'mast') && s.cropsFound[v])) {
     const c = S.cropById[v], have = s.crops.includes(v), lvLock = S.cropLocked(s, c), gl = !have && !lvLock ? S.cropAvailable(s, c) : null;
-    if (kind === 'crop' && !have && S.cropAvailable(s, c).reason) return id + '|<div class="isil">' + ico(produceArt(c), 48) + '</div>';   // locked: only the silhouette
+    if (kind === 'crop' && !have && S.cropAvailable(s, c).reason) {   // locked: the silhouette and how to unlock it
+      const rq = cropReqs(c), buy = !c.rare && c.unlock ? `<span>${coinI()}${t('ui.info.reqBuy')}</span><b>${costHtml({coins: c.unlock}, true)}</b>` : '';
+      return [id, ...rq.map(r => r.prog + (r.done ? '+' : ''))].join() + `|<div class="isil">${ico(produceArt(c), 48)}</div><div class="itext"><b>${t('ui.unknown')}</b>${t('ui.info.toUnlock')}</div><div class="stl ureq">` +
+        rq.map(r => `<span>${r.lbl}</span><b>${r.done ? ico(UI.check, 16, false, '') : r.prog}</b>`).join('') + buy + '</div>';
+    }
     if (c.orchard) {   // an orchard plant: grows, then fruits on a timer, never watered; its honey type is its own
       const bkLock = !!gl && gl.reason === 'skill';
       return [id, have, tool === v, S.canPay(s, {coins: c.unlock}), lvLock, bkLock, lv('beekeeping'), S.canReplant(s), S.masteryStars(s, v), S.pickedOf(s, v)].join() + `|<div class="itext"><b>${ico(produceArt(c), 24)}${t('ui.info.orchardName', {name: c.name.toUpperCase()})}</b>${c.desc} ${t('ui.info.feeds')}${have ? '' : lvLock ? ' ' + t('ui.info.opensFl', {n: c.lvl}) : bkLock ? ' ' + t('ui.info.needsBk', {n: c.bk, you: lv('beekeeping')}) : ' ' + t('ui.info.seedsUnlock', {n: fmt(c.unlock)})}</div><div class="stl">
@@ -1212,7 +1277,7 @@ function infoFor(id, split = false) {
     : v === 'road' ? `|<div class="itext"><b>${ico(PATH_ART, 24)}${t('ui.tool.path')}</b>${t('ui.info.road', {cost: ROAD.cost, speed: ROAD.speed})}</div>`
     : v === 'flower' ? `|<div class="itext"><b>${ico(FLOWER_ART, 24)}${t('ui.build.flowers')}</b>${t('ui.info.flower', {cost: FLOWER_COST})}</div>`
     : v === 'net' ? `|<div class="itext"><b>${ico(NET_ART, 24)}${t('ui.tool.net')}</b>${t('ui.info.net', {lv: lv('catching')})}</div>`
-    : `|<div class="itext"><b>${ico(ICON.sign, 24)}${t('ui.tool.clear')}</b>${t('ui.info.clear', {cost: CLEAR_COST.tree})}</div>`);
+    : `|<div class="itext"><b>${ico(ICON.sign, 24)}${t('ui.tool.clear')}</b>${t('ui.info.clear')}</div>`);
   if (kind === 'build') {
     const d = BUILDINGS[v], n = S.buildingsOf(s, v).length;
     return [id, n, payK(S.buildCost(s, v))].join() + `|<div class="itext"><b>${ico(d.art, 28)}${d.label.toUpperCase()}</b>${d.blurb}</div>
@@ -1240,16 +1305,13 @@ function infoFor(id, split = false) {
       ${gathered ? bbtn(`data-keep="${v}"`, `<span>${t('ui.info.keep')}</span><span class="c">${s.sell[v] ? t('ui.info.keepNo') : t('ui.info.keepYes')}</span>`, !s.sell[v]) : ''}`;
   }
   if (kind === 'skill' && v === 'farm') {
-    const [fl] = S.farmLevelInfo(s), lvls = [...new Set([...Object.values(UNLOCKS), ...farmUnlocks().map(u => u[0])])].sort((a, b) => a - b);
-    const rows = lvls.flatMap(l => [...S.unlocksAt(l).map(unlockInfo), ...farmUnlocks().filter(u => u[0] === l).map(u => ({name: u[1], art: ICON.star}))].map(u => [l, '', 'farm', u.name, u.art]));   // one row per thing a level opens
-    return [id, fl].join() + `|<div class="skhead"><div class="itext"><b>${ico(['farmprops16', 16, 0, 0], 24)}${t('ui.info.farmLevel')}</b></div>${skBlock('farm')}</div><div class="itext">${t('ui.info.farmNote')}</div>` +
-      `<div class="hd"><span>${t('ui.info.unlocks')}</span></div>` + skRows(rows, fl, false);
+    return [id, S.totalLevel(s)].join() + `|<div class="skhead"><div class="itext"><b>${ico(TOTAL_ART, 24)}${t('ui.info.farmLevel')}</b></div>${skBlock('farm')}</div><div class="itext">${t('ui.info.farmNote')}</div>`;
   }
   if (kind === 'skill' && v === 'tools') return [id, JSON.stringify(s.tools)].join() + `|<div class="itext"><b>${ico(toolArt('axe', s.tools.axe), 24)}${t('ui.skills.tools').toUpperCase()}</b>${t('ui.info.toolsNote')}</div>` +
     TOOL_ORDER.map(tk => `<div class="unl got"><b>${ico(toolArt(tk, s.tools[tk]), 18)}</b>${t('ui.info.toolLine', {name: TOOLS[tk].name, tier: TIERS[s.tools[tk]], about: TOOLS[tk].about})}</div>`).join('');
   if (kind === 'skill') {
-    const L = lv(v), on = S.isUnlocked(s, 'skill:' + v), at = S.unlockLevel('skill:' + v);
-    return [id, on ? L : 'x', on ? 0 : S.farmLevel(s)].join() + `|<div class="skhead"><div class="itext"><b>${on ? ico(SKILLS[v].icon, 24) : ico(UI.lock, 20, false)}${SKILLS[v].name.toUpperCase()}</b></div>${on ? skBlock(v) : ''}</div><div class="itext">${SKILLS[v].about}${on ? ' ' + t('ui.info.petsHalf') : ' ' + t('ui.info.opensAt', {n: at, you: S.farmLevel(s)})}</div>` +
+    const L = lv(v), on = S.isUnlocked(s, 'skill:' + v), at = S.unlockReq('skill:' + v), you = at ? S.levelOf(s, at.skill) : 0;
+    return [id, on ? L : 'x', on ? 0 : you].join() + `|<div class="skhead"><div class="itext"><b>${on ? ico(SKILLS[v].icon, 24) : ico(UI.lock, 20, false)}${SKILLS[v].name.toUpperCase()}</b></div>${on ? skBlock(v) : ''}</div><div class="itext">${SKILLS[v].about}${on ? ' ' + t('ui.info.petsHalf') : ' ' + t('ui.info.opensAt', {req: reqHtml('skill:' + v, true), you})}</div>` +
       `<div class="hd"><span>${t('ui.info.unlocks')}</span></div>` + skRows(unlocksOf(v), L, !on);
   }
   if (kind === 'up') { const u = UPGRADES[v]; return [id, s.upgrades[v], payK(u.cost)].join() + `|<div class="itext"><b>${ico(u.art, 24)}${u.label.toUpperCase()}</b>${u.blurb}</div>
@@ -1270,32 +1332,33 @@ function infoFor(id, split = false) {
   }
   if (kind === 'pet' || kind === 'farmer') {
     const a = s.agents.find(a => a.id === +v); if (!a) return null;
-    const d = PETS[a.kind], sc = d && S.trainCost(a.speedLv), cc = d && S.trainCost(a.carryLv);
-    const tb = (stat, lvl, c, label) => bbtn(`data-train="${stat}" data-id="${a.id}"`, `<span>${label} ${lvl}/${TRAIN.max}</span><span class="c">${lvl < TRAIN.max ? costHtml(c, true) : t('ui.max')}</span>`, false, lvl >= TRAIN.max || !S.canPay(s, c));
+    const d = PETS[a.kind], pts = S.treePoints(s, a);
+    const treeBtn = bbtn(`data-tree="1" data-id="${a.id}"`, `<span>${ico(UI.star, 18, false)}${t('ui.tree.btn')}</span><span class="c">${t('ui.tree.points', {n: pts})}</span>`, false, false);
     const away = a.mode === 'away';
     // the world panel (split) keeps the pet's own info and a TASKS button; the work list lives in the #tasks popover (patchTasks)
     const jobs = split ? `<div class="tsrow"><button class="tbtn tsk${tasksPop ? ' on' : ''}" data-tasks="tog" aria-pressed="${tasksPop}">${ico(UI.page, 16, false)}<span>${t('ui.pets.tasks')}</span></button></div>` : `<div class="works">${worksHtml(a)}</div>`;
-    if (!d) return [id, statusOf(a), worksKey(a), split && tasksPop].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}${t('ui.pets.you')}</b>${t('ui.pet.farmer', {status: statusOf(a)})}</div>
-      ${jobs}`;
+    if (!d) return [id, statusOf(a), worksKey(a), split && tasksPop, a.tree.length, pts].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}${t('ui.pets.you')}</b>${t('ui.pet.farmer', {status: statusOf(a)})}</div>
+      ${jobs}
+      ${isec(t('ui.pet.sec.skills'), '', `${treeBtn}<div class="cells"><span class="w">${t('ui.pet.carry', {n: S.carryCap(a)})}</span></div>`)}`;
     const [pl, pxp, pneed] = S.petLevelInfo(a);
     const moodOn = S.isUnlocked(s, 'sys:mood'), funOn = S.isUnlocked(s, 'sys:fun'), trOn = S.isUnlocked(s, 'sys:traits');
     const mv = moodOn ? (a._mv ?? S.moodValue(s, a)) : null, tier = mv == null ? '' : S.moodTier(mv), shown = (a.traits || []).filter(t => TRAITS[t] && !TRAITS[t].later);
     const bonus = moodOn ? S.petBonuses(s, a) : [];
     const pk = RUI.pet(s, a);
-    return [pk.key, id, relAsk === a.id, away, statusOf(a), moodOn ? 'm' : a.energy, a.speedLv, a.carryLv, a.baby, worksKey(a), payK(sc), payK(cc), pl, Math.floor(pxp), tier, funOn, trOn, shown.join('+'), S.arcadeXpBonus(s), split && tasksPop].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}${a.name.toUpperCase()}</b>
+    return [pk.key, id, a.name, relAsk === a.id, away, statusOf(a), moodOn ? 'm' : a.energy, a.tree.length, a.baby, worksKey(a), pts, S.carryCap(a), pl, Math.floor(pxp), tier, funOn, trOn, shown.join('+'), S.arcadeXpBonus(s), split && tasksPop].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}<button class="rnb" data-rename="${a.id}" aria-label="${t('ui.pet.rename')}"><span>${a.name.toUpperCase()}</span>${ico(UI.pencil, 16, false, '')}</button></b>
       <div class="psub"><span>${a.baby ? t('ui.pet.baby', {name: d.name.toUpperCase()}) : d.name.toUpperCase()}</span><span>${statusOf(a).toUpperCase()}</span></div></div>
       ${jobs}
+      <div class="isec"><div class="hd sh"><span>${t('ui.pet.sec.cond')}</span></div>
       ${moodOn ? petStatsHtml(a, funOn) : `<div class="irow"><span>${ico(ICON.heart, 18)}</span>${bar(Math.max(0, a.energy) / S.cyclesOf(a, s))}</div>`}
       ${bonus.map(b => `<div class="pb"><span>${b.text}</span><i>${b.src}</i></div>`).join('')}
       ${trOn ? shown.map(t => `<div class="pb tr"><b>${TRAITS[t].label.toUpperCase()}</b><span>${TRAITS[t].text}</span></div>`).join('') : ''}
-      ${moodOn && !funOn ? `<div class="pb dim">${t('ui.pet.funOpens', {n: S.unlockLevel('sys:fun')})}</div>` : ''}
-      ${moodOn && !trOn ? `<div class="pb dim">${t('ui.pet.traitsOpen', {n: S.unlockLevel('sys:traits')})}</div>` : ''}
-      <div class="hd"><span>${t('ui.farm.lv', {n: pl})}</span><i class="hn">${pneed ? t('ui.skills.xp', {a: fmt(Math.floor(pxp)), b: fmt(pneed)}) : t('ui.skills.max')}</i></div>
-      <div class="irow"><span>${ico(UI.star, 18, false)}</span>${bar(pneed ? pxp / pneed : 1)}</div>
-      <div class="cells"><span class="w">${ico(ICON.heart, 16)}${d.fav && WORKS[d.fav] ? t('ui.pet.lovesSpeed', {name: WORKS[d.fav].toUpperCase()}) : t('ui.pet.favSpeed')}</span><span class="w">${foodI()}${t('ui.pet.eats', {n: S.upkeepOf(a)})}</span></div>
-      ${pk.html}
-      ${away ? '' : tb('speed', a.speedLv, sc, t('ui.pet.speed')) + tb('carry', a.carryLv, cc, t('ui.pet.carry', {n: S.capOf(a)}))}
-      ${PET_LV.perks.map(([L, text]) => `<div class="unl${pl >= L ? ' got' : ''}"><b>${t('ui.skills.lv', {n: L})}</b>${text}</div>`).join('')}`;
+      ${moodOn && !funOn ? `<div class="pb dim">${t('ui.pet.funOpens', {req: reqHtml('sys:fun', true)})}</div>` : ''}
+      ${moodOn && !trOn ? `<div class="pb dim">${t('ui.pet.traitsOpen', {req: reqHtml('sys:traits', true)})}</div>` : ''}
+      <div class="cells"><span class="w">${ico(ICON.heart, 16)}${d.fav && WORKS[d.fav] ? t('ui.pet.lovesSpeed', {name: WORKS[d.fav].toUpperCase()}) : t('ui.pet.favSpeed')}</span><span class="w">${foodI()}${t('ui.pet.eats', {n: S.upkeepOf(a)})}</span></div></div>
+      ${isec(t('ui.skills.lv', {n: pl}), pneed ? t('ui.skills.xp', {a: fmt(Math.floor(pxp)), b: fmt(pneed)}) : t('ui.skills.max'), `<div class="irow"><span>${ico(UI.star, 18, false)}</span>${bar(pneed ? pxp / pneed : 1)}</div>
+      ${treeBtn}<div class="cells"><span class="w">${t('ui.pet.carry', {n: S.capOf(a)})}</span></div>
+      ${PET_LV.perks.map(([L, text]) => `<div class="unl${pl >= L ? ' got' : ''}"><b>${t('ui.skills.lv', {n: L})}</b>${text}</div>`).join('')}`)}
+      ${pk.html}`;
   }
   return null;
 }
@@ -1412,12 +1475,12 @@ $('grid').addEventListener('click', e => {
 const ghLeaveBtn = $('ghLeave');
 function ghEnter() {
   if (!view || !s || view.place === 'gh' || !S.ghOpen(s)) return;
-  setTool(null); selB = null; selP = null; selected = null; if (menuOpen) openMenu(false);
+  stow = null; setTool(null); selB = null; selP = null; selected = null; if (menuOpen) openMenu(false);
   view.setPlace(s, 'gh'); landClear(); hideTip(); A.ui('select'); infoKey = ''; renderInfo(); showUI(ghLeaveBtn, true); document.documentElement.classList.add('gh');
 }
 function ghLeave() {
   if (!view || !s || view.place !== 'gh') return;
-  setTool(null); selB = null; selP = null; selected = null; if (menuOpen) openMenu(false);
+  stow = null; setTool(null); selB = null; selP = null; selected = null; if (menuOpen) openMenu(false);
   view.setPlace(s, 'farm'); landClear(); hideTip(); A.ui('select'); infoKey = ''; renderInfo(); showUI(ghLeaveBtn, false); document.documentElement.classList.remove('gh');
 }
 ghLeaveBtn.addEventListener('click', ghLeave);
@@ -1435,6 +1498,7 @@ function fieldSummary() {
 }
 // fill a panel only when its key changes (a button is never rebuilt while nothing changed)
 function patchPanel(el, r, pre = '', post = '') {
+  if (el.querySelector('.rnin')) return;   // a pet's name is being typed: the panel is not redrawn under the text box
   if (!r) { if (el._k !== '') { el._k = ''; if (el.id === 'info') showUI(el, false); else el.innerHTML = ''; } return; }
   const i = r.indexOf('|'), key = r.slice(0, i) + post + pre;   // the whole action bar is in the key: a cost part that turns green or red redraws it
   if (key === el._k) return; el._k = key;
@@ -1544,6 +1608,9 @@ function tabSummary() {
 // The numbers are not in any panel key: render once, then syncPetStats / syncPetTable patch widths, numbers and colours in
 // place every refresh, so a button is never rebuilt while a stat ticks.
 const moodCol = v => MOOD.tiers[S.moodTier(v)].col;
+// a titled section of a long details pane (pet sheet, farmer, plant...): title, an optional note on the right, then the rows.
+// Binaya, 2026-11-30: "line breaks, some gaps, and headers so that this detailed information is more easily readable and grouped"
+function isec(title, note, body) { return `<div class="isec"><div class="hd sh"><span>${title}</span>${note ? `<i class="hn">${note}</i>` : ''}</div>${body}</div>`; }
 function petStatsHtml(a, funOn) {
   const mv = a._mv ?? S.moodValue(s, a), tr = MOOD.tiers[S.moodTier(mv)];
   const row = id => { const v = Math.round(S.statValue(s, a, id)); return `<div class="ps" data-st="${id}"><span>${STATS[id].label.toUpperCase()}</span><div class="gbar${v < MOOD.glum ? ' red' : ''}"><i style="width:${v}%"></i></div><b>${v}</b></div>`; };
@@ -1671,7 +1738,7 @@ function taskRowHtml(a) {
     `<button class="tchip${x.on ? ' on' : ''}" data-act="tsub" data-id="${a.id}" data-w="${e.w}" data-j="${x.j}" aria-pressed="${x.on}" ${away ? 'disabled' : ''}>${SUB_LABELS[x.j].toUpperCase()}</button>`).join('')}</div>` : ''}</div>`).join('');
   const dayOff = `<div class="tgrp${main ? ' off' : ''}">${lbl('off', '', t('ui.task.dayOff'), !main)}</div>`;
   return `<div class="trow${selCard === id ? ' sel' : ''}${taskOpen === a.id ? ' open' : ''}" data-pid="${a.id}"><div class="tl1">
-    <button class="tname" data-slot="${id}" data-tip="${me ? t('ui.pets.youTip') : a.name}">${ico(petArt(a), 32)}<span>${me ? t('ui.pets.you') : a.name.toUpperCase()}</span><b data-tlv>${me ? t('ui.farm.lv', {n: S.farmLevel(s)}) : t('ui.skills.lv', {n: S.petLevel(a)})}</b></button>
+    <button class="tname" data-slot="${id}" data-tip="${me ? t('ui.pets.youTip') : a.name}">${ico(petArt(a), 32)}<span>${me ? t('ui.pets.you') : a.name.toUpperCase()}</span><b data-tlv>${me ? t('ui.skills.lv', {n: S.levelOf(s, 'farming')}) : t('ui.skills.lv', {n: S.petLevel(a)})}</b></button>
     ${me ? '<span class="ten"></span>' : `<div class="ten">${bar(Math.max(0, a.energy) / S.cyclesOf(a, s))}</div>`}
     <span class="tst" data-tst>${statusOf(a)}</span><button class="tbtn tmore${taskOpen === a.id ? ' on' : ''}" data-act="tmore" data-id="${a.id}" aria-expanded="${taskOpen === a.id}">${t('ui.pets.tasks')}</button></div>
     <div class="tl2">${groups}${dayOff}</div></div>`;
@@ -1688,7 +1755,7 @@ function syncPetTasks() {
     if (a.kind !== 'farmer') {
       put(row.querySelector('[data-tlv]'), t('ui.skills.lv', {n: S.petLevel(a)}));
       const f = row.querySelector('.ten .gbar i'), w = Math.round(100 * Math.max(0, Math.min(1, a.energy / S.cyclesOf(a, s)))) + '%'; if (f && f.style.width !== w) f.style.width = w;
-    } else put(row.querySelector('[data-tlv]'), t('ui.farm.lv', {n: S.farmLevel(s)}));
+    } else put(row.querySelector('[data-tlv]'), t('ui.skills.lv', {n: S.levelOf(s, 'farming')}));
     put(row.querySelector('[data-tst]'), statusOf(a));
     for (const c of row.querySelectorAll('.tchip')) {
       const e = a.works.find(e => e.w === c.dataset.w), x = e && e.subs.find(x => x.j === c.dataset.j), on = !!(x && x.on);
@@ -1696,7 +1763,7 @@ function syncPetTasks() {
     }
   }
 }
-const worksKey = a => S.workNow(a) + ':' + a.works.map(e => e.w + (e.on ? '+' : '-') + e.subs.map(x => x.j[0] + (x.on ? '+' : '-')).join('')).join();
+const worksKey = a => S.workNow(a) + ':' + [...taskUnfold].sort().join('.') + ':' +a.works.map(e => e.w + (e.on ? '+' : '-') + e.subs.map(x => x.j[0] + (x.on ? '+' : '-')).join('')).join();
 const workLabel = a => a.mode === 'away' ? t('ui.work.away') : S.workNow(a) ? WORK_LABELS[S.workNow(a)] : t('ui.work.dayOff');
 function statusOf(a) {
   if (a.mode === 'rest') return t('ui.status.resting');
@@ -1736,6 +1803,7 @@ const guideBtn = id => { const g = guideFor(id); return g ? `<button class="gbk"
 
 // ---------- menu input ----------
 // the land map: one pixel canvas of chunks; a click on a chunk moves the camera there (js/landmap.js)
+const TUI = initTreeUI({$, S, A, ico, art: petArt, show: showUI, get: {s: () => s}, onChange() { menuKey = ''; infoKey = ''; }, onOpen() { utipHide(); }, onClose() { utipHide(); menuKey = ''; infoKey = ''; }});
 const LM = initLandMap({$, S, A, show: showUI, get: {s: () => s, view: () => view}, isDot: b => buildCat(b.kind) !== 'decor', onOpen: () => { utipHide(); }, onClose: () => { utipHide(); }});
 $('menuX').onclick = () => { A.ui('click'); openMenu(false); };
 $('bottom').addEventListener('click', e => {
@@ -1746,6 +1814,15 @@ $('bottom').addEventListener('click', e => {
   LM.close(true);
   if (id === 'look') { setTool(tool === 'look' ? null : 'look'); if (tool && scrW() < 700) openMenu(false); return; }
   if (menuOpen && tab === id) openMenu(false); else openMenu(true, id);
+});
+// a small soft tick when the mouse moves onto a button, a card or a tab (Binaya, 2026-11-30: "Hovering a button should play a
+// simple small sound."). Mouse only: a tap on a phone already plays the click sound. Once per entry, not again while the mouse moves inside.
+let hovEl = null;
+document.addEventListener('pointerover', e => {
+  if (e.pointerType !== 'mouse') return;
+  const b = e.target.closest('button, [data-slot], .tab, .sb, [role="button"]');
+  if (b === hovEl) return; hovEl = b;
+  if (b && !b.disabled) A.ui('hover');
 });
 $('menu').addEventListener('pointerover', e => { const b = e.target.closest('#grid [data-slot]'); const h = b ? b.dataset.slot : null; if (h !== hover) { hover = h; renderInfo(); } });
 $('menu').addEventListener('pointerleave', () => { hover = null; renderInfo(); });
@@ -1762,32 +1839,29 @@ function pickSlot(id, sure) {
   if (kind === 'crop') {
     const c = S.cropById[v];
     if (s.crops.includes(v)) { setTool(tool === v ? null : v); A.ui('select'); }
-    else if (S.cropAvailable(s, c).reason) A.ui('deny');   // locked: a silhouette that tells nothing
+    else if (S.cropAvailable(s, c).reason) A.ui('deny');   // locked: the info pane says what it needs
     else if (S.unlockCrop(s, v)) { toast(t('ui.toast.seedsUnlocked', {name: c.name})); setTool(v); A.ui('buy'); }
     else { toast(t('ui.toast.unlocksFor', {n: fmt(c.unlock)})); A.ui('deny'); }
-    if (tool && s.tut < 2) openMenu(false);   // tutorial: get the menu out of the way of the field
-    else if (tool && scrW() < 700) openMenu(false);
   } else if (kind === 'tree') {
     if (v === 'sapling') { setTool(tool === 'sapling' ? null : 'sapling'); A.ui('select'); }
     else if (s.cuts.includes(v)) { setTool(tool === 'bush:' + v ? null : 'bush:' + v); A.ui('select'); }
     else if (S.cuttingProblem(s, v)) { toast(t('ui.toast.cuttingForaging', {name: BUSHES[v].name})); A.ui('deny'); }
     else if (S.buyCutting(s, v)) { toast(t('ui.toast.cuttingBought', {name: BUSHES[v].name})); setTool('bush:' + v); A.ui('buy'); }
     else { toast(t('ui.toast.cuttingCost', {n: fmt(BUSHES[v].cut)})); A.ui('deny'); }
-    if (tool && scrW() < 700) openMenu(false);
   } else if (kind === 'tool') {
     if (!S.toolUnlocked(s, v)) { toast(t('ui.toast.higherLevel')); A.ui('deny'); }
-    else { setTool(tool === v ? null : v); A.ui('select'); if (tool && scrW() < 700) openMenu(false); }
+    else { setTool(tool === v ? null : v); A.ui('select'); }
   }
   else if (kind === 'use') {
     if (!s.items[v]) { toast(t(v === 'sapling' ? 'ui.toast.noUseSapling' : 'ui.toast.noUse', {name: USES[v].name.toLowerCase()})); A.ui('deny'); }
-    else { setTool(tool === 'use:' + v ? null : 'use:' + v); A.ui('select'); if (tool && scrW() < 700) openMenu(false); }
+    else { setTool(tool === 'use:' + v ? null : 'use:' + v); A.ui('select'); }
   }
   else if (kind === 'build') {
     const d = BUILDINGS[v];
-    if (!S.isUnlocked(s, 'build:' + v)) { toast(t('ui.toast.opensAt', {name: d.label, n: S.unlockLevel('build:' + v)})); A.ui('deny'); }
+    if (!S.isUnlocked(s, 'build:' + v)) { toast(t('ui.toast.opensAt', {name: d.label, req: reqText('build:' + v)})); A.ui('deny'); }
     else if (S.atBuildMax(s, v)) { toast(t('ui.toast.mostBuild', {name: d.label, n: d.max})); A.ui('deny'); }
     else if (!S.canPay(s, S.buildCost(s, v))) { toast(missing(S.buildCost(s, v))); A.ui('deny'); }
-    else { setTool(tool === 'build:' + v ? null : 'build:' + v); A.ui('select'); if (tool && scrW() < 700) openMenu(false); }
+    else { setTool(tool === 'build:' + v ? null : 'build:' + v); A.ui('select'); }
   }
   else if (kind === 'up') {
     if (s.upgrades[v]) { toast(t('ui.toast.owned')); A.ui('deny'); }
@@ -1868,8 +1942,27 @@ $('grid').addEventListener('keydown', e => {   // arrow keys step a focused step
 });
 $('importFile').addEventListener('change', e => { const f = e.target.files[0]; if (f) f.text().then(importSave); e.target.value = ''; });
 // the buttons inside the detail pane and the world info panel
+// Rename a pet: its name button turns into a text box in place (the panel is not redrawn while it is open, see patchPanel).
+// ENTER or leaving the box saves, ESC cancels; S.renamePet cleans the name (font characters only, 1-12 long).
+function renameStart(btn, a) {
+  const inp = document.createElement('input'); let done = false;
+  inp.className = 'rnin'; inp.type = 'text'; inp.value = a.name; inp.maxLength = S.NAME_MAX; inp.autocomplete = 'off'; inp.spellcheck = false; inp.enterKeyHint = 'done';
+  inp.setAttribute('aria-label', t('ui.pet.nameField'));
+  const finish = ok => {
+    if (done) return; done = true;
+    if (ok && S.renamePet(s, a, inp.value)) { A.ui('buy'); save(); }
+    menuKey = ''; infoKey = ''; inp.remove(); renderMenu(); renderInfo();
+  };
+  inp.addEventListener('input', () => { const v = [...inp.value].filter(S.nameChar).join(''); if (v !== inp.value) inp.value = v; });   // a character the font lacks never gets in
+  inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); finish(true); } else if (e.key === 'Escape') { e.preventDefault(); finish(false); } });
+  inp.addEventListener('blur', () => finish(true));
+  btn.replaceWith(inp); inp.focus(); inp.select();
+}
+addEventListener('pointerdown', e => { const f = document.activeElement; if (f && f.classList && f.classList.contains('rnin') && e.target !== f) f.blur(); }, true);   // the canvas keeps focus where it is: a tap elsewhere ends the typing
 function panelClick(e) {
   if (wSwallow) return;
+  const fo = e.target.closest('[data-fold]');   // the name area or arrow of a work group folds / unfolds its sub-tasks (the switch and the grip are not in it)
+  if (fo) { taskFoldToggle(fo.dataset.fold); A.ui('click'); menuKey = ''; infoKey = ''; renderMenu(); renderInfo(); return; }
   const b =e.target.closest('button'); if (!b || b.disabled) return;
   const d = b.dataset, a = d.id && s.agents.find(a => a.id === +d.id);
   if (d.guide) { A.ui('click'); guideOpen(d.guide); }
@@ -1877,7 +1970,8 @@ function panelClick(e) {
   else if (d.tasks) { tasksPop = d.tasks === 'tog' ? !tasksPop : false; pref.set('tasks', tasksPop ? '1' : ''); A.ui('click'); }
   else if (d.soil) { const [x, z] = d.soil.split(',').map(Number), tl = S.tileAt(s, x, z); if (tl && S.buySoil(s, tl)) { toast(t('ui.toast.soilLevel', {n: S.soilOf(tl)})); A.ui('buy'); } else { toast(t('ui.toast.noCoinsShort')); A.ui('deny'); } }
   else if (d.do) { pickSlot(d.do, true); }
-  else if (d.train) { if (a && S.train(s, a, d.train)) { toast(t('ui.toast.trained', {name: a.name})); A.ui('buy'); } else A.ui('deny'); }
+  else if (d.tree) { if (a) TUI.open(a.id); }
+  else if (d.rename) { const pa = s.agents.find(q => q.id === +d.rename); if (pa && pa.kind !== 'farmer') { A.ui('click'); renameStart(b, pa); } }
   else if (d.tog) { if (a && S.toggleWork(s, a.id, d.tog)) toast(t(a.works.find(e => e.w === d.tog).on ? 'ui.toast.workOn' : 'ui.toast.workOff', {name: a.name, work: WORK_LABELS[d.tog].toLowerCase()})); A.ui('click'); }
   else if (d.stog) { if (a) S.toggleSub(s, a.id, d.w, d.stog); A.ui('click'); }
   else if (d.rel) {
@@ -2134,7 +2228,7 @@ function payGoals() {
 }
 // the goal chip (top centre): the next open goal and what it pays; a click opens the Journal
 function updateGoal() {
-  const g = s && s.tut >= 2 ? nextGoals(s, 1)[0] : null, el = $('goal');
+  const g = s && s.tut >= S.TUT.CLEAR ? nextGoals(s, 1)[0] : null, el = $('goal');
   const k = g ? g.id : '';
   if (updateGoal.k === k) return; updateGoal.k = k;
   if (!g) { showUI(el, false); return; }
@@ -2142,30 +2236,33 @@ function updateGoal() {
 }
 $('goal').onclick = () => { A.ui('click'); if (menuOpen && tab === 'log') openMenu(false); else openMenu(true, 'log'); };
 
-// the Farm level card: shown when the Farm level passed the last one seen and something opened. It never pauses the game.
-let lvlShown = 0;
+// the level-up card: one card at a time, never a stack. A skill level that opened something queues one entry (the sim's 'level' event lists the ids);
+// level-ups of the same skill that wait together merge into one entry, and the card shows at most 3 of the things with "+n more".
+const lvlQueue = []; let lvlShown = 0;
+const LVL_SHOW = 3;
+function lvlPush(skill, lv, opens) {
+  const at = lvlQueue.findIndex(q => q.skill === skill);
+  if (at < 0) { lvlQueue.push({skill, lv, opens: [...opens]}); return; }
+  const q = lvlQueue[at]; q.lv = Math.max(q.lv, lv); q.opens.push(...opens);
+  if (at === 0 && lvlShown) lvlShown = 0;   // the card on screen shows the merged list at once
+}
 function updateLevelUp() {
   const el = $('lvl'); if (!s || readOnly) return;
-  const fl = S.farmLevel(s);
-  if (s.seenFL === undefined) s.seenFL = fl;
-  if (fl <= s.seenFL) { if (shownUI(el)) showUI(el, false); lvlShown = 0; return; }
-  if (lvlShown === fl) return;
-  const rows = [];
-  for (let L = s.seenFL + 1; L <= fl; L++) { const ids = S.unlocksAt(L); if (ids.length) rows.push([L, ids]); }
-  if (!rows.length) { s.seenFL = fl; save(); return; }   // a level that opens nothing: no card
-  lvlShown = fl;
-  for (const [, ids] of rows) for (const id of ids) if (id !== 'build:land') newSet.add(id);   // land has no card to mark NEW: its plus badges show on the farm
+  if (titled) { if (shownUI(el)) showUI(el, false); lvlShown = 0; return; }   // a waiting card shows when the game starts, never over the title menu
+  if (!lvlQueue.length) { if (shownUI(el)) showUI(el, false); lvlShown = 0; return; }
+  if (lvlShown) return;
+  const {skill: sk, lv: fl, opens} = lvlQueue[0], was = shownUI(el);
+  lvlShown = 1;
+  for (const id of opens) if (id !== 'build:land') newSet.add(id);   // land has no card to mark NEW: its plus badges show on the farm
   tabsKey = ''; menuKey = '';
   const where = id => { if (id === 'build:land') return t('ui.lvl.plus'); if (id.startsWith('tab:')) return t('ui.lvl.tab'); const tb = TABS.find(x => x.id === tabOfId(id)); return tb ? t('ui.lvl.in', {name: tb.label.toUpperCase()}) : ''; };   // where the player finds it
   const tile = id => { const u = unlockInfo(id); return `<div class="lu"><span class="ic">${ico(u.art, 36)}</span><span><b>${u.name.toUpperCase()}</b><i>${where(id)}</i></span></div>`; };
-  el.innerHTML = `<div class="lk0">${t('ui.lvl.up')}</div><div class="lh">${ico(UI.star, 20)}<span>${t('ui.lvl.farm', {n: fl})}</span>${ico(UI.star, 20)}</div>` +
-    `<div class="ll">${rows.map(([L, ids]) => (rows.length > 1 ? `<div class="lv">${t('ui.skills.lv', {n: L})}</div>` : '') + ids.map(tile).join('')).join('')}</div><div class="lmore">${ico(UI.arrow, 20, true, '')}</div><button class="tbtn go" id="lvlOk"><span>${t('ui.ask.ok')}</span></button>`;
-  showUI(el, true, true); A.ui('levelup');
-  // a long list scrolls: the arrow under it shows while more items are below (phone scrollbars only show while scrolling)
-  const ll = el.querySelector('.ll'), more = el.querySelector('.lmore'), upd = () => more.classList.toggle('on', ll.scrollTop + ll.clientHeight < ll.scrollHeight - 4);
-  ll.addEventListener('scroll', upd, {passive: true}); new ResizeObserver(upd).observe(ll);
+  const more = opens.length - LVL_SHOW;
+  el.innerHTML = `<div class="lk0">${t('ui.lvl.up')}</div><div class="lh">${ico(SKILLS[sk].icon, 32, false, '', 2)}<span>${SKILLS[sk].name.toUpperCase()}<br>${t('ui.lvl.level', {n: fl})}</span></div>` +
+    `<div class="ll">${opens.slice(0, LVL_SHOW).map(tile).join('')}</div>${more > 0 ? `<div class="lmore on">${t('ui.lvl.more', {n: more})}</div>` : ''}<button class="tbtn go" id="lvlOk"><span>${t('ui.ask.ok')}</span></button>`;
+  showUI(el, true, !was); if (!was) A.ui('levelup');
 }
-$('lvl').addEventListener('click', e => { if (!e.target.closest('#lvlOk')) return; A.ui('click'); s.seenFL = S.farmLevel(s); lvlShown = 0; save(); showUI($('lvl'), false); });
+$('lvl').addEventListener('click', e => { if (!e.target.closest('#lvlOk')) return; A.ui('click'); lvlQueue.shift(); lvlShown = 0; showUI($('lvl'), false); });
 
 function onResize() {
   if (window.applyUI && window.applyUI() !== onResize.z) {
@@ -2275,7 +2372,7 @@ const PLACE_KEYS = {locked: 'ui.place.locked', land: 'ui.place.land', busy: 'ui.
 const placeText = (bk, why) => t(PLACE_KEYS[why] || 'ui.place.default');
 const sentence = text => t('ui.sentence', {text});
 function featText(tl) {
-  if (tool === 'clear' && (tl.n.k === 'tree' || tl.n.k === 'rock') && S.featStage(tl.n) > 0) return t('ui.feat.clear', {what: tl.n.k === 'tree' ? t('ui.feat.tree') : t('ui.feat.rock'), n: CLEAR_COST[tl.n.k]});
+  if (tl.n.clr || tool === 'clear') { const k = tl.n.k, what = k === 'tree' ? t('ui.feat.tree') : k === 'rock' ? t('ui.feat.rock') : k === 'bush' ? BUSHES[tl.n.v].name : t('ui.feat.flowers'); return t(tl.n.clr ? 'ui.feat.clearing' : 'ui.feat.clear', {what}); }
   const n = tl.n, st = S.featStage(n), mark = n.mark ? t('ui.feat.marked') : '';
   if (n.k === 'tree') return td('ui.feat.stage', S.treeStage(n)) + mark + (st >= 3 ? (n.mark ? t('ui.feat.chop') : t('ui.feat.axe')) : t('ui.feat.growing'));
   if (n.k === 'rock') return (st ? t('ui.feat.rockOf', {name: ITEMS[n.v] ? ITEMS[n.v].name.toLowerCase() : t('ui.feat.stone')}) : t('ui.feat.rubble')) + mark + (st ? (n.mark ? t('ui.feat.mine') : t('ui.feat.pick')) : t('ui.feat.forms'));
@@ -2328,6 +2425,11 @@ function paintAt(e) {
     toast(t('ui.net.go', {name: CRITTERS[c.k].name.toLowerCase()}), 2000); return;
   }
   if (!tl) { warnOnce(t('ui.place.landDot')); return; }
+  if (tool === 'clear' && tl.n) {   // wild things are marked for the farmer or a pet to clear; a drag keeps the first cell's choice
+    if (painted.size === 1 || markOn === undefined) markOn = !tl.n.clr;
+    if (!S.markClear(s, tl, markOn) && painted.size === 1 && tl.res) warnOnce(t('ui.warn.petWorking'));
+    return;
+  }
   if (tool === 'axe' || tool === 'pick') {
     const k = tool === 'axe' ? 'tree' : 'rock';
     if (!tl.n || tl.n.k !== k) { if (painted.size === 1) warnOnce(tool === 'axe' ? t('ui.warn.axe') : t('ui.warn.pick')); return; }
@@ -2348,13 +2450,12 @@ function paintAt(e) {
   if (tool === 'road') { if (r === 'poor') warnOnce(t('ui.warn.pathPoor')); else if (!r && painted.size === 1 && !tl.road) warnOnce(tl.soil ? t('ui.warn.pathPlot') : t('ui.warn.pathGrass')); return; }
   if (tool === 'flower') { if (r === 'poor') warnOnce(t('ui.warn.flowerPoor')); else if (!r && painted.size === 1) warnOnce(t('ui.warn.flowerGrass')); return; }
   if (tool === 'sapling' || (tool && tool.startsWith('bush:'))) { if (r === 'poor') warnOnce(t('ui.warn.thatPoor')); else if (!r && painted.size === 1) warnOnce(tool === 'sapling' ? t('ui.warn.sapling') : t('ui.warn.bush')); return; }
-  if (r === 'poor') warnOnce(tool === 'clear' ? t('ui.warn.clearPoor') : tool === 'hoe' ? t('ui.warn.tillPoor') : t('ui.warn.seedPoor'));
+  if (r === 'poor') warnOnce(tool === 'hoe' ? t('ui.warn.tillPoor') : t('ui.warn.seedPoor'));
   else if (!r && tool === 'hoe' && !tl.soil && !tl.b && painted.size === 1) warnOnce(sentence(tillWhy(tl)));
-  else if (!r && tool === 'clear' && tl.n && tl.res) warnOnce(t('ui.warn.petWorking'));
   else if (!r && S.cropById[tool] && S.cropById[tool].orchard) warnOnce(tl.soil && !tl.gr ? t('ui.warn.orchardPlot') : t('ui.warn.orchardRoom'));
   else if (!r && S.cropById[tool] && S.cropById[tool].need && tl.soil && !S.needMet(s, S.plotAt(s, tl.x, tl.z), S.cropById[tool])) warnOnce(t('ui.warn.need', {short: NEEDS[S.cropById[tool].need].short, text: NEEDS[S.cropById[tool].need].text}));
   else if (!r && S.cropById[tool] && !tl.soil && !tl.b) warnOnce(t('ui.warn.seedPlot'));
-  if (r === true && S.cropById[tool] && s.tut < 2) { s.tut = 2; toast(t('ui.toast.planted'), 7500); }
+  if (r === true && S.cropById[tool] && s.tut < S.TUT.CLEAR) { s.tut = S.TUT.CLEAR; toast(t('ui.toast.planted'), 7500); }
 }
 // the critter under the pointer, or the nearest one within a cell of it (they are small)
 function critterNear(e) {
@@ -2386,6 +2487,7 @@ cv.addEventListener('pointerdown', e => {
     view.setCursor(null); if (!ghostKind(tool)) view.setGhost(null); hideTip(); landClear(); return;
   }
   if (pts.size > 2) return;
+  if (tool && !look() && menuOpen && e.button === 0) { stow = {tab, sc: $('grid').scrollTop}; openMenu(false, undefined, true); }   // working in the world again: the drawer steps aside
   const touch = e.pointerType !== 'mouse';
   const {agent, building} = view.pick(e.clientX, e.clientY);
   const plus = e.button === 0 ? view.plusAt(e.clientX, e.clientY, touch ? 32 : 20) : null;   // a land plus under the pointer: a tap on it buys, a drag from it pans
@@ -2536,6 +2638,7 @@ function endPointer(e) {
     view.setCursor(null); view.setGhost(null); drag = null; cv.classList.remove('drag'); return;
   }
   const tap = isTap(drag);
+  if (tap && e.button === 0 && idle() && menuOpen) openMenu(false);   // a normal click in the world hides the drawer (Binaya, 2026-11-30: "Normal clicking outside of a menu should hide the menu.")
   if (tap && e.button === 2 && moveId(tool) != null) { setTool(null); A.ui('click'); }   // right-click puts a held building back
   else if (drag.wait) {   // touch with a tool, never started painting: it acts where the finger lifts
     if (!drag.hold && (tap || ghostKind(tool))) { if (tap) minimizeSeed(); paintAt(e); }
@@ -2551,7 +2654,11 @@ function endPointer(e) {
     else if (drag.touch && look()) tapTip(e);
   } else if (tap && drag.building && idle() && e.button === 0) {
     if (menuOpen) openMenu(false);
-    selB = drag.building; selected = null; A.ui('select'); infoKey = ''; renderInfo();
+    // a nest with a pet in it selects that pet: its ring, its panel and its work area show (Binaya, 2026-11-30: "Clicking on a nest that has a pet assigned
+    // to it should also highlight the pet, show it's information, and show the pet's work range."); an empty nest shows the nest panel as before
+    const bd = s.buildings.find(b => b.id === drag.building), owner = bd && bd.kind === 'nest' && s.agents.find(a => a.nest === bd.id);
+    if (owner) { selected = owner.id; selB = null; selP = null; } else { selB = drag.building; selected = null; }
+    A.ui('select'); infoKey = ''; renderInfo();
   } else if (tap && idle() && e.button === 0 && !drag.agent && plotTap(e)) {
     // a planted plot was tapped: its plant panel is open
   } else if (tap && drag.touch && idle()) { if (look()) tapTip(e); if (selB || selP || selected) { selB = null; selP = null; selected = null; infoKey = ''; renderInfo(); } }
@@ -2573,6 +2680,7 @@ const heldKeys = new Set();   // movement keys now down; view.keys[w/a/s/d] is o
 const moveOn = id => kbNow[id].some(k => k && heldKeys.has(k));
 addEventListener('keydown', e => {
   if (kbWait || !view || e.target.closest('input,textarea') || (RUI && RUI.on) || (GUI && GUI.on)) return;
+  if (e.key === 'Escape' && TUI.on) { e.preventDefault(); e.stopPropagation(); TUI.close(); return; }
   if (e.key === 'Escape' && LM.on) { e.preventDefault(); e.stopPropagation(); LM.close(); return; }
   if (e.key === 'Escape' && shownUI($('wnew'))) { e.preventDefault(); e.stopPropagation(); closeLog(); return; }
   if (titled) { if (e.key === 'Escape' && !menuOpen && $('tCard').classList.contains('pick')) setPick(false); if (e.key !== 'Escape') return; }
@@ -2610,7 +2718,7 @@ const arcEvent = e => { arcUI.event(e); menuKey = ''; infoKey = ''; };
 const SIM_SLACK = 0.03, SIM_CATCH = 0.06;
 let lastSim = Date.now(), owed = 0, lastFrameAt = 0;
 function simTick(maxSteps, frameDt = 0) {
-  if (!s || !active) { lastSim = Date.now(); return; }
+  if (!s || !active || titled) { lastSim = Date.now(); owed = 0; return; }   // the title menu shows the farm frozen: no game time passes and none is owed afterwards
   const now = Date.now(); let gap = (now - lastSim) / 1000; lastSim = now;
   if (!(gap >= 0) || gap > MAX_GAP) gap = 0;
   owed = Math.min(MAX_GAP, owed + gap);
@@ -2633,9 +2741,9 @@ function handleEvents() {
     else if (e.type === 'voyage') { menuKey = ''; infoKey = ''; }
     else if (e.type === 'ribbonBuy') { toast(t('ui.ev.bought', {name: RIBBON_STALL[e.id] ? RIBBON_STALL[e.id].name : t('ui.ev.item')})); menuKey = ''; infoKey = ''; }
     else if (e.type === 'level') {
-      const news = unlocksOf(e.skill).filter(u => u[0] === e.lv).map(u => u[3]);
-      const fl = e.fl ? farmUnlocks().filter(u => u[0] === e.fl).map(u => u[2]) : [];
-      toast(t('ui.ev.level', {name: SKILLS[e.skill].name, n: e.lv}) + (news.length ? ' ' + news.join('. ') + '.' : '') + (e.fl ? ' ' + t('ui.ev.farmLevel', {n: e.fl}) + (fl.length ? ' ' + fl.join('. ') + '.' : '') : ''), 6000, 2); menuKey = ''; infoKey = '';
+      const news = unlocksOf(e.skill).filter(u => u[0] === e.lv && u[2] !== 'unlock').map(u => u[3]);
+      toast(t('ui.ev.level', {name: SKILLS[e.skill].name, n: e.lv}) + (news.length ? ' ' + news.join('. ') + '.' : ''), 6000, 2); menuKey = ''; infoKey = '';
+      if (e.opens && e.opens.length) lvlPush(e.skill, e.lv, e.opens);
     } else if (e.type === 'hatch' || e.type === 'release') { menuKey = ''; infoKey = ''; }
     else if (e.type === 'tool') { toast(t('ui.ev.tool', {name: RECIPES[e.tool + e.tier] ? RECIPES[e.tool + e.tier].name : TIERS[e.tier] + ' ' + e.tool, about: TOOLS[e.tool].about}), 6000, 2); menuKey = ''; infoKey = ''; }
     else if (e.type === 'order') { menuKey = ''; infoKey = ''; if (e.done) toast(t('ui.ev.order', {name: ITEMS[e.done] ? ITEMS[e.done].name.toLowerCase() : t('ui.ev.delivered')}), 3000, 1); }
@@ -2661,8 +2769,78 @@ document.addEventListener('resume', () => { lastSim = Date.now(); });   // froze
 addEventListener('pageshow', e => { if (e.persisted) lastSim = Date.now(); });
 
 // ---------- tutorial: a yellow arrow points at the next thing to click ----------
+// a tutorial step is done when the player has done it, in any order; the tutorial never blocks play
+function tutAdvance() {
+  const T = S.TUT;
+  const wild = t => t.n && FEATURES[t.n.k] && t.n.k !== 'flower';
+  for (let guard = 0; guard < 4 && s.tut < T.DONE; guard++) {
+    const was = s.tut;
+    if (s.tut === T.HOE && S.plots(s).length) s.tut = T.SEED;   // the first plot is made (by the hoe or any other way)
+    else if (s.tut === T.SEED && s.stats.planted > 0) s.tut = T.CLEAR;
+    else if (s.tut === T.CLEAR) {
+      if (s.tiles.some(t => wild(t) && (t.n.clr || t.n.mark))) { s.tut = T.LAND; toast(t('ui.tut.cleared') + landNote(), 7500); }
+      else if (!S.toolUnlocked(s, 'clear') || !s.tiles.some(wild)) { s.tut = T.LAND; if (landNote()) toast(landNote().trim(), 7500); }   // nothing to clear: go on
+    } else if (s.tut === T.LAND && s.chunks.length > 1) s.tut = T.DONE;
+    if (s.tut === was) break;
+  }
+}
+// the LAND step waits for the Farming level that opens land: say which one ("Land opens at FARMING LV 10.")
+const landNote = () => S.isUnlocked(s, 'build:land') ? '' : ' ' + t('ui.tut.landAt', {req: reqText('build:land')});
+function tutWorld(x, z, text) { const p = view.project(x, 0.1, z); return p && p.x > 0 && p.y > 0 && p.x < innerWidth && p.y < innerHeight ? {x: p.x, y: p.y, text} : null; }
+// The arrow on a card (Binaya, 2026-11-30: "make sure that the arrow works dynamically"): measured from the card as it is drawn now, not
+// from fixed offsets. It stands in empty space right of the card's icon and text (4 css px clear of them and of the card's edge), centred
+// across that space. Its height: centred on the card over its whole bob (6 to 14 css px up) when that band is clear; else it rises in 2 px
+// steps until the band it covers has room right of the text (a short name line above a long second line), up to standing just above the card.
+const TUT_W = 24, TUT_H = 28, TUT_BOB = 10;
+function cardPoint(el, k, text) {
+  const r = el.getBoundingClientRect(), rz = window.rectZ || 1, pad = 4 * rz, w = TUT_W * rz, boxes = [];
+  const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT), rg = document.createRange();
+  for (let n = tw.nextNode(); n; n = tw.nextNode()) {
+    let b = null;
+    if (n.nodeType === 3) { if (!n.textContent.trim()) continue; rg.selectNodeContents(n); b = rg.getBoundingClientRect(); }
+    else if (/^(IMG|CANVAS|SVG|svg|I)$/.test(n.tagName) || n.classList.contains('ic')) b = n.getBoundingClientRect();
+    if (b && b.width && b.right <= r.right) boxes.push(b);
+  }
+  const rr = r.right - pad, span = y => {   // the clear span right of the content in the band the arrow covers when its point is at y
+    const top = y - (TUT_BOB + 4 + TUT_H) * rz - pad, bot = y - (TUT_BOB - 4) * rz + pad;
+    const l = boxes.reduce((m, b) => b.bottom > top && b.top < bot ? Math.max(m, b.right) : m, r.left + pad) + pad;
+    return rr - l >= w ? (l + rr) / 2 : null;
+  };
+  for (let y = (r.top + r.bottom) / 2 + (TUT_H / 2 + TUT_BOB) * rz; y >= r.top + (TUT_BOB - 4) * rz; y -= 2 * rz) {
+    const x = span(y); if (x !== null) return {el, x: x / k, y: y / k, text};
+  }
+  return {el, x: (rr - w / 2) / k, y: (r.top + (TUT_BOB - 4) * rz) / k, text};   // no clear band: just above the card's right end, pointing down at it
+}
 function tutTarget() {
-  if (!s || s.tut >= 2 || titled || shownUI($('help'))) return null;   // wait until the welcome card is closed
+  if (!s || s.tut >= S.TUT.DONE || titled || shownUI($('help'))) return null;   // wait until the welcome card is closed
+  const T = S.TUT, step = s.tut;
+  if (step === T.LAND) {   // the nearest buy plus on screen, followed as the camera moves
+    if (!S.isUnlocked(s, 'build:land') || view.place === 'gh') return null;
+    const pl = view.plusAt(innerWidth / 2, innerHeight / 2, 1e4); return pl ? {x: pl.x, y: pl.y - pl.half - 4, text: t('ui.tut.land')} : null;
+  }
+  if (step === T.HOE || step === T.CLEAR) {
+    if (!tabOpen('farm')) return null;   // the hoe and Clear cards live in the Farm tab (TOOLS tab)
+    const hoe = step === T.HOE;
+    if (tool === (hoe ? 'hoe' : 'clear')) {
+      if (hoe) {   // the free 2x2 of grass nearest to the old starting field in front of the house (clear of wild things and buildings)
+        const c = s.tiles.filter(t => S.canTill(s, t.x, t.z)).sort((a, b) => (a.x - 5) ** 2 + (a.z - 5) ** 2 - (b.x - 5) ** 2 - (b.z - 5) ** 2)[0];
+        return c ? tutWorld(c.x + 1, c.z + 1, t('ui.tut.till')) : null;
+      }
+      const ps = S.plots(s), cx = ps.length ? ps.reduce((a, p) => a + p.x, 0) / ps.length : 5, cz = ps.length ? ps.reduce((a, p) => a + p.z, 0) / ps.length : 5;
+      const w = s.tiles.filter(t => t.n && FEATURES[t.n.k] && t.n.k !== 'flower' && !t.n.clr && !t.n.mark).sort((a, b) => (a.x - cx) ** 2 + (a.z - cz) ** 2 - (b.x - cx) ** 2 - (b.z - cz) ** 2);
+      for (const n of w.slice(0, 12)) { const r = tutWorld(n.x + 0.5, n.z + 0.5, t('ui.tut.mark')); if (r) return r; }
+      return null;
+    }
+    if (menuOpen && tab === 'farm' && (dtabSel.farm || '') !== 'tools') { dtabSet('farm', 'tools'); renderMenu(); }   // the tool cards live in the TOOLS tab
+    const el = !menuOpen || tab !== 'farm' ? document.querySelector('.tab[data-tab="farm"]') : document.querySelector(`[data-slot="tool:${hoe ? 'hoe' : 'clear'}"]`);
+    if (!el) return null;
+    const r = el.getBoundingClientRect(), k = (window.rectZ || 1) / uiZ();
+    const tc = $('toolchip'), tr = tc.classList.contains('on') && !tc.classList.contains('a-out') && tc.getBoundingClientRect();
+    if (tr && !menuOpen && r.left < tr.right + 4 && r.right > tr.left - 4) return null;   // a tool pill sits right over this tab: the arrow would land on it
+    const card = menuOpen && tab === 'farm', cx = r.left + r.width / 2;   // a card: the arrow sits in its empty top-right corner, clear of the name and price
+    if (card) return cardPoint(el, k, t(hoe ? 'ui.tut.hoePick' : 'ui.tut.clearPick'));
+    return {el, x: cx / k, y: (r.top + 2) / k, text: !menuOpen || tab !== 'farm' ? t(hoe ? 'ui.tut.hoe' : 'ui.tut.clear') : t(hoe ? 'ui.tut.hoePick' : 'ui.tut.clearPick')};
+  }
   if (S.cropById[tool]) {
     const tl = S.plots(s).find(tl => !tl.crop); if (!tl) return null;
     const p = view.project(tl.x + 1, 0.1, tl.z + 1); return {x: p.x, y: p.y, text: t('ui.tut.plot')};
@@ -2672,19 +2850,39 @@ function tutTarget() {
     : [document.querySelector('[data-slot="crop:turnip"]'), t('ui.tut.redcap')];
   if (!el) return null;
   const r = el.getBoundingClientRect(), k = (window.rectZ || 1) / uiZ();   // updateTutorial divides by uiZ
-  return {x: (r.left + r.width / 2) / k, y: (r.top + 2) / k, text};
+  if (el.dataset.slot) return cardPoint(el, k, text);   // the seed card is packed in a grid with its chips above it: the arrow sits in its empty top-right corner (clear of the name); the label then goes wherever updateTutorial finds it free, or is left out (the card says REDCAP, FREE itself)
+  return {el, x: (r.left + r.width / 2) / k, y: (r.top + 2) / k, text};
 }
 function updateTutorial() {
+  if (s && s.tut < S.TUT.DONE) tutAdvance();
+  // the next step opens the drawer: put the seed from the first planting away once, so its pill is not in the arrow's way
+  if (s && s.tut === S.TUT.CLEAR && !s._tutPut && S.cropById[tool] && !pts.size && !menuOpen && tabOpen('farm')) { s._tutPut = 1; stow = null; setTool(null); }
   const el = $('tut'), t = tutTarget();
   if (!t) { showUI(el, false); return; }
   t.x /= uiZ(); t.y /= uiZ();   // real screen px -> CSS px of the zoomed page
   showUI(el, true); el.style.left = g2(t.x) + 'px'; el.style.top = g2(t.y) + 'px';   // whole UI pixels
   const lab = $('tutText'), text = say(t.text); if (lab.textContent !== text) lab.textContent = text;
+  lab.style.display = text ? '' : 'none';
+  const inn = el.firstElementChild, rz = window.rectZ || 1, gap = 4 * rz, wob = 8 * rz, tel = t.el, sw = scrW() * rz;
+  const els = [...document.querySelectorAll('#mhead, #menu button, #menu .card, #menu .dtabs, #detail, #bottom button, #wallet, #goal, #toolchip, #clock, #ver, #info, #toast, #lvl, #help, #banner')]
+    .filter(e => e.offsetWidth && !e.classList.contains('a-out') && getComputedStyle(e).visibility !== 'hidden' && !(tel && (e === tel || e.contains(tel) || tel.contains(e))));
+  const hit = els.map(e => e.getBoundingClientRect());
+  // an arrow on a card: cardPoint already put it in the card's own clear space (no slide; sliding left pushed it onto the card's name)
   // the arrow + label column is centred on the point by a measured, snapped left (no translateX(-50%))
-  const inn = el.firstElementChild; inn.style.left = -g2(inn.offsetWidth / 2) + 'px';
-  // keep the label on screen; the arrow still points at the target
-  const w = lab.offsetWidth, cx = Math.max(w / 2 + 8, Math.min(scrW() - w / 2 - 8, t.x));
-  lab.style.transform = `translateX(${g2(cx - t.x)}px)`;
+  inn.style.left = -g2(inn.offsetWidth / 2) + 'px';
+  // The label never lands on any UI (drawer header, X, chips, cards, HUD, tool pill, bar buttons; the target itself is allowed): try above the arrow, then right, left and below it, each
+  // keeping 4 css px clear of every element; when no place is free the arrow shows without its label.
+  if (!text) { lab.style.transform = ''; return; }
+  lab.style.transform = '';
+  if (tel && tel.dataset.slot) hit.push(tel.getBoundingClientRect());   // the label never covers the target card's own name or price
+  const lr = lab.getBoundingClientRect(), ar = inn.querySelector('svg').getBoundingClientRect();
+  const lcx = (lr.left + lr.right) / 2, lcy = (lr.top + lr.bottom) / 2, acx = (ar.left + ar.right) / 2, acy = (ar.top + ar.bottom) / 2;
+  const above = Math.max(8 * rz + (lr.right - lr.left) / 2, Math.min(sw - 8 * rz - (lr.right - lr.left) / 2, acx)) - lcx;   // centred over the arrow, kept on screen
+  const tries = [[above, 0], [ar.right + gap - lr.left, acy - lcy], [ar.left - gap - lr.right, acy - lcy], [acx - lcx, ar.bottom + gap - lr.top]];
+  const free = ([dx, dy]) => { const l = lr.left + dx, r = lr.right + dx, tp = lr.top + dy - wob, b = lr.bottom + dy + wob; return l >= 8 * rz && r <= sw - 8 * rz && !hit.some(h => r + gap > h.left && l - gap < h.right && b + gap > h.top && tp - gap < h.bottom); };
+  const pick = tries.find(free);
+  if (!pick) { lab.style.display = 'none'; inn.style.left = -g2(inn.offsetWidth / 2) + 'px'; return; }   // no free place: the arrow alone, centred on its own width
+  lab.style.transform = `translate(${g2(pick[0] / rz)}px, ${g2(pick[1] / rz)}px)`;
 }
 
 // the clock under the version: day number and time of day; the desk behind the island darkens at night too
@@ -2697,7 +2895,7 @@ function updateClock() {
 // and the sim moves exactly dt (draw = false skips only the GPU draw, never the scene update).
 function tick(dt, draw = true, frameDt = 0) {
   if (dt === undefined) { lastFrameAt = performance.now(); simTick(40, frameDt); }   // frame-pacing-ok: only says when the last frame ran. Up to 4 s of game per frame, so a catch-up never freezes the page
-  else { vclock += dt; if (s && active) S.step(s, dt); testTimers(dt, draw); }
+  else { vclock += dt; if (s && active && !titled) S.step(s, dt); testTimers(dt, draw); }
   updateTutorial(); updateWallet(); updateGoal(); updateClock(); updateLevelUp(); updateTabs();
   handleEvents(); A.onEvents(s.events);
   if (arcUI.on && draw) arcUI.frame(dt === undefined ? frameDt : dt);   // the cabinet runs on the game loop's snapped frame dt (one clock)
@@ -2727,6 +2925,7 @@ const gfxMon = {   // Auto: when the median gap between drawn frames is over 1.5
   },
 };
 document.addEventListener('visibilitychange', () => gfxMon.reset());
+let bootShown = false;
 function frame(t) {
   const dt = frameClock.tick(t), cap = view.gfxCap, rf = frameClock.refresh, n = cap ? Math.max(1, Math.round(1 / (rf * cap))) : 1;
   capAcc += dt;
@@ -2734,6 +2933,7 @@ function frame(t) {
     const d = capAcc; capAcc = 0;
     const live = active || t - pausedDrawT >= 1000; if (!active && live) pausedDrawT = t;
     tick(undefined, live, d); gfxMon.drew(t, n, rf);
+    if (!bootShown) { bootShown = true; if (window.bootDone) bootDone(); }   // the first frame is drawn: the loading screen goes
   }
   requestAnimationFrame(frame);
 }
@@ -2750,7 +2950,8 @@ for (const el of document.querySelectorAll('[data-t]')) el.textContent = t(el.da
 for (const el of document.querySelectorAll('[data-t-title]')) el.title = t(el.dataset.tTitle);
 for (const el of document.querySelectorAll('[data-t-aria]')) el.setAttribute('aria-label', t(el.dataset.tAria));
 $('ver').textContent = VER_LABEL;
-Promise.all([loadSheets([...SHEETS, 'battleui8', 'battle16', 'battle32']), document.fonts.load('16px Bramble').catch(() => {}), document.fonts.load('16px "Bramble Small"').catch(() => {}), curId != null ? probe(curId) : new Set(), prepareSlot()]).then(([, , , open]) => {
+const BOOT_SHEETS = [...SHEETS, 'battleui8', 'battle16', 'battle32']; let bootSh = 0;
+Promise.all([loadSheets(BOOT_SHEETS, () => { if (window.bootP) bootP(0.5 + 0.4 * ++bootSh / BOOT_SHEETS.length); }), document.fonts.load('16px Bramble').catch(() => {}), document.fonts.load('16px "Bramble Small"').catch(() => {}), curId != null ? probe(curId) : new Set(), prepareSlot()]).then(([, , , open]) => {
   addSheet('ui8', uiSheet());
   if (curId != null && open.has(curId)) pause();
   s = load(); lastSim = Date.now(); owed = 0;
@@ -2769,7 +2970,7 @@ Promise.all([loadSheets([...SHEETS, 'battleui8', 'battle16', 'battle32']), docum
   buildTabs(); setTool(null); openMenu(false);
   // sound starts on the first click, tap or key (browsers block it before); ?mute never starts it, so tests stay silent
   if (!new URLSearchParams(location.search).has('mute')) { const go = () => { removeEventListener('pointerdown', go, true); removeEventListener('keydown', go, true); A.init(); }; addEventListener('pointerdown', go, true); addEventListener('keydown', go, true); }
-  window.__pp = {get s() { return s; }, view, ghEnter, ghLeave, rt: RUI, lm: () => LM, guideOpen, get guide() { return GUI; }, guideFor, V, openMenu, dtab(d, v) { dtabSet(d, v); renderMenu(); }, setTool, get tool() { return tool; }, save, autosave, S, selB(id) { selB = id; infoKey = ''; renderInfo(); }, selA(id) { selected = id; selB = null; selP = null; infoKey = ''; renderInfo(); },
+  window.__pp = {get s() { return s; }, view, ghEnter, ghLeave, rt: RUI, lm: () => LM, tree: () => TUI, guideOpen, get guide() { return GUI; }, guideFor, V, openMenu, dtab(d, v) { dtabSet(d, v); renderMenu(); }, setTool, get tool() { return tool; }, save, autosave, S, selB(id) { selB = id; infoKey = ''; renderInfo(); }, selA(id) { selected = id; selB = null; selP = null; infoKey = ''; renderInfo(); },
     cine(on) { cineForce = !!on; cinePref = !!on; return {title: titled, pref: cinePref}; },   // dev: switch the cinematic orbit on (also lets it run in a ?test page)
     get titled() { return titled; }, beginPlay,
     replace(txt) { saveBlocked = true; ls.set(KEY, txt); location.reload(); }};   // dev: load another save
@@ -2778,11 +2979,11 @@ Promise.all([loadSheets([...SHEETS, 'battleui8', 'battle16', 'battle32']), docum
   view.setNight(nightLook);
   if (TEST) {   // no timers, no frame loop: tests call __pp.step()
     window.__pp.step = (frames = 1, dt = 1 / 60) => { for (let i = 1; i <= frames; i++) tick(dt, i === frames); };   // only the last frame is drawn
-    window.__pp.test = true; tick(0);
+    window.__pp.test = true; tick(0); if (window.bootDone) bootDone(true);
     return;
   }
   setInterval(() => { if (document.hidden || performance.now() - lastFrameAt > 300) simTick(document.hidden ? 1e4 : 40); }, 100);   // frame-pacing-ok: a visible page steps the sim in its frames (even steps); this only covers a hidden page or stalled frames
   setInterval(payGoals, 1000);
   setInterval(autosave, 60000); setInterval(backup, 5 * 60000); setInterval(refreshUI, 200);
   requestAnimationFrame(frame);
-}).catch(err => { $('err').textContent = t('ui.err.load', {err}); $('err').style.display = 'block'; console.error(err); });
+}).catch(err => { $('err').textContent = t('ui.err.load', {err}); $('err').style.display = 'block'; if (window.bootDone) bootDone(true); console.error(err); });

@@ -2,7 +2,7 @@
 // Loaded only when the URL has ?dev, as window.__pp.dev. `__pp.dev.help()` lists everything.
 // tools/play.cjs drives it from the command line; tools/shots.cjs takes screenshot matrices with it.
 // Everything here works on the live state (__pp.s) through the same sim functions the game uses (__pp.S).
-import {DAY, UNLOCKS, HATCH_TIME, EXPEDITIONS, CRITTERS, CRITTER_ORDER, PETS, MUTATION, HIVE, isNight} from './data.js';
+import {DAY, SKILLS, HATCH_TIME, EXPEDITIONS, CRITTERS, CRITTER_ORDER, PETS, MUTATION, HIVE, isNight} from './data.js';
 import {GOALS} from './goals.js';
 
 export function startDev(pp) {
@@ -39,7 +39,7 @@ export function startDev(pp) {
   const FORCE = {
     grade: ['{grade: common|uncommon|rare|special, crop?, x?, z?}: plant a crop on a plot (its old crop is cleared first) with that grade', (o, st) => {
       const p = plotFor(o), g = GRADE_IDS.indexOf(o.grade); need(g >= 0, 'grade: ' + GRADE_IDS.join(', '));
-      need(S.bestGrade(st, p) >= g, `grade ${o.grade} is not open at this Farm level (best open: ${GRADE_IDS[S.bestGrade(st, p)]})`);
+      need(S.bestGrade(st, p) >= g, `grade ${o.grade} is not open at this Farming level (best open: ${GRADE_IDS[S.bestGrade(st, p)]})`);
       if (p.crop) S.paintTile(st, p, 'clear');
       const r = using([], {grade: [g]}, () => S.paintTile(st, p, o.crop || st.crops[0]));
       need(r === true, r === 'poor' ? 'not enough coins for the seed (dev.coins())' : 'could not plant ' + (o.crop || st.crops[0]));
@@ -93,10 +93,10 @@ export function startDev(pp) {
       const b = st.buildings.find(b => b.build && (o.id === undefined || b.id === o.id) && (!o.kind || b.kind === o.kind)); need(b, 'no building site');
       b.build.t = b.build.need; nudge(['builds'], {}); return {id: b.id, kind: b.kind};
     }, 'built'],
-    level: ['{skill = farming, levels = 1}: that skill gains levels through the real XP code (a Farm level up opens the card)', (o, st) => {
+    level: ['{skill = farming, levels = 1}: that skill gains levels through the real XP code (a level up opens the card)', (o, st) => {
       const k = o.skill || 'farming'; need(st.skills[k], 'skills: ' + Object.keys(st.skills).join(', '));
       for (let i = 0; i < (o.levels || 1); i++) { const [, , left] = S.levelInfo(st, k); need(left, k + ' is at the top level'); S.addXP(st, k, left, null); }
-      return {skill: k, level: S.levelOf(st, k), farmLevel: S.farmLevel(st)};
+      return {skill: k, level: S.levelOf(st, k), total: S.totalLevel(st)};
     }, 'level'],
     arcade: ['{cab?, heat = 0, end = false}: start a run on a built cabinet (pays the price); end: give up at once (the run ends and pays). Draws come from roll("arcade", n)', (o, st) => {
       const cab = o.cab || (st.buildings.find(b => /^cab_/.test(b.kind) && !b.build) || {}).kind; need(cab, 'no built cabinet');
@@ -200,10 +200,9 @@ export function startDev(pp) {
       const st = s();
       for (const k of skill ? [skill] : Object.keys(st.skills)) for (let i = 0; i < levels; i++) { const [, , need] = S.levelInfo(st, k); if (need) st.skills[k].xp += need; }
     },
-    unlockAll() {   // raise Farming until the Farm level is at the top of the unlock ladder (UNLOCKS), and mark it all seen
-      const st = s(), top = Math.max(...Object.values(UNLOCKS));
-      while (S.farmLevel(st) < top) { const k = Object.keys(st.skills).filter(k => k !== 'farming').concat('farming').find(k => S.levelInfo(st, k)[2]); if (!k) break; st.skills[k].xp += S.levelInfo(st, k)[2]; }   // every skill counts toward the Farm level; Farming goes last
-      st.seenFL = S.farmLevel(st); return st.seenFL;
+    unlockAll() {   // every skill to its top level, so everything in UNLOCKS is open
+      const st = s(); for (const k of Object.keys(SKILLS)) st.skills[k] = {xp: Math.max((st.skills[k] || {}).xp || 0, 1e9)};
+      return S.totalLevel(st);
     },
     // ---- act (same rules as a player) ----
     till(x, z) { return S.paintTile(s(), tile(x, z), 'hoe'); },
@@ -246,10 +245,11 @@ export function startDev(pp) {
     },
     // fx(type, x, z, extra): draw one visual effect at a cell now (float text, hatch, hit, ...): the view reads it like a sim event, the sim is not touched
     fx(type, x, z, extra = {}) { s().events.push({type, x, z, ...extra}); },
+    grade(on) { return view.setGrade(on); },   // the cozy colour grade + vignette on/off for A/B shots (never saved); grade() reads it. The key sets: __pp.view.GRADE (day, gold, night), SKY, CLOUDC
     clock(sec = 0) { if (view.setClock) view.setClock(sec); },   // freeze the shader clocks (wind, cloud drift, sway) at sec seconds; clock(null) runs them again
     // a farm with a bit of everything, on top of the current one
     rich() {
-      const st = s(); st.coins = Math.max(st.coins, 1e6); st.food = Math.max(st.food, 500); st.tut = 2;
+      const st = s(); st.coins = Math.max(st.coins, 1e6); st.food = Math.max(st.food, 500); st.tut = S.TUT.DONE;
       dev.unlockAll();   // every building, tool, egg and item open
       for (const k of ['farming', 'cooking', 'catching']) if (st.skills[k]) st.skills[k].xp = Math.max(st.skills[k].xp, 2000);
       if (st.skills.beekeeping) st.skills.beekeeping.xp = Math.max(st.skills.beekeeping.xp, 4000);   // the orchard plants open with Beekeeping levels
@@ -257,7 +257,6 @@ export function startDev(pp) {
       dev.items({plank: 30, stone: 40, copper: 6});
       const free = k => st.tiles.filter(t => S.canPlace(st, k, t.x, t.z));
       for (const k of ['shed', 'hive', 'lamp', 'fpot', 'seat', 'statue', 'pond', 'lamp', 'quarry']) { const f = free(k); const t = f[Math.floor(f.length / 2)]; if (t) S.placeBuilding(st, k, t.x, t.z); }
-      st.seenFL = S.farmLevel(st);
       dev.build();
       // an orchard example: four orchard plants (sapling, young, mature, fruiting) on free grass next to the hive, with their seeds owned
       const hv = st.buildings.find(b => b.kind === 'hive');
@@ -348,7 +347,7 @@ export function startDev(pp) {
     'coins(n) food(n)': 'add coins / pet food', 'items({id:n})': 'add items to storage', 'level(skill?, n?)': 'level up one or every skill',
     'till(x,z) plant(crop,x,z)': 'act on a cell like a player (till makes a 2x2 plot with that cell as its north-west corner, on any cell; plant goes on the plot holding the cell)', 'road(x0,z0,x1?,z1?)': 'lay paths over a rectangle (pays like a player)', 'place(kind,x,z,free=true)': 'place a building site',
     'grow()': 'ripen crops, bushes, flowers', 'build()': 'finish every building site', 'critter()': 'spawn a critter soon',
-    'unlockAll()': 'raise the Farm level to the top of the unlock ladder (everything open, no level-up cards)',
+    'unlockAll()': 'every skill to its top level (everything open, no level-up cards)',
     'stress(n, {fill})': 'own n chunks (spiral, no limit, free), optionally tilled and planted ~30%; returns counts. For tools/claude_stress.cjs',
     'gh(on = true)': 'go inside the greenhouse (builds one free if the farm has none); gh(false) goes back to the farm. force("ghbay") buys its next bay',
     'rich()':'a farm with a bit of everything (unlocks everything first)', 'state()': 'a plain summary of the farm', 'screen(x,z,y?)': 'world -> screen px',
@@ -359,6 +358,7 @@ export function startDev(pp) {
     'events(clear?) expect(type, n?)': 'the sim events since the last call as JSON; expect throws if that event type did not happen (n times)',
     'route': 'force("route", {id, party}) starts a Sky Route run and opens the map; __pp.rt (the screens), __pp.V (voyage.js)',
     'battle()': 'the live battle state (force("battle", {foes, level, keeper}) opens one; await __pp.btReady first; __pp.bt.info() / setSpeed(n) / close())',
+    'grade(on?)': 'the cozy colour grade and vignette on/off (never saved; grade() reads it); tune live in __pp.view.GRADE / SKY / CLOUDC',
     'fx(type,x,z,extra?) clock(sec|null)': 'draw one visual effect at a cell (float, hatch, hit...) / freeze the wind and cloud clocks at sec for repeatable shots',
   };
   pp.dev = dev;

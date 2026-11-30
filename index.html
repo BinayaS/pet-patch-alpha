@@ -4,14 +4,36 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title data-t="ui.page.title">Pet Patch</title>
+<link rel="preload" href="fonts/bramble.woff2?v=1.33.0-202611302114" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/bramble-small.woff2?v=1.33.0-202611302114" as="font" type="font/woff2" crossorigin>
 <style>
+/* loading screen (Binaya, 2026-11-30: "a loading screen while stuff is loading in the background"): plain HTML + CSS, on the
+   first paint, over everything. The title menu's logo, a sprout that grows in 3 drawn frames (4 CSS px per art px, a hero
+   icon size) and a bar that follows the real load steps (bootP in the body script). It fades out after the first frame. */
+#boot{position:fixed;inset:0;z-index:100;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px;padding:16px;
+  background:radial-gradient(ellipse at 50% 45%,#2a1f3a 0,#160f22 60%,#08060d 100%);transition:opacity .3s steps(3)}
+#boot.out{opacity:0;pointer-events:none}
+#bName{margin:0;font:64px/60px var(--f-body);color:var(--paper);text-align:center;text-transform:uppercase;letter-spacing:0;
+  text-shadow:0 4px 0 var(--wood2),4px 0 var(--line),-4px 0 var(--line),0 -4px var(--line),4px 4px 0 var(--line),-4px 4px 0 var(--line),0 8px 0 var(--line),4px 8px 0 var(--line),-4px 8px 0 var(--line)}
+#bName span{display:block}
+html.mq-land #bName{font-size:32px;line-height:36px}html.mq-land #bName span{display:inline}html.mq-land #boot{gap:16px}
+#bSprout{display:block;width:64px;height:56px}
+#bSprout .f1{animation:bf1 2.1s infinite}#bSprout .f2{animation:bf2 2.1s infinite}#bSprout .f3{animation:bf3 2.1s infinite}
+@keyframes bf1{0%,33%{visibility:visible}33.4%,100%{visibility:hidden}}
+@keyframes bf2{0%,33%{visibility:hidden}33.4%,66%{visibility:visible}66.4%,100%{visibility:hidden}}
+@keyframes bf3{0%,66%{visibility:hidden}66.4%,100%{visibility:visible}}
+@media (prefers-reduced-motion:reduce){#bSprout .f1,#bSprout .f2{animation:none;visibility:hidden}#bSprout .f3{animation:none}}
+#bLow{display:flex;flex-direction:column;align-items:center;gap:12px}
+#bBar{width:240px;height:20px;background:#2a2133;box-shadow:0 0 0 2px var(--wood),0 0 0 4px #0f0a12}
+#bFill{width:0;height:100%;background:var(--leaf);box-shadow:inset 0 -4px 0 var(--leaf2),inset 0 2px 0 #ffffff40;transition:width .25s linear}
+#bTxt{font:16px/16px var(--f-small);color:var(--paper);text-shadow:2px 0 #000,-2px 0 #000,0 2px #000,0 -2px #000}
 /* THE PIXEL RULE (UI): one UI pixel = 2 CSS px. Icons draw at 2 CSS px per art pixel, our Bramble fonts (art/font) at 16px
    (one font pixel = 2 CSS px), borders and outlines in 2px steps. Bramble = mixed-case text, Bramble Small = caps labels. */
-@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.32.0-202611292006) format('woff2');font-display:block}
-@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.32.0-202611292006) format('woff2');font-display:block}
+@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.33.0-202611302114) format('woff2');font-display:block}
+@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.33.0-202611302114) format('woff2');font-display:block}
 /* UI look (v1.4): the farm's own palette and shape language (Hades: UI drawn in the world's art) as a Stardew-style
    hotbar. Cream paper, wood edges, a dark brown outline, leaf green = can afford / done, soft red = can't. */
-:root{--u:2px;--hb:60px;
+:root{--u:2px;--hb:110px;
   --ink:#3e2a1f;--line:#3e2a1f;--cream:#f3e9d2;--cream2:#e8d8b5;--cream3:#cdb88a;--wood:#8a5a3b;--wood2:#6b4129;--leaf:#6fae4a;--leaf2:#3f7a2c;
   --paper:#f3e9d2;--head:#6b4129;--warn:#8f3524;--good:#3f7a2c;--dim:#cdb88a;--hov:#faf2de;--sel:#fff9ea;--on:#e4f1cd;--gold:#e8b53a;--berry:#c8553d;--berry2:#8f3524;--dark:#3e2a1f;--soft:#6b4a33;--f-body:Bramble,monospace;--f-small:'Bramble Small',Bramble,monospace}
 :root.dark{--ink:#f1e6cc;--line:#0f0a12;--cream:#2a2133;--cream2:#372c44;--cream3:#1c1524;--wood:#6b4a33;--wood2:#3f2a1d;--soft:#c2b296;--paper:#f3e9d2;--head:#e6bf8c;--warn:#ff9a85;--good:#9be36d;--dim:#a99bb8;--hov:#463a56;--sel:#4b3d5e;--on:#2e4a2c;--dark:#0f0a12;--leaf2:#4f9a2c;color-scheme:dark}
@@ -128,6 +150,31 @@ html.mq-land #title{padding:8px}
 .wnv ul{margin:0;padding:0;list-style:none}
 .wnv li{position:relative;padding-left:16px;margin:2px 0;font:16px/24px var(--f-body)}
 .wnv li::before{content:'';position:absolute;left:2px;top:8px;width:8px;height:8px;background:var(--gold);box-shadow:0 0 0 2px var(--wood)}
+/* SKILL TREE: a full screen of its own (js/tree-ui.js). One pixel canvas drawn at a low art resolution and scaled by one whole number (nearest), so every pixel is
+   square; the glow under it is smooth. The text sits in the UI around the canvas (a night-sky look, gold for what is learned). */
+#tree{display:none;position:fixed;z-index:8;inset:0;flex-direction:column;background:#0b0d24 radial-gradient(ellipse at 50% 45%,#1d2150 0,#0b0d24 70%);color:#f1e6cc;font:16px/16px var(--f-small)}
+#tree.on{display:flex}
+#trHead{flex:none;display:flex;align-items:center;gap:16px;padding:10px 12px;background:#14173a;box-shadow:inset 0 -2px 0 #343968}
+#trHead h2{margin:0;flex:1;min-width:0;font:16px/24px var(--f-small);color:#ffd166;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#trPts{flex:none;padding:4px 8px;background:#0b0d24;box-shadow:inset 0 0 0 2px #e9b53a;color:#ffd166;white-space:nowrap}
+#trHead .xbtn{flex:none}
+#trReset{flex:none;padding:4px 8px;background:#0b0d24;box-shadow:inset 0 0 0 2px #5d64a8;color:#bcd2ff;font:16px/16px var(--f-small);white-space:nowrap;cursor:pointer;transition:background .15s,color .15s}
+#trReset:hover:not(:disabled){background:#1d2150}#trReset:active:not(:disabled){transform:translateY(2px)}
+#trReset:disabled{opacity:.4;cursor:default}
+#trReset.sure{background:var(--berry);color:#fff;box-shadow:inset 0 0 0 2px #fff5}
+#tree.on #trWrap{animation:trIn .3s ease-out}
+@keyframes trIn{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
+#trView{flex:1 1 auto;min-height:0;position:relative;overflow:hidden;touch-action:none;user-select:none;cursor:grab}
+#trWrap{position:absolute;left:0;top:0}
+#trWrap canvas{position:absolute;left:0;top:0;image-rendering:pixelated}
+/* the node tooltip (hover): dark card, 2px rim, the title gold, the state in the colour of the node's state */
+#trTip{position:absolute;left:0;top:0;display:none;flex-direction:column;gap:2px;max-width:260px;padding:6px 8px;background:#14173a;box-shadow:0 0 0 2px #5d64a8;pointer-events:none;z-index:2}
+#trTip.on{display:flex}#trTip b{color:#ffd166;font:16px/20px var(--f-small);font-weight:normal}#trTip span{color:#f1e6cc;font:16px/20px var(--f-body)}#trTip i{font:16px/20px var(--f-small);font-style:normal;color:#8f95d0}
+#trTip[data-st=ready] i{color:#bcd2ff}#trTip[data-st=learned] i{color:#ffd166}#trTip[data-st=learned]{box-shadow:0 0 0 2px #a8741a}#trTip[data-st=ready]{box-shadow:0 0 0 2px #bcd2ff}
+#trInfo{flex:none;display:flex;align-items:center;gap:16px;padding:10px 12px;background:#14173a;box-shadow:inset 0 2px 0 #343968;min-height:84px}
+#trText{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+#trTitle{color:#ffd166;font:16px/20px var(--f-small)}#trFx{font:16px/20px var(--f-body);color:#f1e6cc}#trState{font:16px/20px var(--f-small);color:#8f95d0}
+#trInfo .tbtn{flex:none;width:auto;margin:0;min-width:96px;justify-content:center;min-height:44px;color:var(--ink)}
 /* LAND MAP: a centred panel with one pixel canvas of chunks (js/landmap.js). One canvas pixel = one UI pixel (2 CSS px), drawn crisp;
    a farm bigger than the box scrolls (styled bar) and drags */
 #lmap{display:none;position:fixed;z-index:7;--ay:-8px;left:50%;top:50%;translate:-50% -50%;width:min(560px,calc(100% - 32px));max-height:calc(100% - 32px);flex-direction:column;padding:12px 16px 14px}
@@ -153,7 +200,7 @@ body{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;-webki
 html,body,button,#menu,#info,#help,#bottom,#lvl{touch-action:pan-x pan-y}
 #toolchip.on{display:flex}#banner.on{display:flex}#goal.on{display:flex}#tip.on{display:block}#toast.on{display:block}#tut.on{display:block}#help.on{display:flex;flex-direction:column}#info.on{display:flex}#lvl.on{display:flex;flex-direction:column}
 
-/* top-left status plate: coins, pet food (once pets are open), Farm level with its progress and what opens next */
+/* top-left status plate: coins, pet food (once pets are open), the skill you last gained XP in (icon, level, bar) and what it opens next */
 #wallet{position:absolute;left:14px;top:14px;z-index:3;padding:6px 8px;display:flex;flex-direction:column;gap:6px;min-width:210px;font:16px/16px var(--f-small)}
 #wallet .wrow{display:flex;align-items:center;gap:14px;padding:0 2px}
 #wallet .wrow>span{display:flex;align-items:center;gap:6px}
@@ -164,7 +211,8 @@ html,body,button,#menu,#info,#help,#bottom,#lvl{touch-action:pan-x pan-y}
 #fl .ft .rw{min-width:0;overflow:hidden;display:flex;justify-content:flex-end;gap:8px}
 #fl .ft .on1{min-width:0;overflow:hidden;text-overflow:ellipsis}
 #fl .ft .at{flex:none}
-#fl .ft>span:first-child{flex:none}
+#fl .ft>span:first-child{flex:none;display:flex;align-items:center;gap:6px}   /* the skill's icon, then "FARMING LV 12" */
+#fl .gbar i{transition:width .3s linear}   /* the bar glides when XP comes in and when another skill takes the plate */
 #fl .ft .mo{font-style:normal}
 html.mq-narrow #fl .ft .mo,html.mq-land #fl .ft .mo{display:none}
 /* a stat list: icon and label at the left, the number at the right */
@@ -206,7 +254,9 @@ html.mq-land #toolchip{bottom:calc(var(--hb) + 10px)}
 
 /* the hotbar: one big button for each open tab, a small gear for settings */
 #bottom{position:absolute;left:50%;bottom:12px;z-index:2;max-width:calc(100% - 16px);padding:6px;display:flex;gap:8px;overflow-x:auto;overflow-y:hidden}
-#tabs{display:contents}
+#tabs{display:flex;flex-direction:column;align-items:center;gap:10px}   /* the rows keep a clear gap (Binaya, 2026-11-30: "There needs to be a gap between the rows"); each tab's 2 px outline sits in it */
+.hrow{display:flex;gap:6px;justify-content:center;align-items:center}
+.hrow:not(:has(.tab:not([hidden]))){display:none}
 .tab{position:relative;flex:none;min-width:72px;height:56px;padding:0 8px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font:16px/16px var(--f-small);white-space:nowrap}
 .tab[hidden]{display:none}
 .tab .ti{display:grid;place-items:center;height:36px}
@@ -218,9 +268,12 @@ html.mq-land #toolchip{bottom:calc(var(--hb) + 10px)}
 #bottom.panel{background:none;box-shadow:none;padding:4px;gap:6px}
 html:not(.mq-narrow):not(.mq-land) #bottom{overflow:visible}
 html:not(.mq-narrow):not(.mq-land) .tab{min-width:0;width:48px;height:48px;padding:0}
+html:not(.mq-narrow):not(.mq-land) .hrow.sm .tab,html:not(.mq-narrow):not(.mq-land) .hrow.sm .tab.gear{width:40px;height:40px}
+html:not(.mq-narrow):not(.mq-land) .hrow{gap:8px}
 .tab .tl{pointer-events:none}
 html:not(.mq-narrow):not(.mq-land) .tab .tl{position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);padding:2px 6px 4px;background:var(--cream);box-shadow:0 0 0 2px var(--wood),0 0 0 4px var(--line);display:none}
 .tab .new{font-size:0;line-height:0;width:10px;height:10px;padding:0;right:-4px;top:-4px}
+.hrow.sm .tab .new{top:0}   /* the bottom row's NEW mark stays clear of the row above */
 .new{position:absolute;right:-4px;top:-8px;z-index:1;font:16px/16px var(--f-small);font-style:normal;color:#fff;background:var(--berry);padding:0 4px 2px;box-shadow:0 0 0 2px var(--line);pointer-events:none}
 .new[hidden]{display:none}
 
@@ -436,9 +489,16 @@ html.mq-narrow .lg-row:not(.lg-head) .c-grow,html.mq-narrow .lg-row:not(.lg-head
 .card.dim .ic img{opacity:.6}.card.dim .nm{color:var(--soft)}
 .card.grey .ic img{filter:grayscale(1);opacity:.55;image-rendering:pixelated}.card.grey .nm{color:var(--soft)}   /* a plant not bought yet: grey, crisp */
 .card.grey .lk{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.rq{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.rqs{display:inline-flex;align-items:center;flex-wrap:wrap;justify-content:center;gap:4px 8px}   /* a lock: the skill icon + its level; a second skill sits beside it (reqHtml in main.js) */
 .card.locked .ic img,.card.tease .ic img{filter:brightness(0) opacity(.28)}
-#menu[data-tab="crops"] #grid .card.sil{grid-template-columns:1fr;justify-items:center;align-content:center;min-height:62px}#menu[data-tab="crops"] #grid .card.sil .ic{grid-row:auto}#grid .card.sil :is(.nm,.sub){display:none}   /* a locked plant: only its silhouette, centred */
-.isil{display:grid;place-items:center;padding:16px 0}.isil img{filter:brightness(0) opacity(.28)}
+.lvc{display:inline-flex;flex-direction:column;align-items:center;gap:2px}
+/* in the list drawers a card's lines start at the left edge of its text column, locked or not (Binaya, 2026-11-30: "The spacing of items and text is all over the place.") */
+#menu #grid .card:not(.skt) :is(.lk,.lvc){align-items:flex-start;justify-content:flex-start}#grid .card .nm .rq{vertical-align:top}
+/* text never leaves its box (Binaya, 2026-11-30: "Text can go outside of the boxes."): a long tag in a card or a button wraps between words instead */
+.card .sub>*,.card .lk,.card .rq{min-width:0;max-width:100%;white-space:normal}.card .lk,.card .rq{flex-wrap:wrap;justify-content:center}
+.tbtn>span{min-width:0;white-space:normal}
+.dtabs .sb .new{font-size:0;line-height:0;width:10px;height:10px;padding:0;right:-4px;top:-4px}.silI{display:inline-flex}.silI img{filter:brightness(0) opacity(.45)}.ureq .rq{white-space:normal}   /* a locked plant: only its silhouette, centred */
+.isil{display:grid;place-items:center;padding:8px 0}.isil img{filter:brightness(0) opacity(.28)}
 .card.tease{background:var(--cream2);box-shadow:inset 0 0 0 2px var(--cream3),0 0 0 2px var(--cream3);opacity:.85}
 .card.tease .nm,.card.tease .sub{color:var(--soft)}
 .card.tease .lk{display:flex;flex-direction:column;align-items:center;gap:4px;white-space:normal}
@@ -447,6 +507,9 @@ html.mq-narrow .lg-row:not(.lg-head) .c-grow,html.mq-narrow .lg-row:not(.lg-head
 .note.mk{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;text-align:left}.note.mk b{font-weight:400;color:var(--head)}.note.mk.got span:not(.cp){color:var(--ink)}.note.mk .cp{display:inline-flex;align-items:center;gap:4px}
 .hd{grid-column:1/-1;display:flex;align-items:center;gap:8px;padding:4px 2px;font:16px/16px var(--f-small);color:var(--head);box-shadow:0 2px 0 var(--cream3);white-space:nowrap}
 .hd .gbar{flex:1}
+/* long details (pet sheet, farmer, plant...) come in titled sections, isec() in main.js (Binaya, 2026-11-30: "line breaks, some gaps, and headers so that this
+   detailed information is more easily readable and grouped"): a section title has a wood rule under it and a clear gap above; a sub-heading inside keeps a smaller gap */
+.isec{margin-top:16px}.isec>.hd.sh{color:var(--ink);box-shadow:0 2px 0 var(--wood);margin-bottom:8px}.isec>.hd:not(.sh){margin:12px 0 4px}
 .hd>span:not(.gbar){display:inline-flex;align-items:center;gap:6px}
 button.hd{width:100%;background:var(--cream2);padding:6px 8px;box-shadow:inset 0 -4px 0 var(--cream3),0 0 0 2px var(--wood);color:var(--ink);text-align:left}
 button.hd:hover{background:var(--hov)}
@@ -515,6 +578,8 @@ html.mq-narrow #tasks .xbtn::before{inset:-10px -6px -10px -10px}
 #info .ibody.sc{margin-top:36px;padding-top:0}#info .ibody.sc>:first-child{margin-top:0;min-height:0}   /* a panel that scrolls starts under the X and the Guide book, so scrolled text never touches them */
 #info .ibody>.itext:first-of-type{min-height:28px}#info .ibody>:first-child:not(.itext):not(.ix):not(.gbk){margin-top:28px}   /* the X and the Guide book (28 px) never touch the first icon or line under them */
 .itext.small{margin-top:4px;color:var(--soft)}
+.itext b .rnb{display:flex;align-items:center;gap:8px;min-width:0;font:inherit;color:inherit;text-align:left}.itext b .rnb span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rnb:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.rnin{flex:1;min-width:0;max-width:164px;height:24px;padding:0 6px;border:0;border-radius:0;background:var(--cream2);color:var(--ink);font:16px/24px var(--f-small);text-transform:uppercase;box-shadow:inset 0 0 0 2px var(--wood);outline:0;-webkit-user-select:text;user-select:text}.rnin:focus{box-shadow:inset 0 0 0 2px var(--gold)}
 .cells{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:4px 0 6px}
 .cells>span{display:flex;align-items:center;gap:6px;background:var(--cream);padding:4px 8px;font:16px/16px var(--f-small);white-space:nowrap;box-shadow:inset 0 0 0 2px var(--cream3)}
 .cells>span.w{grid-column:1/-1;justify-content:center;white-space:normal;text-align:center}
@@ -539,9 +604,8 @@ html:not(.mq-narrow) #menu #detail{contain:size}
 html.mq-narrow #menu[data-tab="crops"] #detail{height:130px}
 #menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) .card:not(.goalrow) .sub>span{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px;white-space:nowrap}   /* a cost of several parts (coins and planks) wraps part by part */
 #menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) .card:not(.goalrow) .sub .cp+.cp{margin-left:0}
-#menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) .card.tease:not(.goalrow) .lk img{display:none}   /* no room for the lock beside the text, and on the icon it touches it: the dark shape and the grey level say it is locked */
 /* Skills tab (Binaya, 2026-11-28): a grid of icon tiles, the icon at hero size (2 UI px per art px) and "level/top" under it, no name; a locked skill is grey
-   with its Farm level. The numbers and the thin XP bar are patched in place (main.js syncSkills). The pane on the right lists what each level opens. */
+   with its skill level. The numbers and the thin XP bar are patched in place (main.js syncSkills). The pane on the right lists what each level opens. */
 #menu[data-tab="skills"] #grid{--gmin:104px;gap:8px 6px}
 #menu[data-tab="skills"] .card.skt:not(.goalrow){display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:4px;text-align:center;padding:8px 4px 14px}
 #menu[data-tab="skills"] .card.skt:not(.goalrow) .ic{width:48px;height:48px;min-width:0;min-height:0;padding:0}
@@ -553,16 +617,16 @@ html.mq-narrow #menu[data-tab="crops"] #detail{height:130px}
 .skhead{position:sticky;top:0;z-index:1;margin:0 -10px 4px;padding:10px 10px 2px;background:var(--cream2);box-shadow:0 2px 0 var(--cream3)}   /* name, level and XP stay in view while the unlock list scrolls (not on phones: the pane is too short) */
 html.mq-narrow .skhead{position:static;box-shadow:none}
 #detail .gbk{position:relative;z-index:2}
-.unl.skr{grid-template-columns:52px 20px minmax(0,1fr) auto;align-items:center;background:var(--cream);color:var(--ink);box-shadow:inset 0 0 0 2px var(--cream3)}
+.unl.skr{grid-template-columns:52px 36px minmax(0,1fr) auto;gap:8px;align-items:center;background:var(--cream);color:var(--ink);box-shadow:inset 0 0 0 2px var(--cream3)}
 .unl.skr .utx{white-space:normal;overflow-wrap:anywhere}
 .unl.skr .uic,.unl.skr .uck{display:grid;place-items:center;min-width:0}
-.unl.skr.done{background:var(--cream3);color:var(--soft);box-shadow:none}
-.unl.skr.done .uic img{filter:grayscale(1);opacity:.55}
+.unl.skr:not(.done):not(.next){background:var(--cream3);color:var(--soft);box-shadow:none}   /* a locked row is dim; an open one (ticked) keeps its colours */
+.unl.skr:not(.done):not(.next) .uic img{filter:grayscale(1);opacity:.55}
 .unl.skr.next{background:var(--sel);box-shadow:inset 0 0 0 2px var(--gold)}
 #menu[data-tab="farm"] .cells{display:flex;flex-wrap:wrap}#menu[data-tab="farm"] .cells>span.w{flex:1 1 auto;white-space:nowrap}#menu[data-tab="farm"] .cells>span.w:has(>.cp:only-child){display:none}   /* the drawer fits its content: short facts share a row, the cost shows on the button only (Binaya, 2026-11-27: "takes up too much space vertically") */
 .tbtn{display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;margin-top:6px;padding:6px 8px;font:16px/16px var(--f-small);text-align:left}
 .tbtn:disabled{opacity:.55;cursor:default;transform:none}
-.tbtn .c{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:4px;min-width:0}.tbtn>span:first-child:not(:only-child){flex:none}
+.tbtn .c{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:4px;min-width:0}.tbtn>span:first-child:not(:only-child){flex:0 1 auto}
 .tbtn.on{background:var(--on);box-shadow:inset 0 -4px 0 var(--leaf),0 0 0 2px var(--leaf2)}
 .tbtn.go{background:var(--leaf);color:#fff;box-shadow:inset 0 -4px 0 var(--leaf2),inset 0 2px 0 #fff5,0 0 0 2px var(--line);text-shadow:0 2px 0 #0004}
 .tbtn.go:hover{background:#82c55b}
@@ -596,7 +660,7 @@ html.mq-narrow .dact .jobs{grid-template-columns:1fr 1fr}
 .wrow:not(.away){cursor:grab}
 /* sub-task cards: smaller cards nested in the work card, one line each; they drag only inside it. A switched-off work dims them. */
 .wsubs{display:flex;flex-direction:column;gap:6px;padding:0 8px 8px 22px}
-.srow{position:relative;display:flex;align-items:center;gap:4px;padding:0 6px 0 0;background:var(--cream2);box-shadow:inset 0 -2px 0 var(--cream3),0 0 0 2px var(--cream3);color:var(--ink);cursor:grab}
+.srow{position:relative;display:flex;align-items:center;gap:8px;padding:0 6px 0 0;background:var(--cream2);box-shadow:inset 0 -2px 0 var(--cream3),0 0 0 2px var(--cream3);color:var(--ink);cursor:grab}
 .srow.drag{cursor:grabbing;background:var(--sel);box-shadow:inset 0 -2px 0 var(--cream3),0 0 0 2px var(--leaf2),0 4px 0 2px #0003}
 .wrow .srow .wgrip{min-width:24px}
 .wrow .srow .tbtn{min-width:38px;min-height:0;height:26px;padding:0 6px;font-size:16px;line-height:22px;box-shadow:inset 0 -2px 0 var(--cream3),0 0 0 2px var(--wood)}
@@ -612,6 +676,10 @@ html.mq-narrow .dact .jobs{grid-template-columns:1fr 1fr}
 .wrow .tbtn{width:auto;flex:0 0 auto;justify-content:center;min-width:46px;margin-top:0}
 .wrow .wn{flex:1;min-width:0;display:flex;align-items:center;gap:4px;font:16px/16px var(--f-small)}
 .wrow.off .wn{color:var(--soft)}
+.wrow .wn[data-fold],.wfold{cursor:pointer}
+.wfold{display:flex;align-items:center;gap:6px;flex:0 0 auto;align-self:stretch;padding-left:4px;outline:none}
+.wfold img{pointer-events:none}
+.wcnt{font:16px/16px var(--f-small);color:var(--soft);white-space:nowrap}
 .wrow .wk{display:inline-block;min-width:14px;color:var(--soft)}
 .unl{display:grid;grid-template-columns:52px 1fr;gap:6px;align-items:baseline;background:var(--cream3);color:var(--soft);padding:4px 8px;margin-bottom:4px;font:16px/22px var(--f-body)}
 .unl b{font:16px/16px var(--f-small);white-space:nowrap;font-weight:400}
@@ -732,18 +800,18 @@ html.mq-narrow .tbtn.tgl{justify-self:start;min-width:152px}
 #utip{position:fixed;left:0;top:0;pointer-events:none;background:var(--dark);color:var(--paper);padding:4px 8px;display:none;max-width:320px;z-index:30;box-shadow:0 0 0 2px var(--line);font:16px/16px var(--f-small)}#utip.on{display:block}
 /* messages sit under the status plate, out of the way of the farm */
 #toast{position:fixed;left:16px;top:122px;background:var(--dark);color:var(--paper);padding:8px 14px;display:none;max-width:min(340px,calc(100% - 32px));z-index:6;--ax:-16px;--ay:0;box-shadow:0 0 0 2px var(--wood);cursor:pointer}
-/* the Farm level card: centred, never pauses the game */
+/* the skill level-up card: centred, never pauses the game */
 #lvl{--lw:min(420px,calc(var(--W) - 24px));position:fixed;z-index:7;left:calc((var(--W) - var(--lw)) / 2);top:50%;translate:0 -50%;width:var(--lw);max-height:round(down,calc(var(--H) - 16px),2px);padding:12px 14px 14px;text-align:center;display:none}
 #lvl .lk0{font:16px/16px var(--f-small);color:var(--warn);letter-spacing:2px}
-#lvl .lh{display:flex;justify-content:center;align-items:center;gap:8px;font:32px/32px var(--f-body);color:var(--head);margin:4px 0 12px}
+#lvl .lh{display:flex;justify-content:center;align-items:center;gap:12px;text-align:center;font:32px/32px var(--f-body);color:var(--head);margin:4px 0 12px}
 #lvl.a-in .lh>span{animation:lPop .3s cubic-bezier(.3,1.6,.5,1)}@keyframes lPop{from{scale:.6}}   /* juice: ends at scale 1 */
 #lvl>*{flex:none}   /* a long list scrolls inside the card, and the whole card always fits the screen (Binaya, 2026-11-29) */
-#lvl .ll{flex:0 1 auto;min-height:0;max-height:round(down,calc(var(--H) * .55),2px);overflow-y:auto;text-align:left;display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;padding:2px 4px 4px}
+#lvl .ll{flex:0 1 auto;min-height:0;text-align:left;display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;padding:2px 4px 4px}
 #lvl .lv{grid-column:1/-1;font:16px/16px var(--f-small);color:var(--head);padding:4px 2px;box-shadow:0 2px 0 var(--cream3)}
 #lvl .lu{display:flex;align-items:center;gap:8px;background:var(--cream2);padding:4px 8px 6px 4px;box-shadow:inset 0 -4px 0 var(--cream3),0 0 0 2px var(--wood);font:16px/16px var(--f-small)}
 #lvl .lu .ic{flex:none;width:44px;height:44px;display:grid;place-items:center;background:var(--cream3);box-shadow:inset 0 0 0 2px #0002}
 #lvl .lu b{display:block;font-weight:400;color:var(--ink)}#lvl .lu i{display:block;font-style:normal;color:var(--soft);margin-top:4px}
-#lvl .lmore{display:flex;justify-content:center;height:20px;margin-top:4px;visibility:hidden}#lvl .lmore.on{visibility:visible}#lvl .lmore .px{rotate:90deg}   /* more items below: a pixel arrow, a quarter turn keeps it pixel-exact */
+#lvl .lmore{font:16px/16px var(--f-small);color:var(--soft);margin-top:8px}   /* "+2 MORE": what the card does not list (they are all in the Skills tab) */
 #lvl .tbtn{width:auto;margin:8px auto 0;padding:6px 32px;justify-content:center}
 /* tutorial: a bobbing yellow pixel arrow; its tip sits on the point (left, top) */
 #tut{position:fixed;z-index:8;pointer-events:none;display:none;width:0;height:0}
@@ -758,10 +826,10 @@ html.mq-narrow .tbtn.tgl{justify-self:start;min-width:152px}
 #askm .am-p{--aw:min(360px,calc(var(--W) - 24px));position:absolute;left:calc((var(--W) - var(--aw)) / 2);top:0;width:var(--aw);padding:14px 16px 16px;display:flex;flex-direction:column;gap:12px;text-align:left}
 #askm .am-t{margin:0;word-break:break-word}
 #askm .am-b{display:flex;gap:8px}#askm .am-b .tbtn{flex:1;justify-content:center;margin-top:0;min-height:44px}
-#err{position:fixed;inset:auto 12px 50% 12px;text-align:center;color:#fff;font:16px/16px var(--f-small);display:none}
+#err{z-index:101;position:fixed;inset:auto 12px 50% 12px;text-align:center;color:#fff;font:16px/16px var(--f-small);display:none}
 
 /* phones held upright: a bottom sheet, an icons-only hotbar, a one-row status plate */
-html.mq-narrow{--hb:60px}
+
 html.mq-narrow #clock,html.mq-narrow #ver{display:none}
 html.mq-narrow #wallet{left:8px;top:8px;right:8px;min-width:0;flex-direction:row;align-items:center;padding:4px 6px;gap:8px}
 html.mq-narrow #wallet .wrow{gap:8px}
@@ -774,7 +842,8 @@ html.mq-narrow #bottom{bottom:6px;gap:6px;padding:6px;max-width:calc(100% - 8px)
 /* the whole hotbar always fits: a tab is 44 wide and shrinks (down to 34) when there are many; its touch area still reaches 44 (::before) */
 html.mq-narrow .tab,html.mq-narrow .tab.gear{flex:none;min-width:40px;width:40px;height:48px;padding:0}
 /* phones: two rows of up to 6 tabs (6 x 40 + 5 x 6 gaps + 12 padding = 282), so every tab shows whole; --hb follows */
-html.mq-narrow{--hb:114px}html.mq-narrow #bottom{flex-wrap:wrap;justify-content:center;width:282px;overflow:visible}
+html.mq-narrow{--hb:112px}html.mq-narrow #bottom{overflow:visible}
+html.mq-narrow .hrow.sm .tab,html.mq-narrow .hrow.sm .tab.gear{width:36px;min-width:36px;height:40px}
 html.mq-narrow #bottom{scrollbar-width:none}html.mq-narrow #bottom::-webkit-scrollbar{display:none}   /* tabs keep their 40px: a bar that does not fit scrolls sideways, no bar shown */
 html.mq-narrow .tab::before,html.mq-land .tab::before{content:'';position:absolute;inset:-4px -6px}
 html.mq-narrow .tab .tl{display:none}
@@ -795,7 +864,7 @@ html.mq-narrow .card{min-height:96px}
 html.mq-narrow #info{left:8px;right:auto;width:calc(var(--W) - 16px);bottom:calc(var(--hb) + 12px);max-height:round(down,min(calc(var(--H) * .7),calc(var(--H) - var(--hb) - 128px)),2px)}
 html.mq-w1000:not(.mq-narrow) #goal{max-width:calc(100% - 460px)}
 /* phones held sideways: a short screen, so a compact hotbar and a wide, low drawer */
-html.mq-land{--hb:52px}
+html.mq-land{--hb:88px}
 html.mq-land #ver,html.mq-land #clock{display:none}
 html.mq-land #wallet{min-width:0;padding:4px 6px;left:8px;top:8px;gap:4px}
 html.mq-land #fl .nx{display:none}
@@ -805,6 +874,8 @@ html.mq-land .tab{min-width:44px;height:40px;padding:0 4px;flex-direction:row;ga
 html.mq-land .tab .ti{height:30px}
 html.mq-land .tab .tl{display:none}
 html.mq-land .tab.gear{height:40px}
+html.mq-land .hrow.sm .tab,html.mq-land .hrow.sm .tab.gear{min-width:40px;width:40px;height:32px;padding:0}
+html.mq-land .hrow.sm .tab .ti{height:26px}
 html.mq-land #bottom{bottom:6px;padding:4px;gap:6px}
 html.mq-land #menu{max-height:none;bottom:calc(var(--hb) + 10px);height:calc(var(--H) - var(--hb) - 86px);min-height:200px;grid-template-columns:minmax(0,1fr) 220px}
 html.mq-land #menu[data-tab="settings"],html.mq-land #menu[data-tab="ledger"]{grid-template-columns:minmax(0,1fr)}
@@ -882,6 +953,21 @@ window.applyUI = function () {
 };
 applyUI();
 </script>
+<div id="boot" role="status" data-t-aria="ui.boot.aria" aria-label="Loading">
+  <h1 id="bName"><span>Pet</span> <span>Patch</span></h1>
+  <svg id="bSprout" viewBox="0 0 16 14" shape-rendering="crispEdges" aria-hidden="true"><rect x="4" y="10" width="8" height="1" fill="#8a5a3b"/><rect x="2" y="11" width="12" height="1" fill="#6b4129"/><rect x="1" y="12" width="14" height="1" fill="#4a2e1f"/><rect x="6" y="10" width="1" height="1" fill="#a8744c"/><rect x="10" y="11" width="1" height="1" fill="#8a5a3b"/><g class="f1"><rect x="7" y="8" width="2" height="2" fill="#3f7a2c"/><rect x="7" y="7" width="2" height="1" fill="#8fd060"/></g><g class="f2"><rect x="7" y="6" width="2" height="4" fill="#3f7a2c"/><rect x="4" y="5" width="3" height="2" fill="#8fd060"/><rect x="5" y="7" width="2" height="1" fill="#3f7a2c"/><rect x="9" y="4" width="3" height="2" fill="#8fd060"/><rect x="9" y="6" width="2" height="1" fill="#3f7a2c"/></g><g class="f3"><rect x="7" y="4" width="2" height="6" fill="#3f7a2c"/><rect x="3" y="3" width="4" height="2" fill="#8fd060"/><rect x="4" y="5" width="3" height="1" fill="#3f7a2c"/><rect x="2" y="4" width="1" height="1" fill="#8fd060"/><rect x="9" y="2" width="4" height="2" fill="#8fd060"/><rect x="9" y="4" width="3" height="1" fill="#3f7a2c"/><rect x="13" y="3" width="1" height="1" fill="#8fd060"/><rect x="7" y="2" width="2" height="2" fill="#8fd060"/></g></svg>
+  <div id="bLow"><div id="bBar"><div id="bFill"></div></div><div id="bTxt" data-t="ui.boot.loading">LOADING</div></div>
+</div>
+<script>
+// the loading bar: f only ever grows (0..1), in whole UI pixels; bootDone() fades the screen out (now = remove it at once: tests, errors)
+window.bootP = function (f) { var e = document.getElementById('bFill'); if (!e) return; f = Math.max(window.bootF || 0, Math.min(1, f)); window.bootF = f; e.style.width = Math.round(f * 120) * 2 + 'px'; };
+window.bootDone = function (now) {
+  var b = document.getElementById('boot'); if (!b || b.classList.contains('out')) return; bootP(1);
+  if (now) { b.remove(); return; }
+  setTimeout(function () { b.classList.add('out'); setTimeout(function () { b.remove(); }, 400); }, 150);
+};
+bootP(0.06);
+</script>
 <div id="desk">
   </div>
 <div id="help" class="panel on">
@@ -905,6 +991,11 @@ applyUI();
     <button class="xbtn x" id="lmapX" data-t-aria="ui.lmap.closeAria">X</button>
     <h2 data-t="ui.lmap.title"></h2>
     <div id="lmView"><canvas id="lmCv" data-t-aria="ui.lmap.canvasAria"></canvas></div>
+</div>
+<div id="tree" role="dialog" data-t-aria="ui.tree.aria">
+    <div id="trHead"><h2 id="trName"></h2><span id="trPts"></span><button id="trReset" data-t="ui.tree.reset"></button><button class="xbtn" id="treeX" data-t-aria="ui.tree.closeAria">X</button></div>
+    <div id="trView"><div id="trWrap"><canvas id="trGlow"></canvas><canvas id="trCv" data-t-aria="ui.tree.canvasAria"></canvas><div id="trPortrait"></div></div><div id="trTip" aria-hidden="true"><b></b><span></span><i></i></div></div>
+    <div id="trInfo"><div id="trText"><div id="trTitle"></div><div id="trFx"></div><div id="trState"></div></div><button class="tbtn" id="trLearn" data-t="ui.tree.learn"></button></div>
 </div>
 <div id="ver"></div>
 <div id="saveic" aria-hidden="true"></div>
@@ -944,13 +1035,13 @@ applyUI();
 <div id="tip"></div><div id="utip"></div>
 <div id="toast" class="pf"></div>
 <div id="err" data-t="ui.err.lib">The 3D library did not load. Reload the page to try again.</div>
-<script src="vendor/three.min.js"></script>
+<script src="vendor/three.min.js" onload="bootP(0.3)"></script>
 <!-- the version tag on every game file: bump it on each release so browsers fetch fresh copies (sprites follow it too) -->
-<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.32.0-202611292006", "./js/view.js": "./js/view.js?v=1.32.0-202611292006", "./js/sim.js": "./js/sim.js?v=1.32.0-202611292006",
-  "./js/data.js": "./js/data.js?v=1.32.0-202611292006", "./js/veg.js": "./js/veg.js?v=1.32.0-202611292006", "./js/models.js": "./js/models.js?v=1.32.0-202611292006", "./js/goals.js": "./js/goals.js?v=1.32.0-202611292006", "./js/dev.js": "./js/dev.js?v=1.32.0-202611292006", "./js/audio.js": "./js/audio.js?v=1.32.0-202611292006", "./js/font.js": "./js/font.js?v=1.32.0-202611292006",
-  "./js/arcade.js": "./js/arcade.js?v=1.32.0-202611292006", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.32.0-202611292006", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.32.0-202611292006", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.32.0-202611292006", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.32.0-202611292006", "./js/frame_clock.js": "./js/frame_clock.js?v=1.32.0-202611292006",
-  "./js/battle.js": "./js/battle.js?v=1.32.0-202611292006", "./js/battle-data.js": "./js/battle-data.js?v=1.32.0-202611292006", "./js/battle-ui.js": "./js/battle-ui.js?v=1.32.0-202611292006", "./js/arena.js": "./js/arena.js?v=1.32.0-202611292006",
-  "./js/voyage.js": "./js/voyage.js?v=1.32.0-202611292006", "./js/guide.js": "./js/guide.js?v=1.32.0-202611292006", "./js/guide-data.js": "./js/guide-data.js?v=1.32.0-202611292006", "./js/route-ui.js": "./js/route-ui.js?v=1.32.0-202611292006", "./js/route.js": "./js/route.js?v=1.32.0-202611292006", "./js/route-data.js": "./js/route-data.js?v=1.32.0-202611292006", "./js/changelog.js": "./js/changelog.js?v=1.32.0-202611292006", "./js/landmap.js": "./js/landmap.js?v=1.32.0-202611292006", "./js/text.js": "./js/text.js?v=1.32.0-202611292006"}}</script>
+<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.33.0-202611302114", "./js/view.js": "./js/view.js?v=1.33.0-202611302114", "./js/sim.js": "./js/sim.js?v=1.33.0-202611302114",
+  "./js/data.js": "./js/data.js?v=1.33.0-202611302114", "./js/veg.js": "./js/veg.js?v=1.33.0-202611302114", "./js/models.js": "./js/models.js?v=1.33.0-202611302114", "./js/goals.js": "./js/goals.js?v=1.33.0-202611302114", "./js/dev.js": "./js/dev.js?v=1.33.0-202611302114", "./js/audio.js": "./js/audio.js?v=1.33.0-202611302114", "./js/font.js": "./js/font.js?v=1.33.0-202611302114",
+  "./js/arcade.js": "./js/arcade.js?v=1.33.0-202611302114", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.33.0-202611302114", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.33.0-202611302114", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.33.0-202611302114", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.33.0-202611302114", "./js/frame_clock.js": "./js/frame_clock.js?v=1.33.0-202611302114",
+  "./js/battle.js": "./js/battle.js?v=1.33.0-202611302114", "./js/battle-data.js": "./js/battle-data.js?v=1.33.0-202611302114", "./js/battle-ui.js": "./js/battle-ui.js?v=1.33.0-202611302114", "./js/arena.js": "./js/arena.js?v=1.33.0-202611302114",
+  "./js/voyage.js": "./js/voyage.js?v=1.33.0-202611302114", "./js/guide.js": "./js/guide.js?v=1.33.0-202611302114", "./js/guide-data.js": "./js/guide-data.js?v=1.33.0-202611302114", "./js/route-ui.js": "./js/route-ui.js?v=1.33.0-202611302114", "./js/route.js": "./js/route.js?v=1.33.0-202611302114", "./js/route-data.js": "./js/route-data.js?v=1.33.0-202611302114", "./js/changelog.js": "./js/changelog.js?v=1.33.0-202611302114", "./js/landmap.js": "./js/landmap.js?v=1.33.0-202611302114", "./js/text.js": "./js/text.js?v=1.33.0-202611302114"}}</script>
 <script type="module">import './js/main.js';</script>
 </body>
 </html>
