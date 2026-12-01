@@ -4,7 +4,7 @@
 import {SHEETS, CROPS, ORCHARD, FISH, PETS, ICON, produceArt, EGG_COL, BUILDINGS, BUILD_ORDER, UPGRADES, FOOD_PRICE, WET_FOR,
   MAX_GAP, ITEMS, SKILLS, SKILL_ORDER, PERKS, RECIPES, WORKS, WORK_LABELS, SUB_LABELS, FARMER,LANDS, NEEDS, QUARRY, SAPLING_COST, BUSH_PLANT, TOOLS, TOOL_ORDER, TIERS, toolArt, USES, ITEM_DESC, EXPEDITIONS,
   EXPEDITION_ORDER, MAX_CREW, PET_LV, recipesFor, ORES, BUSHES, FEATURES, CRITTERS, CRITTER_ORDER, DECOR_ORDER, BUILD_TABS, buildCat, ITEM_TABS, itemTab, CHARM, HIVE, FLOWER_COST,
-  NET_ART, FLOWER_ART, DAY, nightness, isNight, ROAD, PLOT_YIELD, CHUNK, UNLOCKS, GRADES, MUTATIONS, MUTATION_ORDER, GREENHOUSE, GH_GRID, SOIL, MOOD, STATS, STAT_ORDER, TRAITS, REGROW_G, pickN, traitWord, traitText,
+  NET_ART, FLOWER_ART, DAY, nightness, isNight, ROAD, PLOT_YIELD, CHUNK, UNLOCKS, GRADES, MUTATIONS, MUTATION_ORDER, GREENHOUSE, GH_GRID, SOIL, soilTier, MOOD, STATS, STAT_ORDER, TRAITS, REGROW_G, pickN, traitWord, traitText,
   MASTERY, MASTERY_MARKS, STAR_ART, WS_MADE, WS_MAX, wsSlots, wsSpeed, WAGON, TRADE, TRADE_BY_ID, MAX_LEVEL} from './data.js';
 import {GOALS, LOG_PAGES, logEntry, checkGoals, goalDone, pageDone, nextGoals} from './goals.js';
 import * as S from './sim.js';
@@ -32,7 +32,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.35.1';
+const VERSION = 'v1.36.0';
 const VER_LABEL = t('ui.ver', {v: VERSION});   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -176,8 +176,12 @@ let areasOn = pref.get('areas', '0') === '1';   // Pets tab AREAS: show every ho
 let areasKey = '';
 function syncAreas() {   // the work areas the world shows: the open pet's, every home's while AREAS is on (the placing ghost adds its own in view.js)
   if (!s) return;
-  const rects = [], seen = new Set(), add = h => { if (!h) return; const r = S.zoneRect(h), k = r.join(); if (!seen.has(k)) { seen.add(k); rects.push(r); } };
   const pid = menuOpen && tab === 'pets' ? (selCard && selCard.startsWith('pet:') ? +selCard.slice(4) : null) : selected;
+  if (!areasOn && pid == null) {
+    if (areasKey !== 'false|') { areasKey = 'false|'; view.setHomeMark(null); view.setAreas([], false); }
+    return;
+  }
+  const rects = [], seen = new Set(), add = h => { if (!h) return; const r = S.zoneRect(h), k = r.join(); if (!seen.has(k)) { seen.add(k); rects.push(r); } };
   const pa = pid != null ? s.agents.find(a => a.id === pid) : null; if (pa) add(S.homeOf(s, pa));
   const hb = pa && S.homeOf(s, pa); view.setHomeMark(hb && hb.kind !== 'house' ? hb : null);   // the selected pet's nest (or bed) is marked like a hovered building
   if (areasOn) for (const h of S.areaHomes(s)) add(h);
@@ -814,12 +818,18 @@ function renderMenu() {
     if (toolsOn) tabsVis.push({id: 'tools', label: t('ui.build.tools'), fresh: [...newCard].some(id => id.startsWith('tool:'))});
     const cur = dtabPick('farm', tabsVis);
     key = JSON.stringify([tab, cur, tabsVis.map(t => t.id + t.fresh), tool, s.chunks.length, s.upgrades, fl, selCard, [...blds, ...decor].map(k => [S.buildingsOf(s, k).length, payK(S.buildCost(s, k))]), Object.entries(UPGRADES).map(([k, u]) => payK(u.cost)), s.coins >= 1, S.charmOf(s), nk,
-      cur === 'tools' && [s.tools, s.buildings.length > 0, moveVia, S.hoeCost(s), s.coins >= S.hoeCost(s), s.coins >= ROAD.cost, s.coins >= FLOWER_COST, lv('catching'), tzTool]]);
+      cur === 'tools' && [s.tools, s.buildings.length > 0, moveVia, S.hoeCost(s), s.coins >= S.hoeCost(s), s.coins >= ROAD.cost, s.coins >= FLOWER_COST, lv('catching'), tzTool, S.isUnlocked(s, 'sys:soil'), S.soilLevel(s), s.coins >= S.soilCost(S.soilLevel(s))]]);
     if (key === menuKey) return;
     html += dtabHtml('farm', tabsVis, cur);
     if (cur === 'tools') {
       const T = (t, id, icon, name, sub, title) => { if (S.toolUnlocked(s, t)) html += card({id, icon, name, sub, act: tool === t, title}); };
       T('hoe', 'tool:hoe', ico(hoeArt(), 32), t('ui.tool.hoe'), priceSub({coins: S.hoeCost(s)}), t('ui.build.hoeTip'));
+      if (S.isUnlocked(s, 'sys:soil')) {
+        const sl = S.soilLevel(s), st = soilTier(sl), max = sl >= SOIL.max, c = S.soilCost(sl);
+        html += card({id: 'up:soil', icon: ico(['farmenv8', 8, 4, 0], 32), name: st.name.toUpperCase(), lvb: `LV ${sl}/${SOIL.max}`, sub: max ? t('ui.max') : priceSub({coins: c}), state: !max && s.coins < c ? 'dim' : '', title: st.name});
+      } else {
+        html += teaserCard('sys:soil');
+      }
       T('road', 'tool:road', ico(PATH_ART, 32), t('ui.tool.path'), priceSub({coins: ROAD.cost}), t('ui.build.pathTip'));
       T('clear', 'tool:clear', ico(ICON.sign, 32), t('ui.tool.clear'), t('ui.cost.free'), t('ui.build.clearTip'));
       T('axe', 'tool:axe', ico(toolArt('axe', s.tools.axe), 32), t('ui.tool.axe'), TIERS[s.tools.axe].toUpperCase(), t('ui.build.axeTip'));
@@ -1002,7 +1012,10 @@ let showDone = false;   // Log tab: finished milestones folded away
 let hudSkill = 'farming'; const hudXp = {};
 function hudPick() { for (const k of SKILL_ORDER) { const x = s.skills[k].xp; if (hudXp[k] !== undefined && x > hudXp[k]) hudSkill = k; hudXp[k] = x; } return hudSkill; }
 function updateWallet() {
-  const pf = S.isUnlocked(s, 'tab:pets'), f = pf ? `${foodI()}${fmt(s.food)}` : '', c = `${coinI()}${fmt(s.coins)}`, hk = hudPick(), [fl, fxp, fneed] = S.levelInfo(s, hk), left = S.nextUnlocks(s, hk).filter(u => u.kind === 'unlock');
+  const hk = hudPick(), sk = s.skills && s.skills[hk];
+  const fast = s.coins + '|' + s.food + '|' + hk + '|' + (sk ? sk.xp : 0) + '|' + s.tut + '|' + (s.skills ? s.skills.farming.xp : 0);
+  if (updateWallet.fast === fast) return; updateWallet.fast = fast;
+  const pf = S.isUnlocked(s, 'tab:pets'), f = pf ? `${foodI()}${fmt(s.food)}` : '', c = `${coinI()}${fmt(s.coins)}`, [fl, fxp, fneed] = S.levelInfo(s, hk), left = S.nextUnlocks(s, hk).filter(u => u.kind === 'unlock');
   const nu = left.length ? {fl: left[0].lvl, ids: left.filter(u => u.lvl === left[0].lvl).map(u => u.id)} : null;
   const k = f + c + '|' + hk + '|' + fl + '|' + (nu ? nu.fl + nu.ids.join() : 0) + '|' + (fneed ? Math.round(100 * fxp / fneed) : 100);
   if (updateWallet.k !== k) {
@@ -1338,6 +1351,11 @@ function infoFor(id, split = false) {
     return [id, on ? L : 'x', on ? 0 : you].join() + `|<div class="skhead"><div class="itext"><b>${on ? ico(SKILLS[v].icon, 24) : ico(UI.lock, 20, false)}${SKILLS[v].name.toUpperCase()}</b></div>${on ? skBlock(v) : ''}</div><div class="itext">${SKILLS[v].about}${on ? ' ' + t('ui.info.petsHalf') : ' ' + t('ui.info.opensAt', {req: reqHtml('skill:' + v, true), you})}</div>` +
       `<div class="hd"><span>${t('ui.info.unlocks')}</span></div>` + skRows(unlocksOf(v), L, !on);
   }
+  if (kind === 'up' && v === 'soil') {
+    const sl = S.soilLevel(s), st = soilTier(sl), max = sl >= SOIL.max, step = Math.floor(V.mods(s).soilMul), next = Math.min(SOIL.max, sl + step), nst = soilTier(next), c = S.soilCost(sl);
+    return [id, sl, s.coins >= c, step].join() + `|<div class="itext"><b>${ico(['farmenv8', 8, 4, 0], 24)}${st.name.toUpperCase()} (LV ${sl}/${SOIL.max})</b>Enriches every plot on your farm at once. Each level adds +${Math.round(SOIL.luck * 100)}% grade luck and +${Math.round(SOIL.coin * 100)}% harvest coins.${max ? '' : ` Next: ${nst.name} (LV ${next}).`}</div>
+      <div class="cells"><span class="w">${max ? t('ui.max') : costHtml({coins: c}, true)}</span><span class="w">+${Math.round(SOIL.luck * sl * 100)}% LUCK · +${Math.round(SOIL.coin * sl * 100)}% COINS</span></div>`;
+  }
   if (kind === 'up') { const u = UPGRADES[v]; return [id, s.upgrades[v], payK(u.cost)].join() + `|<div class="itext"><b>${ico(u.art, 24)}${u.label.toUpperCase()}</b>${u.blurb}</div>
       <div class="cells"><span class="w">${s.upgrades[v] ? t('ui.build.owned') : costHtml(u.cost, true)}</span></div>`; }
   if (kind === 'egg' && S.eggLocked(s, v)) {
@@ -1392,10 +1410,10 @@ function plotInfo(key) {
   if (!tl || !tl.crop) return null;
   if (S.cropById[tl.crop.id].orchard) return orchardInfo(key, tl);
   const c = tl.crop, C = S.cropById[c.id], q = c.q | 0, G = GRADES[q], m = c.m || [], v = S.harvestValue(s, tl), L = S.luckOf(s, tl, null, C), ripe = c.g >= 1, pct = Math.floor(c.g * 100);
-  const sl = S.soilOf(tl), soilRow = S.isUnlocked(s, 'sys:soil') ? (sl >= SOIL.max ? `<div class="itext small">${t('ui.plot.soilBest', {n: sl})}</div>` : `<button class="sb soilb${s.coins >= S.soilCost(sl) ? '' : ' dim'}" data-soil="${key}"><span>${t('ui.plot.soilUp', {a: sl, b: Math.min(SOIL.max, sl + Math.floor(V.mods(s).soilMul))})}</span><span>${coinI()}${fmt(S.soilCost(sl))}</span></button>`) : '';
+  const sl = S.soilLevel(s), st = soilTier(sl), soilRow = S.isUnlocked(s, 'sys:soil') ? (sl >= SOIL.max ? `<div class="itext small">${st.name.toUpperCase()} · ${t('ui.plot.soilBest', {n: sl})}</div>` : `<button class="sb soilb${s.coins >= S.soilCost(sl) ? '' : ' dim'}" data-soil="farm"><span>${st.name.toUpperCase()} · ${t('ui.plot.soilUp', {a: sl, b: Math.min(SOIL.max, sl + Math.floor(V.mods(s).soilMul))})}</span><span>${coinI()}${fmt(S.soilCost(sl))}</span></button>`) : '';
   const left = S.timeLeft(s, tl), lg = S.canReplant(s) ? tl.lg | 0 : 0;
   const slots = Array.from({length: q}, (_, i) => m[i] ? `<div class="unl got"><b>${ico(MUTATIONS[m[i]].art, 18)}</b>${MUTATIONS[m[i]].name}: ${MUTATIONS[m[i]].text}</div>` : `<div class="unl"><b>-</b>${t('ui.plot.emptySlot')}</div>`).join('');
-  const k = [key, c.id, q, m.join('.'), pct, Math.ceil(c.wet), tl.fert, tl.lg, S.canReplant(s), Math.round(L.total * 100), S.arcadeCoinMul(s), Math.ceil(left / 5), S.soilOf(tl), s.coins >= S.soilCost(S.soilOf(tl))].join();
+  const k = [key, c.id, q, m.join('.'), pct, Math.ceil(c.wet), tl.fert, tl.lg, S.canReplant(s), Math.round(L.total * 100), S.arcadeCoinMul(s), Math.ceil(left / 5), sl, s.coins >= S.soilCost(sl)].join();
   return k + `|<div class="itext"><b>${ico(produceArt(C), 28)}${C.name.toUpperCase()}</b><span style="color:${q ? G.col : 'inherit'}">${G.name.toUpperCase()}</span> · ${ripe ? t('ui.plot.ripe') : t('ui.plot.growing')}</div>
     <div class="irow"><span>${ico(UI.clock, 18, false)}</span>${bar(c.g)}</div>
     <div class="cells"><span class="w">${pct}%${ripe ? '' : ' · ' + t('ui.b.left', {time: secs(left)})}</span><span class="w">${ico(ICON.drop, 18)} ${ripe ? t('ui.plot.grown') : S.inGh(tl.x) ? t('ui.gh.dry') : c.wet > 0 ? t('ui.plot.wet', {time: secs(c.wet)}) : t('ui.plot.dry')}</span></div>
@@ -1414,12 +1432,17 @@ function orchardInfo(key, tl) {
     <div class="stl"><span>${itemIco(C.honey, 18)}${t('ui.info.honey')}</span><b>${ITEMS[C.honey].name.toUpperCase()}</b><span>${ico(produceArt(C), 18)}${t('ui.info.pickGives')}</span><b>${t('ui.tool.count', {n: PLOT_YIELD})}</b><span>${coinI()}${t('ui.plot.fruitSells')}</span><b>${t('ui.info.each', {n: C.sell})}</b></div>
     <div class="itext small">${t('ui.plot.orchardNote', {n: HIVE.reach})}</div>`;
 }
-// a tap on a planted plot (no tool in hand) opens its plant panel
+// a tap on a planted plot (no tool in hand) nudges a growing crop & opens its panel; a tap on an empty plot quick-replants its last crop
 function plotTap(e) {
   const {tile} = view.pick(e.clientX, e.clientY), p = tile && S.plotAt(s, tile.x, tile.z);
-  if (!p || !p.crop) return false;
+  if (!p) return false;
+  if (!p.crop) {
+    if (S.replantPlot(s, p)) { A.ui('buy'); save(); return true; }
+    return false;
+  }
   if (view.place === 'gh' && S.cropRipe(p.crop) && S.harvestPlot(s, p)) { A.ui('buy'); selP = null; infoKey = ''; renderInfo(); save(); return true; }   // inside, your own tap picks a ripe plant
   if (menuOpen) openMenu(false);
+  if (!S.cropRipe(p.crop) && S.nudgeCrop(s, p)) A.ui('pick');
   selP = p.x + ',' + p.z; selB = null; selected = null; A.ui('select'); infoKey = ''; renderInfo(); return true;
 }
 // ---------- Ledger tab: Fields (every planted plot) and Almanac (every crop), one pixel table each ----------
@@ -1443,8 +1466,8 @@ function lgRows() {
       out.push({key: tl.x + ',' + tl.z, cells: {
         crop: cropCell(C), grade: q ? `${gemI(q)}<b class="gn">${GRADES[q].name.toUpperCase()}</b>` : '<b class="dim">-</b>',
         mut: q ? Array.from({length: q}, (_, i) => m[i] ? ico(MUTATIONS[m[i]].art, 18, false) : '<i class="slot"></i>').join('') : '<b class="dim">-</b>',
-        grow: ripe ? t('ui.lg.ripe') : Math.floor(gp * 100) + '%', water: ripe || C.orchard ? '-' : c.wet > 0 ? secs(c.wet) : t('ui.lg.dry'), time: ripe ? '-' : secs(left), value: `${coinI()}${fmt(v.coins)}`, soil: S.soilOf(tl) ? `<i class="sl-l">${t('ui.lg.soil')} </i>` + S.soilOf(tl) : '<b class="dim">-</b>'},
-        sort: {crop: C.name, grade: q, mut: m.length, grow: gp, water: ripe ? -1 : c.wet, time: left, value: v.coins, soil: S.soilOf(tl)}});
+        grow: ripe ? t('ui.lg.ripe') : Math.floor(gp * 100) + '%', water: ripe || C.orchard ? '-' : c.wet > 0 ? secs(c.wet) : t('ui.lg.dry'), time: ripe ? '-' : secs(left), value: `${coinI()}${fmt(v.coins)}`, soil: S.soilLevel(s) ? `<i class="sl-l">${t('ui.lg.soil')} </i>` + S.soilLevel(s) : '<b class="dim">-</b>'},
+        sort: {crop: C.name, grade: q, mut: m.length, grow: gp, water: ripe ? -1 : c.wet, time: left, value: v.coins, soil: S.soilLevel(s)}});
     }
   } else if (lgPage === 'arcade') {
     CABS.forEach((c, i) => {
@@ -1471,6 +1494,15 @@ function renderLedger() {
       <div class="lg-row lg-head">${cols.map(([id, label, short]) => `<span class="c-${id}"><button data-lsort="${id}"><span class="l-long">${label}</span><span class="l-short">${short || label}</span><i class="ar"></i></button></span>`).join("")}</div><div class="lg-body"></div><div class="lg-empty"></div></div>`;
     root = g.firstElementChild; root._rows = new Map(); g.scrollTop = 0;
   }
+  if (soilOn) {
+    const sb = root.querySelector('[data-lsoil]'), sl = S.soilLevel(s), st = soilTier(sl), max = sl >= SOIL.max;
+    if (sb) {
+      const next = Math.min(SOIL.max, sl + Math.floor(V.mods(s).soilMul)), c = S.soilCost(sl);
+      const txt = max ? `${st.name.toUpperCase()} (${t('ui.max')})` : `SOIL LV ${sl} -> ${next} · ${fmt(c)}`;
+      if (sb.textContent !== txt) sb.textContent = txt;
+      sb.classList.toggle('dim', !max && s.coins < c);
+    }
+  }
   const [sc, sd] = lgSort[lgPage];
   for (const b of root.querySelectorAll('[data-lsort]')) { const on = b.dataset.lsort === sc, cls = 'ar' + (on ? (sd > 0 ? ' up' : ' dn') : ''), ar = b.lastElementChild; b.classList.toggle('on', on); if (ar.className !== cls) ar.className = cls; }
   const rows = lgRows(), body = root.querySelector('.lg-body'), seen = new Set();
@@ -1491,7 +1523,7 @@ function renderLedger() {
 $('grid').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || !s) return;
   if (b.dataset.lpage) { lgPage = b.dataset.lpage; A.ui('click'); renderLedger(); }
-  else if (b.dataset.lsoil) { const n = S.buySoilAll(s); if (n) { toast(t(n > 1 ? 'ui.lg.soilMany' : 'ui.lg.soilOne', {n})); A.ui('buy'); renderLedger(); } else { toast(t('ui.lg.noUpgrade')); A.ui('deny'); } }
+  else if (b.dataset.lsoil) { if (S.buySoil(s)) { const sl = S.soilLevel(s); toast(`${soilTier(sl).name} · ${t('ui.toast.soilLevel', {n: sl})}`); A.ui('buy'); renderLedger(); } else { toast(S.soilLevel(s) >= SOIL.max ? t('ui.lg.noUpgrade') : t('ui.toast.noCoinsShort')); A.ui('deny'); } }
   else if (b.dataset.lsort) { const k = b.dataset.lsort, cur = lgSort[lgPage]; lgSort[lgPage] = cur[0] === k ? [k, -cur[1]] : [k, k === 'crop' || k === 'cab' ? 1 : -1]; A.ui('click'); renderLedger(); }
   else if (b.dataset.lfocus) { const [x, z] = b.dataset.lfocus.split(',').map(Number); selP = b.dataset.lfocus; selB = null; selected = null; view.focus(x + 1, z + 1); A.ui('select'); openMenu(false); }
 });
@@ -1887,6 +1919,11 @@ function pickSlot(id, sure) {
     else if (!S.canPay(s, S.buildCost(s, v))) { toast(missing(S.buildCost(s, v))); A.ui('deny'); }
     else { setTool(tool === 'build:' + v ? null : 'build:' + v); A.ui('select'); }
   }
+  else if (kind === 'up' && v === 'soil') {
+    if (S.soilLevel(s) >= SOIL.max) { toast(t('ui.max')); A.ui('deny'); }
+    else if (S.buySoil(s)) { const sl = S.soilLevel(s); toast(`${soilTier(sl).name} · ${t('ui.toast.soilLevel', {n: sl})}`); A.ui('buy'); }
+    else { toast(t('ui.toast.noCoins')); A.ui('deny'); }
+  }
   else if (kind === 'up') {
     if (s.upgrades[v]) { toast(t('ui.toast.owned')); A.ui('deny'); }
     else if (S.buyUpgrade(s, v)) { toast(t('ui.toast.upgraded', {name: UPGRADES[v].label})); A.ui('buy'); } else { toast(t('ui.toast.noCoins')); A.ui('deny'); }
@@ -1906,11 +1943,21 @@ $('menu').addEventListener('click', e => {
   if (b.dataset.guide) { A.ui('click'); guideOpen(b.dataset.guide); return; }
   if (b.dataset.gotab !== undefined) { A.ui('click'); if (b.dataset.gotab) { if (b.dataset.dtab) dtabSet(b.dataset.gotab, b.dataset.dtab); openMenu(true, b.dataset.gotab); } return; }   // a tool goal opens the Build drawer on TOOLS
   if (b.dataset.slot) {
-    // a second pick of the same card within 350 ms (double-click or double-tap) of a card that went into the hand folds the drawer and keeps it held
-    const id = b.dataset.slot, now = performance.now(), dbl = dblSlot.id === id && now - dblSlot.t < 350 && dblSlot.tool && tool === dblSlot.tool;
-    if (dbl) { dblSlot.id = null; A.ui('select'); openMenu(false); return; }
+    // a second pick of the same card within 450 ms (touch) or 350 ms (mouse) stows the drawer and keeps the tool held —
+    // even if the card was already selected before the double-tap (Tap 1 toggled it off, Tap 2 restores it and stows the drawer).
+    const id = b.dataset.slot, now = performance.now(), win = touchPick ? 450 : 350;
+    const dbl = dblSlot.id === id && now - dblSlot.t < win && !!dblSlot.tool;
+    if (dbl) {
+      const keep = dblSlot.tool;
+      dblSlot = {id: null, t: 0, tool: null, pick: now};
+      if (tool !== keep) setTool(keep);
+      A.ui('select');
+      if (menuOpen) { stow = {tab, sc: $('grid').scrollTop}; openMenu(false, undefined, true); }
+      return;
+    }
     const before = tool; pickSlot(id, false);
-    dblSlot = {id, t: now, tool: tool && tool !== before ? tool : null, pick: tool && tool !== before ? now : dblSlot.pick};
+    const cardTool = tool && tool !== before ? tool : (!tool && before ? before : null);
+    dblSlot = {id, t: now, tool: cardTool, pick: cardTool ? now : dblSlot.pick};
   }
   else if (b.dataset.act === 'topen') { const id = +b.dataset.id; taskPick = taskPick === id ? null : id; A.ui('click'); }
   else if (b.dataset.act === 'tmore') { const id = +b.dataset.id; taskOpen = taskOpen === id ? null : id; A.ui('click'); }
@@ -2021,7 +2068,7 @@ function panelClick(e) {
   if (d.guide) { A.ui('click'); guideOpen(d.guide); }
   else if (d.closeinfo) { selB = null; selP = null; if (!(menuOpen && tab === 'pets')) selected = null; A.ui('click'); }
   else if (d.tasks) { tasksPop = d.tasks === 'tog' ? !tasksPop : false; pref.set('tasks', tasksPop ? '1' : ''); A.ui('click'); }
-  else if (d.soil) { const [x, z] = d.soil.split(',').map(Number), tl = S.tileAt(s, x, z); if (tl && S.buySoil(s, tl)) { toast(t('ui.toast.soilLevel', {n: S.soilOf(tl)})); A.ui('buy'); } else { toast(t('ui.toast.noCoinsShort')); A.ui('deny'); } }
+  else if (d.soil) { if (S.buySoil(s)) { const sl = S.soilLevel(s); toast(`${soilTier(sl).name} · ${t('ui.toast.soilLevel', {n: sl})}`); A.ui('buy'); } else { toast(t('ui.toast.noCoinsShort')); A.ui('deny'); } }
   else if (d.do) { pickSlot(d.do, true); }
   else if (d.tree) { if (a) TUI.open(a.id); }
   else if (d.rename) { const pa = s.agents.find(q => q.id === +d.rename); if (pa && pa.kind !== 'farmer') { A.ui('click'); renameStart(b, pa); } }
@@ -2545,13 +2592,14 @@ cv.addEventListener('pointerdown', e => {
     view.setCursor(null); if (!ghostKind(tool)) view.setGhost(null); hideTip(); landClear(); return;
   }
   if (pts.size > 2) return;
+  const wasMenuOpen = menuOpen;
   if (tool && !look() && menuOpen && e.button === 0 && !uiHidden) { stow = {tab, sc: $('grid').scrollTop}; openMenu(false, undefined, true); }   // working in the world again: the drawer steps aside
   const touch = e.pointerType !== 'mouse';
   const {agent, building} = view.pick(e.clientX, e.clientY);
   const plus = e.button === 0 && !uiHidden ? view.plusAt(e.clientX, e.clientY, touch ? 32 : 20) : null;   // a land plus under the pointer: a tap on it buys, a drag from it pans
   const mode = e.button === 2 ? 'orbit' : (e.button === 1 || e.shiftKey || idle() || plus || uiHidden) ? 'pan' : 'paint';
   drag = {x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, far: 0, mode, agent, building, touch, plus, wait: touch && mode === 'paint'};
-  if (mode === 'paint' && touch && performance.now() - dblSlot.pick < 400) { drag.wait = drag.hold = true; }   // the second tap of a double-tap on a drawer card: it may aim the ghost, never act
+  if (mode === 'paint' && touch && (wasMenuOpen || performance.now() - dblSlot.pick < 400)) { drag.wait = drag.hold = true; }   // a touch tap that just stowed the drawer (or the tail of a double-tap) aims the ghost, never accidentally places
   painted = new Set(); placedRun = null; warned = ''; if (!plus) { hideTip(); if (touch) landClear(); }   // a tap elsewhere hides the price on a phone
   cv.classList.toggle('drag', mode !== 'paint');
   if (mode === 'pan') view.startDrag();
@@ -2850,7 +2898,16 @@ function tutAdvance() {
 }
 // the LAND step waits for the Farming level that opens land: say which one ("Land opens at FARMING LV 10.")
 const landNote = () => S.isUnlocked(s, 'build:land') ? '' : ' ' + t('ui.tut.landAt', {req: reqText('build:land')});
-function tutWorld(x, z, text) { const p = view.project(x, 0.1, z); return p && p.x > 0 && p.y > 0 && p.x < innerWidth && p.y < innerHeight ? {x: p.x, y: p.y, text} : null; }
+function tutWorld(x, z, text) {
+  if (menuOpen) return null;   // never draw a world arrow on top of an open drawer
+  const p = view.project(x, 0.1, z);
+  return p && p.x > 0 && p.y > 0 && p.x < innerWidth && p.y < innerHeight ? {x: p.x, y: p.y, text} : null;
+}
+function tutCloseMenu() {
+  const el = $('menuX'); if (!el || !el.offsetWidth) return null;
+  const r = el.getBoundingClientRect(), k = (window.rectZ || 1) / uiZ();
+  return {el, x: (r.left + r.width / 2) / k, y: (r.top + 2) / k, text: t('ui.tut.closeMenu')};
+}
 // The arrow on a card (Binaya, 2026-11-30: "make sure that the arrow works dynamically"): measured from the card as it is drawn now, not
 // from fixed offsets. It stands in empty space right of the card's icon and text (4 css px clear of them and of the card's edge), centred
 // across that space. Its height: centred on the card over its whole bob (6 to 14 css px up) when that band is clear; else it rises in 2 px
@@ -2880,12 +2937,19 @@ function tutTarget() {
   const T = S.TUT, step = s.tut;
   if (step === T.LAND) {   // the nearest buy plus on screen, followed as the camera moves
     if (!S.isUnlocked(s, 'build:land') || view.place === 'gh') return null;
-    const pl = view.plusAt(innerWidth / 2, innerHeight / 2, 1e4); return pl ? {x: pl.x, y: pl.y - pl.half - 4, text: t('ui.tut.land')} : null;
+    const pl = view.plusAt(innerWidth / 2, innerHeight / 2, 1e4);
+    if (!pl) return null;
+    if (menuOpen) {
+      const mr = $('menu').getBoundingClientRect();
+      if (pl.x >= mr.left && pl.x <= mr.right && pl.y >= mr.top && pl.y <= mr.bottom) return tutCloseMenu();
+    }
+    return {x: pl.x, y: pl.y - pl.half - 4, text: t('ui.tut.land')};
   }
   if (step === T.HOE || step === T.CLEAR) {
     if (!tabOpen('farm')) return null;   // the hoe and Clear cards live in the Farm tab (TOOLS tab)
     const hoe = step === T.HOE;
     if (tool === (hoe ? 'hoe' : 'clear')) {
+      if (menuOpen) return tutCloseMenu();   // on touch, picking a tool leaves the drawer open to read its details: point at X to close it before pointing at the world
       if (hoe) {   // the free 2x2 of grass nearest to the old starting field in front of the house (clear of wild things and buildings)
         const c = s.tiles.filter(t => S.canTill(s, t.x, t.z)).sort((a, b) => (a.x - 5) ** 2 + (a.z - 5) ** 2 - (b.x - 5) ** 2 - (b.z - 5) ** 2)[0];
         return c ? tutWorld(c.x + 1, c.z + 1, t('ui.tut.till')) : null;
@@ -2906,8 +2970,9 @@ function tutTarget() {
     return {el, x: cx / k, y: (r.top + 2) / k, text: !menuOpen || tab !== 'farm' ? t(hoe ? 'ui.tut.hoe' : 'ui.tut.clear') : t(hoe ? 'ui.tut.hoePick' : 'ui.tut.clearPick')};
   }
   if (S.cropById[tool]) {
+    if (menuOpen) return tutCloseMenu();   // on touch, picking a seed leaves the Plant drawer open: point at X to close it before pointing at the plot
     const tl = S.plots(s).find(tl => !tl.crop); if (!tl) return null;
-    const p = view.project(tl.x + 1, 0.1, tl.z + 1); return {x: p.x, y: p.y, text: t('ui.tut.plot')};
+    return tutWorld(tl.x + 1, tl.z + 1, t('ui.tut.plot'));
   }
   if (menuOpen && tab === 'crops' && (dtabSel.crops || 'seeds') !== 'seeds' && !document.querySelector('[data-slot="crop:turnip"]')) { dtabSet('crops', 'seeds'); renderMenu(); }   // the first seed card lives in the SEEDS tab: switch to it
   const [el, text] = !menuOpen ? [document.querySelector('.tab[data-tab="crops"]'), t('ui.tut.plant')] : tab !== 'crops' ? [document.querySelector('.tab[data-tab="crops"]'), t('ui.tut.plant')]

@@ -687,11 +687,11 @@ class Kit {
   cyl(tex, cx, y, cz, rTop, rBot, h, seg = 8, open = false) {
     return this.add(tex, new THREE.CylinderGeometry(rTop * S8, rBot * S8, h * S8, seg, 1, open).rotateY(Math.PI / seg).translate(cx * S8, (y + h / 2) * S8, cz * S8));
   }
-  // a polygon in the z/y plane (px), extruded from x0 to x1: gable ends
+  // a polygon in the z/y plane (px, CCW in z/y), extruded from x0 to x1: gable ends & covers (outward-facing normals)
   prismX(tex, poly, x0, x1) {
     const pos = [], P = (x, [z, y]) => pos.push(x * S8, y * S8, z * S8);
-    for (let i = 1; i < poly.length - 1; i++) { P(x1, poly[0]); P(x1, poly[i]); P(x1, poly[i + 1]); P(x0, poly[0]); P(x0, poly[i + 1]); P(x0, poly[i]); }
-    for (let i = 0; i < poly.length; i++) { const a = poly[i], b = poly[(i + 1) % poly.length]; P(x0, a); P(x1, b); P(x1, a); P(x0, a); P(x0, b); P(x1, b); }
+    for (let i = 1; i < poly.length - 1; i++) { P(x1, poly[0]); P(x1, poly[i + 1]); P(x1, poly[i]); P(x0, poly[0]); P(x0, poly[i]); P(x0, poly[i + 1]); }
+    for (let i = 0; i < poly.length; i++) { const a = poly[i], b = poly[(i + 1) % poly.length]; P(x0, a); P(x1, a); P(x1, b); P(x0, a); P(x1, b); P(x0, b); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); return this.add(tex, g);
   }
   // gable roof along x: eaves at z0 / z1 (height yE), ridge at the middle (height yR), boards `th` thick, a 2 x 2 px ridge cap
@@ -709,22 +709,46 @@ class Kit {
 // Each returns a Kit; `anim` parts are separate meshes the view animates. h = height in px (for the scaffold).
 const R = Math.round;
 const MODELS = {
-  house: {h: 22, make(k) {
-    k.box('stone', 1, 0, 2, 14, 2, 12);                          // foundation
-    k.box('plaster', 2, 2, 3, 12, 8, 10);                        // walls
-    for (const [x, z] of [[1, 2], [14, 2], [1, 13], [14, 13]]) k.box('beam', x, 2, z, 1, 8, 1);   // corner posts
-    k.box('beam', 1, 9, 2, 14, 1, 12);                           // top beam
-    k.prismX('plaster', [[3, 10], [13, 10], [8, 14]], 2, 14);    // gable ends
-    k.roof('roofR', 'ridge', 1, 15, 2, 14, 10, 15);
-    k.box('stone', 10, 11, 4, 2, 7, 2); k.box('cobble', 9, 18, 3, 4, 1, 4); k.cyl('iron', 11, 19, 5, 1.3, 1.3, 2, 8); k.cyl('ironL', 11, 21, 5, 1.7, 1.7, 1, 8); k.smoke.push([11, 22, 5]);   // chimney, with a pot and a cap; the smoke starts on the cap
-    k.box('door', 6, 2, 13, 4, 6, 1);                            // door, in a trim frame, with a stone step
-    k.box('trim', 5, 2, 13, 1, 7, 2); k.box('trim', 10, 2, 13, 1, 7, 2); k.box('trim', 6, 8, 13, 4, 1, 2); k.box('stone', 5, 0, 14, 6, 1, 2);
-    for (const x of [2, 11]) {   // windows with a lintel, a sill and a flower box
-      k.win(x, 4, 13, 3, 4, 1, 's'); k.box('trim', x - 1 < 2 ? x : x - 1, 8, 13, x - 1 < 2 ? 3 : 4, 1, 2); k.box('planks', x, 3, 14, 3, 1, 1); k.box('fbox', x, 4, 14, 3, 2, 1);
+  house: {h: 21, make(k) {
+    k.box('stone', 1, 0, 2, 14, 2, 12);                          // foundation (1..15 x 2..14)
+    k.box('plaster', 2, 2, 3, 12, 8, 10);                        // main plaster walls (2..14 x 3..13)
+    for (const [x, z] of [[1, 2], [14, 2], [1, 13], [14, 13]]) k.box('beam', x, 2, z, 1, 8, 1);   // 4 corner timber posts
+    // wall-plate beams along the 4 walls (flush with posts, inside the roof overhang)
+    k.box('beam', 1, 9, 2, 14, 1, 1); k.box('beam', 1, 9, 13, 14, 1, 1);
+    k.box('beam', 1, 9, 3, 1, 1, 10); k.box('beam', 14, 9, 3, 1, 1, 10);
+    k.prismX('plaster', [[2, 9.5], [14, 9.5], [14, 10.3], [8, 15], [2, 10.3]], 2, 14);   // watertight gable matching roof slope
+    k.roof('roofR', 'ridge', 0, 16, 1, 15, 9.5, 15);            // overhanging pitched shingle roof on all 4 sides
+    // grounded stone chimney stack running up the back-right wall, with cozy cap and short pot
+    k.box('stone', 10, 0, 2, 3, 17, 3);
+    k.box('cobble', 9.5, 17, 1.5, 4, 1, 4);
+    k.cyl('iron', 11.5, 18, 3.5, 1.1, 1.2, 2, 8);
+    k.cyl('ironL', 11.5, 20, 3.5, 1.4, 1.4, 1, 8);
+    k.smoke.push([11.5, 21, 3.5]);
+    // front door (+z): clean centered trim frame and two-tier stone stoop
+    k.box('door', 6, 2, 13, 4, 6, 1);
+    k.box('trim', 5, 2, 13, 1, 6, 1.4); k.box('trim', 10, 2, 13, 1, 6, 1.4);
+    k.box('trim', 5, 8, 13, 6, 1, 1.6);
+    k.box('stone', 5, 0, 14, 6, 1, 2); k.box('cobble', 6, 1, 14, 4, 1, 1);
+    // symmetrical front windows: clean sills, compact flower boxes below the glass, no overlapping lintel
+    for (const x of [2, 11]) {
+      k.win(x, 4, 13, 3, 4, 1, 's');
+      k.box('trim', x, 8, 13, 3, 1, 1.2);
+      k.box('planks', x, 3, 13.5, 3, 1, 1.2);
+      k.box('fbox', x, 4, 14, 3, 1, 1);
     }
-    for (const x of [1, 14]) { k.win(x, 4, 6, 1, 4, 3, x < 8 ? 'w' : 'e'); k.box('trim', x, 3, 5, 1, 1, 5); }   // a window in each side wall
-    k.box('stone', 13, 0, 14, 3, 1, 2);                          // pump: slab, post, handle, spout
-    k.box('iron', 14, 1, 15, 1, 5, 1); k.box('iron', 13, 6, 15, 2, 1, 1); k.box('iron', 15, 3, 15, 1, 1, 1);
+    // left and right side windows with matching sills, lintels and timber side trim
+    for (const x of [1, 14]) {
+      k.win(x, 4, 6, 1, 4, 3, x < 8 ? 'w' : 'e');
+      k.box('trim', x, 3, 5, 1, 1, 5);
+      k.box('trim', x, 8, 5, 1, 1, 5);
+    }
+    // back facade (-z): cozy back window and stacked firewood under it beside the chimney
+    k.win(4, 4, 2, 3, 4, 1, 'n');
+    k.box('trim', 4, 3, 1.8, 3, 1, 1.2); k.box('trim', 4, 8, 1.8, 3, 1, 1.2);
+    k.box('bark', 3, 0, 1, 5, 2, 1); k.box('planksD', 4, 2, 1, 3, 1, 1);
+    // compact water pump tucked beside the right side wall (clear of front window & inside footprint)
+    k.box('stone', 15, 0, 10, 1, 1, 3);
+    k.box('iron', 15, 1, 11, 1, 4, 1); k.box('ironL', 15, 5, 11, 1, 1, 2); k.box('iron', 15, 3, 12, 1, 1, 1);
   }},
   crate: {h: 8, make(k) {
     crateBox(k, 1, 0, 2, 8, 7, 8, true);
@@ -742,14 +766,21 @@ const MODELS = {
     k.box('planks', 7, 4, 6, 3, 2, 3); k.box('iron', 7, 6, 6, 3, 1, 3); k.box('iron', 7, 7, 7, 1, 1, 1); k.box('iron', 9, 7, 7, 1, 1, 1);   // bucket and its handle
     k.box('iron', 14, 9, 7, 2, 1, 1); k.box('iron', 15, 8, 7, 1, 2, 1);   // crank
   }},
-  fishpond: {h: 6, make(k) {   // 2 x 2 cells: an earth rim, dark water and a jetty on the west side where the fisher stands (sim POND_SPOT)
-    k.box('dirt', 0, 0, 0, 16, 2, 2); k.box('dirt', 0, 0, 14, 16, 2, 2); k.box('dirt', 0, 0, 2, 2, 2, 12); k.box('dirt', 14, 0, 2, 2, 2, 12);   // rim
+  fishpond: {h: 7, make(k) {   // 2 x 2 cells: mossy stone-and-earth bank, dark water, west jetty (top at 3 px for fisher), fishing rod, bucket, lily pad & reeds
+    k.box('dirt', 0, 0, 0, 16, 2, 2); k.box('dirt', 0, 0, 14, 16, 2, 2); k.box('dirt', 0, 0, 2, 2, 2, 12); k.box('dirt', 14, 0, 2, 2, 2, 12);   // bank rim
+    // natural border stones along the bank edges and corners
+    for (const [x, z, w, h, d] of [[0, 0, 4, 3, 3], [5, 0, 3, 2, 2], [10, 0, 4, 3, 2], [13, 1, 3, 3, 3], [14, 6, 2, 2, 3], [13, 12, 3, 3, 4], [8, 14, 3, 2, 2], [1, 13, 4, 3, 3], [0, 10, 2, 2, 3]]) {
+      k.box('cobble', x, 0, z, w, h, d);
+    }
     k.anim.push(['water', g => g.box('pondWH', 2, 0, 2, 12, 1, 12)]);
+    k.cyl('leaves', 10, 1, 11, 1.8, 1.8, 1); k.box('pink', 10, 2, 11, 1, 1, 1);   // lily pad with a blossom
     k.box('planks', 0, 2, 6, 9, 1, 4);                                      // the jetty, top at 3 px (view.js lifts the fisher to match)
-    k.box('beamH', 8, 0, 6, 1, 2, 1); k.box('beamH', 8, 0, 9, 1, 2, 1);      // its posts in the water
-    k.box('beamH', 0, 3, 6, 1, 3, 1); k.box('rope', 0, 5, 6, 1, 1, 1);        // a mooring post at the land end
-    k.box('planksD', 2, 3, 8, 2, 2, 2);                                      // a bucket for the catch
-    for (const [x, z, h] of [[13, 1, 4], [14, 3, 3], [13, 13, 4], [11, 14, 3]]) { k.box('leaves', x, 2, z, 1, h, 1); k.box('dirt', x, 2 + h, z, 1, 2, 1); }   // reeds with cattail heads
+    k.box('planksD', 0, 2, 6, 9, 1, 1); k.box('planksD', 0, 2, 9, 9, 1, 1); // dark edge planks on the jetty
+    k.box('beamH', 8, 0, 6, 1, 3, 1); k.box('beamH', 8, 0, 9, 1, 3, 1);      // posts at the water end
+    k.box('beamH', 0, 3, 6, 1, 3, 1); k.box('rope', 0, 5, 6, 1, 1, 1);        // mooring post at the land end
+    k.rbox('beamH', 2.8, 4.8, 6.2, 1, 5, 1, 0.55, 1.57); k.box('white', 6, 3, 6, 1, 1, 1);  // leaning fishing pole & bobber
+    k.box('planksD', 2, 3, 8, 2, 2, 2); k.box('ironL', 2, 5, 8, 2, 1, 2);     // catch bucket with rim
+    for (const [x, z, h] of [[13, 1, 4], [14, 3, 3], [13, 13, 4], [11, 14, 3], [2, 1, 3]]) { k.box('leaves', x, 2, z, 1, h, 1); k.box('dirt', x, 2 + h, z, 1, 2, 1); }   // reeds with cattail heads
   }},
   pot: {h: 14, make(k) {
     for (let i = 0; i < 7; i++) { const a = i / 7 * Math.PI * 2 + 0.3; k.rbox('cobble', R(8 + Math.cos(a) * 6), 1, R(8 + Math.sin(a) * 6), 3, 2, 3, 0, -a); }   // the whole fire pit is at 8 px per unit (the cauldron too); only the ladle is finer
@@ -786,11 +817,17 @@ const MODELS = {
     k.box('frameW', 6, 1, 13, 4, 6, 1); k.box('pane', 7, 2, 14, 2, 4, 1); k.box('iron', 9, 4, 14, 1, 1, 1);   // door with a window and handle
     k.box('planksD', 2, 1, 14, 3, 2, 2); k.box('leaves', 2, 3, 14, 3, 2, 2); k.box('planksD', 11, 1, 14, 3, 2, 2); k.box('flowers', 11, 3, 14, 3, 2, 2);   // planter beds
   }},
-  playmat: {h: 5, make(k) {   // a flat woven mat with a striped border, a red ball and a rope toy
+  playmat: {h: 6, make(k) {   // a woven mat with a striped border, corner tassels, a rounded striped ball, a plush pillow and a knotted tug-rope
     k.box('canvasR', 1, 0, 1, 14, 1, 14);                                       // border
     k.box('rug', 2, 1, 2, 12, 1, 12);                                           // the mat (the border is a pixel wider on every side)
-    k.box('red', 4, 2, 4, 3, 3, 3); k.box('white', 5, 3, 4, 1, 1, 3);           // ball with a white stripe
-    k.box('rope', 9, 2, 9, 4, 1, 1); k.box('rope', 10, 2, 10, 4, 1, 1); k.box('rope', 9, 2, 11, 1, 1, 1); k.box('gold', 12, 2, 10, 1, 1, 1);   // rope toy
+    for (const [x, z] of [[0, 1], [15, 1], [0, 14], [15, 14]]) k.box('gold', x, 0, z, 1, 1, 1);   // corner tassels
+    // rounded ball (layered octagonal/stepped sphere with bright white stripe)
+    k.cyl('red', 5, 2, 5, 2.2, 1.5, 1, 8); k.cyl('white', 5, 3, 5, 2.4, 2.4, 1, 8); k.cyl('red', 5, 4, 5, 1.5, 2.2, 1, 8);
+    // plush corner cushion
+    k.box('cushion', 9, 2, 3, 4, 2, 4); k.box('pink', 10, 4, 4, 2, 1, 2);
+    // knotted tug-rope ring
+    k.box('rope', 8, 2, 10, 4, 1, 1); k.box('rope', 8, 2, 12, 4, 1, 1); k.box('rope', 8, 2, 11, 1, 1, 1); k.box('rope', 11, 2, 11, 1, 1, 1);
+    k.box('gold', 7, 2, 11, 1, 1, 1); k.box('gold', 12, 2, 11, 1, 1, 1);        // frayed ends
   }},
   shed: {h: 14, make(k) {   // open-front seed shed: sage walls, brown plank roof, a rack of bright packets on the back wall
     k.box('planks', 2, 0, 2, 12, 1, 9);                                                    // floor
@@ -846,10 +883,12 @@ const MODELS = {
     k.anim.push(['brew', g => g.cyl('brew', 8, 10, 8, 4, 4, 2)]);
     FLAME_FRAMES.forEach(([a, b], i) => k.anim.push(['fire' + (i || ''), g => { g.box('flame', 5, 2, 10, 2, a, 2); g.box('flame', 9, 2, 11, 2, b, 2); }]));
   }},
-  sprinkler: {h: 10, make(k) {   // a copper standpipe on a stone pad: collar, a gold valve with a red wheel, and a spinning four-armed head with bright nozzle tips
+  sprinkler: {h: 10, make(k) {   // a copper standpipe on a stone pad: bolted collar, braced pipe, gold valve with red wheel, and spinning four-armed head
     // 2x2 cells (16 art px), centred on (8, 8): the head turns about that point
     k.box('cobble', 1, 0, 1, 14, 1, 14); k.box('stone', 3, 1, 3, 10, 1, 10);
+    for (const [x, z] of [[2, 2], [13, 2], [2, 13], [13, 13]]) k.box('ironL', x, 1, z, 1, 1, 1);   // corner bolts
     k.box('copperM', 7, 2, 7, 2, 6, 2); k.box('iron', 6, 2, 6, 4, 1, 4); k.box('iron', 6, 7, 6, 4, 1, 4);   // a tall standpipe with collars
+    for (const [x, z] of [[5, 7], [10, 7], [7, 5], [7, 10]]) k.box('ironL', x, 2, z, 1, 2, 1);    // base flange braces
     k.box('gold', 9, 4, 7, 2, 1, 2); k.box('red', 11, 3, 7, 1, 3, 2);                           // valve and its wheel
     k.box('rope', 1, 1, 1, 3, 1, 1); k.box('rope', 1, 1, 2, 1, 1, 2); k.box('rope', 2, 1, 3, 1, 1, 1);   // a coil of hose on the pad
     k.anim.push(['head', g => { g.box('copperM', 2, 8, 7, 12, 1, 2); g.box('copperM', 7, 8, 2, 2, 1, 12); g.box('oreCopper', 7, 9, 7, 2, 1, 2);
@@ -890,12 +929,14 @@ const MODELS = {
     k.cyl('straw', 4, 0, 11, 3, 3, 3);                                                                       // a hay bale target
   }},
   // v1.2: the beehive and decor (1x1 except the pond)
-  hive: {h: 9, make(k) {
-    k.box('planksD', 0, 0, 0, 8, 1, 8);                                         // stand
-    k.cyl('skep', 4, 1, 4, 3.5, 3.5, 2); k.cyl('skep', 4, 3, 4, 3, 3.5, 2); k.cyl('skep', 4, 5, 4, 2.5, 3, 2);
-    k.cyl('skep', 4, 7, 4, 1.5, 2.5, 1); k.cyl('strawD', 4, 8, 4, 1, 1.5, 1);
-    k.box('dark', 3, 1, 7, 2, 2, 1);                                            // the way in
-    k.anim.push(['honey', g => { g.box('honey', 2, 3, 7, 4, 1, 1); g.box('honey', 5, 2, 7, 1, 1, 1); }]);
+  hive: {h: 11, make(k) {
+    for (const [x, z] of [[0, 0], [7, 0], [0, 7], [7, 7]]) k.box('beamH', x, 0, z, 1, 2, 1);   // raised stand legs
+    k.box('planksD', 0, 2, 0, 8, 1, 8);                                         // table top
+    k.cyl('skep', 4, 3, 4, 3.5, 3.5, 2); k.cyl('skep', 4, 5, 4, 3, 3.5, 2); k.cyl('skep', 4, 7, 4, 2.5, 3, 2);
+    k.cyl('skep', 4, 9, 4, 1.5, 2.5, 1); k.cyl('strawD', 4, 10, 4, 1, 1.5, 1);
+    k.box('planks', 2, 3, 7, 4, 1, 1); k.box('dark', 3, 4, 7, 2, 2, 1);         // landing ledge & entrance
+    k.box('leaves', 0, 0, 6, 1, 1, 1); k.box('gold', 0, 1, 6, 1, 1, 1);         // wildflower tuft by the leg
+    k.anim.push(['honey', g => { g.box('honey', 2, 5, 7, 4, 1, 1); g.box('honey', 5, 4, 7, 1, 1, 1); }]);
   }},
   // mid-game buildings (2x2 = 16 px each way; ids are the building ids the sim uses)
   quarry: {h: 12, make(k) {   // a rock face with copper and iron flecks, a wooden hoist frame over the pit, a pick and an ore cart
@@ -981,11 +1022,13 @@ const MODELS = {
       if (m & 8) k.box('planks', 3, y, 0, 2, 1, 3);
     }
   }},
-  fpot: {h: 8, make(k) {
-    k.cyl('terra', 4, 0, 4, 2.5, 2, 3); k.cyl('terraL', 4, 3, 4, 3, 3, 1); k.cyl('dirt', 4, 4, 4, 2.5, 2.5, 1);
-    k.box('leaves', 2, 5, 3, 4, 1, 2); k.box('leaves', 3, 5, 2, 2, 1, 4);
-    k.box('pink', 2, 6, 3, 2, 1, 2); k.box('gold', 2, 7, 3, 1, 1, 1);
-    k.box('white', 4, 6, 3, 2, 1, 2); k.box('gold', 5, 7, 3, 1, 1, 1);
+  fpot: {h: 10, make(k) {
+    k.cyl('terra', 4, 0, 4, 2.8, 2.8, 1);                                        // saucer
+    k.cyl('terra', 4, 1, 4, 2.6, 2.1, 3); k.cyl('terraL', 4, 4, 4, 3.1, 3.1, 1); k.cyl('dirt', 4, 5, 4, 2.4, 2.4, 1);
+    k.box('leaves', 2, 6, 2, 4, 1, 4); k.box('leavesM', 3, 7, 3, 2, 1, 2); k.box('leaves', 1, 5, 3, 1, 1, 2); k.box('leaves', 6, 5, 3, 1, 1, 2);   // lush tiered leaves
+    k.box('leaves', 2, 7, 3, 1, 1, 1); k.box('pink', 1, 8, 2, 2, 1, 2); k.box('gold', 2, 9, 3, 1, 1, 1);   // tall pink bloom
+    k.box('white', 4, 7, 2, 2, 1, 2); k.box('gold', 5, 8, 2, 1, 1, 1);                                     // white bloom
+    k.box('pink', 3, 7, 5, 2, 1, 1); k.box('gold', 4, 8, 5, 1, 1, 1);                                      // front bud
   }},
   lamp: {h: 16, make(k) {
     k.box('stone', 2, 0, 2, 4, 1, 4); k.box('iron', 3, 1, 3, 2, 8, 2);   // small base, thin post
@@ -1004,7 +1047,7 @@ const MODELS = {
     k.anim.push(['water', g => g.cyl('water', 8, 0.5, 8, 6, 6, 1, 12)]);
     k.cyl('leaves', 5, 1, 10, 2, 2, 1); k.cyl('leaves', 10, 1, 6, 2, 2, 1);
     k.box('pink', 4, 2, 9, 2, 1, 2); k.box('white', 5, 3, 10, 1, 1, 1);                          // the flowering pad
-    k.box('lime', 9, 2, 6, 2, 1, 2); k.box('white', 9, 3, 6, 1, 1, 1); k.box('white', 10, 3, 6, 1, 1, 1); k.box('dark', 9, 3, 6, 1, 1, 1); k.box('dark', 10, 3, 6, 1, 1, 1);   // the frog and its eyes
+    k.box('lime', 9, 2, 6, 2, 1, 2); k.box('white', 9, 3, 6, 1, 1, 1); k.box('dark', 10, 3, 6, 1, 1, 1);   // the frog and its eyes (no Z-fight)
     for (const [x, z, h] of [[12, 3, 4], [13, 4, 3], [2, 12, 4]]) { k.box('leaves', x, 0, z, 1, h, 1); k.box('dirt', x, h, z, 1, 2, 1); }   // reeds with cattail heads
   }},
   // v1.10: arcade cabinets (1x1): lit screen and marquee, a stick and two buttons on the panel, a coin door
@@ -1012,19 +1055,25 @@ const MODELS = {
   cab_reels: {h: 16, make(k) { cabinet(k, 'cabR', 'cream', 'scrR', 'mqR', 'gold', 'pinB'); }},
   cab_hilo: {h: 16, make(k) { cabinet(k, 'cabP', 'lime', 'scrP', 'mqP', 'pinR', 'gold'); }},
   // v1.10: decor
-  gnome: {h: 11, make(k) {
-    k.box('dark', 2, 0, 3, 4, 1, 3);                                                      // boots
-    k.box('pinB', 2, 1, 3, 4, 1, 3); k.box('dark', 2, 2, 3, 4, 1, 3); k.box('gold', 3, 2, 6, 2, 1, 1); k.box('pinB', 2, 3, 3, 4, 1, 3);   // coat, belt, buckle
-    k.box('pinB', 1, 2, 4, 1, 2, 2); k.box('pinB', 6, 2, 4, 1, 2, 2); k.box('pink', 1, 1, 4, 1, 1, 2); k.box('pink', 6, 1, 4, 1, 1, 2);   // arms and hands
-    k.box('skin', 2, 4, 3, 4, 3, 3); k.box('white', 2, 4, 6, 4, 2, 1); k.box('white', 1, 4, 4, 1, 2, 2); k.box('white', 6, 4, 4, 1, 2, 2); k.box('pink', 3, 6, 6, 2, 1, 1);   // head, beard, nose
-    k.box('red', 2, 7, 3, 4, 1, 3); k.box('red', 3, 8, 4, 3, 1, 2); k.box('red', 3, 9, 4, 2, 1, 2); k.box('red', 4, 10, 4, 1, 1, 1);   // pointed hat
+  gnome: {h: 13, make(k) {
+    k.cyl('cobble', 4, 0, 4, 3.2, 3.5, 1);                                                  // stone plinth
+    k.box('dark', 2, 1, 3, 4, 1, 3);                                                        // boots
+    k.box('pinB', 2, 2, 3, 4, 1, 3); k.box('dark', 2, 3, 3, 4, 1, 3); k.box('gold', 3, 3, 6, 2, 1, 1); k.box('pinB', 2, 4, 3, 4, 1, 3);   // coat, belt, buckle
+    k.box('pinB', 1, 3, 4, 1, 2, 2); k.box('pinB', 6, 3, 4, 1, 2, 2); k.box('pink', 1, 2, 4, 1, 1, 2); k.box('pink', 6, 2, 4, 1, 1, 2);   // arms and hands
+    k.box('gold', 0, 2, 5, 1, 2, 1); k.box('iron', 0, 4, 5, 1, 1, 1);                       // tiny lantern in hand
+    k.box('skin', 2, 5, 3, 4, 3, 3);                                                        // head
+    k.box('white', 2, 4, 6, 4, 2, 1); k.box('white', 3, 3, 6, 2, 1, 1); k.box('white', 1, 5, 4, 1, 2, 2); k.box('white', 6, 5, 4, 1, 2, 2);   // bushy beard
+    k.box('dark', 2, 6, 6, 1, 1, 1); k.box('dark', 5, 6, 6, 1, 1, 1); k.box('pink', 3, 6, 6, 2, 1, 2);   // eyes and round nose
+    k.box('red', 1, 8, 2, 6, 1, 5); k.box('red', 2, 9, 3, 4, 1, 3); k.box('red', 3, 10, 3, 3, 1, 2); k.box('red', 4, 11, 3, 2, 1, 2); k.box('red', 5, 12, 3, 1, 1, 1);   // brimmed tilted pointed hat
   }},
-  birdbath: {h: 9, make(k) {
-    k.cyl('stone', 4, 0, 4, 3, 3.5, 1); k.cyl('stone', 4, 1, 4, 1, 1.5, 3);                // foot and stem
-    k.cyl('marble', 4, 4, 4, 3.5, 1.5, 2);                                                  // the bowl
-    k.cyl('trim', 4, 6, 4, 3.5, 3.5, 1);                                                    // a rim ring
-    k.cyl('water', 4, 5.6, 4, 2.6, 2.6, 1);                                                 // water inside the rim
-    k.box('pinB', 5, 7, 3, 2, 1, 1); k.box('white', 5, 8, 3, 1, 1, 1); k.box('gold', 7, 7, 3, 1, 1, 1);   // a little blue bird on the rim
+  birdbath: {h: 10, make(k) {
+    k.cyl('stone', 4, 0, 4, 3.2, 3.6, 1); k.cyl('marble', 4, 1, 4, 2.2, 2.8, 1);           // stepped foot
+    k.cyl('stone', 4, 2, 4, 1.1, 1.5, 3);                                                   // stem
+    k.cyl('marble', 4, 5, 4, 3.6, 1.6, 1.5);                                                // sculpted bowl
+    // hollow stone rim ring around visible blue water
+    for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; k.rbox('marbleL', 4 + Math.cos(a) * 3.1, 7, 4 + Math.sin(a) * 3.1, 1.1, 1, 1.9, 0, -a); }
+    k.cyl('water', 4, 6.2, 4, 2.8, 2.8, 0.85);                                              // visible blue water inside the rim
+    k.box('pinB', 5, 7.5, 3, 2, 1, 1); k.box('white', 5, 8.5, 3, 1, 1, 1); k.box('gold', 7, 7.5, 3, 1, 1, 1); k.box('pinB', 4, 8, 3, 1, 1, 1);   // blue bird with tail & beak
   }},
   sundial: {h: 10, make(k) {   // two stone steps, a marble drum under a shaped octagon face, a copper gnomon (a triangle, with a gold tip) and flower tufts in the corners
     k.box('stone', 0, 0, 0, 8, 1, 8); k.box('cobble', 1, 1, 1, 6, 1, 6);
@@ -1052,25 +1101,35 @@ const MODELS = {
   gold_cat: {h: 13, make(k) { catStatue(k, 0, 0, 0, 'goldM', 'gold', 'stone'); }},
   gold_fountain: {h: 16, make(k) { fountainOf(k, 'goldM'); }},
   gold_windmill: {h: 22, make(k) { windmillOf(k, 'goldM'); }},
-  scarecrow: {h: 20, make(k) {   // a stake on a stone foot, a blue patched shirt with straw sleeves, a sack head with a face, a golden hat
-    k.box('stone', 2, 0, 2, 4, 1, 4); k.box('beamH', 3, 1, 3, 2, 10, 2);                   // foot and stake
-    k.box('pinB', 2, 5, 2, 4, 6, 3); k.box('red', 3, 7, 5, 2, 2, 1);                        // shirt and a red patch
-    k.box('pinB', 0, 9, 3, 2, 2, 2); k.box('pinB', 6, 9, 3, 2, 2, 2);                       // sleeves
-    k.box('straw', 0, 7, 3, 2, 2, 2); k.box('straw', 6, 7, 3, 2, 2, 2);                     // straw poking out
-    k.box('burlap', 1, 11, 1, 6, 5, 6); k.box('dark', 2, 13, 7, 1, 1, 1); k.box('dark', 5, 13, 7, 1, 1, 1); k.box('pink', 3, 12, 7, 2, 1, 1);   // sack head, eyes, nose
-    k.box('dark', 2, 11, 7, 4, 1, 1);                                                       // stitched mouth
-    k.box('gold', 0, 16, 0, 8, 1, 8); k.box('red', 2, 17, 2, 4, 1, 4); k.box('goldM', 2, 18, 2, 4, 2, 4);   // hat: brim, red band, crown
+  scarecrow: {h: 21, make(k) {   // classic T-pose scarecrow: stone foot, stake + crossbar, patched blue shirt with outstretched straw sleeves, burlap head, wide straw hat + perched crow
+    k.box('stone', 2, 0, 2, 4, 1, 4); k.box('beamH', 3, 1, 3, 2, 10, 2);                   // foot and vertical stake
+    k.box('beamH', -1, 9, 3, 10, 1, 1);                                                     // horizontal crossbar
+    k.box('straw', 2, 4, 2, 4, 1, 3);                                                       // straw hem peeking under shirt
+    k.box('pinB', 2, 5, 2, 4, 6, 3); k.box('red', 3, 7, 5, 2, 2, 1); k.box('rope', 2, 6, 2, 4, 1, 3);   // shirt, red patch, rope belt
+    k.box('pinB', 0, 8, 3, 2, 2, 2); k.box('pinB', 6, 8, 3, 2, 2, 2);                       // outstretched sleeves
+    k.box('straw', -2, 8, 3, 2, 2, 2); k.box('straw', 8, 8, 3, 2, 2, 2);                    // straw tufts at the cuffs
+    k.box('burlap', 1, 11, 1, 6, 5, 5); k.box('dark', 2, 13, 6, 1, 1, 1); k.box('dark', 5, 13, 6, 1, 1, 1); k.box('pink', 3, 12, 6, 2, 1, 1);   // sack head, eyes, nose
+    k.box('dark', 2, 11, 6, 4, 1, 1);                                                       // stitched mouth
+    k.box('gold', -1, 16, -1, 10, 1, 9); k.box('red', 2, 17, 2, 4, 1, 4); k.box('goldM', 2, 18, 2, 4, 2, 4);   // wide hat: brim, red band, crown
+    k.box('dark', 6, 17, 1, 2, 2, 2); k.box('gold', 7, 17, 3, 1, 1, 1);                     // tiny crow perched on the brim
   }},
-  clocktower: {h: 28, make(k) {   // a stone foot, a plaster shaft with a clock face on all four sides, a blue pyramid roof and a gold spire
-    k.box('stone', 0, 0, 0, 8, 2, 8); k.box('plaster', 1, 2, 1, 6, 18, 6);
-    k.box('trim', 1, 10, 1, 6, 1, 6); k.box('trim', 1, 19, 1, 6, 1, 6);                     // two light bands
-    k.box('clockF', 1, 12, 7, 6, 6, 1); k.box('clockF', 1, 12, 0, 6, 6, 1); k.box('clockF', 7, 12, 1, 1, 6, 6); k.box('clockF', 0, 12, 1, 1, 6, 6);
-    k.cyl('roofB', 4, 20, 4, 0.8, 5.2, 5); k.box('gold', 3, 25, 3, 2, 3, 2);
+  clocktower: {h: 30, make(k) {   // stepped stone base with arched door, stone-framed lower shaft, full 6x6 clock faces on all 4 sides, overhanging cornice, blue pyramid roof & gold spire
+    k.box('stone', 0, 0, 0, 8, 3, 8); k.box('cobble', 0, 3, 0, 8, 1, 8);                    // stepped stone base
+    k.box('door', 3, 0, 7, 2, 3, 2); k.box('trim', 2, 0, 7, 1, 3, 2); k.box('trim', 5, 0, 7, 1, 3, 2);   // small arched door at the base
+    k.box('plaster', 1, 4, 1, 6, 16, 6);
+    for (const [x, z] of [[1, 1], [6, 1], [1, 6], [6, 6]]) k.box('stone', x, 4, z, 1, 7, 1);   // corner stone pilasters on lower shaft
+    k.box('trim', 0, 11, 0, 8, 1, 8); k.box('trim', 0, 18, 0, 8, 1, 8);                     // projecting belt course & belfry cornice framing the 6x6 clock faces
+    k.box('clockF', 1, 12, 7, 6, 6, 1); k.box('clockF', 1, 12, 0, 6, 6, 1); k.box('clockF', 7, 12, 1, 1, 6, 6); k.box('clockF', 0, 12, 1, 1, 6, 6);   // full 6x6 clock faces (matches clockF tile)
+    k.box('roofB', 0, 19, 0, 8, 1, 8);                                                      // wide overhanging eaves
+    k.cyl('roofB', 4, 20, 4, 0.8, 5.4, 5); k.box('goldM', 3, 25, 3, 2, 2, 2); k.box('gold', 3.5, 27, 3.5, 1, 2, 1);   // spire & finial
   }},
-  monument: {h: 29, make(k) {   // three stone steps with a gold post at each corner, a marble pillar, and a gold cat on top
+  monument: {h: 29, make(k) {   // three stone steps with linked gold corner posts & braziers, stepped marble pedestal, ornate capital & gold cat
     k.box('stone', 1, 0, 1, 14, 1, 14); k.box('stone', 2, 1, 2, 12, 1, 12); k.box('cobble', 3, 2, 3, 10, 1, 10);
-    for (const [x, z] of [[3, 3], [11, 3], [3, 11], [11, 11]]) k.box('goldM', x, 3, z, 2, 3, 2);
-    k.box('marbleL', 5, 3, 5, 6, 1, 6); k.box('marble', 6, 4, 6, 4, 13, 4); k.box('marbleL', 5, 17, 5, 6, 1, 6);
+    for (const [x, z] of [[2, 2], [12, 2], [2, 12], [12, 12]]) { k.box('goldM', x, 2, z, 2, 3, 2); k.box('gold', x, 5, z, 2, 1, 2); }   // corner posts with gold caps
+    k.box('gold', 4, 4, 2, 8, 1, 1); k.box('gold', 4, 4, 13, 8, 1, 1); k.box('gold', 2, 4, 4, 1, 1, 8); k.box('gold', 13, 4, 4, 1, 1, 8);   // golden railings
+    k.box('marbleL', 4, 3, 4, 8, 2, 8); k.box('marble', 5, 5, 5, 6, 2, 6);                 // stepped pedestal base
+    k.box('marble', 6, 7, 6, 4, 9, 4);                                                      // main shaft
+    k.box('marbleL', 5, 16, 5, 6, 1, 6); k.box('gold', 4, 17, 4, 8, 1, 8);                 // ornate capital
     catStatue(k, 4, 15, 4, 'goldM', 'gold', 'goldM', true);
   }},
   gazebo: {h: 20, make(k) {   // open sides: deck, six posts, a low rail, a stepped pagoda roof
@@ -1079,7 +1138,7 @@ const MODELS = {
     for (const y of [3, 6]) { k.box('trimH', 1, y, 1, 14, 1, 1); k.box('trimH', 1, y, 14, 4, 1, 1); k.box('trimH', 11, y, 14, 4, 1, 1); k.box('trimH', 1, y, 1, 1, 1, 14); k.box('trimH', 14, y, 1, 1, 1, 14); }
     k.box('beamH', 1, 10, 1, 14, 1, 2); k.box('beamH', 1, 10, 13, 14, 1, 2); k.box('beamH', 1, 10, 3, 2, 1, 10); k.box('beamH', 13, 10, 3, 2, 1, 10);
     k.cyl('roofB', 8, 11, 8, 7.5, 9, 2); k.cyl('roofB', 8, 13, 8, 5, 7, 2); k.cyl('roofB', 8, 15, 8, 2.5, 5, 2); k.cyl('gold', 8, 17, 8, 0.7, 1, 2);
-    k.box('planks', 5, 1, 5, 6, 3, 6); k.box('leaves', 6, 4, 6, 4, 1, 4); k.box('flowers', 6, 4, 6, 4, 2, 4);                 // a table with a flower bowl
+    k.box('planks', 5, 1, 5, 6, 3, 6); k.box('leaves', 6, 4, 6, 4, 1, 4); k.box('flowers', 6, 5, 6, 4, 1, 4);                 // a table with a flower bowl (no Z-fight)
   }},
   // natural features: one cell, models by stage
   tree0: {h: 3, make(k) { k.cyl('bark', 4, 0, 4, 2, 2, 2); k.cyl('planks', 4, 2, 4, 2, 2, 1); }},
@@ -1094,16 +1153,17 @@ const MODELS = {
     k.box('rock', 1, 0, 1, 6, 4, 6); k.box('rock', 2, 4, 2, 4, 2, 4); k.box('rock', 5, 0, 0, 3, 3, 3); k.box('rock', 3, 6, 3, 2, 1, 2);
   }},
 };
-function catStatue(k, ox, oy, oz, M, ML, PL, bare) {   // a marble cat sitting on a two-step plinth: haunches, an upright chest, two front legs, a head with pointed ears, eyes and nose, a tail curling up
+function catStatue(k, ox, oy, oz, M, ML, PL, bare) {   // a marble cat sitting on a two-step plinth: haunches, an upright chest, collar, front legs, framed face with muzzle/ears, curling tail
   const b = (t, x, y, z, w, h, d) => k.box(t, x + ox, y + oy, z + oz, w, h, d);   // M the body, ML its light parts, PL the plinth steps (bare: no plinth, the cat sits at oy + 3)
   if (!bare) { b(PL, 0, 0, 0, 8, 1, 8); b(PL, 1, 1, 1, 6, 1, 6); b(M, 1, 2, 1, 6, 1, 6); }   // plinth
   b(M, 2, 3, 1, 4, 3, 4);                                                       // haunches
-  b(M, 3, 3, 4, 2, 5, 2); b(ML, 3, 3, 6, 2, 3, 1);                   // chest and a lighter bib
+  b(M, 3, 3, 4, 2, 5, 2); b(ML, 3, 3, 6, 2, 3, 1);                              // chest and lighter bib
+  b('red', 2, 7, 3, 4, 1, 3); b('gold', 3, 6, 6, 2, 1, 1);                      // collar and small bell
   b(ML, 2, 3, 5, 1, 3, 1); b(ML, 5, 3, 5, 1, 3, 1); b(M, 2, 3, 6, 1, 1, 1); b(M, 5, 3, 6, 1, 1, 1);   // front legs and paws
-  b(M, 2, 8, 3, 4, 3, 4);                                                       // head
+  b(M, 2, 8, 3, 4, 3, 4); b(ML, 3, 8, 6, 2, 1, 2);                              // head and subtle muzzle
   b(M, 2, 11, 4, 1, 2, 2); b(M, 5, 11, 4, 1, 2, 2); b('pink', 2, 11, 6, 1, 1, 1); b('pink', 5, 11, 6, 1, 1, 1);   // pointed ears, pink in front
-  b('dark', 2, 9, 7, 1, 1, 1); b('dark', 5, 9, 7, 1, 1, 1); b('pink', 3, 8, 7, 2, 1, 1);   // eyes and nose
-  b(M, 6, 3, 1, 1, 1, 4); b(M, 6, 4, 1, 1, 3, 1); b(ML, 6, 7, 1, 1, 1, 1);   // the tail along the side, then up
+  b('dark', 2, 9, 6.4, 1, 1, 1); b('dark', 5, 9, 6.4, 1, 1, 1); b('pink', 3, 9, 7, 2, 1, 1);   // recessed eyes and nose
+  b(M, 6, 3, 1, 1, 1, 4); b(M, 6, 4, 1, 1, 3, 1); b(ML, 6, 7, 1, 1, 1, 1);     // tail along the side, then up
 }
 function fountainOf(k, M) {   // M = the stone of the pedestal and bowl
   for (let i = 0; i < 20; i++) { const a = i / 20 * Math.PI * 2; k.rbox('cobble', 8 + Math.cos(a) * 6.6, 1.5, 8 + Math.sin(a) * 6.6, 2, 3, 3.4, 0, -a); }   // the basin wall
@@ -1114,9 +1174,10 @@ function fountainOf(k, M) {   // M = the stone of the pedestal and bowl
   for (const [x, z] of [[3, 7], [12, 7], [7, 3], [7, 12]]) k.box('spray', x, 2, z, 1, 3, 1);   // water falling from the bowl
 }
 function windmillOf(k, T) {   // T = the tower
-  k.cyl('stone', 8, 0, 8, 6.5, 6.5, 3);                                                   // foundation
-  k.cyl(T, 8, 3, 8, 4.5, 5.5, 10);                                                // tower
-  k.cyl('roofR', 8, 13, 8, 1, 5.5, 5);                                                    // cap
+  k.cyl('cobble', 8, 0, 8, 7, 7.2, 1);                                                    // stone base lip
+  k.cyl('stone', 8, 1, 8, 6.5, 6.5, 2);                                                   // foundation
+  k.cyl(T, 8, 3, 8, 4.5, 5.5, 10);                                                        // tower
+  k.cyl('roofR', 8, 13, 8, 1, 5.8, 5); k.cyl('gold', 8, 18, 8, 0.7, 1.1, 1.5);            // cap and finial
   k.box('door', 6, 3, 12, 4, 6, 2); k.box('trim', 5, 3, 12, 1, 7, 2); k.box('trim', 10, 3, 12, 1, 7, 2); k.box('trim', 6, 9, 12, 4, 1, 2);
   k.win(6, 10, 12, 3, 4, 2, 's'); k.box('trim', 5, 9, 12, 5, 1, 2);
   k.box('beam', 7, 13, 9, 2, 2, 7);                                                       // the axle: from inside the cap (z 9) out into the hub (z 16)
@@ -1126,6 +1187,7 @@ function windmillOf(k, T) {   // T = the tower
       const a = i * Math.PI / 2;
       g.add('beam', new THREE.BoxGeometry(1 * S8, 9 * S8, 1 * S8).translate(0, 5.5 * S8, 0).rotateZ(a));
       g.add('sail', new THREE.BoxGeometry(3 * S8, 6 * S8, 1 * S8).translate(2 * S8, 5 * S8, 0).rotateZ(a));
+      g.add('beamH', new THREE.BoxGeometry(3 * S8, 0.7 * S8, 1.2 * S8).translate(2 * S8, 8 * S8, 0).rotateZ(a));   // top sail spar
     }
     g.add('beam', new THREE.BoxGeometry(2 * S8, 2 * S8, 4 * S8).translate(0, 0, -1.5 * S8));   // hub with a shaft running back into the cap (z 12.5-16.5)
   }]);

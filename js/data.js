@@ -213,29 +213,29 @@ export const buildCat = k => BUILD_CAT[k] || BUILD_TABS[0][0];
 // (claude_SKILL_UNLOCKS_PLAN.md has the table). Land (LANDS), expeditions (EXPEDITIONS) and grades (GRADES) keep their own level.
 export const UNLOCKS = {
   // farming
-  'skill:building': ['farming', 3], 'tab:ledger': ['farming', 5], 'build:well': ['farming', 5], 'sys:grades': ['farming', 5],
-  'skill:cooking': ['farming', 7], 'skill:petcare': ['farming', 7], 'build:land': ['farming', 10], 'sys:mutations': ['farming', 15],
-  'skill:foraging': ['farming', 15], 'skill:fishing': ['farming', 19], 'sys:soil': ['farming', 20], 'build:greenhouse': ['farming', 21],
-  'sys:mastery': ['farming', 21], 'build:shed': ['farming', 25], 'build:sprinkler': ['farming', 31],
+  'skill:building': ['farming', 3], 'skill:catching': ['farming', 4], 'tab:ledger': ['farming', 5], 'build:well': ['farming', 5], 'sys:grades': ['farming', 5],
+  'skill:cooking': ['farming', 7], 'skill:petcare': ['farming', 7], 'build:land': ['farming', 10], 'sys:soil': ['farming', 13], 'sys:mutations': ['farming', 15],
+  'skill:foraging': ['farming', 15], 'build:shed': ['farming', 16], 'skill:fishing': ['farming', 19], 'build:greenhouse': ['farming', 21],
+  'sys:mastery': ['farming', 21], 'build:sprinkler': ['farming', 31],
   'build:wagon': ['farming', 48], 'sys:prizes': ['farming', 50, 'petcare', 34], 'sys:gold': ['farming', 50, 'petcare', 37],
   // building
   'build:crate': ['building', 1], 'tool:path': ['building', 1], 'build:fpot': ['building', 3], 'build:cab_drop': ['building', 3],
   'build:gnome': ['building', 4], 'build:fence': ['building', 5], 'build:seat': ['building', 5], 'build:birdbath': ['building', 5],
   'build:board': ['building', 6], 'build:sundial': ['building', 6], 'build:cab_reels': ['building', 6], 'build:lamp': ['building', 7],
   'build:topiary': ['building', 7], 'build:cab_hilo': ['building', 8], 'build:statue': ['building', 11], 'build:arch': ['building', 12],
-  'build:fountain': ['building', 16], 'build:windmill': ['building', 16], 'build:gazebo': ['building', 18], 'build:gold_cat': ['building', 25],
-  'build:scarecrow': ['building', 34], 'build:gold_fountain': ['building', 38], 'build:clocktower': ['building', 42],
-  'build:gold_windmill': ['building', 44], 'build:monument': ['building', 48],
+  'build:fountain': ['building', 16], 'build:windmill': ['building', 16], 'build:gazebo': ['building', 18], 'build:scarecrow': ['building', 22],
+  'build:gold_cat': ['building', 25], 'build:clocktower': ['building', 28], 'build:gold_fountain': ['building', 34],
+  'build:gold_windmill': ['building', 40], 'build:monument': ['building', 46],
   // petcare
   'tab:pets': ['petcare', 1], 'build:nest': ['petcare', 1], 'egg:frog': ['petcare', 1], 'build:kennel': ['petcare', 3], 'sys:mood': ['petcare', 3],
   'egg:raccoon': ['petcare', 3], 'sys:fun': ['petcare', 5], 'build:playmat': ['petcare', 5], 'egg:hedgehog': ['petcare', 6],
-  'sys:traits': ['petcare', 6], 'egg:snail': ['petcare', 8], 'build:yard': ['petcare', 12], 'build:ring': ['petcare', 12],
+  'sys:traits': ['petcare', 6], 'egg:snail': ['petcare', 8], 'build:yard': ['petcare', 10], 'build:ring': ['petcare', 12],
   'build:balloon': ['petcare', 14],
   // cooking
   'build:pot': ['cooking', 1], 'skill:brewing': ['cooking', 13],
   // foraging
   'tool:axe': ['foraging', 1], 'item:sapling': ['foraging', 1], 'skill:crafting': ['foraging', 5], 'skill:mining': ['foraging', 9],
-  'skill:catching': ['foraging', 20], 'skill:beekeeping': ['foraging', 20],
+  'skill:beekeeping': ['foraging', 20],
   // crafting
   'build:bench': ['crafting', 1], 'build:mill': ['crafting', 24], 'ws:2': ['crafting', 25], 'rec:canesugar': ['crafting', 26],
   'rec:potatostarch': ['crafting', 29], 'build:jamhouse': ['crafting', 31], 'rec:peachpreserve': ['crafting', 33], 'ws:3': ['crafting', 35],
@@ -794,8 +794,19 @@ export const GRADES = [
   {id: 'special',  col: '#ffc94a', p: 0.01, coin: 4,   xp: 2,    fl: 0},
 ];
 fillList(GRADES, 'data.grade', ['name']);
-// Soil levels per plot (Ledger, Farm level 11): level n -> n+1 costs base x mul^n coins; each level adds luck and harvest coins
-export const SOIL = {max: 10, base: 150, mul: 2.5, luck: 0.1, coin: 0.05};
+// Farm-wide soil tiers (Build -> Tools & Ledger, Farming Lv 13): level n -> n+1 costs base x mul^n coins; upgrades EVERY plot on the farm at once.
+export const SOIL = {
+  max: 20, base: 400, mul: 2.35, luck: 0.1, coin: 0.08,
+  tiers: [
+    {min: 0,  name: 'Tilled Soil'},
+    {min: 1,  name: 'Dark Loam'},
+    {min: 5,  name: 'Rich Compost'},
+    {min: 10, name: 'Mineral Soil'},
+    {min: 15, name: 'Golden Loam'},
+    {min: 20, name: 'Starlight Soil'},
+  ],
+};
+export const soilTier = lv => { let idx = 0; for (let i = 0; i < SOIL.tiers.length; i++) if (lv >= SOIL.tiers[i].min) idx = i; return {idx, ...SOIL.tiers[idx]}; };
 export const LUCK = {perLevel: 0.03, fert: 0.5, lineage: 0.25, lucky: 0.5};   // lucky: a Lucky plant adds this to the luck of its own planting
 // Mutations: a graded plant has as many slots as its grade (Uncommon 1, Rare 2, Special 3). At 25%, 50% and 75% growth each
 // empty slot rolls once: `wet` chance if the plot is watered then, `dry` if not. Then it picks one by weight w (no repeats).

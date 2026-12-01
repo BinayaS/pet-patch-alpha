@@ -943,6 +943,7 @@
   "ui.tut.cleared": "The farmer will come and clear it.",
   "ui.tut.land": "BUY NEW LAND",
   "ui.tut.landAt": "Land opens at {req}.",
+  "ui.tut.closeMenu": "CLOSE MENU",
   "ui.ver": "PRE-ALPHA {v}",
   "ui.banner.lost": "This farm could not be read from the browser storage. Reload the page to try again. Until then nothing here is saved.",
   "ui.notice.ringBuilt": "Sky Route runs now start at the Battle Ring. A free one stands near the balloon.",

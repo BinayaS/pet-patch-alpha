@@ -1,4 +1,10 @@
 {
+  "changelog.1_36_0.title": "Richer soil, sharper art and snappier farming",
+  "changelog.1_36_0.1": "Soil upgrades now enrich your whole farm at once across 20 scaling levels with 6 distinct textures and 3D raised beds (from dark loam and cedar planter boxes to stone walls, marble-and-gold beds and starlight crystal obelisks), right in Build -> Tools and the Ledger.",
+  "changelog.1_36_0.2": "Tap a growing crop for a quick +8% growth nudge, or tap a freshly harvested empty plot to replant its last crop in one tap. Bug catching now opens at Farming 4 and the Seed Shed opens earlier at Farming 16.",
+  "changelog.1_36_0.3": "Refined 15 3D building and decor models (including the house roof and back wall, clocktower dials, birdbath water, fish pond, beehive, play mat, scarecrow and gnome) and redrew 19 crop sprites for clearer silhouettes.",
+  "changelog.1_36_0.4": "Carry limits now apply cleanly to rocks, trees, quarries, hives, stations and hauling; extra rock, tree and quarry items wait on the spot for the next trip without re-hitting.",
+  "changelog.1_36_0.5": "Faster rendering (batched crops with padded atlases, merged chunk shadows and borders) plus smoother touch menu double-tap and tutorial arrow guidance.",
   "changelog.1_35_1.title": "Livelier critters",
   "changelog.1_35_1.1": "Wild rabbits, bluebirds, squirrels and night hedgehogs visit lush land about twice as often and have freshly redrawn frames.",
   "changelog.1_35_1.2": "Butterflies, ladybugs, bees, fireflies, moths and dragonflies have sharper shapes and cleaner wing and walking animations.",

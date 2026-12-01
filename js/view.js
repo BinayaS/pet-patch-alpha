@@ -1,7 +1,7 @@
 // Three.js 3D view of the farm, drawn like the "Sprite scenes" artifact: a perspective camera looking down at a
 // steep angle, unlit pixel textures and camera-facing sprites with soft round shadows. The land is a grid of 10x10 chunks.
 // The camera eases toward where you steer it, so panning, turning and zooming are smooth. Reads the model; never changes it.
-import {CHUNK, DAY, HIVE, BUILDINGS, CROPS, PETS, FARMER, HATCH_TIME, RECIPES, ITEMS, SKILLS, LANDS, BUSHES, FLOWERS, EXPEDITIONS, CRITTERS, nightness, cropStage, produceArt, toolArt, EGG_COL, ICON, GRADES, MUTATION_ORDER, GH_CX, GH_GRID} from './data.js';
+import {CHUNK, DAY, HIVE, BUILDINGS, CROPS, PETS, FARMER, HATCH_TIME, RECIPES, ITEMS, SKILLS, LANDS, BUSHES, FLOWERS, EXPEDITIONS, CRITTERS, nightness, cropStage, produceArt, toolArt, EGG_COL, ICON, GRADES, MUTATION_ORDER, GH_CX, GH_GRID, soilTier} from './data.js';
 import {cropById, buyableChunks, ownsChunk, ghBuyable, ghOwns, ghBounds, chunkLand, chunkLock, bounds, tileAt, plotAt, plots, recipeCount, buildingAt, footprint, landOf, needLack, featTiles, featStage, isStation, crittersOf, isUnlocked, zoneRect} from './sim.js';
 import {measure, drawText} from './font.js';
 import {t as txt} from './text.js';
@@ -461,28 +461,32 @@ export function createView(canvas) {
     const w = landW('stone', (X + 0.5) / 8, (Z + 0.5) / 8), p = (hash((X >> 1) + 11, (Z >> 1) + 17) % 100) / 100 - 0.5 + (vnoiseP(X + 300, Z + 120, 40) - 0.5);
     return w + p * 0.7 * 4 * w * (1 - w) > 0.5 ? 1 : 0;
   }
+  const chunkPlaneGeo = new THREE.PlaneGeometry(CS, CS);   // shared by every chunk and for-sale overlay (never disposed)
+  const chunkGridGeo = (() => {
+    const pts = [];
+    for (let i = 0; i <= CS; i++) pts.push(i, 0.012, 0, i, 0.012, CS, 0, 0.012, i, CS, 0.012, i);
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)); return g;
+  })();
+  const chunkGridMat = new THREE.LineBasicMaterial({color: 0xffffff, transparent: true, opacity: 0.16, depthWrite: false});
   function chunkView(cx, cz) {
     const k = cx + ',' + cz; let c = chunkV.get(k); if (c) return c;
     const cv = document.createElement('canvas'); cv.width = cv.height = CS * 8; const g = cv.getContext('2d'); g.imageSmoothingEnabled = false;
     const t = aa(new THREE.CanvasTexture(cv));
     const ocv = document.createElement('canvas'); ocv.width = ocv.height = CS + 2; const occ = new THREE.CanvasTexture(ocv); occ.minFilter = occ.magFilter = 1006; occ.generateMipmaps = false; occ.flipY = false;
     const lcv = document.createElement('canvas'); lcv.width = lcv.height = (CS + 2) * 2; const landT = new THREE.CanvasTexture(lcv); landT.minFilter = landT.magFilter = 1006; landT.generateMipmaps = false; landT.flipY = false;
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(CS, CS), groundMaterial(t, occ, landT, new THREE.Vector2(cx * CS - 1, cz * CS - 1)));
+    const mesh = new THREE.Mesh(chunkPlaneGeo, groundMaterial(t, occ, landT, new THREE.Vector2(cx * CS - 1, cz * CS - 1)));
     mesh.rotation.x = -Math.PI / 2; mesh.position.set(cx * CS + CS / 2, 0, cz * CS + CS / 2); root.add(mesh);
     mesh.userData.am = 'xfade'; if (boughtKeys.delete(k)) appear(mesh);   // v1.3: bought land fades in over its for-sale look
-    // faint grid lines over the chunk, shown while something is in your hand
-    const pts = [];
-    for (let i = 0; i <= CS; i++) { pts.push(cx * CS + i, 0.012, cz * CS, cx * CS + i, 0.012, cz * CS + CS, cx * CS, 0.012, cz * CS + i, cx * CS + CS, 0.012, cz * CS + i); }
-    const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    const grid = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({color: 0xffffff, transparent: true, opacity: 0.16, depthWrite: false}));
-    grid.visible = gridOn; root.add(grid);
+    // faint grid lines over the chunk, shown while something is in your hand (shared geometry & material)
+    const grid = new THREE.LineSegments(chunkGridGeo, chunkGridMat);
+    grid.position.set(cx * CS, 0, cz * CS); grid.visible = gridOn; root.add(grid);
     c = {g, t, occ, ocv, mesh, grid, keys: new Array(CS * CS).fill(''), dirty: false, deco: null, decoDirty: true, cx, cz, lcv, landT, landDirty: true, sig: mixSig(cx, cz), scan: true, lip: null, lipDirty: true}; chunkV.set(k, c); return c;
   }
   function dropChunk(k, c) {   // out of sight for good: everything this chunk owns in the scene goes
-    root.remove(c.mesh, c.grid); c.mesh.geometry.dispose(); c.mesh.material.dispose(); c.t.dispose(); c.occ.dispose(); c.landT.dispose(); anims.delete(c.mesh);
-    c.grid.geometry.dispose(); c.grid.material.dispose();
+    root.remove(c.mesh, c.grid); c.mesh.material.dispose(); c.t.dispose(); c.occ.dispose(); c.landT.dispose(); anims.delete(c.mesh);
     if (c.deco) { root.remove(c.deco); c.deco.geometry.dispose(); }
     if (c.lip) { root.remove(c.lip); c.lip.geometry.dispose(); }
+    if (c.lipData) { c.lipData = null; lipAllDirty = true; }
     const fv = featV.get(k); if (fv) { dropFeat(fv); featV.delete(k); } featWas.delete(k); featDirty.delete(k);
     for (const [cell, tr] of featTr) if (tr.k === k) { featTr.delete(cell); dropFeatObj(tr.obj); }
     for (const [cell, sp] of markSp) if (sp.userData.ck === k) { markSp.delete(cell); anims.delete(sp); unroot(sp); }
@@ -600,7 +604,8 @@ export function createView(canvas) {
     // worn grass: sides that touch a path, a bed or a building are trampled (drier, thinner)
     const WN = (dx, dz) => { const n = tileAt(curS, t.x + dx, t.z + dz); return !!(n && ((n.soil && !n.gr) || n.road || n.b)); };
     const worn = !soil && !road ? (WN(0, -1) ? 1 : 0) | (WN(1, 0) ? 2 : 0) | (WN(0, 1) ? 4 : 0) | (WN(-1, 0) ? 8 : 0) : 0;
-    const flags = (t.b ? 'b' : '') + (t.n ? 'n' : '') + (worn ? 'k' + worn : ''), key = (soil ? 's' + mask : (road ? 'r' + rm + '.' + rc + '.' + rg + '.' : 'g') + rim + (shS ? 'z' : '')) + (wet ? 'w' : '') + '|' + flags;
+    const slTier = soil && curS ? soilTier(curS.soilLv | 0).idx : 0;
+    const flags = (t.b ? 'b' : '') + (t.n ? 'n' : '') + (worn ? 'k' + worn : ''), key = (soil ? 's' + mask + (slTier ? 't' + slTier : '') : (road ? 'r' + rm + '.' + rc + '.' + rg + '.' : 'g') + rim + (shS ? 'z' : '')) + (wet ? 'w' : '') + '|' + flags;
     const lx = t.x - cx * CS, lz = t.z - cz * CS, i = lx * CS + lz; if (c.keys[i] === key) return;
     if (c.keys[i].split('|')[0].replace(/w$/, '') !== key.split('|')[0].replace(/w$/, '') || c.keys[i].split('|')[1] !== flags) {   // soil, a building, a tree or the rim changed
       c.decoDirty = true;   // and the chunks of the cells around it, whose tufts keep off soil
@@ -704,6 +709,54 @@ export function createView(canvas) {
         const py = t.z * 8 + y, X = t.x * 8 + x, mound = ((X + ((py >> 2) & 1) * 4) & 7) !== 7;
         const f = face ? 1 : [mound ? 1.42 : 1.12, mound ? 1.2 : 1.04, 0.82, 1.0][py & 3];
         r = (sm[0] + (r - sm[0]) * 0.35) * f * rim; g = (sm[1] + (g - sm[1]) * 0.35) * f * rim; b = (sm[2] + (b - sm[2]) * 0.35) * f * rim;
+        // 3D visual soil tiers (farm-wide s.soilLv): each tier has its own distinct surface texture pattern + palette
+        if (slTier > 0) {
+          const grain = ((hash(X * 3 + 11, py * 5 + 7) % 11) - 5) * 0.016;
+          let c0, mk = 1 + grain;
+          if (slTier === 1) {
+            // Tier 1 Dark Loam: fine double-raked narrow harrow furrows (every 2 px) with rich velvety contrast
+            const b1 = py & 1, clod = ((X + (py >> 1) * 3) & 3) === 0 ? 1.07 : 1.0;
+            c0 = b1 === 0 ? [116, 76, 46] : [72, 46, 28];
+            mk = clod + grain;
+          } else if (slTier === 2) {
+            // Tier 2 Rich Compost: wide, plump, soft organic compost beds (3-px rounded ridges + deep soft furrows, warm humus tones)
+            const b2 = py % 3;
+            const patch = ((hash((X >> 2) + 3, (py >> 2) + 5) & 3) - 1.5) * 0.04;
+            c0 = b2 === 0 ? [102, 68, 42] : b2 === 1 ? [82, 54, 34] : [58, 38, 25];
+            mk = 1 + patch + grain * 0.7;
+          } else if (slTier === 3) {
+            // Tier 3 Mineral Soil: crisp herringbone / chevron tilled volcanic loam with subtle slate-bronze sheen
+            const ch = ((X & 3) < 2 ? (X + py) : (py - X)) & 3;
+            c0 = ch === 0 ? [116, 94, 80] : ch === 1 ? [84, 72, 70] : ch === 2 ? [54, 48, 56] : [72, 62, 64];
+            mk = 1 + grain;
+          } else if (slTier === 4) {
+            // Tier 4 Golden Loam: royal palace garden bed — deep velvety amber-mahogany furrows + inlaid gilded inner border along the rim
+            const innerRim = ((mask & 1) && y === 1) || ((mask & 2) && x === 6) || ((mask & 4) && y === 6) || ((mask & 8) && x === 1);
+            if (innerRim) {
+              c0 = ((X + py) & 1) ? [226, 180, 74] : [184, 138, 48];   // inlaid gold-leaf inner trim
+              mk = 1;
+            } else {
+              const b4 = py & 3;
+              c0 = b4 === 0 ? [142, 102, 46] : b4 === 1 ? [108, 74, 34] : b4 === 2 ? [64, 42, 22] : [88, 60, 28];
+              mk = 1 + grain * 0.5;
+            }
+          } else {
+            // Tier 5 Starlight Soil: celestial obsidian-indigo velvet earth + inlaid moonstone inner border + delicate constellation glints
+            const innerRim = ((mask & 1) && y === 1) || ((mask & 2) && x === 6) || ((mask & 4) && y === 6) || ((mask & 8) && x === 1);
+            if (innerRim) {
+              c0 = ((X + py) & 1) ? [196, 226, 255] : [142, 166, 228];   // inlaid moonstone-silver inner trim
+              mk = 1;
+            } else {
+              const b5 = py & 1, stH = hash(X * 13 + 7, py * 17 + 11) % 127;
+              if (stH === 0) { c0 = [152, 174, 224]; mk = 1; }           // subtle pale moonlit glint
+              else if (stH === 1) { c0 = [176, 156, 198]; mk = 1; }      // subtle twilight-lavender glint
+              else { c0 = b5 === 0 ? [84, 78, 132] : [44, 38, 76]; mk = 1 + grain * 0.4; }
+            }
+          }
+          r = Math.max(0, Math.min(255, c0[0] * mk));
+          g = Math.max(0, Math.min(255, c0[1] * mk));
+          b = Math.max(0, Math.min(255, c0[2] * mk));
+        }
         if (wet) { r *= 0.74; g *= 0.8; b = b * 0.92 + 5; }   // wet earth: clearly darker and a little cooler
       }
       o[oi] = r; o[oi + 1] = g; o[oi + 2] = b; o[oi + 3] = 255;
@@ -744,9 +797,31 @@ export function createView(canvas) {
     const gr = mk(dry).map((c, i) => i ? c : RAMP[2].map(v => v / 255));
     return lipCol = [null, mk(dry), mk(wet), gr];
   }
+  let allLip = null, lipAllDirty = false;
+  function flushLips() {
+    if (!lipAllDirty) return; lipAllDirty = false;
+    if (allLip) { root.remove(allLip); allLip.geometry.dispose(); allLip = null; }
+    let vTot = 0, iTot = 0;
+    for (const c of chunkV.values()) if (!c.lip && c.lipData) { vTot += c.lipData.pos.length / 3; iTot += c.lipData.idx.length; }
+    if (!iTot) return;
+    const pos = new Float32Array(vTot * 3), col = new Float32Array(vTot * 3);
+    const idx = new (vTot > 65535 ? Uint32Array : Uint16Array)(iTot);
+    let vo = 0, io = 0;
+    for (const c of chunkV.values()) {
+      const d = !c.lip && c.lipData; if (!d) continue;
+      pos.set(d.pos, vo * 3); col.set(d.col, vo * 3);
+      for (let j = 0; j < d.idx.length; j++) idx[io++] = d.idx[j] + vo;
+      vo += d.pos.length / 3;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setIndex(new THREE.BufferAttribute(idx, 1));
+    if (!lipMat) lipMat = new THREE.MeshBasicMaterial({vertexColors: true, side: THREE.DoubleSide});
+    allLip = new THREE.Mesh(g, lipMat); allLip.frustumCulled = false; root.add(allLip);
+  }
   function buildLip(c) {
     c.lipDirty = false;
     if (c.lip) { root.remove(c.lip); c.lip.geometry.dispose(); c.lip = null; }
+    if (c.lipData) { c.lipData = null; lipAllDirty = true; }
     const x0 = c.cx * CS, z0 = c.cz * CS, M = CS + 2, nz = CS * 8, K = new Uint8Array(M * M);   // soil cells of the chunk and a 1-cell margin: 0 none, 1 dry, 2 wet
     let any = false;
     for (let i = 0; i < M; i++) for (let j = 0; j < M; j++) {
@@ -760,41 +835,106 @@ export function createView(canvas) {
     // top class: soil kind, or 3 for the grass blades that hang over the far edge (the same pixels the painted bed used)
     // No grass pixels on the edge any more (Binaya, 2026-11-29: "The green on the fields is still not gone"): the whole raised edge is earth.
     const topK = (sx, sz) => kAt(sx, sz) + 4 * (1 + hash(x0 * 8 + sx + 7, z0 * 8 + sz + 3) % 3);   // earth tops vary a little from pixel to pixel (k >> 2: 1..3), so the edge is not one flat colour
-    const COL = lipColors(), pos = [], col = [], idx = [], TONE = [1, 1.1, 1.22, 1.34], topRgb = k => COL[k & 3][0].map(v => Math.min(1, v * TONE[k >> 2]));
+    // Raised 3D bed model upgrades per soil tier: height, coping rail, and 3D corner posts/bollards/finials/crystals
+    const slTier = curS ? soilTier(curS.soilLv | 0).idx : 0;
+    const lipH = [LIP, LIP * 1.15, LIP * 1.4, LIP * 1.6, LIP * 1.75, LIP * 1.9][Math.min(5, slTier)];
+    const LIP_TOP = [null, [106, 70, 44], [156, 104, 58], [156, 164, 180], [238, 192, 76], [208, 224, 255]][Math.min(5, slTier)];
+    const LIP_BOT = [null, [86, 56, 36],  [114, 72, 40],  [104, 112, 128], [226, 218, 200], [58, 50, 96]][Math.min(5, slTier)];
+    const F_LIP = [1, 1, 0.78, 0.74, 0.94];
+    const mkFace = c => c ? F_LIP.map(f => c.map(v => Math.min(255, v * f) / 255)) : null;
+    const topColT = mkFace(LIP_TOP), botColT = mkFace(LIP_BOT);
+    const COL = lipColors(), pos = [], col = [], idx = [], TONE = [1, 0.93, 1.02, 1.11];
+    const baseCol = (k, f) => topColT ? topColT[f] : COL[k & 3][f];
+    const lowerCol = (k, f) => botColT ? botColT[f] : COL[k & 3][f];
+    const topRgb = k => baseCol(k, 0).map(v => Math.min(1, v * (topColT ? TONE[k >> 2] : [1, 1.1, 1.22, 1.34][k >> 2])));
     const quad = (a, b, cc, d, rgb) => { const n = pos.length / 3; pos.push(...a, ...b, ...cc, ...d); for (let q = 0; q < 4; q++) col.push(...rgb); idx.push(n, n + 1, n + 2, n, n + 2, n + 3); };
+    const box3 = (ax, ay, az, bx, by, bz, cT, cS) => {
+      quad([ax, by, az], [bx, by, az], [bx, by, bz], [ax, by, bz], cT[0]);
+      quad([ax, ay, az], [bx, ay, az], [bx, by, az], [ax, by, az], cS[1]);
+      quad([bx, ay, az], [bx, ay, bz], [bx, by, bz], [bx, by, az], cS[2]);
+      quad([ax, ay, bz], [bx, ay, bz], [bx, by, bz], [ax, by, bz], cS[3]);
+      quad([ax, ay, az], [ax, ay, bz], [ax, by, bz], [ax, by, az], cS[4]);
+    };
     // tops: a pixel with no raised pixel to its left or right is part of a vertical strip (runs along z); the rest run along x
     const vert = (sx, sz) => raised(sx, sz) && !raised(sx - 1, sz) && !raised(sx + 1, sz);
     for (let sz = 0; sz < nz; sz++) for (let sx = 0; sx < nz;) {
       if (!raised(sx, sz) || vert(sx, sz)) { sx++; continue; }
       const k = topK(sx, sz); let e = sx + 1; while (e < nz && raised(e, sz) && !vert(e, sz) && topK(e, sz) === k) e++;
       const ax = x0 + sx / 8, bx = x0 + e / 8, az = z0 + sz / 8, bz = z0 + (sz + 1) / 8;
-      quad([ax, LIP, az], [bx, LIP, az], [bx, LIP, bz], [ax, LIP, bz], topRgb(k)); sx = e;
+      quad([ax, lipH, az], [bx, lipH, az], [bx, lipH, bz], [ax, lipH, bz], topRgb(k)); sx = e;
     }
     for (let sx = 0; sx < nz; sx++) for (let sz = 0; sz < nz;) {
       if (!vert(sx, sz)) { sz++; continue; }
       const k = topK(sx, sz); let e = sz + 1; while (e < nz && vert(sx, e) && topK(sx, e) === k) e++;
       const ax = x0 + sx / 8, bx = x0 + (sx + 1) / 8, az = z0 + sz / 8, bz = z0 + e / 8;
-      quad([ax, LIP, az], [bx, LIP, az], [bx, LIP, bz], [ax, LIP, bz], topRgb(k)); sz = e;
+      quad([ax, lipH, az], [bx, lipH, az], [bx, lipH, bz], [ax, lipH, bz], topRgb(k)); sz = e;
     }
+    const splitY = slTier >= 3 ? lipH * 0.58 : 0;   // tiers 3-5 have a two-tone base wall + top coping rail
     [[0, -1], [1, 0], [0, 1], [-1, 0]].forEach(([dx, dz], d) => {   // sides: N, E, S, W; runs of one kind along the edge
       const alongX = dz !== 0, face = (sx, sz) => sx >= 0 && sz >= 0 && sx < nz && sz < nz && raised(sx, sz) && !raised(sx + dx, sz + dz) ? kAt(sx, sz) : 0;
       for (let a = 0; a < nz; a++) for (let b = 0; b < nz;) {
         const sx = alongX ? b : a, sz = alongX ? a : b, k = face(sx, sz); if (!k) { b++; continue; }
         let e = b + 1; while (e < nz && face(alongX ? e : a, alongX ? a : e) === k) e++;
-        const rgb = COL[k][d + 1];
-        if (alongX) { const z = z0 + (dz > 0 ? sz + 1 : sz) / 8, p = x0 + b / 8, q = x0 + e / 8; quad([p, 0, z], [q, 0, z], [q, LIP, z], [p, LIP, z], rgb); }
-        else { const x = x0 + (dx > 0 ? sx + 1 : sx) / 8, p = z0 + b / 8, q = z0 + e / 8; quad([x, 0, p], [x, 0, q], [x, LIP, q], [x, LIP, p], rgb); }
+        const rgbTop = baseCol(k, d + 1), rgbBot = lowerCol(k, d + 1);
+        if (splitY > 0) {
+          if (alongX) { const z = z0 + (dz > 0 ? sz + 1 : sz) / 8, p = x0 + b / 8, q = x0 + e / 8; quad([p, 0, z], [q, 0, z], [q, splitY, z], [p, splitY, z], rgbBot); quad([p, splitY, z], [q, splitY, z], [q, lipH, z], [p, lipH, z], rgbTop); }
+          else { const x = x0 + (dx > 0 ? sx + 1 : sx) / 8, p = z0 + b / 8, q = z0 + e / 8; quad([x, 0, p], [x, 0, q], [x, splitY, q], [x, splitY, p], rgbBot); quad([x, splitY, p], [x, splitY, q], [x, lipH, q], [x, lipH, p], rgbTop); }
+        } else {
+          if (alongX) { const z = z0 + (dz > 0 ? sz + 1 : sz) / 8, p = x0 + b / 8, q = x0 + e / 8; quad([p, 0, z], [q, 0, z], [q, lipH, z], [p, lipH, z], rgbTop); }
+          else { const x = x0 + (dx > 0 ? sx + 1 : sx) / 8, p = z0 + b / 8, q = z0 + e / 8; quad([x, 0, p], [x, 0, q], [x, lipH, q], [x, lipH, p], rgbTop); }
+        }
         b = e;
       }
     });
+    // 3D corner & edge architectural pieces for tiers 2..5: cedar posts -> stone bollards -> royal marble-and-gold columns & studs -> starlight crystal obelisks & gold inlays
+    if (slTier >= 2) {
+      const capCol = mkFace([null, null, [196, 138, 78], [186, 194, 210], [255, 224, 102], [182, 244, 255]][Math.min(5, slTier)]);
+      const goldCol = mkFace([242, 196, 78]);
+      for (let sz = 0; sz < nz; sz++) for (let sx = 0; sx < nz; sx++) {
+        if (!raised(sx, sz)) continue;
+        const empX = !kAt(sx - 1, sz) || !kAt(sx + 1, sz), empZ = !kAt(sx, sz - 1) || !kAt(sx, sz + 1);
+        const cx = x0 + (sx + 0.5) / 8, cz = z0 + (sz + 0.5) / 8;
+        if (empX && empZ) {
+          if (slTier === 2) {
+            box3(cx - 0.095, 0, cz - 0.095, cx + 0.095, LIP * 2.3, cz + 0.095, capCol, botColT);
+          } else if (slTier === 3) {
+            box3(cx - 0.105, 0, cz - 0.105, cx + 0.105, LIP * 2.1, cz + 0.105, topColT, botColT);
+            box3(cx - 0.125, LIP * 2.1, cz - 0.125, cx + 0.125, LIP * 2.7, cz + 0.125, capCol, topColT);
+          } else if (slTier === 4) {
+            // Royal marble column + wide gold capital + crowned golden finial
+            box3(cx - 0.11, 0, cz - 0.11, cx + 0.11, LIP * 2.3, cz + 0.11, botColT, botColT);
+            box3(cx - 0.14, LIP * 2.3, cz - 0.14, cx + 0.14, LIP * 2.85, cz + 0.14, capCol, topColT);
+            box3(cx - 0.08, LIP * 2.85, cz - 0.08, cx + 0.08, LIP * 3.55, cz + 0.08, capCol, capCol);
+          } else {
+            // Celestial obelisk: obsidian plinth + gold collar + tall glowing cyan-white crystal spire
+            box3(cx - 0.12, 0, cz - 0.12, cx + 0.12, LIP * 2.1, cz + 0.12, botColT, botColT);
+            box3(cx - 0.135, LIP * 2.1, cz - 0.135, cx + 0.135, LIP * 2.55, cz + 0.135, goldCol, goldCol);
+            box3(cx - 0.085, LIP * 2.55, cz - 0.085, cx + 0.085, LIP * 3.6, cz + 0.085, capCol, topColT);
+            box3(cx - 0.045, LIP * 3.6, cz - 0.045, cx + 0.045, LIP * 4.5, cz + 0.045, capCol, capCol);
+          }
+        } else if (slTier >= 4 && ((empZ && ((x0 * 8 + sx) & 7) === 0) || (empX && ((z0 * 8 + sz) & 7) === 0))) {
+          // Intermediate ornamental studs along the straight rims for Lv 15 (gold studs) and Lv 20 (gold + starlight gem inlays)
+          if (slTier === 4) {
+            box3(cx - 0.065, lipH, cz - 0.065, cx + 0.065, lipH + LIP * 0.55, cz + 0.065, capCol, topColT);
+          } else {
+            box3(cx - 0.075, lipH, cz - 0.075, cx + 0.075, lipH + LIP * 0.4, cz + 0.075, goldCol, goldCol);
+            box3(cx - 0.045, lipH + LIP * 0.4, cz - 0.045, cx + 0.045, lipH + LIP * 0.85, cz + 0.045, capCol, capCol);
+          }
+        }
+      }
+    }
     if (!idx.length) return;
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeBoundingSphere();
-    if (!lipMat) lipMat = new THREE.MeshBasicMaterial({vertexColors: true, side: THREE.DoubleSide});
-    c.lip = new THREE.Mesh(g, lipMat); root.add(c.lip);
+    c.lipData = {pos: new Float32Array(pos), col: new Float32Array(col), idx};
+    if (landAnims.some(a => a.c === c)) {
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(c.lipData.pos.slice(), 3)); g.setAttribute('color', new THREE.BufferAttribute(c.lipData.col, 3)); g.setIndex(idx); g.computeBoundingSphere();
+      if (!lipMat) lipMat = new THREE.MeshBasicMaterial({vertexColors: true, side: THREE.DoubleSide});
+      c.lip = new THREE.Mesh(g, lipMat); root.add(c.lip);
+    } else lipAllDirty = true;
   }
   function flushGround() {
     for (const c of chunkV.values()) if (c.scan) { c.scan = false; scanChunk(c); }
     for (const c of chunkV.values()) if (c.dirty || c.landDirty || c.decoDirty || c.lipDirty) finishChunk(c);
+    flushLips();
   }
   function markCell(x, z) {   // a cell changed: the chunks within 2 cells of it may draw it differently (edges, rims, tufts)
     for (let dx = -2; dx <= 2; dx += 2) for (let dz = -2; dz <= 2; dz += 2) { const c = chunkV.get(Math.floor((x + dx) / CS) + ',' + Math.floor((z + dz) / CS)); if (c) c.scan = true; }
@@ -1023,18 +1163,59 @@ export function createView(canvas) {
     x.fillStyle = g; x.fillRect(0, 0, 64, 64); return featShTex = new THREE.CanvasTexture(c);
   }
   let featShMat = null;
-  function featShadows(list) {   // list: [{k, stage, x, z}]; null when there is nothing to shade
-    const pos = [], uv = [], idx = [], ctr = [];   // ctr: [centre x, centre z, radius, cell x, cell z] per shadow, for the land-rise pop-in
+  let allFeatSh = null, featShDirty = false;
+  function featShadowList(list) {   // flat [cx, cz, r, fx, fz, ...] per tree/rock shadow
+    const ctr = [];
     for (const f of list) {
       const r = (FEAT_SH[f.k + f.stage] || 0) / 2; if (!r) continue;
-      const [jx, jz] = featJit(f.x, f.z), m = f.k === 'tree' ? 1 : 0.5, cx = f.x + m + jx, cz = f.z + m + jz, n = pos.length / 3;   // a tree stands on the middle of its 2x2 window (f.x, f.z = its north-west cell)
-      ctr.push(cx, cz, r, f.x, f.z);
-      pos.push(cx - r, 0.012, cz - r, cx + r, 0.012, cz - r, cx + r, 0.012, cz + r, cx - r, 0.012, cz + r); uv.push(0, 0, 1, 0, 1, 1, 0, 1);
-      idx.push(n, n + 2, n + 1, n, n + 3, n + 2);
+      const [jx, jz] = featJit(f.x, f.z), m = f.k === 'tree' ? 1 : 0.5;
+      ctr.push(f.x + m + jx, f.z + m + jz, r, f.x, f.z);
     }
-    if (!idx.length) return null;
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+    return ctr;
+  }
+  function featShadows(list) {   // individual chunk mesh only during land-rise pop-in
+    const ctr = featShadowList(list); if (!ctr.length) return null;
+    const n = ctr.length / 5, pos = new Float32Array(n * 12), uv = new Float32Array(n * 8);
+    const idx = new (n * 4 > 65535 ? Uint32Array : Uint16Array)(n * 6);
+    for (let k = 0; k < n; k++) {
+      const cx = ctr[k * 5], cz = ctr[k * 5 + 1], r = ctr[k * 5 + 2], v = k * 4, p3 = v * 3, p2 = v * 2, ii = k * 6;
+      pos[p3] = cx - r; pos[p3 + 1] = 0.012; pos[p3 + 2] = cz - r;
+      pos[p3 + 3] = cx + r; pos[p3 + 4] = 0.012; pos[p3 + 5] = cz - r;
+      pos[p3 + 6] = cx + r; pos[p3 + 7] = 0.012; pos[p3 + 8] = cz + r;
+      pos[p3 + 9] = cx - r; pos[p3 + 10] = 0.012; pos[p3 + 11] = cz + r;
+      uv[p2] = 0; uv[p2 + 1] = 0; uv[p2 + 2] = 1; uv[p2 + 3] = 0; uv[p2 + 4] = 1; uv[p2 + 5] = 1; uv[p2 + 6] = 0; uv[p2 + 7] = 1;
+      idx[ii] = v; idx[ii + 1] = v + 2; idx[ii + 2] = v + 1; idx[ii + 3] = v; idx[ii + 4] = v + 3; idx[ii + 5] = v + 2;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(new THREE.BufferAttribute(idx, 1));
     const m = new THREE.Mesh(g, featShMat || (featShMat = new THREE.MeshBasicMaterial({map: featShadowTex(), transparent: true, depthWrite: false}))); m.renderOrder = 1; m.userData.ctr = ctr; return m;
+  }
+  function flushFeatShadows() {
+    if (!featShDirty) return; featShDirty = false;
+    if (allFeatSh) { root.remove(allFeatSh); allFeatSh.geometry.dispose(); allFeatSh = null; }
+    let total = 0;
+    for (const [k, v] of featV) if (!v.sh && v.shCtr && v.shCtr.length && !landGrow.has(k)) total += v.shCtr.length / 5;
+    if (!total) return;
+    const pos = new Float32Array(total * 12), uv = new Float32Array(total * 8);
+    const idx = new (total * 4 > 65535 ? Uint32Array : Uint16Array)(total * 6);
+    let q = 0;
+    for (const [k, v] of featV) {
+      if (v.sh || !v.shCtr || !v.shCtr.length || landGrow.has(k)) continue;
+      const ctr = v.shCtr;
+      for (let j = 0; j < ctr.length; j += 5, q++) {
+        const cx = ctr[j], cz = ctr[j + 1], r = ctr[j + 2], vi = q * 4, p3 = vi * 3, p2 = vi * 2, ii = q * 6;
+        pos[p3] = cx - r; pos[p3 + 1] = 0.012; pos[p3 + 2] = cz - r;
+        pos[p3 + 3] = cx + r; pos[p3 + 4] = 0.012; pos[p3 + 5] = cz - r;
+        pos[p3 + 6] = cx + r; pos[p3 + 7] = 0.012; pos[p3 + 8] = cz + r;
+        pos[p3 + 9] = cx - r; pos[p3 + 10] = 0.012; pos[p3 + 11] = cz + r;
+        uv[p2] = 0; uv[p2 + 1] = 0; uv[p2 + 2] = 1; uv[p2 + 3] = 0; uv[p2 + 4] = 1; uv[p2 + 5] = 1; uv[p2 + 6] = 0; uv[p2 + 7] = 1;
+        idx[ii] = vi; idx[ii + 1] = vi + 2; idx[ii + 2] = vi + 1; idx[ii + 3] = vi; idx[ii + 4] = vi + 3; idx[ii + 5] = vi + 2;
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(new THREE.BufferAttribute(idx, 1));
+    allFeatSh = new THREE.Mesh(g, featShMat || (featShMat = new THREE.MeshBasicMaterial({map: featShadowTex(), transparent: true, depthWrite: false})));
+    allFeatSh.renderOrder = 1; allFeatSh.frustumCulled = false; root.add(allFeatSh);
   }
   function featObj(f) {   // one feature on its own while it changes: a sprite drawn like its card (a rock or a flower: its own small mesh)
     if (!f.art) return null;
@@ -1093,7 +1274,9 @@ export function createView(canvas) {
             else cards.push({art: a, x: t.x + 0.5, z: t.z + 0.55, sway: t.n.k === 'flower' ? 1.4 : t.n.k === 'bush' ? 0.7 : 0, flip: hash(t.x, t.z) & 1});
           }
           v.cards = cardMesh(cards, solids); if (v.cards) { root.add(v.cards); stampGrow(v.cards.geometry, cx, cz); }
-          v.sh = featShadows(tiles.filter(t => t.n.k === 'tree' || t.n.k === 'rock').map(t => ({k: t.n.k, stage: featStage(t.n), x: t.x, z: t.z}))); if (v.sh) root.add(v.sh);
+          const shList = tiles.filter(t => t.n.k === 'tree' || t.n.k === 'rock').map(t => ({k: t.n.k, stage: featStage(t.n), x: t.x, z: t.z}));
+          if (landGrow.has(k)) { v.sh = featShadows(shList); if (v.sh) root.add(v.sh); }
+          else { v.shCtr = featShadowList(shList); featShDirty = true; }
         }
       }
       // marked trees and rocks wear the tool that will work them; a mark pops on and off
@@ -1107,9 +1290,11 @@ export function createView(canvas) {
       for (const [c, sp] of markSp) if (sp.userData.ck === k && !marked.has(c)) { markSp.delete(c); vanish(sp, () => unroot(sp)); }
     }
     for (const o of done) dropFeatObj(o);
+    flushFeatShadows();
   }
   function dropFeat(v) {
     if (v.sh) { root.remove(v.sh); v.sh.geometry.dispose(); }
+    if (v.shCtr && v.shCtr.length) featShDirty = true;
     if (v.cards) { root.remove(v.cards); v.cards.geometry.dispose(); }
   }
   function stepMarks(now) {
@@ -1176,20 +1361,21 @@ export function createView(canvas) {
   // land for sale next to yours: a small plus badge on the edge the chunk shares with your land (the readable layer: screen space at the UI
   // pixel size, pinned to the middle of that edge, hidden off screen, behind the camera and when the camera is so far that badges would crowd).
   // The one aimed at lights up and its chunk shows as faded grass. The price is the page's hover tip (main.js); buying is main.js too.
-  let saleKey = '', saleGrass = null, saleQ = '', plusShown = true;
+  let saleKey = '', saleGrass = null, saleMat = null, saleQ = '', plusShown = true;
   const saleV = [], plusP = new THREE.Vector3(), SIDES = [[-1, 0], [1, 0], [0, -1], [0, 1]], sTan = Math.tan(camera.fov * Math.PI / 360);   // sTan: half the view height at depth 1 (also used by the pet pins)
   function syncSale(s) {
     const ks = ownedKeys(s), q = place + ks.length + ':' + ks[ks.length - 1] + ':' + isUnlocked(s, 'build:land'); if (q === saleQ) return; saleQ = q;
     const list = place === 'gh' ? ghBuyable(s) : buyableChunks(s), k = list.map(([cx, cz]) => cx + ',' + cz).join(';');
     if (k === saleKey) return; saleKey = k;
-    for (const o of saleV.splice(0)) { if (o.sd === o.first) { root.remove(o.mesh); o.mesh.geometry.dispose(); o.mesh.material.dispose(); } unroot(o.sp); }
+    for (const o of saleV.splice(0)) { if (o.sd === o.first) root.remove(o.mesh); unroot(o.sp); }
     if (!saleGrass) {
       const cv = document.createElement('canvas'); cv.width = cv.height = CS * 8; const g = cv.getContext('2d'); g.imageSmoothingEnabled = false;
       for (let x = 0; x < CS; x++) for (let z = 0; z < CS; z++) g.drawImage(E(), (hash(x, z) % 4) * 8, 0, 8, 8, x * 8, z * 8, 8, 8);
       saleGrass = aa(new THREE.CanvasTexture(cv));
+      saleMat = aaMat(new THREE.MeshBasicMaterial({map: saleGrass, transparent: true, opacity: 0.45, depthWrite: false}));
     }
     for (const [cx, cz] of list) {
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(CS, CS), aaMat(new THREE.MeshBasicMaterial({map: saleGrass, transparent: true, opacity: 0.45, depthWrite: false})));
+      const mesh = new THREE.Mesh(chunkPlaneGeo, saleMat);
       mesh.rotation.x = -Math.PI / 2; mesh.position.set(cx * CS + CS / 2, -0.002, cz * CS + CS / 2); mesh.visible = false; root.add(mesh);
       // Binaya 2026-11-29: a plus on EVERY edge where your land meets this plot (a corner plot gets two), all buying the same plot
       const sides = SIDES.map((d, i) => i).filter(i => ownsHere(s, cx + SIDES[i][0], cz + SIDES[i][1])), first = sides[0] ?? 0;
@@ -1227,7 +1413,7 @@ export function createView(canvas) {
   const PLUS_FADE = [1.05, 1.45];   // camera distance / focus distance: full below the first, gone past the second
   // per frame: which plus badges show (a few at most, no allocations). Far camera: when a chunk edge is shorter than 3 badges they are dropped, never shrunk (Rule 1).
   function stepPlus() {
-    const w = canvas.clientWidth, h = canvas.clientHeight; if (!saleV.length || !w || !h) return;
+    const w = cvW || canvas.clientWidth, h = cvH || canvas.clientHeight; if (!saleV.length || !w || !h) return;
     camera.updateMatrixWorld();
     const room = plusShown && CS / perPx() >= 30 * SCR.px.value / renderer.getPixelRatio();   // css px: a badge is 10 UI px wide
     for (const o of saleV) {
@@ -2811,13 +2997,80 @@ vec4 cropFx() {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
     orchShMesh = new THREE.Mesh(g, featShMat || (featShMat = new THREE.MeshBasicMaterial({map: featShadowTex(), transparent: true, depthWrite: false}))); orchShMesh.renderOrder = 1; orchShMesh.position.set(-bx * 0.3, 0, -bz * 0.3); root.add(orchShMesh);
   }
+  // Batched billboard meshes for plain settled crops (one mesh per sheet: crops8, crops8t, orchard16).
+  // Each sheet is copied once onto a 4-px-padded canvas so aaTex() linear filtering and mipmaps never bleed adjacent rows/cols.
+  // Mutated/graded crops and newly-planted popping crops keep their individual Sprite in cropSp.
+  const CROP_PAD = 4;
+  function paddedCropSheet(sheet, rw, rh) {
+    const key = sheet + '_pad';
+    if (imgs[key]) return key;
+    const src = imgs[sheet], cols = Math.floor(src.width / rw), rows = Math.floor(src.height / rh);
+    const sw = rw + CROP_PAD * 2, sh = rh + CROP_PAD * 2;
+    const c = document.createElement('canvas'); c.width = cols * sw; c.height = rows * sh;
+    const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
+    for (let r = 0; r < rows; r++) for (let col = 0; col < cols; col++) {
+      g.drawImage(src, col * rw, r * rh, rw, rh, col * sw + CROP_PAD, r * sh + CROP_PAD, rw, rh);
+    }
+    imgs[key] = c;
+    return key;
+  }
+  const cropBatches = new Map();   // sheet -> {mesh, sig, items}
+  function flushCropBatches(bx, bz) {
+    for (const [sheet, b] of cropBatches) {
+      if (b.sig !== b.nextSig) {
+        b.sig = b.nextSig;
+        if (b.mesh) { root.remove(b.mesh); b.mesh.geometry.dispose(); b.mesh = null; }
+        const list = b.items, n = list.length;
+        if (n) {
+          const padKey = paddedCropSheet(sheet, list[0].rw, list[0].rh);
+          const W = imgs[padKey].width, H = imgs[padKey].height;
+          const pos = new Float32Array(n * 12), cor = new Float32Array(n * 8), uv = new Float32Array(n * 8);
+          const sw = new Float32Array(n * 4), vc = new Float32Array(n * 16), gr = new Float32Array(n * 12);
+          const idx = new (n * 4 > 65535 ? Uint32Array : Uint16Array)(n * 6);
+          for (let k = 0; k < n; k++) {
+            const it = list[k], rw = it.rw, rh = it.rh, hw = rw * 0.5 * PX, vh = rh * PX;
+            const rx = it.col * (rw + CROP_PAD * 2) + CROP_PAD, ry = it.row * (rh + CROP_PAD * 2) + CROP_PAD;
+            const u0 = rx / W, u1 = (rx + rw) / W, v1 = 1 - ry / H, v0 = 1 - (ry + rh) / H;
+            const v = k * 4, p3 = v * 3, p2 = v * 2, p4 = v * 4, ii = k * 6;
+            pos[p3] = pos[p3 + 3] = pos[p3 + 6] = pos[p3 + 9] = it.x;
+            pos[p3 + 2] = pos[p3 + 5] = pos[p3 + 8] = pos[p3 + 11] = it.z;
+            cor[p2] = -hw; cor[p2 + 1] = 0; cor[p2 + 2] = hw; cor[p2 + 3] = 0;
+            cor[p2 + 4] = hw; cor[p2 + 5] = vh; cor[p2 + 6] = -hw; cor[p2 + 7] = vh;
+            uv[p2] = u0; uv[p2 + 1] = v0; uv[p2 + 2] = u1; uv[p2 + 3] = v0;
+            uv[p2 + 4] = u1; uv[p2 + 5] = v1; uv[p2 + 6] = u0; uv[p2 + 7] = v1;
+            sw[v] = sw[v + 1] = sw[v + 2] = sw[v + 3] = 0.85;
+            vc[p4] = vc[p4 + 1] = vc[p4 + 2] = vc[p4 + 4] = vc[p4 + 5] = vc[p4 + 6] = vc[p4 + 8] = vc[p4 + 9] = vc[p4 + 10] = vc[p4 + 12] = vc[p4 + 13] = vc[p4 + 14] = 1;
+            idx[ii] = v; idx[ii + 1] = v + 1; idx[ii + 2] = v + 2; idx[ii + 3] = v; idx[ii + 4] = v + 2; idx[ii + 5] = v + 3;
+          }
+          const g = new THREE.BufferGeometry();
+          g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+          g.setAttribute('corner', new THREE.BufferAttribute(cor, 2));
+          g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+          g.setAttribute('sway', new THREE.BufferAttribute(sw, 1));
+          g.setAttribute('vc', new THREE.BufferAttribute(vc, 4));
+          g.setAttribute('grow', new THREE.BufferAttribute(gr, 3));
+          g.setIndex(new THREE.BufferAttribute(idx, 1));
+          b.mesh = new THREE.Mesh(g, decoMaterial(padKey));
+          b.mesh.frustumCulled = false;
+          root.add(b.mesh);
+        }
+      }
+      if (b.mesh) b.mesh.position.set(-bx * 0.3, 0, -bz * 0.3);
+    }
+  }
+  const tileSeen = new Set();
+  let lastTileBx = 99, lastTileBz = 99;
   function syncTiles(s, now) {
     orchShL.length = 0;
-    const seen = new Set(), yr = view.yaw * Math.PI / 180, bx = -Math.sin(yr), bz = -Math.cos(yr);   // bx, bz: the camera's real forward on the ground (continuous, no quarter-turn steps)
+    tileSeen.clear();
+    for (const b of cropBatches.values()) { b.items.length = 0; b.nextSig = 0; }
+    const yr = view.yaw * Math.PI / 180, bx = -Math.sin(yr), bz = -Math.cos(yr);   // bx, bz: the camera's real forward on the ground (continuous, no quarter-turn steps)
+    const camMoved = Math.abs(bx - lastTileBx) > 1e-5 || Math.abs(bz - lastTileBz) > 1e-5;
+    lastTileBx = bx; lastTileBz = bz;
     camUp.setFromMatrixColumn(camera.matrixWorld, 1);
     cropFxT.value = calmMQ.matches ? 2.5 : now / 1000; cropFxNight.value = nightK;   // the view clock (virtual in tests), never the wall clock; reduced motion: the effects stand still
     for (const t of wantPlots(s)) {
-      const i = t.x * 1000 + t.z, c = t.crop; seen.add(i);
+      const i = t.x * 1000 + t.z, c = t.crop; tileSeen.add(i);
       const was = tileWas.get(i), wet = !!(c && c.wet > 0), cx = t.x + 1 - bx * 0.3, cz = t.z + 1 - bz * 0.3;
       if (was) {
         if (!was.id && c) { burst(cx, 0.05, cz, DIRT, 10, {up: 1.5, spread: 1.3}); popT.set(i, now); }
@@ -2825,27 +3078,44 @@ vec4 cropFx() {
           if (was.ripe) burst(cx, 0.35, cz, [...LEAF, artColor(produceArt(cropById[was.id])), '#fff3b0'], 16, {up: 2.4, spread: 1.4});
           else burst(cx, 0.05, cz, DIRT, 8, {up: 1.2, spread: 1.2});
         } else if (c && !was.wet && wet) burst(cx, 0.15, cz, SPLASH, 12, {up: 1.5, spread: 1.5, life: 0.45});   // the whole bed gets wet
-      }
-      tileWas.set(i, {id: c ? c.id : null, ripe: !!(c && c.g >= 1), wet});
+        was.id = c ? c.id : null; was.ripe = !!(c && c.g >= 1); was.wet = wet;
+      } else tileWas.set(i, {id: c ? c.id : null, ripe: !!(c && c.g >= 1), wet});
       let sp = cropSp.get(i), sg = signSp.get(i);
       if (c) {
         const crop = cropById[c.id], orch = !!crop.orchard, ripe = c.g >= 1 && (!orch || c.f >= 1);   // an orchard plant is ripe when its fruit is
-        const ost = ripe ? 3 : c.g >= 1 ? 2 : c.g < 0.4 ? 0 : 1;
-        const art = cropStage(crop, orch ? ost : ripe ? 3 : c.g < 0.2 ? 0 : c.g < 0.55 ? 1 : 2);   // orchard: sapling, young, mature (blossoms), fruiting
-        if (orch) orchShL.push(t.x + 1, t.z + 1, ORCH_SH[ost]);   // under the trunk, the middle of the 2x2 plot
-        if (!sp) { sp = makeSprite(art, undefined, false, PX, true); root.add(sp); cropSp.set(i, sp); }
-        swapArt(sp, art); cropFxApply(sp, c, i, cx, cz); show(sp, true, false);   // v1.3: a new stage pops (planting pops below)
-        sp.position.set(cx, 0, cz);
-        // a new crop pops up out of the soil; every stage, ripe ones too, leans smoothly in the shared wind (sprite shader), rooted, never hops
-        const pt = popT.get(i), k = pt === undefined ? 1 : Math.min(1, (now - pt) / 280);   // under 0.3 s, ends at exactly scale 1
-        if (k >= 1 && pt !== undefined) popT.delete(i);
-        const f = k < 1 ? 0.3 + 0.7 * k + 0.3 * Math.sin(k * Math.PI) : 1;
-        sp.scale.set(sp.userData.w * f, sp.userData.h * f, 1);
-      } else if (sp) show(sp, false);   // picked or cleared: shrinks away
+        const stg = orch ? (ripe ? 3 : c.g >= 1 ? 2 : c.g < 0.4 ? 0 : 1) : (ripe ? 3 : c.g < 0.2 ? 0 : c.g < 0.55 ? 1 : 2);
+        if (orch) orchShL.push(t.x + 1, t.z + 1, ORCH_SH[stg]);   // under the trunk, the middle of the 2x2 plot
+        const ms = c.m, q = Math.min(3, c.q | 0), mLen = ms ? ms.length : 0;
+        const pt = popT.get(i);
+        const popping = pt !== undefined && now - pt < 280;
+        if (pt !== undefined && !popping) popT.delete(i);
+        const needSprite = q > 0 || mLen > 0 || popping;
+        if (!needSprite) {
+          if (sp) { cropSp.delete(i); anims.delete(sp); root.remove(sp); sp.material.dispose(); const pm = sp.userData.plainMat; if (pm && pm !== sp.material) pm.dispose(); }
+          const art = cropStage(crop, stg), sheet = art[0], rw = art[1], rh = cellH(sheet, rw);
+          let b = cropBatches.get(sheet);
+          if (!b) { b = {mesh: null, sig: -1, nextSig: 0, items: []}; cropBatches.set(sheet, b); }
+          b.items.push({x: t.x + 1, z: t.z + 1, col: art[2], row: art[3], rw, rh});
+          b.nextSig = (((b.nextSig * 31) ^ (i + 1)) * 31 + art[2] * 97 + art[3] * 13 + b.items.length) | 0;
+        } else {
+          if (!sp) { sp = makeSprite(cropStage(crop, stg), undefined, false, PX, true); root.add(sp); cropSp.set(i, sp); }
+          const u = sp.userData, cSig = c.id + ':' + stg;
+          if (u.cSig !== cSig) { u.cSig = cSig; swapArt(sp, cropStage(crop, stg)); u.fxSig = ''; }
+          const fxSig = q + ':' + mLen + (mLen ? ':' + ms[0] + (mLen > 1 ? ms[mLen - 1] : '') : '');
+          if (u.fxSig !== fxSig) { u.fxSig = fxSig; cropFxApply(sp, c, i, cx, cz); }
+          if (!sp.visible || u.amFade) show(sp, true, false);
+          if (camMoved || u.px !== cx || u.pz !== cz) { u.px = cx; u.pz = cz; sp.position.set(cx, 0, cz); }
+          if (popping) {
+            const k = Math.min(1, (now - pt) / 280), f = 0.3 + 0.7 * k + 0.3 * Math.sin(k * Math.PI);
+            sp.scale.set(u.w * f, u.h * f, 1); u.popDone = false;
+          } else if (!u.popDone) { sp.scale.set(u.w, u.h, 1); u.popDone = true; }
+        }
+      } else if (sp) { show(sp, false); sp.userData.amFade = true; }   // picked or cleared: shrinks away
       if (!c && t.sign) {
-        const art = produceArt(cropById[t.sign]);
-        if (!sg) { sg = makeSprite(art); sg.material.opacity = 0.4; sg.material.depthWrite = false; sg.visible = false; root.add(sg); signSp.set(i, sg); }
-        swapArt(sg, art); show(sg, true); sg.position.set(cx, 0, cz);
+        if (!sg) { sg = makeSprite(produceArt(cropById[t.sign])); sg.material.opacity = 0.4; sg.material.depthWrite = false; sg.visible = false; root.add(sg); signSp.set(i, sg); }
+        if (sg.userData.sSig !== t.sign) { sg.userData.sSig = t.sign; swapArt(sg, produceArt(cropById[t.sign])); }
+        show(sg, true);
+        if (camMoved || sg.userData.px !== cx || sg.userData.pz !== cz) { sg.userData.px = cx; sg.userData.pz = cz; sg.position.set(cx, 0, cz); }
       } else if (sg) show(sg, false);
       let dp = dropSp.get(i);
       const dry = c && c.g < 1 && c.wet <= 0 && !cropById[c.id].orchard && t.x < GH_X;   // an orchard plant never needs water
@@ -2854,53 +3124,57 @@ vec4 cropFx() {
         show(dp, !!dry);
         if (dry) { dp.position.set(cx - bz * 0.28, 0, cz + bx * 0.28).addScaledVector(camUp, 0.5 + Math.sin(now / 250 + i) * 0.04); dp.material.opacity = 0.7 + 0.3 * Math.sin(now / 400 + i); }
       }
-      let np = needSp.get(i); const lack = c ? needLack(curS, t) : null;   // shade or bloom missing: the plant waits
+      let np = needSp.get(i); const lack = c && c.g < 1 && cropById[c.id].need ? needLack(curS, t) : null;   // shade or bloom missing: the plant waits
       if (lack && !np) { np = makeSprite(STATUS[lack], undefined, true, UI); np.material.transparent = true; np.visible = false; root.add(np); needSp.set(i, np); }
       if (np) {
-        if (lack) swapArt(np, STATUS[lack]);
+        if (lack && np.userData.nSig !== lack) { np.userData.nSig = lack; swapArt(np, STATUS[lack]); }
         show(np, !!lack);
         if (lack) { np.position.set(cx, 0, cz).addScaledVector(camUp, 0.5 + Math.sin(now / 350 + i) * 0.03); np.material.opacity = 0.75 + 0.25 * Math.sin(now / 500 + i); }
       }
       let gp = gemSp.get(i); const gem = c && c.g >= 1 && c.q > 0;
       if (gem && !gp) { gp = makeSprite(STATUS.gem[c.q], undefined, true, UI); gp.material.transparent = true; gp.visible = false; root.add(gp); gemSp.set(i, gp); }
       if (gp) {
-        if (gem) swapArt(gp, STATUS.gem[c.q]);
+        if (gem && gp.userData.gSig !== c.q) { gp.userData.gSig = c.q; swapArt(gp, STATUS.gem[c.q]); }
         show(gp, !!gem);
         if (gem) gp.position.set(cx + bz * 0.28, 0, cz - bx * 0.28).addScaledVector(camUp, 0.5 + Math.sin(now / 300 + i) * 0.03);
       }
     }
     // a plot that went back to grass (or a new save) leaves nothing behind
-    for (const m of [cropSp, signSp, dropSp, gemSp, needSp]) for (const [i, sp] of m) if (!seen.has(i)) {
+    for (const m of [cropSp, signSp, dropSp, gemSp, needSp]) for (const [i, sp] of m) if (!tileSeen.has(i)) {
       if (!want.has(Math.floor(sp.position.x / CS) + ',' + Math.floor(sp.position.z / CS))) {   // out of sight: the sprite leaves the scene (it is made again when the plot comes back)
         m.delete(i); anims.delete(sp); root.remove(sp); sp.material.dispose(); const pm = sp.userData.plainMat; if (pm && pm !== sp.material) pm.dispose();
       } else show(sp, false);
     }
-    for (const i of tileWas.keys()) if (!seen.has(i)) tileWas.delete(i);
+    for (const i of tileWas.keys()) if (!tileSeen.has(i)) tileWas.delete(i);
+    flushCropBatches(bx, bz);
     orchShadows(bx, bz);
   }
   const barSprite = (color, op) => { const sp = new THREE.Sprite(screenMat(new THREE.SpriteMaterial({color, transparent: true, opacity: op, depthTest: false}))); sp.renderOrder = 10; sp.layers.set(1); sp.userData.am = 'fade'; return sp; };   // screen space: scale = art pixels   // fades: its width is the progress
   // eggs
   // one sprite per egg (keyed by the egg itself, so a hatch takes that egg's sprite away, not the last one's)
   const eggV = new Map(), NEST_Y = 2 * PX;   // a whole art pixel above the ground
+  const eggSeen = new Set(), eggPer = new Map(), eggCnt = new Map();
   function syncEggs(s, now) {
-    const seen = new Set(), per = new Map(), cnt = new Map();   // per nest: eggs drawn so far, eggs in all
-    for (const e of s.eggs) cnt.set(e.nest, (cnt.get(e.nest) || 0) + 1);
+    if (!s.eggs.length && !eggV.size) return;
+    eggSeen.clear(); eggPer.clear(); eggCnt.clear();   // per nest: eggs drawn so far, eggs in all
+    for (const e of s.eggs) eggCnt.set(e.nest, (eggCnt.get(e.nest) || 0) + 1);
     for (const e of s.eggs) {
       // the eggs of a nest sit in rows of 3 centred on the nest (Binaya, 2026-11-28: "Pet egg not in the center"). The saved
       // e.x/e.z put a lone egg 0.45 to the left, so the view places them from the nest itself.
       const nb = e.nest != null ? s.buildings.find(b => b.id === e.nest) : null;
       let ex = e.x, ez = e.z;
       if (nb) {
-        const all = cnt.get(e.nest), j = per.get(e.nest) || 0, row = Math.floor(j / 3), cols = Math.min(3, all - row * 3);
-        per.set(e.nest, j + 1); ex = nb.x + nb.fw / 2 + (j % 3 - (cols - 1) / 2) * 0.45; ez = nb.z + nb.fd / 2 + 0.1 + row * 0.2;
+        const all = eggCnt.get(e.nest), j = eggPer.get(e.nest) || 0, row = Math.floor(j / 3), cols = Math.min(3, all - row * 3);
+        eggPer.set(e.nest, j + 1); ex = nb.x + nb.fw / 2 + (j % 3 - (cols - 1) / 2) * 0.45; ez = nb.z + nb.fd / 2 + 0.1 + row * 0.2;
       }
-      seen.add(e); let sp = eggV.get(e);
+      eggSeen.add(e); let sp = eggV.get(e);
       if (!sp) { sp = makeSprite(['items8', 8, 0, 0]); root.add(sp); eggV.set(e, sp); appear(sp); }
-      swapArt(sp, ['items8', 8, EGG_COL[e.kind] ?? 0, e.t > HATCH_TIME * 0.6 ? 1 : 0]);   // cracks: pops
-      const wob = e.t > HATCH_TIME * 0.6 ? Math.round(Math.sin(now / 60) * 1.2 * (e.t / HATCH_TIME)) * PX : 0;   // a whole art pixel left or right
+      const crk = e.t > HATCH_TIME * 0.6 ? 1 : 0, eSig = e.kind + ':' + crk;
+      if (sp.userData.eSig !== eSig) { sp.userData.eSig = eSig; swapArt(sp, ['items8', 8, EGG_COL[e.kind] ?? 0, crk]); }   // cracks: pops
+      const wob = crk ? Math.round(Math.sin(now / 60) * 1.2 * (e.t / HATCH_TIME)) * PX : 0;   // a whole art pixel left or right
       sp.position.set(ex + wob, NEST_Y, ez);
     }
-    for (const [e, sp] of eggV) if (!seen.has(e)) { eggV.delete(e); vanish(sp, () => unroot(sp)); }
+    for (const [e, sp] of eggV) if (!eggSeen.has(e)) { eggV.delete(e); vanish(sp, () => unroot(sp)); }
   }
   // agents
   const agV = new Map();
@@ -3021,8 +3295,9 @@ vec4 cropFx() {
   // ones already placed by at least 1 art pixel; otherwise it moves up by its own height plus 1; if it still overlaps it is hidden.
   // Pop-ups are never moved. A handful of markers, so a sort and an O(n^2) pass cost nothing.
   const dcList = [], dcPlaced = [], dcV = new THREE.Vector3();
+  const dcHid = [];
   function declutter() {
-    dcList.length = 0; dcPlaced.length = 0;
+    dcList.length = 0; dcPlaced.length = 0; dcHid.length = 0;
     for (const b of pinBoxes) dcPlaced.push({kind: 'station', x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1});   // station stacks (icons, out item, jar, bar) are placed first: pet markers next to a station move clear of them
     const add = (sp, pr, kind) => { if (sp && sp.visible && sp.parent) dcList.push({sp, pr, kind}); };
     for (const v of agV.values()) { add(v.hungry, 0, 'hungry'); add(v.drop, 0, 'water'); add(v.zz, 4, 'zz'); add(v.heart, 4, 'heart'); add(v.cloud, 4, 'cloud'); }
@@ -3031,12 +3306,12 @@ vec4 cropFx() {
     for (const sp of markSp.values()) add(sp, 2, 'mark');
     for (const sp of gemSp.values()) add(sp, 3, 'gem');
     for (const m of dcList) m.sp.material.userData.off.value.y = 0;
-    if (dcList.length < 2 && !dcPlaced.length) { for (const m of dcList) dcPlaced.push(dcBox(m, 0)); return; }
+    if (dcList.length < 2 && !dcPlaced.length) { for (const m of dcList) { const b = dcBox(m, 0); if (b) dcPlaced.push(b); else dcHid.push(m.sp); } return; }
     dcList.sort((a, b) => a.pr - b.pr);
     const hit = b => dcPlaced.some(p => b.x0 < p.x1 + 1 && p.x0 < b.x1 + 1 && b.y0 < p.y1 + 1 && p.y0 < b.y1 + 1);
     for (const m of dcList) {
-      let b = dcBox(m, 0); if (!b) continue;
-      if (hit(b)) { b = dcBox(m, b.y1 - b.y0 + 1); if (hit(b)) { m.sp.material.userData.off.value.y = -1e4; continue; } }   // still overlapping: hidden
+      let b = dcBox(m, 0); if (!b) { dcHid.push(m.sp); continue; }
+      if (hit(b)) { b = dcBox(m, b.y1 - b.y0 + 1); if (hit(b)) { m.sp.material.userData.off.value.y = -1e4; dcHid.push(m.sp); continue; } }   // still overlapping: hidden (skip its draw call)
       dcPlaced.push(b);
     }
   }
@@ -3351,11 +3626,12 @@ vec4 cropFx() {
   });
   const gradeScene = new THREE.Scene(); {const m = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), gradeMat); m.frustumCulled = false; gradeScene.add(m);}
   const gradePos = new THREE.Vector2(0, 0);
+  let vigOn = null, fogKey = '';
   function drawNight() {   // the whole grade pass: copy the canvas, [light map], grade pass, glows. Runs every frame.
     renderer.getDrawingBufferSize(bufSize);
     if (!bufSize.x || !bufSize.y) return;   // hidden canvas: nothing to light
     const lit = nightK > 0.002 || sGold > 0.01, L = GQ().light;
-    tintFor(nightK); vigEl.style.display = gradeOn ? '' : 'none';
+    tintFor(nightK); if (vigOn !== gradeOn) { vigOn = gradeOn; vigEl.style.display = gradeOn ? '' : 'none'; }
     if (!gradeOn && !lit) return;
     if (L === 'flat') {
       flatMat.color.copy(sky); if (gradeOn) flatMat.color.multiply(tmpC.copy(LOWWARM).lerp(WHITE, nightK)); renderer.render(flatScene, tintCam);
@@ -3751,7 +4027,11 @@ vec4 cropFx() {
       const an = landAnims[i]; an.t += dt;
       while (an.cues.length && an.cues[0].t <= an.t) an.cues.shift().f();
       const done = an.t >= an.P.end; liftChunk(an, done ? Infinity : an.t);
-      if (done) { root.remove(an.mesh, an.skirtMesh); an.skirt.dispose(); an.skirtMesh.material.map.dispose(); an.skirtMesh.material.dispose(); an.mesh.geometry.dispose(); an.mesh.material.dispose(); an.c.mesh.visible = true; landAnims.splice(i, 1); }
+      if (done) {
+        root.remove(an.mesh, an.skirtMesh); an.skirt.dispose(); an.skirtMesh.material.map.dispose(); an.skirtMesh.material.dispose(); an.mesh.geometry.dispose(); an.mesh.material.dispose(); an.c.mesh.visible = true;
+        if (an.c.lip) { root.remove(an.c.lip); an.c.lip.geometry.dispose(); an.c.lip = null; lipAllDirty = true; }
+        landAnims.splice(i, 1);
+      }
     }
     // the pop-in phase: plants grow in the shader; the soft shadows (one merged mesh of quads), the soil edge and any building follow the same clock
     for (const [k, g] of landGrow) {
@@ -3765,7 +4045,10 @@ vec4 cropFx() {
         fv.sh.geometry.attributes.position.needsUpdate = true;
       }
       for (let j = g.bld.length - 1; j >= 0; j--) if (growClock >= g.bld[j].t) { popBld(g.bld[j].v); g.bld.splice(j, 1); }
-      if (growClock >= g.end && !g.bld.length && !landAnims.some(a => a.c === c)) landGrow.delete(k);
+      if (growClock >= g.end && !g.bld.length && !landAnims.some(a => a.c === c)) {
+        if (fv && fv.sh) { fv.shCtr = fv.sh.userData.ctr; root.remove(fv.sh); fv.sh.geometry.dispose(); fv.sh = null; featShDirty = true; }
+        landGrow.delete(k);
+      }
     }
   }
 
@@ -3778,13 +4061,16 @@ vec4 cropFx() {
   const ZOOM = {base: 36, step: 9, cap: 100};
   const maxDist = () => Math.min(ZOOM.cap, (ZOOM.base + ZOOM.step * (Math.max(lim[2] - lim[0], lim[3] - lim[1]) / CS - 1)) * narrowK);
   // the readable layer's scale: one UI pixel = window.uiPxDev device pixels, as drawing-buffer pixels (the buffer may be a lower ratio than the screen); read every frame (the UI size can change)
+  let cvW = 0, cvH = 0;
   function updScreen() {
     const dpr = window.devicePixelRatio || 1, pr = renderer.getPixelRatio(), dev = window.uiPxDev || Math.max(1, Math.round(2 * dpr));
     SCR.px.value = Math.max(1, Math.round(dev * pr / dpr)); renderer.getDrawingBufferSize(SCR.size.value);
-    farCam = canvas.clientHeight > 0 && PX / perPx() * dpr < FAR_PX; wildFar = canvas.clientHeight > 0 && PX / perPx() * dpr < WILD_FAR_PX;
+    const h = cvH || canvas.clientHeight;
+    if (h > 0) { const p = PX / perPx() * dpr; farCam = p < FAR_PX; wildFar = p < WILD_FAR_PX; } else { farCam = false; wildFar = false; }
   }
   function resize() {
     const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return;
+    cvW = w; cvH = h;
     const dpr = window.devicePixelRatio || 1, pr = gfxRatio(GQ().prCap, dpr);
     if (pr !== renderer.getPixelRatio()) renderer.setPixelRatio(pr);
     canvas.style.imageRendering = pr < dpr - 1e-3 ? 'pixelated' : '';   // a lower ratio is shown magnified by a whole number: square pixels, no blur
@@ -3798,7 +4084,7 @@ vec4 cropFx() {
     cam.pitch = Math.max(25, Math.min(85, cam.pitch)); cam.dist = Math.max(6, Math.min(maxDist(), cam.dist));
   };
   // world units per screen px at the point the camera looks at
-  const perPx = () => 2 * view.dist * Math.tan(camera.fov * Math.PI / 360) / canvas.clientHeight;
+  const perPx = () => 2 * view.dist * Math.tan(camera.fov * Math.PI / 360) / (cvH || canvas.clientHeight);
   function panBy(dx, dy) {   // screen px: the ground under the pointer follows it
     const y = cam.yaw * Math.PI / 180, k = perPx(), sp = 1 / Math.max(0.4, Math.sin(cam.pitch * Math.PI / 180));
     const wx = -(dx * Math.cos(y) + dy * sp * Math.sin(y)) * k, wz = -(-dx * Math.sin(y) + dy * sp * Math.cos(y)) * k;
@@ -3993,14 +4279,18 @@ vec4 cropFx() {
       spriteTilt.value = Math.tan(view.pitch * Math.PI / 180); camera.updateMatrixWorld(); { const e = camera.matrixWorldInverse.elements; swayWD.value.set(e[0] * 0.894 + e[8] * 0.447, e[1] * 0.894 + e[9] * 0.447); }      nightK = nightOn ? nightness(s.time) : 0; stepSky(nightK, now, nightOn ? (s.time % DAY) / DAY : 0.25); stepWind(now); lightK = Math.max(sstep(0.3, 0.9, sGold), sstep(0, 0.55, nightK)); groundU.cloud.value = calmMQ.matches || !GQ().cloudShadow || place === 'gh' ? 0 : Math.max(0, 1 - nightK * 1.6);
       {   // the haze is the sky's top colour; the night multiply darkens the drawing, so the haze starts brighter by the same factor and lands on the sky
         // the haze must land on the sky AFTER the light multiply and the grade: start from the sky colour, then correct by what the two do to it (3 rounds)
-        tintFor(nightK); const c = skyEl ? rgbs : SKY.day[0], lit = nightK > 0.002 || sGold > 0.01, low = GQ().light === 'flat' && gradeOn, wm = (x, k) => low ? x + (1 - x) * k : 1;   // Low also multiplies by a warm tone
-        const tr = (lit ? sky.r : 1) * wm(LOWWARM.r, nightK), tg = (lit ? sky.g : 1) * wm(LOWWARM.g, nightK), tb = (lit ? sky.b : 1) * wm(LOWWARM.b, nightK);
-        const want = [c[0] / 255, c[1] / 255, c[2] / 255], f = [want[0] / tr, want[1] / tg, want[2] / tb], g = gradeOn && GQ().light !== 'flat' ? gradeMix(nightK) : null;
-        if (g) for (let it = 0; it < 3; it++) {
-          const o = gradeJS([f[0] * tr, f[1] * tg, f[2] * tb], g);
-          f[0] = clamp01(f[0] + (want[0] - o[0]) / tr); f[1] = clamp01(f[1] + (want[1] - o[1]) / tg); f[2] = clamp01(f[2] + (want[2] - o[2]) / tb);
+        const c = skyEl ? rgbs : SKY.day[0], fKey = Math.round(nightK * 2000) + '|' + Math.round(sGold * 500) + '|' + (gradeOn ? 1 : 0) + '|' + GQ().light + '|' + c[0] + ',' + c[1] + ',' + c[2];
+        if (fKey !== fogKey) {
+          fogKey = fKey;
+          tintFor(nightK); const lit = nightK > 0.002 || sGold > 0.01, low = GQ().light === 'flat' && gradeOn, wm = (x, k) => low ? x + (1 - x) * k : 1;   // Low also multiplies by a warm tone
+          const tr = (lit ? sky.r : 1) * wm(LOWWARM.r, nightK), tg = (lit ? sky.g : 1) * wm(LOWWARM.g, nightK), tb = (lit ? sky.b : 1) * wm(LOWWARM.b, nightK);
+          const want = [c[0] / 255, c[1] / 255, c[2] / 255], f = [want[0] / tr, want[1] / tg, want[2] / tb], g = gradeOn && GQ().light !== 'flat' ? gradeMix(nightK) : null;
+          if (g) for (let it = 0; it < 3; it++) {
+            const o = gradeJS([f[0] * tr, f[1] * tg, f[2] * tb], g);
+            f[0] = clamp01(f[0] + (want[0] - o[0]) / tr); f[1] = clamp01(f[1] + (want[1] - o[1]) / tg); f[2] = clamp01(f[2] + (want[2] - o[2]) / tb);
+          }
+          scene.fog.color.setRGB(Math.min(1, f[0]), Math.min(1, f[1]), Math.min(1, f[2]));
         }
-        scene.fog.color.setRGB(Math.min(1, f[0]), Math.min(1, f[1]), Math.min(1, f[2]));
       }
       syncTiles(s, now); syncBuildings(s, now, dt); stepLights(s, now); syncEggs(s, now); syncAgents(s, now, selected); syncCritters(s, now, dt); stepBees(s, now, dt); stepWild(s, now, dt); stepMarks(now); declutter(); stepFloats(dt); stepParts(dt); stepFlies(dt); stepAnims(now); stepLand(dt); warm = true;
       if (!draw) return;   // test mode steps many frames and draws only the last
@@ -4008,7 +4298,11 @@ vec4 cropFx() {
       renderer.clear();
       camera.layers.set(0); renderer.render(scene, camera);
       drawNight();
-      if (marksOn) { camera.layers.set(1); renderer.render(scene, camera); camera.layers.set(0); }
+      if (marksOn) {
+        for (let i = 0; i < dcHid.length; i++) dcHid[i].visible = false;
+        camera.layers.set(1); renderer.render(scene, camera); camera.layers.set(0);
+        for (let i = 0; i < dcHid.length; i++) dcHid[i].visible = true;
+      }
     },
   };
 }

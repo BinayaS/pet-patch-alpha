@@ -459,7 +459,7 @@ function featNext(s, t, n, p) {   // the next stage of a plan (an event of an ol
 // plan (or end the plan of) the feature on tile t from its n.g now
 function featPlan(s, t) {
   const n = t.n, fr = s._fr || (s._fr = new Map());
-  if (!n || !(n.g < 1) || n.k === 'flower' || !growOf(n)) { if (n) fr.delete(n); return; }
+  if (!n || !(n.g < 1) || n.k === 'flower' || !growOf(n) || (Array.isArray(n.lf) && n.lf.length)) { if (n) fr.delete(n); return; }
   const p = {r: s.time + (1 - n.g) * growOf(n), pg: n.g, i: (s._pi = (s._pi | 0) + 1)}; fr.set(n, p); featNext(s, t, n, p);
 }
 // the list of feature cells (cached), and a plan for every growing one that has none yet; plans of features that are gone are dropped
@@ -635,8 +635,9 @@ export function sellItem(s, id, n) {
 export function setSell(s, id, on) { if (!ITEMS[id]) return false; if (on) s.sell[id] = true; else delete s.sell[id]; return true; }
 // coins + XP when a worker picks something up (crops, fish, forage, wood, ore all pay their value right away)
 function gain(s, a, id, n, skill, xp, at) {
-  const v = ITEMS[id].value * n;
-  for (let i = 0; i < n; i++) a.carry.push(id);
+  const v = ITEMS[id].value * n, fit = Math.min(n, roomOf(a));
+  for (let i = 0; i < fit; i++) a.carry.push(id);
+  if (n > fit) storeItems(s, Array(n - fit).fill(id), a, true);
   a._last = id; s.coins += v; s.stats.earned += v; logItem(s, id, n);
   if (xp) addXP(s, skill, xp, a);
   ev(s, {type: 'float', x: at[0], z: at[1], text: '+' + v, color: '#ffd166'});
@@ -802,6 +803,7 @@ export function sellBuilding(s, id) {
   for (const it of [...(b.items || []), ...(b.reserved || [])]) putItem(s, it);
   if (b.honey >= 1) putItem(s, 'honey', Math.floor(b.honey));
   if (b.ore >= 1) putItem(s, 'stone', Math.floor(b.ore) * QUARRY.stone);
+  if (b.lf && b.lf.length) for (const item of b.lf) putItem(s, item);
   for (const it of b.out || []) putItem(s, it);
   const others = b.kind === 'nest' ? builtOf(s, 'nest').filter(o => o !== b) : [];
   for (const a of s.agents) if (a.nest === b.id) { const f = freeNests(s, a).filter(o => o !== b); a.nest = f.length ? nearestB(s, a, f).id : null; }   // its pet moves to a free nest
@@ -1895,7 +1897,8 @@ function reelIn(s, a, lv) {
     return;
   }
   const f = fq !== undefined ? fishById[fq] : pickW(s, FISH.filter(f => f.lvl <= lv), f => f.w);
-  a.carry.push(f.id); a._last = f.id; s.coins += f.value; s.stats.caught++; s.stats.earned += f.value; logItem(s, f.id); addXP(s, 'fishing', f.xp, a);
+  if (roomOf(a) > 0) a.carry.push(f.id); else storeItems(s, [f.id], a, true);
+  a._last = f.id; s.coins += f.value; s.stats.caught++; s.stats.earned += f.value; logItem(s, f.id); addXP(s, 'fishing', f.xp, a);
   if (a.kind === 'farmer') { a.held = f.id; act(a, 0.55, () => { a.held = null; }, 'lift'); }
   ev(s, {type: 'float', x: a.x, z: a.z, text: '+' + f.value, color: '#ffd166'}); ev(s, {type: 'catch', id: a.id, item: f.id});
 }
@@ -1925,8 +1928,9 @@ const ripe = t => t.crop && cropRipe(t.crop) && !t.res;
 const broke = s => !plots(s).some(t => t.crop) && !s.agents.some(a => a.carry.length) && storedCount(s) === 0 && s.coins < Math.min(...s.crops.map(id => seedCost(s, cropById[id])));
 const canSeed = (s, c) => s.coins >= seedCost(s, c) || broke(s);
 const plantable = (s, t) => canReplant(s) && t.soil && t.sign && cropById[t.sign] && !t.crop && !t.res && needMet(s, t, cropById[t.sign]) && !rareHeld(s, cropById[t.sign]) && canSeed(s, cropById[t.sign]);
-const choppable = t => t.n && t.n.k === 'tree' && t.n.mark && t.n.g >= 1 && !t.res;
-const minable = t => t.n && t.n.k === 'rock' && t.n.mark && t.n.g >= 1 && !t.res;
+const hasLoot = t => !!(t.n && Array.isArray(t.n.lf) && t.n.lf.length);
+const choppable = t => t.n && t.n.k === 'tree' && !t.res && ((t.n.mark && t.n.g >= 1) || hasLoot(t));
+const minable = t => t.n && t.n.k === 'rock' && !t.res && ((t.n.mark && t.n.g >= 1) || hasLoot(t));
 const forageable = (s, t) => t.n && t.n.k === 'bush' && t.n.g >= 1 && !t.res && levelOf(s, 'foraging') >= BUSHES[t.n.v].lvl;
 const go = (a, x, z) => a.steps.push({go: [x, z]});
 const goUse = (s, a, b) => go(a, ...useCell(s, b, a));   // from the side nearest to the worker
@@ -2001,8 +2005,9 @@ function pickPlot(s, t, a) {
   const n = Math.min(v.items, roomOf(a)), all = n >= v.items, part = n / v.items; if (n <= 0) return;
   const cr = t.crop;
   const got = []; for (let i = 0; i < n; i++) got.push(c.id);
-  const tr = all ? v.treats : 0, stored = [];   // Sweet's treat comes with the last pick; a pet's goes straight to storage (it never counts against the carry)
-  for (let i = 0; i < tr; i++) (a && !pet ? got : stored).push('treat');
+  const tr = all ? v.treats : 0, stored = [];   // Sweet's treat comes with the last pick; a pet's (or any treat beyond carry room) goes straight to storage
+  let fit = a && !pet ? Math.max(0, roomOf(a) - got.length) : 0;
+  for (let i = 0; i < tr; i++) (fit-- > 0 ? got : stored).push('treat');
   if (a) a.carry.push(...got); else stored.push(...got);
   if (stored.length) storeItems(s, stored, null, true);
   s.cropsFound[c.id] = true;
@@ -2015,6 +2020,7 @@ function pickPlot(s, t, a) {
     else if (c.regrow && (cr.hv | 0) < c.regrow - 1) t.crop = {id: cr.id, g: REGROW_G, wet: 0, q: cr.q | 0, m: cr.m.slice(), r: cr.r | 3, tw: 0, hv: (cr.hv | 0) + 1};   // Regrows: the crop stays at 60% for 3 harvests in all
     else if (hasMut(cr, 'twin') && !cr.tw) t.crop ={id: cr.id, g: TWIN_G, wet: 0, q: cr.q | 0, m: cr.m.slice(), r: 1, tw: 1};   // Twin: regrows once
     t.sign = t.crop || canReplant(s) ? c.id : null;   // Seed Shed: the plot keeps its crop for the planters
+    t._last = c.id;                                   // remember last crop on this plot for 1-tap quick replant
     t.lg = canReplant(s) ? cr.q | 0 : 0;   // lineage: only a Seed Shed replants, so only then the grade is kept
     if (t.fert > 0) t.fert--;
   }
@@ -2033,6 +2039,22 @@ export function harvestPlot(s, t) {
   const p = t && t.soil ? plotAt(s, t.x, t.z) : null;
   if (!p || !inGh(p.x) || !p.crop || !cropRipe(p.crop)) return false;
   pickPlot(s, p, null); return true;
+}
+// Early active verb: tapping a growing crop nudges its growth (+8%, 0.5 s per-plot cooldown).
+export function nudgeCrop(s, t) {
+  const p = t && t.soil ? plotAt(s, t.x, t.z) : null;
+  if (!p || !p.crop || cropRipe(p.crop) || cropById[p.crop.id].orchard) return false;
+  if (p._nt !== undefined && s.time - p._nt < 0.5) return false;
+  p._nt = s.time; p.crop.g = Math.min(1, p.crop.g + 0.08);
+  ev(s, {type: 'tile', x: p.x, z: p.z, what: 'water'});
+  ev(s, {type: 'float', x: p.x + 1, z: p.z + 1, text: '+8%', color: '#9ef0b0'});
+  return true;
+}
+// 1-tap quick replant on an empty tilled plot that remembers its last harvested crop.
+export function replantPlot(s, t) {
+  const p = t && t.soil ? plotAt(s, t.x, t.z) : null;
+  if (!p || p.crop || !p._last || !cropById[p._last]) return false;
+  return paintTile(s, p, p._last) === true;
 }
 const JOBS = {
   harvest: {
@@ -2125,7 +2147,7 @@ const JOBS = {
       b.res = a.id; this.hive = b; this.phase = 1; goUse(s, a, b);
       act(a, 0.8 * fast(s, 'foraging', 0), () => {
         if (b.res === a.id) b.res = null;
-        const n = Math.min(Math.floor(b.honey), Math.max(1, carryCap(a) - a.carry.length));
+        const n = Math.min(Math.floor(b.honey), roomOf(a));
         if (n <= 0 || !s.buildings.includes(b)) return;
         b.honey -= n; const at = [b.x + 0.5, b.z + 0.5], n0 = a.carry.length;
         gain(s, a, hiveHoney(s, b), n, 'beekeeping', HIVE.xp * n, at);   // the honey of the best orchard plant in reach now
@@ -2137,29 +2159,40 @@ const JOBS = {
       return true;
     }}),
   },
-  // empty a quarry with a load or more: each load is stone plus one roll of the ore table (see quarries above)
+  // empty a quarry with a load or leftover items: each load is stone plus one roll of the ore table (see quarries above)
   quarry: {
-    cat: 'mining', find: (s, a) => zB(s, a, readyOf(s, 'quarry')).some(b => b.ore >= 1 && !b.res),
+    cat: 'mining', find: (s, a) => zB(s, a, readyOf(s, 'quarry')).some(b => (b.ore >= 1 || (b.lf && b.lf.length)) && !b.res),
     make: () => ({kind: 'quarry', quarry: null, phase: 0, next(a, s) {
       if (this.phase === 2) return false;
       if (this.phase === 1) { this.phase = 2; return deposit(s, a); }
-      const b = nearestB(s, a, zB(s, a, readyOf(s, 'quarry')).filter(b => b.ore >= 1 && !b.res && canReach(s, a, ...useCell(s, b, a))));
+      const b = nearestB(s, a, zB(s, a, readyOf(s, 'quarry')).filter(b => (b.ore >= 1 || (b.lf && b.lf.length)) && !b.res && canReach(s, a, ...useCell(s, b, a))));
       if (!b) return false;
       b.res = a.id; this.quarry = b; this.phase = 1; goUse(s, a, b);
       act(a, 1.2, () => {
         if (b.res === a.id) b.res = null;
-        const n = Math.min(Math.floor(b.ore), Math.max(1, carryCap(a) - a.carry.length));
-        if (n <= 0 || !s.buildings.includes(b)) return;
-        b.ore -= n; const at = [b.x + 1, b.z + 1], n0 = a.carry.length;
-        for (let i = 0; i < n; i++) {
-          const ore = ORES.find(o => o.id === quarryOre(s, b)) || ORES[0];
-          gain(s, a, 'stone', QUARRY.stone + (ore.id === 'stone' ? 1 : 0), 'mining', ore.xp, at);
-          if (ore.id !== 'stone') gain(s, a, ore.id, 1, 'mining', 0, at);
-          const bonus = badgeMods(s).mineBonus;   // the Anvil Badge: +1 item some of the time
-          if (bonus > 0 && rand(s) < bonus) gain(s, a, ore.id, 1, 'mining', 0, at);
+        if (!s.buildings.includes(b)) return;
+        const at = [b.x + 1, b.z + 1], n0 = a.carry.length;
+        let took = 0;
+        while (roomOf(a) > 0) {
+          if (b.lf && b.lf.length) {
+            took += takePile(s, a, b.lf, 'mining', 0, at);
+            if (!b.lf.length) delete b.lf;
+          } else if (b.ore >= 1) {
+            b.ore -= 1;
+            const ore = ORES.find(o => o.id === quarryOre(s, b)) || ORES[0];
+            const pile = Array(QUARRY.stone + (ore.id === 'stone' ? 1 : 0)).fill('stone');
+            if (ore.id !== 'stone') pile.push(ore.id);
+            const bonus = badgeMods(s).mineBonus;   // the Anvil Badge: +1 item some of the time
+            if (bonus > 0 && rand(s) < bonus) pile.push(ore.id);
+            s.stats.quarried = (s.stats.quarried || 0) + 1;
+            took += takePile(s, a, pile, 'mining', ore.xp, at);
+            if (pile.length) b.lf = pile;
+          } else break;
         }
-        s.stats.quarried = (s.stats.quarried || 0) + n; ev(s, {type: 'quarry', id: b.id});
-        if (a.carry.length > n0) ev(s, {type: 'take', id: a.id, b: b.id, items: a.carry.slice(n0)});
+        if (took) {
+          ev(s, {type: 'quarry', id: b.id});
+          if (a.carry.length > n0) ev(s, {type: 'take', id: a.id, b: b.id, items: a.carry.slice(n0)});
+        }
       }, 'work');
       return true;
     }}),
@@ -2200,14 +2233,14 @@ const JOBS = {
       act(a, 0.4, () => {
         if (b.res === a.id) b.res = null;
         if (!s.buildings.includes(b)) return;
-        const got = b.out.splice(0, Math.max(1, carryCap(a) - a.carry.length)); a.carry.push(...got);
+        const got = b.out.splice(0, roomOf(a)); a.carry.push(...got);
         if (got.length) ev(s, {type: 'take', id: a.id, b: b.id, items: got});
       }, 'pick');
       return true;
     }}),
   },
   haul: {
-    cat: 'hauling', find: (s, a) => haulTargets(s, a).some(x => loading(x) || wants(s, x)),
+    cat: 'hauling', find: (s, a) => !a.carry.length && haulTargets(s, a).some(x => loading(x) || wants(s, x)),
     make: () => ({kind: 'haul', phase: 0, x: null, next(a, s) {
       if (this.phase === 0) {
         if (this.done) return false;
@@ -2223,7 +2256,7 @@ const JOBS = {
         this.x = x; this.h = h; h.hauler = a.id; this.phase = 1;
         const src = nearestB(s, a, storages(s)) || x.b; goUse(s, a, src);
         act(a, 0.4, () => {
-          const got = h.reserved.splice(0, carryCap(a)); a.carry.push(...got);
+          const got = h.reserved.splice(0, roomOf(a)); a.carry.push(...got);
           if (got.length && s.buildings.includes(src)) ev(s, {type: 'take', id: a.id, b: src.id, items: got});   // the view flies them out of the storage
         }, 'pick');
         return true;
@@ -2302,63 +2335,102 @@ function clearHits(s, n) {   // grown trees and rocks take their normal hits (to
   if (n.g < 1 || (n.k !== 'tree' && n.k !== 'rock')) return 1;
   return Math.max(1, FEATURES[n.k].hits - (n.k === 'tree' ? s.tools.axe : s.tools.pick) - (n.k === 'rock' && hasPerk(s, 'mining', 0) ? 1 : 0));
 }
-function chopReward(s, a, t) {
-  const at = [t.x + 1, t.z + 1];   // the middle of the tree's 2x2 window
-  gain(s, a, 'wood', TREE_YIELD.wood + (hasPerk(s, 'foraging', 1) ? 1 : 0) + yieldOf(a, 'foraging'), 'foraging', FEATURES.tree.xp, at);
-  if (rand(s) < TREE_YIELD.sapling) gain(s, a, 'sapling', 1, 'foraging', 0, at);
+// Take up to roomOf(a) items from a pile (leftover loot from a rock, tree or quarry) into a.carry.
+function takePile(s, a, list, skill, xp, at) {
+  const k = Math.min(list.length, roomOf(a));
+  if (k > 0) {
+    const counts = {};
+    for (const id of list.splice(0, k)) counts[id] = (counts[id] || 0) + 1;
+    let first = true;
+    for (const id in counts) { gain(s, a, id, counts[id], skill, first ? xp : 0, at); first = false; }
+  } else if (xp) addXP(s, skill, xp, a);
+  return k;
+}
+function chopLoot(s, a) {
+  const pile = Array(TREE_YIELD.wood + (hasPerk(s, 'foraging', 1) ? 1 : 0) + yieldOf(a, 'foraging')).fill('wood');
+  if (rand(s) < TREE_YIELD.sapling) pile.push('sapling');
   s.stats.chopped = (s.stats.chopped || 0) + 1;
+  return {pile, skill: 'foraging', xp: FEATURES.tree.xp};
 }
-function mineReward(s, a, t) {
-  const at = [t.x + 0.5, t.z + 0.5], ore = ORES.find(o => o.id === t.n.v) || ORES[0];
-  gain(s, a, 'stone', ROCK_STONE + (ore.id === 'stone' ? 1 : 0) + yieldOf(a, 'mining'), 'mining', ore.xp, at);
-  if (ore.id !== 'stone') gain(s, a, ore.id, 1, 'mining', 0, at);
+function mineLoot(s, a, t) {
+  const ore = ORES.find(o => o.id === t.n.v) || ORES[0];
+  const pile = Array(ROCK_STONE + (ore.id === 'stone' ? 1 : 0) + yieldOf(a, 'mining')).fill('stone');
+  if (ore.id !== 'stone') pile.push(ore.id);
   const bonus = badgeMods(s).mineBonus;   // the Anvil Badge: +1 item some of the time
-  if (bonus > 0 && rand(s) < bonus) gain(s, a, ore.id, 1, 'mining', 0, at);
+  if (bonus > 0 && rand(s) < bonus) pile.push(ore.id);
   s.stats.mined = (s.stats.mined || 0) + 1;
+  return {pile, skill: 'mining', xp: ore.xp};
 }
-// chop a marked tree / break a marked rock: stand beside it, a few hits, then carry the yield to storage.
+// chop a marked tree / break a marked rock: stand beside it, a few hits, then carry up to carryCap(a) to storage.
+// Items that do not fit stay on the tile (t.n.lf) for the next trip without re-hitting.
 // clr = the clear-marked things this job takes first; wide = look over all the land, not only the worker's zone (the farmer)
 function hitJob(kind, cat, ok, clr, wide) {
   const feats = (s, a) => wide ? featTiles(s) : zFeats(s, a);
   return {
     cat, find: (s, a) => { const l = feats(s, a); return l.some(clr) || (!!ok && l.some(ok)); },
-    make: () => ({kind, phase: 0, next(a, s) {
-      if (this.phase === 1) { this.phase = 2; return deposit(s, a); }
-      if (this.phase === 2) return false;
-      let t = null, spot = null;
-      const l = feats(s, a), tt = travelTime(s, a);
-      const ttF = p => p.n && p.n.k === 'tree' ? Math.min(tt(p.x + 0.5, p.z + 0.5), tt(p.x + 1.5, p.z + 0.5), tt(p.x + 0.5, p.z + 1.5), tt(p.x + 1.5, p.z + 1.5)) : tt(p.x + 0.5, p.z + 0.5);   // a tree: from the quickest of its 4 cells
-      const near = (p, q) => ttF(p) - ttF(q);   // the one reached first
-      for (const f of ok ? [clr, ok] : [clr]) {
-        for (const u of l.filter(f).sort(near)) { spot = standBeside(s, a, u); if (spot) { t = u; break; } }
-        if (t) break;
-      }
-      if (!t) return false;
-      reserve(s, t, a); go(a, spot[0], spot[1]); this.phase = 1;
-      const clearing = !!t.n.clr, chop = clearing ? t.n.k !== 'rock' : kind === 'chop';
-      const F = FEATURES[t.n.k], tier = chop ? s.tools.axe : s.tools.pick;
-      const hits = clearing ? clearHits(s, t.n) : Math.max(1, F.hits - tier - (kind === 'mine' && hasPerk(s, 'mining', 0) ? 1 : 0));
-      const dur = HIT_TIME * (chop ? fast(s, 'foraging', 0) : 1);
-      const mid = [t.x + (t.n.k === 'tree' ? 1 : 0.5), t.z + (t.n.k === 'tree' ? 1 : 0.5)];   // the middle of what is worked (a tree's 2x2 window)
-      for (let i = 0; i < hits; i++) act(a, dur, () => {
-        if (mid[0] !== a.x) a.facing = mid[0] > a.x ? 1 : -1;
-        const nk = t.n ? t.n.k : kind === 'chop' ? 'tree' : 'rock';
-        ev(s, {type: 'hit', x: t.x, z: t.z, w: nk === 'tree' ? 2 : 1, k: nk === 'rock' ? 'rock' : 'tree', last: i === hits - 1 && (nk === 'tree' || nk === 'rock')});
-        if (i < hits - 1) return;
-        t.res = null;
-        if (clearing) {
-          const n = t.n; if (!n || !n.clr) return;
-          const big = n.g >= 1;
-          if (n.k === 'tree') { if (big) chopReward(s, a, t); else gain(s, a, 'wood', 1, 'foraging', 0, mid); }
-          else if (n.k === 'rock') { if (big) mineReward(s, a, t); else gain(s, a, 'stone', 1, 'mining', 0, mid); }
-          clearFeat(s, t); ev(s, {type: 'feat', x: t.x, z: t.z}); return;
+    make: () => ({kind, stored: false, next(a, s) {
+      if (this.stored) return false;
+      if (a.carry.length < carryCap(a)) {
+        let t = null, spot = null;
+        const l = feats(s, a), tt = travelTime(s, a);
+        const ttF = p => p.n && p.n.k === 'tree' ? Math.min(tt(p.x + 0.5, p.z + 0.5), tt(p.x + 1.5, p.z + 0.5), tt(p.x + 0.5, p.z + 1.5), tt(p.x + 1.5, p.z + 1.5)) : tt(p.x + 0.5, p.z + 0.5);   // a tree: from the quickest of its 4 cells
+        const near = (p, q) => (hasLoot(q) - hasLoot(p)) || (ttF(p) - ttF(q));   // pick up leftover loot first, then the closest target
+        for (const f of ok ? [clr, ok] : [clr]) {
+          for (const u of l.filter(f).sort(near)) { spot = standBeside(s, a, u); if (spot) { t = u; break; } }
+          if (t) break;
         }
-        if (!t.n || !ok({...t, res: null})) return;
-        if (kind === 'chop') chopReward(s, a, t); else mineReward(s, a, t);
-        t.n.g = 0; if (kind === 'mine') t.n.v = null; featPlan(s, t);
-        blockFeat(s, t); ev(s, {type: 'feat', x: t.x, z: t.z});
-      }, 'work');
-      return true;
+        if (t) {
+          reserve(s, t, a); go(a, spot[0], spot[1]);
+          const mid = [t.x + (t.n.k === 'tree' ? 1 : 0.5), t.z + (t.n.k === 'tree' ? 1 : 0.5)];
+          if (hasLoot(t)) {
+            act(a, 0.4, () => {
+              t.res = null; if (!t.n || !hasLoot(t)) return;
+              takePile(s, a, t.n.lf, t.n.k === 'rock' ? 'mining' : 'foraging', 0, mid);
+              if (!t.n.lf.length) {
+                delete t.n.lf;
+                if (t.n.clr) { clearFeat(s, t); ev(s, {type: 'feat', x: t.x, z: t.z}); }
+                else { featPlan(s, t); ev(s, {type: 'feat', x: t.x, z: t.z}); }
+              }
+            }, 'pick');
+            return true;
+          }
+          const clearing = !!t.n.clr, chop = clearing ? t.n.k !== 'rock' : kind === 'chop';
+          const F = FEATURES[t.n.k], tier = chop ? s.tools.axe : s.tools.pick;
+          const hits = clearing ? clearHits(s, t.n) : Math.max(1, F.hits - tier - (kind === 'mine' && hasPerk(s, 'mining', 0) ? 1 : 0));
+          const dur = HIT_TIME * (chop ? fast(s, 'foraging', 0) : 1);
+          for (let i = 0; i < hits; i++) act(a, dur, () => {
+            if (mid[0] !== a.x) a.facing = mid[0] > a.x ? 1 : -1;
+            const nk = t.n ? t.n.k : kind === 'chop' ? 'tree' : 'rock';
+            ev(s, {type: 'hit', x: t.x, z: t.z, w: nk === 'tree' ? 2 : 1, k: nk === 'rock' ? 'rock' : 'tree', last: i === hits - 1 && (nk === 'tree' || nk === 'rock')});
+            if (i < hits - 1) return;
+            t.res = null;
+            if (clearing) {
+              const n = t.n; if (!n || !n.clr) return;
+              const big = n.g >= 1;
+              let loot = null;
+              if (n.k === 'tree') loot = big ? chopLoot(s, a) : {pile: ['wood'], skill: 'foraging', xp: 0};
+              else if (n.k === 'rock') loot = big ? mineLoot(s, a, t) : {pile: ['stone'], skill: 'mining', xp: 0};
+              if (loot) {
+                takePile(s, a, loot.pile, loot.skill, loot.xp, mid);
+                if (loot.pile.length) {
+                  n.lf = loot.pile;
+                  if (big) { n.g = 0; if (n.k === 'rock') n.v = null; blockFeat(s, t); }
+                  ev(s, {type: 'feat', x: t.x, z: t.z}); return;
+                }
+              }
+              clearFeat(s, t); ev(s, {type: 'feat', x: t.x, z: t.z}); return;
+            }
+            if (!t.n || !ok({...t, res: null})) return;
+            const loot = kind === 'chop' ? chopLoot(s, a) : mineLoot(s, a, t);
+            takePile(s, a, loot.pile, loot.skill, loot.xp, mid);
+            t.n.g = 0; if (kind === 'mine') t.n.v = null;
+            if (loot.pile.length) t.n.lf = loot.pile; else featPlan(s, t);
+            blockFeat(s, t); ev(s, {type: 'feat', x: t.x, z: t.z});
+          }, 'work');
+          return true;
+        }
+      }
+      this.stored = true; return deposit(s, a);
     }}),
   };
 }
@@ -2374,6 +2446,7 @@ export const jobsFor = (s, a) => jobList(a);   // top work first
 
 function startJob(s, a) {
   if (a.kind !== 'farmer' && wantsPlay(s, a)) { a.job = JOBS.play.make(); if (a.job.next(a, s)) return true; a.job = null; }
+  if (a.carry.length >= carryCap(a) && deposit(s, a)) { a.job = {kind: 'store', next: () => false}; return true; }
   if (a.kind === 'farmer' && JOBS.clear.find(s, a)) { a.job = JOBS.clear.make(); a._doing = JOBS.clear.cat; if (a.job.next(a, s)) return true; a.job = null; a._doing = null; }   // the farmer's first work: marked things anywhere on the land
   for (const k of jobsFor(s, a)) {
     if (JOBS[k].find(s, a)) { a.job = JOBS[k].make(); a._doing = JOBS[k].cat; if (a.job.next(a, s)) return true; a.job = null; a._doing = null; }
@@ -2390,6 +2463,7 @@ function dropJob(s, a) {
   if (j) {
     if (j.pond && j.pond.res === a.id) j.pond.res = null;
     if (j.hive && j.hive.res === a.id) j.hive.res = null;
+    if (j.quarry && j.quarry.res === a.id) j.quarry.res = null;
     if (j.mat && j.mat.res === a.id) j.mat.res = null;
     if (j.src && j.src.res === a.id) j.src.res = null;
     if (j.h && j.h.hauler === a.id) j.h.hauler = null;
@@ -2703,19 +2777,19 @@ function idleWander(s, a, dt) {
 // ---------- plant depth: grades, luck, mutations ----------
 const hasMut = (c, id) => !!c.m && c.m.includes(id);
 const clampQ = q => Math.max(0, Math.min(3, q | 0));
-// soil level of a plot (its top-left tile); it resets when the plot is tilled again or put back to grass
-export const soilOf = t => t.soil ? Math.min(SOIL.max, t.sl | 0) : 0;
+// farm-wide soil level (s.soilLv, 0..SOIL.max): upgrades every plot on the farm at once
+export const soilLevel = s => Math.min(SOIL.max, (s && s.soilLv) | 0);
+export const soilOf = (t, s) => s ? soilLevel(s) : (t && t.tiles ? soilLevel(t) : (t && t.soil ? Math.min(SOIL.max, t.sl | 0) : 0));
 export const soilCost = n => Math.round(SOIL.base * SOIL.mul ** n);
-export function buySoil(s, t) {
-  const n = soilOf(t); if (!isUnlocked(s, 'sys:soil') || !t.soil || n >= SOIL.max) return false;
+export function buySoil(s) {
+  const n = soilLevel(s); if (!isUnlocked(s, 'sys:soil') || n >= SOIL.max) return false;
   const c = soilCost(n); if (s.coins < c) return false;
-  s.coins -= c; t.sl = Math.min(SOIL.max, n + Math.floor(badgeMods(s).soilMul)); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'soil'}); return true;
+  s.coins -= c; s.soilLv = Math.min(SOIL.max, n + Math.floor(badgeMods(s).soilMul));
+  for (const t of plots(s)) ev(s, {type: 'tile', x: t.x, z: t.z, what: 'soil'});
+  return true;
 }
-// one level on every plot you can afford, cheapest first; returns how many
-export function buySoilAll(s) {
-  let n = 0; for (const t of plots(s).filter(t => soilOf(t) < SOIL.max).sort((a, b) => soilOf(a) - soilOf(b))) if (buySoil(s, t)) n++;
-  return n;
-}
+// Ledger button alias: upgrades the farm-wide soil tier once (returns 1 if upgraded, 0 if not)
+export function buySoilAll(s) { return buySoil(s) ? 1 : 0; }
 export const almanacOf = (s, id) => s.almanac[id] || (s.almanac[id] = {n: 0, q: 0, m: []});
 // the Special grade (3) rolls only inside the greenhouse
 export const gradeOpen = (s, t, q) => q <= 0 || (q === 3 ? inGh(t.x) : levelOf(s, 'farming') >= GRADES[q].fl);   // GRADES[q].fl = the Farming level that opens it
@@ -2728,7 +2802,7 @@ export function luckOf(s, t, a, c) {
   if (t.fert > 0) parts.push([luckName('fertilizer'), LUCK.fert]);
   if (inGh(t.x)) parts.push([luckName('greenhouse'), GREENHOUSE.luck]);
   if (s.arcade.beat.cab_drop) parts.push([ARCADE_BONUS.cab_drop.part, ARCADE_BONUS.cab_drop.luck]);   // arcade: beaten once, for good
-  if (soilOf(t)) parts.push([luckName('soil', {n: soilOf(t)}), SOIL.luck * soilOf(t)]);
+  if (soilLevel(s)) parts.push([luckName('soil', {n: soilLevel(s)}), SOIL.luck * soilLevel(s)]);
   if (lin) parts.push([luckName('lineage', {grade: GRADES[lin].name}), LUCK.lineage * lin]);
   if (badgeMods(s).nightLuck && isNight(s.time)) parts.push([luckName('moon'), badgeMods(s).nightLuck]);   // night crops
   if (a && a._mt === 'joyful') parts.push([luckName('joyful'), MOOD.joyfulLuck]);
@@ -2771,8 +2845,8 @@ export const almanacDone = (s, id) => !!s.almanac[id] && s.almanac[id].m.length 
 export function harvestValue(s, t) {
   const c = t.crop, C = cropById[c.id], q = clampQ(c.q), has = id => hasMut(c, id);
   const stars = masteryStars(s, c.id);   // Plant Mastery: star 1 = +10% XP from this plant, star 2 = +10% coins
-  const items = c.lf > 0 ? c.lf : pickN(C) + (has('giant') ? GIANT_N : 0), am = almanacDone(s, c.id) ? MOOD.almanacMul : 1, gm = GRADES[q].coin * (has('golden') ? GOLDEN_MUL : 1) * am * (1 + SOIL.coin * soilOf(t)) * arcadeCoinMul(s) * (stars >= 2 ? 1 + MASTERY.coin : 1), xm = GRADES[q].xp * (has('glowing') ? GLOW_XP : 1) * (stars >= 1 ? 1 + MASTERY.xp : 1);
-  return {items, coins: Math.round(C.sell * items * gm), xp: Math.round(C.xp * items * xm), food: has('hearty') ? HEARTY_FOOD : 0, treats: has('sweet') ? 1 : 0, coinMul: gm, xpMul: xm, almanacMul: am, soilMul: 1 + SOIL.coin * soilOf(t)};
+  const sl = soilLevel(s), items = c.lf > 0 ? c.lf : pickN(C) + (has('giant') ? GIANT_N : 0), am = almanacDone(s, c.id) ? MOOD.almanacMul : 1, gm = GRADES[q].coin * (has('golden') ? GOLDEN_MUL : 1) * am * (1 + SOIL.coin * sl) * arcadeCoinMul(s) * (stars >= 2 ? 1 + MASTERY.coin : 1), xm = GRADES[q].xp * (has('glowing') ? GLOW_XP : 1) * (stars >= 1 ? 1 + MASTERY.xp : 1);
+  return {items, coins: Math.round(C.sell * items * gm), xp: Math.round(C.xp * items * xm), food: has('hearty') ? HEARTY_FOOD : 0, treats: has('sweet') ? 1 : 0, coinMul: gm, xpMul: xm, almanacMul: am, soilMul: 1 + SOIL.coin * sl};
 }
 // Hot streak (Fast crops): the XP of a pick x (1 + STREAK.per for each Fast pick in a row, up to +STREAK.max); a row breaks after STREAK.gap s.
 // s._streak is play state only, never saved. Other crops return 1 and leave the streak alone.
@@ -3437,10 +3511,12 @@ export function normalize(s) {
     if (b && BUILDINGS[b.kind] && Number.isFinite(b.x) && Number.isFinite(b.z)) return true;
     orphan('buildings', b); return false;
   });
+  if (s.soilLv === undefined) { let best = 0; for (const t of s.tiles) if (t.sl > best) best = t.sl; s.soilLv = best; }
+  s.soilLv = Math.min(SOIL.max, Math.floor(num(s.soilLv, 0, 0)));
   for (const t of s.tiles) {
     if (t.nc) { t.n = null; delete t.nc; }   // a tree's cover is runtime only: settleTrees makes it again below (a state that is normalised twice)
     t.soil = !!t.soil; if (!t.soil) delete t.po; else if (!(t.po === 0 || t.po === 1 || t.po === 2 || t.po === 3)) t.po = (t.x & 1) | ((t.z & 1) << 1);   // its corner in its plot (v33)
-    t.order = null; t.b = 0; t.res = null; t.fert = Math.floor(num(t.fert, 0, 0)); t.sl = t.soil ? Math.min(SOIL.max, Math.floor(num(t.sl, 0, 0))) : 0;
+    t.order = null; t.b = 0; t.res = null; t.fert = Math.floor(num(t.fert, 0, 0)); delete t.sl;
     if (t.crop && (!t.soil || !cropById[t.crop.id])) { orphan('crops', {x: t.x, z: t.z, crop: t.crop}); t.crop = null; }
     if (t.crop) {
       t.crop.g = num(t.crop.g, 0, 0); t.crop.wet = num(t.crop.wet, 0); t.crop.q = Math.min(3, Math.floor(num(t.crop.q, 0, 0))); t.crop.r = num(t.crop.r, 0, 0) & 7;
@@ -3496,7 +3572,10 @@ export function normalize(s) {
   for (const b of s.buildings) if (BUILDINGS[b.kind].station || b.kind === 'balloon') b.out = Array.isArray(b.out) ? b.out.filter(id => ITEMS[id]) : []; else delete b.out;
   for (const b of s.buildings) { if (b.gift) b.gift = true; else delete b.gift; }
   for (const b of s.buildings) if (BUILDINGS[b.kind].hive) b.honey = Math.min(HIVE.max, num(b.honey, 0, 0)); else delete b.honey;
-  for (const b of s.buildings) if (BUILDINGS[b.kind].quarry) { b.ore = Math.min(QUARRY.max, num(b.ore, 0, 0)); b.lv = Math.min(QUARRY.up.length, Math.floor(num(b.lv, 0, 0))); } else { delete b.ore; if (!isWorkshop(b)) delete b.lv; }
+  for (const b of s.buildings) if (BUILDINGS[b.kind].quarry) {
+    b.ore = Math.min(QUARRY.max, num(b.ore, 0, 0)); b.lv = Math.min(QUARRY.up.length, Math.floor(num(b.lv, 0, 0)));
+    if (b.lf !== undefined) { const lf = itemList(b.lf); if (lf.length) b.lf = lf; else delete b.lf; }
+  } else { delete b.ore; delete b.lf; if (!isWorkshop(b)) delete b.lv; }
   if (!s.buildings.some(b => b.kind === 'house')) {   // a farm always has its house
     const spot = s.tiles.find(t => canPlace(s, 'house', t.x, t.z));
     if (spot) placeBuilding(s, 'house', spot.x, spot.z, true);
@@ -3583,6 +3662,7 @@ function featureOk(n) {
   if (n.k === 'bush' && !BUSHES[n.v]) return false;
   if (n.k === 'bush') n.o = n.o && BUSHES[n.v].rare && BUSHES[n.v].rare.item === n.o ? n.o : null;
   if (n.k === 'bush' && n.lf !== undefined) { const lf = Math.floor(num(n.lf, 0, 0)); if (lf > 0 && n.g >= 1) n.lf = Math.min(9, lf); else delete n.lf; }   // berries left by a pet that was full
+  if ((n.k === 'tree' || n.k === 'rock') && n.lf !== undefined) { const lf = itemList(n.lf); if (lf.length) n.lf = lf; else delete n.lf; }   // wood/stone/ore left by a worker that was full
   if (n.k === 'rock') { if (!ORES.some(o => o.id === n.v)) n.v = n.g >= 1 ? 'stone' : null; }
   if (n.k === 'tree' || n.k === 'flower') n.v = Math.floor(num(n.v, 0, 0));
   return true;
