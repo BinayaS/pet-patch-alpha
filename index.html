@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title data-t="ui.page.title">Pet Patch</title>
-<link rel="preload" href="fonts/bramble.woff2?v=1.33.0-202611302114" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/bramble-small.woff2?v=1.33.0-202611302114" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/bramble.woff2?v=1.34.0-202612010417" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/bramble-small.woff2?v=1.34.0-202612010417" as="font" type="font/woff2" crossorigin>
 <style>
 /* loading screen (Binaya, 2026-11-30: "a loading screen while stuff is loading in the background"): plain HTML + CSS, on the
    first paint, over everything. The title menu's logo, a sprout that grows in 3 drawn frames (4 CSS px per art px, a hero
    icon size) and a bar that follows the real load steps (bootP in the body script). It fades out after the first frame. */
 #boot{position:fixed;inset:0;z-index:100;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px;padding:16px;
-  background:radial-gradient(ellipse at 50% 45%,#2a1f3a 0,#160f22 60%,#08060d 100%);transition:opacity .3s steps(3)}
+  background:radial-gradient(ellipse at 50% 45%,#2a1f3a 0,#160f22 60%,#08060d 100%);transition:opacity .3s ease-out}
 #boot.out{opacity:0;pointer-events:none}
 #bName{margin:0;font:64px/60px var(--f-body);color:var(--paper);text-align:center;text-transform:uppercase;letter-spacing:0;
   text-shadow:0 4px 0 var(--wood2),4px 0 var(--line),-4px 0 var(--line),0 -4px var(--line),4px 4px 0 var(--line),-4px 4px 0 var(--line),0 8px 0 var(--line),4px 8px 0 var(--line),-4px 8px 0 var(--line)}
@@ -29,8 +29,8 @@ html.mq-land #bName{font-size:32px;line-height:36px}html.mq-land #bName span{dis
 #bTxt{font:16px/16px var(--f-small);color:var(--paper);text-shadow:2px 0 #000,-2px 0 #000,0 2px #000,0 -2px #000}
 /* THE PIXEL RULE (UI): one UI pixel = 2 CSS px. Icons draw at 2 CSS px per art pixel, our Bramble fonts (art/font) at 16px
    (one font pixel = 2 CSS px), borders and outlines in 2px steps. Bramble = mixed-case text, Bramble Small = caps labels. */
-@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.33.0-202611302114) format('woff2');font-display:block}
-@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.33.0-202611302114) format('woff2');font-display:block}
+@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.34.0-202612010417) format('woff2');font-display:block}
+@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.34.0-202612010417) format('woff2');font-display:block}
 /* UI look (v1.4): the farm's own palette and shape language (Hades: UI drawn in the world's art) as a Stardew-style
    hotbar. Cream paper, wood edges, a dark brown outline, leaf green = can afford / done, soft red = can't. */
 :root{--u:2px;--hb:110px;
@@ -71,8 +71,8 @@ html.titled #title{display:flex}
 html.titled #menu{z-index:6}
 html.titled #wallet,html.titled #bottom,html.titled #goal,html.titled #toolchip,html.titled #info,html.titled #ver,html.titled #clock,html.titled #help,html.titled #tut,html.titled #toast{visibility:hidden}
 /* the hide-UI key (main.js hideUI): everything on top of the world goes away */
-body.noui #ui,body.noui #menu,body.noui #menuBtn,body.noui #wallet,body.noui #goal,body.noui #clock,body.noui #ver,body.noui #toast,body.noui #tip,body.noui #toolchip,body.noui #info,body.noui #banner,body.noui #tut,body.noui #help,body.noui #bottom,body.noui #lvl,body.noui #saveic,body.noui #fl,body.noui #tasks,body.noui #ghLeave{visibility:hidden!important}
-#title.out{opacity:0;transition:opacity .15s steps(3);pointer-events:none}
+body.noui #ui,body.noui #menu,body.noui #menuBtn,body.noui #wallet,body.noui #goal,body.noui #clock,body.noui #ver,body.noui #toast,body.noui #tip,body.noui #toolchip,body.noui #info,body.noui #banner,body.noui #tut,body.noui #help,body.noui #bottom,body.noui #lvl,body.noui #saveic,body.noui #fl,body.noui #tasks,body.noui #ghLeave,body.noui #title,body.noui #wnew,body.noui #lmap,body.noui #tree,body.noui #arc,body.noui #utip,body.noui #bt,body.noui #guide,body.noui #rt,body.noui #rtchip{visibility:hidden!important}
+#title.out{opacity:0;transition:opacity .15s ease-out;pointer-events:none}
 html.titled:has(#menu.open) #tCard{visibility:hidden}
 #tCard{display:flex;flex-direction:column;align-items:center;gap:12px;width:min(300px,100%)}
 #tName{margin:0 0 6px;font:64px/60px var(--f-body);color:var(--paper);text-align:center;text-transform:uppercase;letter-spacing:0;
@@ -169,11 +169,11 @@ html.mq-land #title{padding:8px}
 #trWrap canvas{position:absolute;left:0;top:0;image-rendering:pixelated}
 /* the node tooltip (hover): dark card, 2px rim, the title gold, the state in the colour of the node's state */
 #trTip{position:absolute;left:0;top:0;display:none;flex-direction:column;gap:2px;max-width:260px;padding:6px 8px;background:#14173a;box-shadow:0 0 0 2px #5d64a8;pointer-events:none;z-index:2}
-#trTip.on{display:flex}#trTip b{color:#ffd166;font:16px/20px var(--f-small);font-weight:normal}#trTip span{color:#f1e6cc;font:16px/20px var(--f-body)}#trTip i{font:16px/20px var(--f-small);font-style:normal;color:#8f95d0}
-#trTip[data-st=ready] i{color:#bcd2ff}#trTip[data-st=learned] i{color:#ffd166}#trTip[data-st=learned]{box-shadow:0 0 0 2px #a8741a}#trTip[data-st=ready]{box-shadow:0 0 0 2px #bcd2ff}
+#trTip.on{display:flex}#trTip b{color:#ffd166;font:16px/20px var(--f-small);font-weight:normal}#trTip span{color:#f1e6cc;font:16px/20px var(--f-body)}
+#trTip[data-st=learned]{box-shadow:0 0 0 2px #a8741a}#trTip[data-st=ready]{box-shadow:0 0 0 2px #bcd2ff}
 #trInfo{flex:none;display:flex;align-items:center;gap:16px;padding:10px 12px;background:#14173a;box-shadow:inset 0 2px 0 #343968;min-height:84px}
 #trText{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
-#trTitle{color:#ffd166;font:16px/20px var(--f-small)}#trFx{font:16px/20px var(--f-body);color:#f1e6cc}#trState{font:16px/20px var(--f-small);color:#8f95d0}
+#trTitle{color:#ffd166;font:16px/20px var(--f-small)}#trFx{font:16px/20px var(--f-body);color:#f1e6cc}
 #trInfo .tbtn{flex:none;width:auto;margin:0;min-width:96px;justify-content:center;min-height:44px;color:var(--ink)}
 /* LAND MAP: a centred panel with one pixel canvas of chunks (js/landmap.js). One canvas pixel = one UI pixel (2 CSS px), drawn crisp;
    a farm bigger than the box scrolls (styled bar) and drags */
@@ -221,7 +221,7 @@ html.mq-narrow #fl .ft .mo,html.mq-land #fl .ft .mo{display:none}
 html.mq-narrow .sumb,html.mq-land .sumb{display:none}
 #fl .nx{display:flex;gap:4px;align-items:center}
 .gbar{height:10px;box-sizing:border-box;background:var(--cream3);border:2px solid var(--wood2)}   /* the fill sits inside the outline, so the outline always shows (Binaya, 2026-11-29) */
-.gbar i{display:block;height:100%;background:var(--leaf);box-shadow:inset 0 2px 0 #fff4}
+.gbar i{display:block;height:100%;background:var(--leaf);box-shadow:inset 0 2px 0 #fff4;transition:width .3s linear}   /* every bar glides between refreshes */
 .gbar.red i{background:var(--berry)}
 .ps .gbar i{transition:width .3s linear}   /* pet stat bars glide between the 4-a-second stat steps */
 /* the held-tool panel: one slim row at bottom centre, just above the hotbar (Binaya, 2026-11-27: small and minimal, not in
@@ -478,7 +478,7 @@ html.mq-narrow .lg-row:not(.lg-head) .c-grow,html.mq-narrow .lg-row:not(.lg-head
 .card>.lvb{grid-column:3;grid-row:2;align-self:center;justify-self:end;font:16px/14px var(--f-small);font-style:normal;background:var(--line);color:var(--paper);padding:0 4px 2px}
 .card .nm{width:100%;line-height:20px;max-height:40px;overflow:hidden;word-break:break-word;font-weight:400}
 .card .cbar{width:80%;height:8px;background:var(--cream3);box-shadow:inset 0 0 0 2px var(--wood2)}
-.card .cbar i{display:block;height:100%;background:var(--leaf)}
+.card .cbar i{display:block;height:100%;background:var(--leaf);transition:width .3s linear}
 .card .sub{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:4px;min-height:20px;white-space:nowrap;color:var(--soft)}
 .cp{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.cp+.cp{margin-left:4px}
 .card .gl{grid-column:1/-1;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:4px;text-align:left;font:16px/16px var(--f-small)}.card .gl>span{white-space:normal;padding-top:1px}   /* a plant's harvest goal under its name: that plant's icon, then HARVEST n NAME have/n on as many lines as it needs (icon and text keep 4 px apart) */
@@ -653,6 +653,12 @@ html.mq-narrow .dact .jobs{grid-template-columns:1fr 1fr}
 .tbtn span:not(.cp){display:flex;align-items:center;gap:4px}
 .jobs{display:grid;grid-template-columns:1fr 1fr;gap:0 6px}
 .jobs .tbtn{justify-content:center}
+.dact .jobs:has(.sellrow) .tbtn{min-height:36px;margin-top:4px}.dact .jobs:has(.sellrow) .sellrow .tbtn{margin-top:0}
+.sellrow{grid-column:1/-1;display:flex;gap:8px;margin-bottom:0}
+.sellrow .tbtn.stp{flex:none;width:48px;margin:0;padding:0;justify-content:center;font:32px/16px var(--f-small);touch-action:none}
+.sellrow .sellin{flex:1;min-width:0;width:auto;height:36px;padding:0 8px;line-height:36px;text-align:center;-moz-appearance:textfield;appearance:textfield}
+.sellrow .sellin:disabled{opacity:.55}
+.sellin::-webkit-outer-spin-button,.sellin::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 /* a pet's work list: draggable cards (grip, switch, rank, name); a switched-off work is dim */
 .works{display:flex;flex-direction:column;gap:8px;margin:4px 2px 10px}
 .wrow{position:relative;display:block;padding:0;background:var(--cream);box-shadow:inset 0 -4px 0 var(--cream3),inset 0 2px 0 #fff9,0 0 0 2px var(--wood);color:var(--ink);user-select:none;-webkit-user-select:none}
@@ -994,8 +1000,8 @@ bootP(0.06);
 </div>
 <div id="tree" role="dialog" data-t-aria="ui.tree.aria">
     <div id="trHead"><h2 id="trName"></h2><span id="trPts"></span><button id="trReset" data-t="ui.tree.reset"></button><button class="xbtn" id="treeX" data-t-aria="ui.tree.closeAria">X</button></div>
-    <div id="trView"><div id="trWrap"><canvas id="trGlow"></canvas><canvas id="trCv" data-t-aria="ui.tree.canvasAria"></canvas><div id="trPortrait"></div></div><div id="trTip" aria-hidden="true"><b></b><span></span><i></i></div></div>
-    <div id="trInfo"><div id="trText"><div id="trTitle"></div><div id="trFx"></div><div id="trState"></div></div><button class="tbtn" id="trLearn" data-t="ui.tree.learn"></button></div>
+    <div id="trView"><div id="trWrap"><canvas id="trGlow"></canvas><canvas id="trCv" data-t-aria="ui.tree.canvasAria"></canvas><div id="trPortrait"></div></div><div id="trTip" aria-hidden="true"><b></b><span></span></div></div>
+    <div id="trInfo"><div id="trText"><div id="trTitle"></div><div id="trFx"></div></div><button class="tbtn" id="trLearn" data-t="ui.tree.learn"></button></div>
 </div>
 <div id="ver"></div>
 <div id="saveic" aria-hidden="true"></div>
@@ -1037,11 +1043,11 @@ bootP(0.06);
 <div id="err" data-t="ui.err.lib">The 3D library did not load. Reload the page to try again.</div>
 <script src="vendor/three.min.js" onload="bootP(0.3)"></script>
 <!-- the version tag on every game file: bump it on each release so browsers fetch fresh copies (sprites follow it too) -->
-<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.33.0-202611302114", "./js/view.js": "./js/view.js?v=1.33.0-202611302114", "./js/sim.js": "./js/sim.js?v=1.33.0-202611302114",
-  "./js/data.js": "./js/data.js?v=1.33.0-202611302114", "./js/veg.js": "./js/veg.js?v=1.33.0-202611302114", "./js/models.js": "./js/models.js?v=1.33.0-202611302114", "./js/goals.js": "./js/goals.js?v=1.33.0-202611302114", "./js/dev.js": "./js/dev.js?v=1.33.0-202611302114", "./js/audio.js": "./js/audio.js?v=1.33.0-202611302114", "./js/font.js": "./js/font.js?v=1.33.0-202611302114",
-  "./js/arcade.js": "./js/arcade.js?v=1.33.0-202611302114", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.33.0-202611302114", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.33.0-202611302114", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.33.0-202611302114", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.33.0-202611302114", "./js/frame_clock.js": "./js/frame_clock.js?v=1.33.0-202611302114",
-  "./js/battle.js": "./js/battle.js?v=1.33.0-202611302114", "./js/battle-data.js": "./js/battle-data.js?v=1.33.0-202611302114", "./js/battle-ui.js": "./js/battle-ui.js?v=1.33.0-202611302114", "./js/arena.js": "./js/arena.js?v=1.33.0-202611302114",
-  "./js/voyage.js": "./js/voyage.js?v=1.33.0-202611302114", "./js/guide.js": "./js/guide.js?v=1.33.0-202611302114", "./js/guide-data.js": "./js/guide-data.js?v=1.33.0-202611302114", "./js/route-ui.js": "./js/route-ui.js?v=1.33.0-202611302114", "./js/route.js": "./js/route.js?v=1.33.0-202611302114", "./js/route-data.js": "./js/route-data.js?v=1.33.0-202611302114", "./js/changelog.js": "./js/changelog.js?v=1.33.0-202611302114", "./js/landmap.js": "./js/landmap.js?v=1.33.0-202611302114", "./js/text.js": "./js/text.js?v=1.33.0-202611302114"}}</script>
+<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.34.0-202612010417", "./js/view.js": "./js/view.js?v=1.34.0-202612010417", "./js/sim.js": "./js/sim.js?v=1.34.0-202612010417",
+  "./js/data.js": "./js/data.js?v=1.34.0-202612010417", "./js/veg.js": "./js/veg.js?v=1.34.0-202612010417", "./js/models.js": "./js/models.js?v=1.34.0-202612010417", "./js/goals.js": "./js/goals.js?v=1.34.0-202612010417", "./js/dev.js": "./js/dev.js?v=1.34.0-202612010417", "./js/audio.js": "./js/audio.js?v=1.34.0-202612010417", "./js/font.js": "./js/font.js?v=1.34.0-202612010417",
+  "./js/arcade.js": "./js/arcade.js?v=1.34.0-202612010417", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.34.0-202612010417", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.34.0-202612010417", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.34.0-202612010417", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.34.0-202612010417", "./js/frame_clock.js": "./js/frame_clock.js?v=1.34.0-202612010417",
+  "./js/battle.js": "./js/battle.js?v=1.34.0-202612010417", "./js/battle-data.js": "./js/battle-data.js?v=1.34.0-202612010417", "./js/battle-ui.js": "./js/battle-ui.js?v=1.34.0-202612010417", "./js/arena.js": "./js/arena.js?v=1.34.0-202612010417",
+  "./js/voyage.js": "./js/voyage.js?v=1.34.0-202612010417", "./js/guide.js": "./js/guide.js?v=1.34.0-202612010417", "./js/guide-data.js": "./js/guide-data.js?v=1.34.0-202612010417", "./js/route-ui.js": "./js/route-ui.js?v=1.34.0-202612010417", "./js/route.js": "./js/route.js?v=1.34.0-202612010417", "./js/route-data.js": "./js/route-data.js?v=1.34.0-202612010417", "./js/changelog.js": "./js/changelog.js?v=1.34.0-202612010417", "./js/landmap.js": "./js/landmap.js?v=1.34.0-202612010417", "./js/text.js": "./js/text.js?v=1.34.0-202612010417"}}</script>
 <script type="module">import './js/main.js';</script>
 </body>
 </html>

@@ -380,7 +380,6 @@ def('dial', 7, 7, c => {
   c.px(3, 3, '#e0a830'); c.px(2, 3, R[2]); c.px(4, 3, R[4]);
 }, {local: true});
 def('sail', 8, 8, c => { c.fill('#f4e4c4'); for (let i = 0; i < 8; i++) { c.px(i, 0, '#a96a33'); c.px(0, i, '#a96a33'); c.px(i, 4, '#d8bc9c'); c.px(4, i, '#d8bc9c'); } c.px(2, 2, '#fff4dc'); c.px(6, 6, '#fff4dc'); });
-def('msBoard', 6, 6, c => { c.fill('#f4ecd8'); for (let i = 0; i < 6; i++) { c.px(i, 0, '#fff8e8'); c.px(0, i, '#fff8e8'); c.px(i, 5, '#d8c8a8'); c.px(5, i, '#d8c8a8'); } c.px(2, 2, '#ece0c4'); c.px(3, 3, '#ece0c4'); }, {local: true});   // mastery sign face: blank parchment
 def('clockF', 6, 6, c => grid(c, ['dddddd', 'dwwgwd', 'dwwdwd', 'dwddwd', 'dwwwwd', 'dddddd'], {d: '#241e22', w: '#f4ecd8', g: '#e0a830'}), {local: true});   // clock tower face: a dark rim, a gold 12, two hands
 
 // ---------- the atlas and the colour table ----------
@@ -971,8 +970,6 @@ const MODELS = {
     k.box('beamH', 3, 0, 15, 1, 8, 1); k.box('beamH', 12, 0, 15, 1, 8, 1);                       // awning posts
     k.rbox('canvasR', 7.5, 8, 13.5, 10, 1, 6, 0.33);                                              // the awning
   }},
-  msign: {h: 11, make(k) { mastSign(k, 'planksD', 'planks'); }},
-  msign_gold: {h: 11, make(k) { mastSign(k, 'gold', 'gold'); }},
   // fence: a post, with rails toward the fences next to it (mask: 1 +x, 2 -x, 4 +z, 8 -z; none = rails along x)
   fence: {h: 7, make(k, m = 0) {
     k.box('beamH', 3, 0, 3, 2, 6, 2); k.box('beamH', 3, 6, 3, 2, 1, 2);
@@ -1097,12 +1094,6 @@ const MODELS = {
     k.box('rock', 1, 0, 1, 6, 4, 6); k.box('rock', 2, 4, 2, 4, 2, 4); k.box('rock', 5, 0, 0, 3, 3, 3); k.box('rock', 3, 6, 3, 2, 1, 2);
   }},
 };
-function mastSign(k, frame, cap) {   // 1x1 mastery sign: a foot, a post, a framed board; the face is the 6 x 6 px 'msBoard' box the game puts a plant icon on
-  k.box('stone', 2, 0, 1, 4, 1, 3); k.box('beamH', 3, 1, 2, 2, 2, 1);
-  k.box(frame, 0, 3, 2, 8, 8, 1);                      // the board frame
-  k.box('msBoard', 1, 4, 3, 6, 6, 1);                  // BOARD FACE: blank flat square, front face at z = 4 px; the plant icon goes here
-  k.box(cap, 0, 11, 2, 8, 1, 2);                       // the cap
-}
 function catStatue(k, ox, oy, oz, M, ML, PL, bare) {   // a marble cat sitting on a two-step plinth: haunches, an upright chest, two front legs, a head with pointed ears, eyes and nose, a tail curling up
   const b = (t, x, y, z, w, h, d) => k.box(t, x + ox, y + oy, z + oz, w, h, d);   // M the body, ML its light parts, PL the plinth steps (bare: no plinth, the cat sits at oy + 3)
   if (!bare) { b(PL, 0, 0, 0, 8, 1, 8); b(PL, 1, 1, 1, 6, 1, 6); b(M, 1, 2, 1, 6, 1, 6); }   // plinth

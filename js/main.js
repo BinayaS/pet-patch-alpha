@@ -32,7 +32,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.33.0';
+const VERSION = 'v1.34.0';
 const VER_LABEL = t('ui.ver', {v: VERSION});   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -81,11 +81,11 @@ const KEYBINDS = [
   {id: 'zin', name: t('ui.key.zin'), def: ['=', '+']}, {id: 'zout', name: t('ui.key.zout'), def: ['-', '_']},
   {id: 'hoe', name: t('ui.key.hoe'), def: ['h', '']}, {id: 'axe', name: t('ui.key.axe'), def: ['x', '']}, {id: 'pick', name: t('ui.key.pick'), def: ['p', '']},
   {id: 'net', name: t('ui.key.net'), def: ['n', '']}, {id: 'flower', name: t('ui.key.flower'), def: ['f', '']}, {id: 'road', name: t('ui.key.road'), def: ['t', '']},
-  {id: 'look', name: t('ui.key.look'), def: ['l', '']}, {id: 'map', name: t('ui.key.map'), def: ['k', '']},
+  {id: 'look', name: t('ui.key.look'), def: ['l', '']}, {id: 'mover', name: t('ui.key.mover'), def: ['v', '']}, {id: 'map', name: t('ui.key.map'), def: ['k', '']},
   {id: 'hideui', name: t('ui.key.hideui'), def: ['u', 'f1']},
 ];
 const KEY_DIR = {up: 'w', down: 's', left: 'a', right: 'd'};   // the names view.js reads in view.keys
-const KEY_TOOL = ['hoe', 'axe', 'pick', 'net', 'flower', 'road', 'look'];
+const KEY_TOOL = ['hoe', 'axe', 'pick', 'net', 'flower', 'road', 'look', 'mover'];
 let keyMap = new Map();   // key -> action id
 const kbGet = () => { let p = {}; try { p = JSON.parse(pref.get('keys', '{}')) || {}; } catch (err) {} return Object.fromEntries(KEYBINDS.map(a => [a.id, [0, 1].map(i => typeof p[a.id]?.[i] === 'string' ? p[a.id][i] : a.def[i])])); };
 let kbNow = kbGet();
@@ -367,6 +367,7 @@ const UI_CELLS = [
   ['kkkkkkkk', 'kogggook', 'kogggook', 'kooooook', 'kohhhhok', 'kohhhhok', 'kohhhhok', 'kkkkkkkk'],   // 15 floppy disk (the autosave mark)
   ['...w....', '...w....', '.wwwww..', '.wwwww..', '..www...', '..www...', '...w....', '........'],   // 16 arrow pointing down (an open work group; cell 5 points right for a folded one)
   ['.....kk.', '....kyyk', '...kyyk.', '..kyyk..', '.kyyk...', 'kookk...', 'kokk....', 'kkk.....'],   // 17 pencil (rename)
+  ['...oo...', '..oooo..', '.o.dd.o.', 'ooddddoo', 'ooddddoo', '.o.dd.o.', '..oooo..', '...oo...'],   // 18 four arrows (the MOVE tool)
 ];
 const UI_PAL = {e: '#4f9d4a', b: '#8ed0e8', h: '#ffffff', k: '#3b3435', o: '#ec8b2e', d: '#9c4a1c', g: '#6f6861', y: '#f2c14e', w: '#4b4446'};
 function uiSheet() {
@@ -375,7 +376,7 @@ function uiSheet() {
   return c;
 }
 const UI = {lock: ['ui8', 8, 0, 0], gear: ['ui8', 8, 1, 0], wrench: ['ui8', 8, 2, 0], clock: ['ui8', 8, 3, 0], menu: ['ui8', 8, 4, 0], arrow: ['ui8', 8, 5, 0],
-  box: ['ui8', 8, 6, 0], star: ['ui8', 8, 7, 0], page: ['ui8', 8, 8, 0], grip: ['ui8', 8, 9, 0], grip2: ['ui8', 8, 10, 0], book: ['ui8', 8, 11, 0], mag: ['ui8', 8, 12, 0], map: ['ui8', 8, 13, 0], check: ['ui8', 8, 14, 0], save: ['ui8', 8, 15, 0], arrowDown: ['ui8', 8, 16, 0], pencil: ['ui8', 8, 17, 0]};
+  box: ['ui8', 8, 6, 0], star: ['ui8', 8, 7, 0], page: ['ui8', 8, 8, 0], grip: ['ui8', 8, 9, 0], grip2: ['ui8', 8, 10, 0], book: ['ui8', 8, 11, 0], mag: ['ui8', 8, 12, 0], map: ['ui8', 8, 13, 0], check: ['ui8', 8, 14, 0], save: ['ui8', 8, 15, 0], arrowDown: ['ui8', 8, 16, 0], pencil: ['ui8', 8, 17, 0], move: ['ui8', 8, 18, 0]};
 const icoMemo = new Map();
 // icon names for the hover tooltip: art key -> name, filled once from the data tables (the first name set for a key wins, so hand names come first)
 const artNames = new Map();
@@ -439,8 +440,13 @@ const snapTile = (kind, tile) => tile;
 const centred = (tile, pt, w, d) => !tile ? null : pt ? {x: Math.round(pt.x - w / 2), z: Math.round(pt.z - d / 2)} : {x: tile.x - ((w - 1) >> 1), z: tile.z - ((d - 1) >> 1)};
 const placeAt = (kind, tile, pt, r) => { if (!tile) return null; const [w, d] = S.footprint(kind, r); return snapTile(kind, centred(tile, pt, w, d)); };
 const useKind = t => t && t.startsWith('use:') ? t.slice(4) : null;
+const saplingTool = () => tool === 'sapling' || useKind(tool) === 'sapling';   // the sapling is a 2x2 footprint, centred on the pointer
 // 'move:<building id>': a building picked up with MOVE, held until you put it down on a free spot (STOP / Esc / right-click: it stays)
 const moveId = t => t && t.startsWith('move:') ? +t.slice(5) : null;
+// 'mover': the MOVE tool in hand (nothing held yet): hovering marks a building, a click picks it up as 'move:<id>'. moveVia = the held building came from the MOVE tool, so
+// putting it down or back (click, Esc, right-click) returns to the MOVE tool and not to an empty hand.
+const mover = () => tool === 'mover';
+let moveVia = false;
 const movingB = t => { const id = moveId(t); return id == null ? null : s.buildings.find(b => b.id === id) || null; };
 // the turn of the building in your hand (quarter turns clockwise): a new building keeps its kind's last turn this session; a moved one starts as it stands
 const buildRot = {};
@@ -468,6 +474,7 @@ function toolInfo(tl) {
   if (tl === 'flower') return [FLOWER_ART, t('ui.tool.flower'), '', `<span>${coinI()}${FLOWER_COST}</span>`];
   if (tl === 'net') return [NET_ART, t('ui.tool.net'), '', ''];
   if (tl === 'look') return [UI.mag, t('ui.tool.look'), '', ''];
+  if (tl === 'mover') return [UI.move, t('ui.tool.mover'), '', ''];
   return [ICON.sign, t('ui.tool.clear'), '', ''];
 }
 // the panel's pieces are built once; changing tools or numbers patches text and icons in place (a tap is never lost to a re-render)
@@ -495,16 +502,16 @@ function updateChip() {
 }
 function syncChip() { showUI(chip, !!tool && !menuOpen); }   // the open drawer already shows the pick, so the panel waits
 // the LOOK tool (magnifier): world popup text shows only while it is in hand. A click acts as with no tool (pan, open a panel), never paints.
-const look = () => tool === 'look', idle = () => !tool || tool === 'look';
+const look = () => tool === 'look', idle = () => !tool || tool === 'look' || tool === 'mover';   // the MOVE tool pans, hovers and selects like an empty hand until a building is picked
 let lookCur = '';
 function lookCursor() {   // the cursor is the magnifier icon at 2 CSS px per art pixel (one UI pixel), the lens centre as hot spot
   if (!lookCur) { const c = document.createElement('canvas'); c.width = c.height = 16; c.getContext('2d').drawImage(uiSheet(), 12 * 8, 0, 8, 8, 0, 0, 8, 8); const x = c.getContext('2d'); x.imageSmoothingEnabled = false; const d = x.getImageData(0, 0, 8, 8); x.clearRect(0, 0, 16, 16); for (let i = 0; i < 64; i++) { const o = i * 4; if (d.data[o + 3]) { x.fillStyle = `rgb(${d.data[o]},${d.data[o + 1]},${d.data[o + 2]})`; x.fillRect((i % 8) * 2, (i >> 3) * 2, 2, 2); } } lookCur = `url(${c.toDataURL()}) 6 6, zoom-in`; }
   $('view').style.setProperty('--lookcur', lookCur);
 }
 function setTool(t) {
-  if (t !== tool && moveId(t) != null) { const mb = s.buildings.find(b => b.id === moveId(t)); moveR = mb ? mb.r || 0 : 0; }
+  if (t !== tool && moveId(t) != null) { const mb = s.buildings.find(b => b.id === moveId(t)); moveR = mb ? mb.r || 0 : 0; moveVia = tool === 'mover' || (moveId(tool) != null && moveVia); }
   tool = t || null;
-  $('view').classList.toggle('paint', !!tool && !look()); $('view').classList.toggle('look', look()); if (look()) lookCursor();
+  $('view').classList.toggle('paint', !!tool && !look() && !mover()); $('view').classList.toggle('look', look()); if (look()) lookCursor();
   chip._k = null; updateChip(); syncChip();
   if (view) { view.showGrid(!!tool && !look()); view.setMoving(movingB(tool) ? moveId(tool) : null); if (!ghostKind(tool)) view.setGhost(null); }
   menuKey = ''; infoKey = '';
@@ -515,6 +522,14 @@ function setTool(t) {
   // I single tap a plant is going to be frustrating if I want to just look at the details"); the first press on the world tucks it away.
   if (tool && !look() && menuOpen && !touchPick) { stow = {tab, sc: $('grid').scrollTop}; openMenu(false, undefined, true); }
   else if (!tool && stow) { const st = stow; stow = null; openMenu(true, st.tab, true); $('grid').scrollTop = st.sc; }
+}
+// Esc, right-click: a building held by the MOVE tool goes back to the MOVE tool, anything else puts the tool away
+const putAway = () => setTool(moveId(tool) != null && moveVia ? 'mover' : null);
+// the MOVE tool picked a building: it is held like 'move:<id>' (its ghost follows the pointer at once)
+function pickMove(id) {
+  if (!id || !s.buildings.some(b => b.id === id)) return;
+  setTool('move:' + id); selB = null; selP = null; selected = null; infoKey = ''; renderInfo(); A.ui('select');
+  if (lastHover) hoverCell(lastHover.tile, lastHover.building, lastHover.pt);
 }
 let stow = null;   // {tab, sc}: the drawer was tucked away for a held tool; null otherwise
 let touchPick = false;   // the last press was a finger or pen (not a mouse): picking a tool then leaves the drawer open
@@ -706,7 +721,7 @@ function renderMenu() {
       ['items', t('ui.plant.items'), ups.length, [...newCard].some(id => id.startsWith('use:'))]]
       .filter(t => t[2]).map(([id, label, , fresh]) => ({id, label, fresh}));
     const cur = dtabPick('crops', tabsVis);
-    key = JSON.stringify([mOn && ALL.map(c => S.masteryStars(s, c.id)).join(''), tab, cur, tabsVis.map(t => t.id + t.fresh), tool, s.crops, m, lv('farming'), lv('beekeeping'), fl, selCard, ALL.map(c => S.canPay(s, {coins: c.unlock})), plantFilter, plantSort, Object.keys(s.cropsFound), s.cuts, s.items.sapling | 0, s.coins >= SAPLING_COST, Object.values(BUSHES).map(B => s.coins >= B.cut), ALL.map(c => S.cropAvailable(s, c).reason), s.coins >= S.hoeCost(s), s.coins >= ROAD.cost, s.coins >= FLOWER_COST, s.tools, Object.keys(USES).map(id => s.items[id] || 0), nk]);
+    key = JSON.stringify([mOn && ALL.map(c => S.masteryStars(s, c.id)).join(''), tab, cur, tabsVis.map(t => t.id + t.fresh), tool, s.crops, m, lv('farming'), lv('beekeeping'), fl, selCard, ALL.map(c => S.canPay(s, {coins: c.unlock})), plantFilter, plantSort, Object.keys(s.cropsFound), s.cuts, s.items.sapling | 0, s.coins >= SAPLING_COST, Object.values(BUSHES).map(B => s.coins >= B.cut), ALL.map(c => S.cropAvailable(s, c).reason), S.hoeCost(s), s.coins >= S.hoeCost(s), s.coins >= ROAD.cost, s.coins >= FLOWER_COST, s.tools, Object.keys(USES).map(id => s.items[id] || 0), nk]);
     if (key === menuKey) return;
     html += dtabHtml('crops', tabsVis, cur);
     // the plants the player can plant or unlock now (rare seeds once found, land crops once that land is owned); a locked one only teases
@@ -798,8 +813,8 @@ function renderMenu() {
     const tabsVis = BUILD_TABS.filter(([c]) => hasIn(c) || c === tzCat && !toolsOn && !BUILD_TABS.some(([o]) => hasIn(o))).map(([id, label]) => ({id, label, fresh: [...blds, ...decor].some(k => buildCat(k) === id && newCard.has('build:' + k))}));
     if (toolsOn) tabsVis.push({id: 'tools', label: t('ui.build.tools'), fresh: [...newCard].some(id => id.startsWith('tool:'))});
     const cur = dtabPick('farm', tabsVis);
-    key = JSON.stringify([tab, cur, tabsVis.map(t => t.id + t.fresh), tool, s.chunks.length, s.upgrades, fl, selCard, [...blds, ...decor].map(k => [S.buildingsOf(s, k).length, payK(S.buildCost(s, k))]), Object.entries(UPGRADES).map(([k, u]) => payK(u.cost)), s.coins >= 1, S.charmOf(s), nk, S.nextSignPlant(s), S.masteryPerk(s, 'gold'),
-      cur === 'tools' && [s.tools, s.coins >= S.hoeCost(s), s.coins >= ROAD.cost, s.coins >= FLOWER_COST, lv('catching'), tzTool]]);
+    key = JSON.stringify([tab, cur, tabsVis.map(t => t.id + t.fresh), tool, s.chunks.length, s.upgrades, fl, selCard, [...blds, ...decor].map(k => [S.buildingsOf(s, k).length, payK(S.buildCost(s, k))]), Object.entries(UPGRADES).map(([k, u]) => payK(u.cost)), s.coins >= 1, S.charmOf(s), nk,
+      cur === 'tools' && [s.tools, s.buildings.length > 0, moveVia, S.hoeCost(s), s.coins >= S.hoeCost(s), s.coins >= ROAD.cost, s.coins >= FLOWER_COST, lv('catching'), tzTool]]);
     if (key === menuKey) return;
     html += dtabHtml('farm', tabsVis, cur);
     if (cur === 'tools') {
@@ -811,6 +826,7 @@ function renderMenu() {
       T('pick', 'tool:pick', ico(toolArt('pick', s.tools.pick), 32), t('ui.tool.pick'), TIERS[s.tools.pick].toUpperCase(), t('ui.build.pickTip'));
       T('flower', 'tool:flower', ico(FLOWER_ART, 32), t('ui.build.flowers'), priceSub({coins: FLOWER_COST}), t('ui.build.flowerTip'));
       T('net', 'tool:net', ico(NET_ART, 32), t('ui.tool.net'), t('ui.build.catching', {n: lv('catching')}), t('ui.build.netTip'));
+      if (s.buildings.length) html += card({id: 'tool:mover', icon: ico(UI.move, 32, false), name: t('ui.tool.mover'), sub: t('ui.cost.free'), act: tool === 'mover' || moveId(tool) != null && moveVia, title: t('ui.build.moverTip')});
       if (tzTool) html += teaserCard(tzTool);
     }
     for (const k of blds.filter(k => buildCat(k) === cur)) {
@@ -823,9 +839,9 @@ function renderMenu() {
       const ch = S.charmOf(s), cb = S.charmBonus(s);
       if (cur === 'decor') html += hd(`${ico(BUILDINGS.statue.art, 20)} ${t('ui.build.charm', {n: ch})}`, `<span class="gbar"><i style="width:${Math.round(100 * (cb >= CHARM.max ? 1 : (ch % CHARM.per) / CHARM.per))}%"></i></span><span class="rw">${t('ui.build.work', {n: cb})}</span>`);
       for (const k of decor.filter(k => buildCat(k) === cur)) {
-        const d = BUILDINGS[k], n = S.buildingsOf(s, k).length, max = S.atBuildMax(s, k), c = S.buildCost(s, k), no = (k === 'msign' && !S.nextSignPlant(s)) || (k === 'msign_gold' && !S.masteryPerk(s, 'gold'));   // a Mastery sign needs a plant with 3 stars (the gold one, 150 stars)
-        html += card({id: 'build:' + k, icon: ico(d.art, 32), name: d.label.toUpperCase(), lvb: n ? (d.max ? `${n}/${d.max}` : `${n}`) : '', sub: max ? t('ui.max') : no ? (k === 'msign' ? t('ui.build.stars3') : t('ui.build.stars150')) : priceSub(c) + buildT(k),
-          state: no || (!max && !S.canPay(s, c)) ? 'dim' : '', act: tool === 'build:' + k, title: t('ui.build.charmTip', {name: d.label, n: d.decor})});
+        const d = BUILDINGS[k], n = S.buildingsOf(s, k).length, max = S.atBuildMax(s, k), c = S.buildCost(s, k);
+        html += card({id: 'build:' + k, icon: ico(d.art, 32), name: d.label.toUpperCase(), lvb: n ? (d.max ? `${n}/${d.max}` : `${n}`) : '', sub: max ? t('ui.max') : priceSub(c) + buildT(k),
+          state: (!max && !S.canPay(s, c)) ? 'dim' : '', act: tool === 'build:' + k, title: t('ui.build.charmTip', {name: d.label, n: d.decor})});
       }
     }
     if (tz && (tabsVis.some(t => t.id === tzCat) ? cur === tzCat : cur === tabsVis[0]?.id)) html += teaserCard(tz);
@@ -1038,6 +1054,13 @@ function syncSell() {
   const el = $('info').querySelector('[data-sellb]'); if (!el || !s) return;
   const b = s.buildings.find(x => x.id === +el.dataset.sellb); if (!b) return;
   if (el.classList.contains('arm') !== sellArmed(b)) el.outerHTML = sellBtn(b);
+}
+// the nest section of a pet's panel: a nest with a pet shows the pet AND its nest (Binaya, 2026-11-30: "When we click on a nest with a pet, we don't
+// get nest details and pet details, we only get pet details."): the nest's own text, homes and eggs, and its MOVE / ROTATE / SELL row
+function nestSec(b) {
+  const r = buildingBody(b), i = r.indexOf('|'), rf = S.sellRefund(s, b);
+  const body = r.slice(i + 1).replace(/<b>[\s\S]*?<\/b>/, '');   // the section title already names it
+  return {key: r.slice(0, i) + ':' + [b.x, b.z, b.r || 0, S.sellProblem(s, b), rf.coins, sellArmed(b)].join(':'), html: isec(BUILDINGS[b.kind].label.toUpperCase(), '', body + actsRow(b))};
 }
 function buildingInfo(b) {
   const r = buildingBody(b), i = r.indexOf('|'), rf = S.sellRefund(s, b);
@@ -1277,6 +1300,7 @@ function infoFor(id, split = false) {
     : v === 'road' ? `|<div class="itext"><b>${ico(PATH_ART, 24)}${t('ui.tool.path')}</b>${t('ui.info.road', {cost: ROAD.cost, speed: ROAD.speed})}</div>`
     : v === 'flower' ? `|<div class="itext"><b>${ico(FLOWER_ART, 24)}${t('ui.build.flowers')}</b>${t('ui.info.flower', {cost: FLOWER_COST})}</div>`
     : v === 'net' ? `|<div class="itext"><b>${ico(NET_ART, 24)}${t('ui.tool.net')}</b>${t('ui.info.net', {lv: lv('catching')})}</div>`
+    : v === 'mover' ? `|<div class="itext"><b>${ico(UI.move, 24, false)}${t('ui.tool.mover')}</b>${t('ui.info.mover')}</div>`
     : `|<div class="itext"><b>${ico(ICON.sign, 24)}${t('ui.tool.clear')}</b>${t('ui.info.clear')}</div>`);
   if (kind === 'build') {
     const d = BUILDINGS[v], n = S.buildingsOf(s, v).length;
@@ -1344,8 +1368,8 @@ function infoFor(id, split = false) {
     const moodOn = S.isUnlocked(s, 'sys:mood'), funOn = S.isUnlocked(s, 'sys:fun'), trOn = S.isUnlocked(s, 'sys:traits');
     const mv = moodOn ? (a._mv ?? S.moodValue(s, a)) : null, tier = mv == null ? '' : S.moodTier(mv), shown = (a.traits || []).filter(t => TRAITS[t] && !TRAITS[t].later);
     const bonus = moodOn ? S.petBonuses(s, a) : [];
-    const pk = RUI.pet(s, a);
-    return [pk.key, id, a.name, relAsk === a.id, away, statusOf(a), moodOn ? 'm' : a.energy, a.tree.length, a.baby, worksKey(a), pts, S.carryCap(a), pl, Math.floor(pxp), tier, funOn, trOn, shown.join('+'), S.arcadeXpBonus(s), split && tasksPop].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}<button class="rnb" data-rename="${a.id}" aria-label="${t('ui.pet.rename')}"><span>${a.name.toUpperCase()}</span>${ico(UI.pencil, 16, false, '')}</button></b>
+    const pk = RUI.pet(s, a), nestB = a.nest != null ? s.buildings.find(b => b.id === a.nest && b.kind === 'nest') : null;
+    return [pk.key, id, a.name, relAsk === a.id, away, statusOf(a), moodOn ? 'm' : a.energy, a.tree.length, a.baby, worksKey(a), pts, S.carryCap(a), pl, Math.floor(pxp), tier, funOn, trOn, shown.join('+'), S.arcadeXpBonus(s), split && tasksPop, split && nestB ? nestSec(nestB).key : ''].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}<button class="rnb" data-rename="${a.id}" aria-label="${t('ui.pet.rename')}"><span>${a.name.toUpperCase()}</span>${ico(UI.pencil, 16, false, '')}</button></b>
       <div class="psub"><span>${a.baby ? t('ui.pet.baby', {name: d.name.toUpperCase()}) : d.name.toUpperCase()}</span><span>${statusOf(a).toUpperCase()}</span></div></div>
       ${jobs}
       <div class="isec"><div class="hd sh"><span>${t('ui.pet.sec.cond')}</span></div>
@@ -1358,7 +1382,7 @@ function infoFor(id, split = false) {
       ${isec(t('ui.skills.lv', {n: pl}), pneed ? t('ui.skills.xp', {a: fmt(Math.floor(pxp)), b: fmt(pneed)}) : t('ui.skills.max'), `<div class="irow"><span>${ico(UI.star, 18, false)}</span>${bar(pneed ? pxp / pneed : 1)}</div>
       ${treeBtn}<div class="cells"><span class="w">${t('ui.pet.carry', {n: S.capOf(a)})}</span></div>
       ${PET_LV.perks.map(([L, text]) => `<div class="unl${pl >= L ? ' got' : ''}"><b>${t('ui.skills.lv', {n: L})}</b>${text}</div>`).join('')}`)}
-      ${pk.html}`;
+      ${pk.html}${split && nestB ? nestSec(nestB).html : ''}`;
   }
   return null;
 }
@@ -1498,7 +1522,7 @@ function fieldSummary() {
 }
 // fill a panel only when its key changes (a button is never rebuilt while nothing changed)
 function patchPanel(el, r, pre = '', post = '') {
-  if (el.querySelector('.rnin')) return;   // a pet's name is being typed: the panel is not redrawn under the text box
+  if (el.querySelector('.rnin, .sellin:focus')) return;   // a pet's name is being typed: the panel is not redrawn under the text box
   if (!r) { if (el._k !== '') { el._k = ''; if (el.id === 'info') showUI(el, false); else el.innerHTML = ''; } return; }
   const i = r.indexOf('|'), key = r.slice(0, i) + post + pre;   // the whole action bar is in the key: a cost part that turns green or red redraws it
   if (key === el._k) return; el._k = key;
@@ -1538,7 +1562,7 @@ function actionFor(id) {
   const [kind, ...rest] = id.split(':'), v = rest.join(':'), go = (label, cost, can = true, dis = false) => `<button class="tbtn go${can ? '' : ' no'}" data-do="${id}" ${dis ? 'disabled' : ''}><span>${label}</span><span class="c">${cost || ''}</span></button>`;
   if (kind === 'tree') { if (v === 'sapling') return go(tool === 'sapling' ? t('ui.act.putAway') : t('ui.act.plantTrees')); return s.cuts.includes(v) ? go(tool === 'bush:' + v ? t('ui.act.putAway') : t('ui.act.plantBushes')) : go(t('ui.act.buyCutting'), costHtml({coins: BUSHES[v].cut}, true), S.canPay(s, {coins: BUSHES[v].cut})); }
   if (kind === 'crop') { const c = S.cropById[v]; if (s.crops.includes(v)) return go(tool === v ? t('ui.act.putAway') : t('ui.act.useSeed')); if (S.cropAvailable(s, c).reason) return ''; return go(t('ui.act.unlockSeeds'), costHtml({coins: c.unlock}, true), S.canPay(s, {coins: c.unlock})); }
-  if (kind === 'item') { const n = storeN(v); return v === 'food' || ITEMS[v] ?`<div class="jobs">${bbtn(`data-sell="${v}" data-n="1"`, `<span>${t('ui.act.sell1')}</span><span class="c">${coinI()}${S.sellPrice(v)}</span>`, false, !n)}${bbtn(`data-sell="${v}" data-n="all"`, `<span>${t('ui.act.sellAll')}</span><span class="c">${coinI()}${fmt(S.sellPrice(v) * n)}</span>`, false, !n)}</div>` : ''; }
+  if (kind === 'item') { const n = storeN(v); return v === 'food' || ITEMS[v] ?`<div class="jobs"><div class="sellrow" data-sellrow="${v}"><button class="tbtn stp" data-step="-1" aria-label="${t('ui.act.less')}" ${n ? '' : 'disabled'}><span>-</span></button><input class="sin sellin" type="text" inputmode="numeric" autocomplete="off" maxlength="9" value="1" aria-label="${t('ui.act.amount')}" ${n ? '' : 'disabled'}><button class="tbtn stp" data-step="1" aria-label="${t('ui.act.more')}" ${n ? '' : 'disabled'}><span>+</span></button></div>${bbtn(`data-sell="${v}" data-n="sel"`, `<span>${t('ui.act.sell')}<span class="sn">1</span></span><span class="c">${coinI()}<span class="st">${S.sellPrice(v)}</span></span>`, false, !n)}${bbtn(`data-sell="${v}" data-n="all"`, `<span>${t('ui.act.sellAll')}</span><span class="c">${coinI()}${fmt(S.sellPrice(v) * n)}</span>`, false, !n)}</div>` : ''; }
   if (kind === 'tool' || kind === 'use') return go((kind === 'tool' ? tool === v : tool === 'use:' + v) ? t('ui.act.putAway') : t('ui.act.use'));
   if (kind === 'build') { const d = BUILDINGS[v], max = S.atBuildMax(s, v), c = S.buildCost(s, v); return go(tool === 'build:' + v ? t('ui.act.putAway') : t('ui.act.place'), max ? t('ui.max') : costHtml(c, true), S.canPay(s, c), max); }
   if (kind === 'egg') { if (S.eggLocked(s, v)) return ''; const c = S.eggCost(s, v); return go(t('ui.act.hatch'), costHtml(c, true), S.canPay(s, c) && !S.eggProblem(s, v)); }
@@ -1573,7 +1597,7 @@ function renderInfo() {
   if (!r && tab === 'skills' && scrW() >= 700) r = infoFor('skill:farm');
   if (!r) r = tabSummary();
   const shownId = shown ? id : !shown && tool && moveId(tool) == null ? (S.cropById[tool] ? 'crop:' + tool : buildKind(tool) ? 'build:' + buildKind(tool) : useKind(tool) ? 'use:' + useKind(tool) : 'tool:' + tool) : null;
-  patchPanel($('detail'), r, guideBtn(shownId), act);
+  patchPanel($('detail'), r, guideBtn(shownId), act); sellSync();
   const dd = $('detail'), dt = dd.querySelector('.dbody') || dd, sk = shownId && /^skill:/.test(shownId) ? shownId : null;   // a newly shown skill pane opens scrolled to its next unlock
   if (dd._sk !== sk) { dd._sk = sk; const nx = sk && dt.querySelector('.skr.next'), hh = nx ? dt.querySelector('.skhead').offsetHeight : 0; dt.scrollTop = nx && !document.documentElement.classList.contains('mq-narrow') ? Math.max(0, Math.round((nx.getBoundingClientRect().top - dt.getBoundingClientRect().top) / uiZ()) + dt.scrollTop - hh - 4) : 0; }
   $('menu').classList.toggle('picked', !!(shown && id === selCard));   // phones: a picked card gets a taller detail pane
@@ -1900,7 +1924,7 @@ $('menu').addEventListener('click', e => {
   else if (b.dataset.act === 'cfilter') { plantFilter = b.dataset.v; A.ui('click'); }
   else if (b.dataset.act === 'csort') { plantSort = plantSort === 'level' ? 'value' : 'level'; A.ui('click'); }
   else if (b.dataset.act === 'title') { save(); A.ui('click'); showTitle(); }
-  else if (b.dataset.act === 'cam') { view.reset(); A.ui('click'); }
+  else if (b.dataset.act === 'cam') { view.resetAngle(); A.ui('click'); }
   else if (b.dataset.act === 'wnew') openLog();
   else if (b.dataset.act === 'keys') { keysOpen = true; A.ui('click'); }
   else if (b.dataset.act === 'keyback') { keysOpen = false; kbStop(); A.ui('click'); }
@@ -1959,11 +1983,40 @@ function renameStart(btn, a) {
   btn.replaceWith(inp); inp.focus(); inp.select();
 }
 addEventListener('pointerdown', e => { const f = document.activeElement; if (f && f.classList && f.classList.contains('rnin') && e.target !== f) f.blur(); }, true);   // the canvas keeps focus where it is: a tap elsewhere ends the typing
+// the SELL amount (storage item pane): remembered per item while the game runs, never saved. The pane's key does not hold it:
+// a changed amount patches the field and the SELL button in place, so holding + or typing never redraws (and never loses a click).
+const sellAmts = new Map();
+const sellAmt = id => Math.max(1, Math.min(storeN(id) || 1, sellAmts.get(id) || 1));
+function sellSync(skipField) {
+  const row = $('detail').querySelector('[data-sellrow]'); if (!row) return;
+  const id = row.dataset.sellrow, n = sellAmt(id), inp = row.querySelector('.sellin'), b = $('detail').querySelector('[data-sell][data-n="sel"]');
+  sellAmts.set(id, n);
+  if (inp !== skipField && inp !== document.activeElement && inp.value !== String(n)) inp.value = n;
+  if (!b) return; const a = b.querySelector('.sn'), c = b.querySelector('.st'), tot = fmt(S.sellPrice(id) * n);
+  if (a.textContent !== String(n)) a.textContent = n; if (c.textContent !== tot) c.textContent = tot;
+}
+function sellSet(id, v, skipField) { sellAmts.set(id, Math.max(1, Math.min(storeN(id) || 1, Math.floor(v) || 1))); sellSync(skipField); }
+let stepT = 0;
+function stepStop() { clearTimeout(stepT); stepT = 0; }
+function stepStart(btn) {   // hold: one step at once, then a repeat that speeds up (1, then 10s, 100s, ... so thousands are quick)
+  const id = btn.closest('[data-sellrow]').dataset.sellrow, dir = +btn.dataset.step; let reps = 0; stepStop();
+  const go = () => { const st = reps < 8 ? 1 : reps < 16 ? 10 : reps < 24 ? 100 : 1000; sellSet(id, sellAmt(id) + dir * st); reps++; stepT = setTimeout(go, reps < 8 ? 140 : 90); };
+  sellSet(id, sellAmt(id) + dir); reps = 1; stepT = setTimeout(go, 400);
+}
+{ const d = $('detail'), isIn = e => e.target.classList && e.target.classList.contains('sellin'), rowId = e => e.target.closest('[data-sellrow]').dataset.sellrow;
+  d.addEventListener('pointerdown', e => { const b = e.target.closest('[data-step]'); if (b && !b.disabled && e.button === 0) { A.ui('click'); stepStart(b); } });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) d.addEventListener(ev, stepStop);
+  d.addEventListener('wheel', e => { if (!isIn(e) || e.target.disabled) return; e.preventDefault(); const id = rowId(e); sellSet(id, sellAmt(id) + (e.deltaY < 0 ? 1 : -1)); e.target.value = sellAmt(id); }, {passive: false});
+  d.addEventListener('input', e => { if (!isIn(e)) return; const inp = e.target, dg = inp.value.replace(/\D/g, ''); if (dg !== inp.value) inp.value = dg; if (dg !== '') sellSet(rowId(e), +dg, inp); });
+  d.addEventListener('keydown', e => { if (!isIn(e)) return; e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.target.blur(); } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); const id = rowId(e); sellSet(id, sellAmt(id) + (e.key === 'ArrowUp' ? 1 : -1), e.target); e.target.value = sellAmt(id); } });
+  d.addEventListener('focusout', e => { if (isIn(e)) e.target.value = sellAmt(rowId(e)); });
+}
 function panelClick(e) {
   if (wSwallow) return;
   const fo = e.target.closest('[data-fold]');   // the name area or arrow of a work group folds / unfolds its sub-tasks (the switch and the grip are not in it)
   if (fo) { taskFoldToggle(fo.dataset.fold); A.ui('click'); menuKey = ''; infoKey = ''; renderMenu(); renderInfo(); return; }
   const b =e.target.closest('button'); if (!b || b.disabled) return;
+  if (b.dataset.step) { if (e.detail === 0) { const id = b.closest('[data-sellrow]').dataset.sellrow; sellSet(id, sellAmt(id) + +b.dataset.step); } return; }   // a mouse or touch press already stepped on pointerdown
   const d = b.dataset, a = d.id && s.agents.find(a => a.id === +d.id);
   if (d.guide) { A.ui('click'); guideOpen(d.guide); }
   else if (d.closeinfo) { selB = null; selP = null; if (!(menuOpen && tab === 'pets')) selected = null; A.ui('click'); }
@@ -2016,7 +2069,7 @@ function panelClick(e) {
   else if (d.cancel) { const bd = s.buildings.find(x => x.id === +d.cancel); if (bd && S.cancelBuild(s, bd.id)) { toast(t('ui.toast.cancelled', {name: BUILDINGS[bd.kind].label})); selB = null; } A.ui('click'); }
   else if (d.qup) { if (S.upgradeQuarry(s, +d.qup)) { toast(t('ui.toast.quarryUp')); A.ui('buy'); } else { toast(t('ui.toast.quarryNo')); A.ui('deny'); } }
   else if (d.pondfarmer) { const bd = s.buildings.find(x => x.id === +d.pondfarmer); if (bd) S.setPondFarmer(s, bd.id, bd.farmer === false); A.ui('click'); }
-  else if (d.sell) { const n = S.sellItem(s, d.sell, d.n === 'all' ? Infinity : +d.n); if (n) { toast(t('ui.toast.soldFor', {n})); A.ui('buy'); } else A.ui('deny'); }
+  else if (d.sell) { const n = S.sellItem(s, d.sell, d.n === 'all' ? Infinity : sellAmt(d.sell)); if (n) { toast(t('ui.toast.soldFor', {n})); A.ui('buy'); sellSync(); } else A.ui('deny'); }
   else if (d.ghenter) { ghEnter(); return; }
   else if (d.goto) { A.ui('click'); openMenu(true, d.goto); return; }
   else if (d.play) { arcUI.open(d.play); return; }
@@ -2368,10 +2421,11 @@ function tillWhy(tl) {
   if (cells.some(c => c.n && c.n.k !== 'flower')) return t('ui.till.tree');
   return t('ui.till.stone');
 }
-const PLACE_KEYS = {locked: 'ui.place.locked', land: 'ui.place.land', busy: 'ui.place.busy', tree: 'ui.place.tree', nosign: 'ui.place.nosign', soil: 'ui.place.soil', grid: 'ui.place.grid'};
+const PLACE_KEYS = {locked: 'ui.place.locked', land: 'ui.place.land', busy: 'ui.place.busy', tree: 'ui.place.tree', soil: 'ui.place.soil', grid: 'ui.place.grid'};
 const placeText = (bk, why) => t(PLACE_KEYS[why] || 'ui.place.default');
 const sentence = text => t('ui.sentence', {text});
 function featText(tl) {
+  if (tool === 'clear' && tl.n.k === 'flower') return t('ui.feat.flowerClear');
   if (tl.n.clr || tool === 'clear') { const k = tl.n.k, what = k === 'tree' ? t('ui.feat.tree') : k === 'rock' ? t('ui.feat.rock') : k === 'bush' ? BUSHES[tl.n.v].name : t('ui.feat.flowers'); return t(tl.n.clr ? 'ui.feat.clearing' : 'ui.feat.clear', {what}); }
   const n = tl.n, st = S.featStage(n), mark = n.mark ? t('ui.feat.marked') : '';
   if (n.k === 'tree') return td('ui.feat.stage', S.treeStage(n)) + mark + (st >= 3 ? (n.mark ? t('ui.feat.chop') : t('ui.feat.axe')) : t('ui.feat.growing'));
@@ -2389,17 +2443,19 @@ function paintAt(e) {
   const pk = buildKind(tool) || (movingB(tool) || {}).kind, ht = S.tileAt(s, picked.x, picked.z);
   const oc = S.cropById[tool] && S.cropById[tool].orchard;
   // a footprint (a building, or a new 2x2 patch of the hoe or an orchard plant on grass) is centred on the pointer
-  const tile = pk ? placeAt(pk, picked, pt, movingB(tool) ? moveR : heldRot(tool)) : ht && !ht.soil && (tool === 'hoe' || oc) ? centred(picked, pt, 2, 2) : picked;
+  const tile = pk ? placeAt(pk, picked, pt, movingB(tool) ? moveR : heldRot(tool)) : ht && (saplingTool() ? true : !ht.soil && (tool === 'hoe' || oc)) ? centred(picked, pt, 2, 2) : picked;   // (a sapling's 2x2 window too)
   const tl = S.tileAt(s, tile.x, tile.z), bk = buildKind(tool);
   // seeds, clear, fertilizer and tonic act on a whole plot: once per plot in a drag, like one cell before (the hoe starts a new plot on each free cell)
-  const po = plotTool(tl) && S.plotAt(s, tile.x, tile.z), k = po ? 'p' + po.x + ',' + po.z : tile.x + ',' + tile.z; if (painted.has(k)) return; painted.add(k);
+  // a tree is one thing on its 4 cells: a drag over them acts once
+  const po = plotTool(tl) && S.plotAt(s, tile.x, tile.z), ft = tl && tl.nc ? S.featTile(s, tl) : tile, k = po ? 'p' + po.x + ',' + po.z : ft.x + ',' + ft.z; if (painted.has(k)) return; painted.add(k);
   const mb = movingB(tool);
   if (moveId(tool) != null) {   // putting a held building down
     if (painted.size > 1) return;
     if (!mb) { setTool(null); return; }
     const d = BUILDINGS[mb.kind], why = tl ? S.moveProblem(s, mb, tile.x, tile.z, moveR) : 'land';
-    if (!why && mb.x === tile.x && mb.z === tile.z && moveR === (mb.r || 0)) { setTool(null); selB = mb.id; infoKey = ''; renderInfo(); }
-    else if (!why && S.moveBuilding(s, mb.id, tile.x, tile.z, moveR)) { toast(t('ui.place.moved', {name: d.label})); A.ui('place'); setTool(null); selB = mb.id; infoKey = ''; renderInfo(); save(); }
+    const done = () => { if (moveVia) setTool('mover'); else { setTool(null); selB = mb.id; infoKey = ''; renderInfo(); } };   // from the MOVE tool: back to it, ready for the next one
+    if (!why && mb.x === tile.x && mb.z === tile.z && moveR === (mb.r || 0)) done();
+    else if (!why && S.moveBuilding(s, mb.id, tile.x, tile.z, moveR)) { toast(t('ui.place.moved', {name: d.label})); A.ui('place'); done(); save(); }
     else { A.ui('deny'); toast(!tl ? t('ui.place.landDot') : sentence(placeText(mb.kind, why))); }
     return;
   }
@@ -2425,7 +2481,7 @@ function paintAt(e) {
     toast(t('ui.net.go', {name: CRITTERS[c.k].name.toLowerCase()}), 2000); return;
   }
   if (!tl) { warnOnce(t('ui.place.landDot')); return; }
-  if (tool === 'clear' && tl.n) {   // wild things are marked for the farmer or a pet to clear; a drag keeps the first cell's choice
+  if (tool === 'clear' && tl.n && tl.n.k !== 'flower') {   // trees, rocks and bushes are marked for the farmer or a pet to clear (a flower goes at once, below); a drag keeps the first cell's choice
     if (painted.size === 1 || markOn === undefined) markOn = !tl.n.clr;
     if (!S.markClear(s, tl, markOn) && painted.size === 1 && tl.res) warnOnce(t('ui.warn.petWorking'));
     return;
@@ -2473,6 +2529,7 @@ cv.addEventListener('contextmenu', e => e.preventDefault());
 // until the finger moves or lifts, so the first finger of a pinch never plants or builds anything. A building
 // follows the finger and is placed where it lifts. A tap shows what is under it (there's no hover on a phone).
 const pts = new Map(); let pinch = null, tipT = 0;
+let uiHidden = false;   // the hide-UI key (hideUI below): while true the world is only for looking at: the camera moves, nothing else answers a click or a key
 const TAP_PX = {mouse: 6, touch: 14};   // how far a press may wander and still count as a click / tap
 const pinchInfo = () => { const [a, b] = [...pts.values()]; return {d: Math.hypot(a.x - b.x, a.y - b.y), a: Math.atan2(b.y - a.y, b.x - a.x), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2}; };
 const isTap = d => d && d.far < (d.touch ? TAP_PX.touch : TAP_PX.mouse);
@@ -2487,11 +2544,11 @@ cv.addEventListener('pointerdown', e => {
     view.setCursor(null); if (!ghostKind(tool)) view.setGhost(null); hideTip(); landClear(); return;
   }
   if (pts.size > 2) return;
-  if (tool && !look() && menuOpen && e.button === 0) { stow = {tab, sc: $('grid').scrollTop}; openMenu(false, undefined, true); }   // working in the world again: the drawer steps aside
+  if (tool && !look() && menuOpen && e.button === 0 && !uiHidden) { stow = {tab, sc: $('grid').scrollTop}; openMenu(false, undefined, true); }   // working in the world again: the drawer steps aside
   const touch = e.pointerType !== 'mouse';
   const {agent, building} = view.pick(e.clientX, e.clientY);
-  const plus = e.button === 0 ? view.plusAt(e.clientX, e.clientY, touch ? 32 : 20) : null;   // a land plus under the pointer: a tap on it buys, a drag from it pans
-  const mode = e.button === 2 ? 'orbit' : (e.button === 1 || e.shiftKey || idle() || plus) ? 'pan' : 'paint';
+  const plus = e.button === 0 && !uiHidden ? view.plusAt(e.clientX, e.clientY, touch ? 32 : 20) : null;   // a land plus under the pointer: a tap on it buys, a drag from it pans
+  const mode = e.button === 2 ? 'orbit' : (e.button === 1 || e.shiftKey || idle() || plus || uiHidden) ? 'pan' : 'paint';
   drag = {x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, far: 0, mode, agent, building, touch, plus, wait: touch && mode === 'paint'};
   if (mode === 'paint' && touch && performance.now() - dblSlot.pick < 400) { drag.wait = drag.hold = true; }   // the second tap of a double-tap on a drawer card: it may aim the ghost, never act
   painted = new Set(); placedRun = null; warned = ''; if (!plus) { hideTip(); if (touch) landClear(); }   // a tap elsewhere hides the price on a phone
@@ -2530,7 +2587,7 @@ cv.addEventListener('pointermove', e => {
     if (!isTap(drag)) landClear();
     showUI(tip, false); view.setCursor(null); return;
   }
-  if (e.pointerType === 'touch') return;   // a mouse or a hovering pen shows hover tips
+  if (e.pointerType === 'touch' || uiHidden) return;   // a mouse or a hovering pen shows hover tips (none while the UI is hidden)
   const {tile, building, pt} = view.pick(e.clientX, e.clientY);
   hoverCell(tile, building, pt);
   const pl = view.plusAt(e.clientX, e.clientY, 20);   // resting on a land plus: the price shows above it
@@ -2598,29 +2655,30 @@ function landBuy(cx, cz) {
 cv.addEventListener('pointerleave', e => { if (e.pointerType === 'touch') return; showUI(tip, false); if (view) { view.setCursor(null); view.setGhost(null); landClear(); } });
 // what the cell under the pointer would do with what's in your hand
 function hoverCell(tile, building, pt) {   // (a footprint is centred on the pointer: placeAt; pt = the ground point under it)
+  if (uiHidden) { view.setCursor(null); view.setGhost(null); return; }
   lastHover = {tile, building, pt};
   const t = tile && S.tileAt(s, tile.x, tile.z), bk = buildKind(tool);
   if (bk) { const r = heldRot(tool), [fw, fd] = S.footprint(bk, r), g = placeAt(bk, tile, pt, r), ok = !!g && S.canPlace(s, bk, g.x, g.z, r); view.setGhost(bk, g, ok, r); view.setCursor(g, ok, fw, fd); return; }
   const mb = movingB(tool);
   if (mb) { const [fw, fd] = S.footprint(mb.kind, moveR), g = placeAt(mb.kind, tile, pt, moveR), ok = !!g && !S.moveProblem(s, mb, g.x, g.z, moveR); view.setGhost(mb.kind, g, ok, moveR); view.setCursor(g, ok, fw, fd); return; }
   view.setGhost(null);
-  if (idle() && building) { const b = s.buildings.find(b => b.id === building); if (b) { view.setCursor({x: b.x, z: b.z}, true, b.fw, b.fd); return; } }
+  const hb = building || (mover() && t && t.b);   // the MOVE tool also takes a building by any cell of its footprint (an arch's gap, a hole in the model)
+  if (idle() && hb) { const b = s.buildings.find(b => b.id === hb); if (b) { view.setCursor({x: b.x, z: b.z}, true, b.fw, b.fd); return; } }
   if (!t) { view.setCursor(null); return; }
   const uk = useKind(tool), p = S.plotAt(s, t.x, t.z), oc = S.cropById[tool] && S.cropById[tool].orchard;
-  const empty = !t.soil && !t.b && !t.n && !t.road;
+  // red = the click would be refused: the cursor asks the sim's own checks (paintProblem, useProblem), never a copy of the rule. Not enough coins is not red (the click says so).
+  if (saplingTool()) { const g = centred(tile, pt, 2, 2), gt = S.tileAt(s, g.x, g.z); view.setCursor(g, !(uk ? S.useProblem(s, uk, gt) : S.paintProblem(s, gt, tool)), 2, 2); return; }   // the sapling's 2x2 window
+  const ft = t.n && t.n.k === 'tree' ? S.featTile(s, t) : null;   // a tree is outlined whole, from any of its 4 cells
   const nw = !t.soil && (tool === 'hoe' || oc) ? centred(tile, pt, 2, 2) : null;   // a new 2x2 patch on grass, centred on the pointer
-  const ok = idle() ? true : nw ? (tool === 'hoe' ? S.canTill(s, nw.x, nw.z) : orchardRoom(nw)) : tool === 'hoe' ? S.canTill(s, t.x, t.z) : tool === 'road' ? empty : tool === 'clear' ? !!p || !!t.road || !!t.n
-    : tool === 'axe' ? !!t.n && t.n.k === 'tree' : tool === 'pick' ? !!t.n && t.n.k === 'rock'
-    : uk === 'fertilizer' ? !!p && !(p.fert >= USES.fertilizer.fert) : uk === 'tonic' ? !!(p && p.crop && p.crop.g < 1) || !!(t.n && t.n.k === 'tree' && t.n.g < 1)
-    : uk === 'sapling' || tool === 'sapling' || (tool && tool.startsWith('bush:')) || tool === 'flower' ? empty : tool === 'net' ? true : oc ? orchardRoom(t) : !!p && !p.crop;
+  const ok = idle() || tool === 'net' ? true : tool === 'axe' ? !!t.n && t.n.k === 'tree' : tool === 'pick' ? !!t.n && t.n.k === 'rock'
+    : uk ? !S.useProblem(s, uk, t) : !S.paintProblem(s, nw ? S.tileAt(s, nw.x, nw.z) : t, tool);   // a new 2x2 patch (the hoe, an orchard plant) is judged on its north-west cell, like the click
   // a plot tool (or no tool over soil) outlines the whole 2x2 plot the click would act on; the hoe and an orchard plant over grass
   // outline the new 2x2 patch centred on the pointer
   if (p && (plotTool(t) || idle())) view.setCursor({x: p.x, z: p.z}, ok, 2, 2);
   else if (nw) view.setCursor(nw, ok, 2, 2);
+  else if (ft && (tool || idle() && !mover())) view.setCursor(ft, ok, 2, 2);   // a tree is outlined whole (2x2), also with an empty hand
   else view.setCursor(tool ? tile : null, ok);
 }
-// an orchard plant stands on a free 2x2 of grass (no plot under it); t is its north-west cell
-const orchardRoom = t => S.plotCells(s, t.x, t.z).every(c => c && !c.soil && !c.b && !c.n && !c.road);
 // tools that act on the plot holding the cell: the hoe and seeds always, clear, fertilizer and tonic on soil
 const plotTool = t => tool === 'hoe' || !!S.cropById[tool] || (!!t && t.soil && (tool === 'clear' || useKind(tool) === 'fertilizer' || useKind(tool) === 'tonic'));
 function endPointer(e) {
@@ -2637,9 +2695,10 @@ function endPointer(e) {
   if (e.type === 'pointercancel') {   // the system took the touch (edge swipe, palm): tidy up, do nothing
     view.setCursor(null); view.setGhost(null); drag = null; cv.classList.remove('drag'); return;
   }
+  if (uiHidden) { drag = null; cv.classList.remove('drag'); return; }   // hidden UI: a click only ended a camera drag
   const tap = isTap(drag);
   if (tap && e.button === 0 && idle() && menuOpen) openMenu(false);   // a normal click in the world hides the drawer (Binaya, 2026-11-30: "Normal clicking outside of a menu should hide the menu.")
-  if (tap && e.button === 2 && moveId(tool) != null) { setTool(null); A.ui('click'); }   // right-click puts a held building back
+  if (tap && e.button === 2 && (moveId(tool) != null || mover())) { putAway(); A.ui('click'); }   // right-click puts a held building back (to the MOVE tool if it came from there), or puts the MOVE tool away
   else if (drag.wait) {   // touch with a tool, never started painting: it acts where the finger lifts
     if (!drag.hold && (tap || ghostKind(tool))) { if (tap) minimizeSeed(); paintAt(e); }
     view.setCursor(null); view.setGhost(null);
@@ -2648,6 +2707,8 @@ function endPointer(e) {
     const pl = drag.plus;
     if (drag.touch && !(landSel && landSel.cx === pl.cx && landSel.cz === pl.cz)) { A.ui('select'); landShow(pl); }
     else landBuy(pl.cx, pl.cz);
+  } else if (mover()) {   // the MOVE tool: a click (not a drag) that began as a pan picks up the building under it; a press that just put one down is ignored
+    if (tap && e.button === 0 && drag.mode === 'pan') { const pk = view.pick(e.clientX, e.clientY), tb = pk.tile && S.tileAt(s, pk.tile.x, pk.tile.z); pickMove(drag.building || (tb && tb.b)); }
   } else if (tap && drag.agent) {
     const a = s.agents.find(a => a.id === drag.agent);
     if (a) { selected = a.id; selB = null; selP = null; A.ui('select'); infoKey = ''; renderInfo(); }
@@ -2685,20 +2746,22 @@ addEventListener('keydown', e => {
   if (e.key === 'Escape' && shownUI($('wnew'))) { e.preventDefault(); e.stopPropagation(); closeLog(); return; }
   if (titled) { if (e.key === 'Escape' && !menuOpen && $('tCard').classList.contains('pick')) setPick(false); if (e.key !== 'Escape') return; }
   const k = e.key.toLowerCase(), act = keyMap.get(k);
+  if (uiHidden && !KEY_DIR[act] && act !== 'hideui' && e.key !== 'Escape' && act !== 'rotate' && act !== 'zin' && act !== 'zout') return;   // hidden UI: only the hide key, Esc and the camera keys answer
   if (KEY_DIR[act]) { heldKeys.add(k); view.keys[KEY_DIR[act]] = true; e.preventDefault(); }
   if (act === 'hideui' || (e.key === 'Escape' && uiHidden)) { e.preventDefault(); hideUI(e.key === 'Escape' ? false : !uiHidden); if (e.key === 'Escape') return; }   // Esc while hidden only brings the UI back
-  if (e.key === 'Escape') { if (tool) setTool(null); else if (shownUI($('tasks'))) { tasksPop = false; pref.set('tasks', ''); infoKey = ''; renderInfo(); } else if (selB || selP || (selected && !menuOpen)) { selB = null; selP = null; selected = null; infoKey = ''; renderInfo(); } else if (menuOpen) openMenu(false); else if (view.place === 'gh') ghLeave(); }   // Esc with nothing open steps back out of the greenhouse
+  if (e.key === 'Escape') { if (tool) putAway(); else if (shownUI($('tasks'))) { tasksPop = false; pref.set('tasks', ''); infoKey = ''; renderInfo(); } else if (selB || selP || (selected && !menuOpen)) { selB = null; selP = null; selected = null; infoKey = ''; renderInfo(); } else if (menuOpen) openMenu(false); else if (view.place === 'gh') ghLeave(); }   // Esc with nothing open steps back out of the greenhouse
   if (act === 'menu') openMenu(!menuOpen);
   if (act === 'map' && S.isUnlocked(s, 'build:land')) { if (!LM.on) openMenu(false); LM.toggle(); }
-  if (act === 'rotate') { if (ghostKind(tool)) rotateHeld(); else view.reset(); }
+  if (act === 'rotate') { if (ghostKind(tool) && !uiHidden) rotateHeld(); else view.resetAngle(); }
   if (act === 'zin') view.zoomBy(0.85);
   if (act === 'zout') view.zoomBy(1 / 0.85);
-  if (KEY_TOOL.includes(act) && (act === 'hoe' || act === 'look' || S.toolUnlocked(s, act))) setTool(tool === act ? null : act);
+  if (KEY_TOOL.includes(act) && (act === 'hoe' || act === 'look' || act === 'mover' || S.toolUnlocked(s, act))) setTool(tool === act ? null : act);
   const n = +e.key; if (n >= 1 && n <= 9) { const ids = [...CROPS.filter(c => s.crops.includes(c.id)).map(c => c.id), ...(S.toolUnlocked(s, 'clear') ? ['clear'] : [])]; if (n - 1 < ids.length) setTool(ids[n - 1]); }
 });
 // The hide-UI key (for clean shots of the farm): the whole HUD and the readable layer go away until the key or Escape again.
-let uiHidden = false;
-const hideUI = on => { uiHidden = on; document.body.classList.toggle('noui', on); if (view) view.showMarks(!on); };
+// While hidden (Binaya, 2026-11-30: "make sure the player can't accidentally click on UI"): the CSS hides every overlay (visibility:hidden also stops clicks),
+// the land pluses are not drawn or hit, and the pointer and key handlers only move the camera (one guard each: uiHidden).
+const hideUI = on => { uiHidden = on; document.body.classList.toggle('noui', on); if (view) { view.showMarks(!on); view.showPlus(!on); if (on) { view.setCursor(null); view.setGhost(null); landClear(); hideTip(); } } };
 addEventListener('keyup', e => { const k = e.key.toLowerCase(); heldKeys.delete(k); if (view) for (const d in KEY_DIR) view.keys[KEY_DIR[d]] = moveOn(d); });
 addEventListener('blur', () => { heldKeys.clear(); kbStop(); if (view) for (const k in view.keys) view.keys[k] = false; });
 
@@ -2827,8 +2890,8 @@ function tutTarget() {
         return c ? tutWorld(c.x + 1, c.z + 1, t('ui.tut.till')) : null;
       }
       const ps = S.plots(s), cx = ps.length ? ps.reduce((a, p) => a + p.x, 0) / ps.length : 5, cz = ps.length ? ps.reduce((a, p) => a + p.z, 0) / ps.length : 5;
-      const w = s.tiles.filter(t => t.n && FEATURES[t.n.k] && t.n.k !== 'flower' && !t.n.clr && !t.n.mark).sort((a, b) => (a.x - cx) ** 2 + (a.z - cz) ** 2 - (b.x - cx) ** 2 - (b.z - cz) ** 2);
-      for (const n of w.slice(0, 12)) { const r = tutWorld(n.x + 0.5, n.z + 0.5, t('ui.tut.mark')); if (r) return r; }
+      const w = s.tiles.filter(t => t.n && !t.nc && FEATURES[t.n.k] && t.n.k !== 'flower' && !t.n.clr && !t.n.mark).sort((a, b) => (a.x - cx) ** 2 + (a.z - cz) ** 2 - (b.x - cx) ** 2 - (b.z - cz) ** 2);
+      for (const n of w.slice(0, 12)) { const m = n.n.k === 'tree' ? 1 : 0.5, r = tutWorld(n.x + m, n.z + m, t('ui.tut.mark')); if (r) return r; }
       return null;
     }
     if (menuOpen && tab === 'farm' && (dtabSel.farm || '') !== 'tools') { dtabSet('farm', 'tools'); renderMenu(); }   // the tool cards live in the TOOLS tab
@@ -2963,6 +3026,7 @@ Promise.all([loadSheets(BOOT_SHEETS, () => { if (window.bootP) bootP(0.5 + 0.4 *
   if (s.notice && s.notice.greenhouse) { const g = s.notice.greenhouse; delete s.notice.greenhouse; toast(t('ui.notice.greenhouse', {n: g.n, coins: fmt(g.coins)}), 9000, 3); save(true); }
   if (s.notice && s.notice.dockRefund) { const n = s.notice.dockRefund; delete s.notice.dockRefund; toast(t('ui.notice.dock', {n}), 7000, 3); save(true); }   // pri 3: shown first, milestones wait their turn
   view = createView(cv);
+  view.itemSound = A.item;
   { const q = GFX_PICKS.includes(gfxQuery) && gfxQuery !== 'auto' ? gfxQuery : null, c = ls.get('bramble.gfx.auto'); view.setGfx(q || (TEST && gfxPref() === 'auto' ? 'high' : gfxPref()), q || TEST ? 'high' : c || 'high'); }   // tests draw the same on every machine: High unless ?gfx= says otherwise
   for (const ev of ['pointerdown', 'keydown', 'wheel']) addEventListener(ev, () => view.cineTouch(), {capture: true, passive: true});   // any input (the farm, a panel, a key, the wheel) pauses the cinematic orbit and restarts its wait
   addEventListener('resize', onResize); new ResizeObserver(onResize).observe(cv);

@@ -49,6 +49,7 @@ export function initTreeUI({$, S, A, ico, art, show, get, onChange, onOpen, onCl
     if (a.tree.includes(n.id)) return 'learned';
     return n.links.some(l => a.tree.includes(l)) ? 'ready' : 'far';
   }
+  const litState = (n, lit) => lit.has(n.id) ? 'learned' : n.links.some(l => lit.has(l)) ? 'ready' : 'far';   // the same, for what is drawn
 
   function draw() {
     const s = get.s(), a = agent(); if (!s || !a) return;
@@ -56,16 +57,17 @@ export function initTreeUI({$, S, A, ico, art, show, get, onChange, onOpen, onCl
     g.clearRect(0, 0, W, W);
     if (!stars) { stars = []; let r = 12345; for (let i = 0; i < 110; i++) { r = (r * 1103515245 + 12345) & 0x7fffffff; const x = r % W; r = (r * 1103515245 + 12345) & 0x7fffffff; stars.push([x, r % W, i % 3]); } }
     for (const [x, y, c] of stars) { g.fillStyle = COL.star[c]; px(x, y); }
-    const lit = new Set(a.tree);
+    const lit = new Set([...a.tree, ...keep.keys()]);   // + the nodes a reset has not reached yet
     // links: both ends learned = lit gold (2 pixels wide), one end learned = a dim gold, else dim
     for (const n of T.nodes) for (const l of n.links) {
       if (l < n.id) continue; const m = T.by[l], both = lit.has(n.id) && lit.has(l), one = lit.has(n.id) || lit.has(l), [x0, y0] = at(n), [x1, y1] = at(m);
       g.fillStyle = both ? COL.gold : one ? COL.ready : COL.dim; line(x0, y0, x1, y1, both ? 3 : 1);
     }
     for (const n of T.nodes) {
-      const [x, y] = at(n), r = TREE_NODE_R[n.size], st = state(n, a);
-      const t2 = n.size === 'start' || n.size === 'key' ? 2 : 1;
-      if (sel === n.id) disc(x, y, r + 3, COL.sky, COL.sel);
+      // the hovered or selected node grows by whole art pixels (1, the big ones 2) instead of getting a ring (Binaya, 2026-11-30: "get rid of this
+      // outline, make the node grow a bit when hovered"); the selected one stays grown so LEARN's target is clear
+      const t2 = n.size === 'start' || n.size === 'key' ? 2 : 1, up = sel === n.id || hovId === n.id;
+      const [x, y] = at(n), r = TREE_NODE_R[n.size] + (up ? t2 : 0), st = litState(n, lit);
       if (n.size === 'start') disc(x, y, r, COL.sky, COL.gold, 2);
       else if (st === 'learned') disc(x, y, r, COL.gold, COL.goldHi, t2);
       else if (st === 'ready') disc(x, y, r, COL.readyFill, COL.ready, t2);
@@ -91,6 +93,7 @@ export function initTreeUI({$, S, A, ico, art, show, get, onChange, onOpen, onCl
   // ---- the glow canvas: everything smooth lives here (halos, hover, pulse, learn and reset effects), drawn by one rAF loop that runs only while the screen is open ----
   const rbtn = $('trReset');
   let raf = 0, last = 0, now = 0, hovAmt = {}, hovId = null, anims = [], ghosts = [], resetT = 0;
+  const keep = new Map(); let unwindT0 = -1;   // reset: node id -> {d: delay ms, i, n}; each goes dark at its turn, the furthest first
   const E = (x, k2) => 1 - Math.exp(-k2 * x);
   const rgba = (c, al) => `rgba(${c},${Math.max(0, Math.min(1, al)).toFixed(3)})`;
   function halo(x, y, r0, r1, c, al) {   // a soft round light at a node (art px coordinates)
@@ -101,7 +104,7 @@ export function initTreeUI({$, S, A, ico, art, show, get, onChange, onOpen, onCl
   function seg(x0, y0, x1, y1, w, col) { gg.strokeStyle = col; gg.lineWidth = w * k; gg.lineCap = 'round'; gg.beginPath(); gg.moveTo((x0 + 0.5) * k, (y0 + 0.5) * k); gg.lineTo((x1 + 0.5) * k, (y1 + 0.5) * k); gg.stroke(); }
   function drawGlow(ts) {
     const s = get.s(), a = agent(); gg.clearRect(0, 0, gl.width, gl.height); if (!s || !a) return;
-    const T = TREES[a.kind], lit = new Set(a.tree), sec = ts / 1000, pulse = 0.5 + 0.5 * Math.sin(sec * 2.2);
+    const T = TREES[a.kind], lit = new Set([...a.tree, ...keep.keys()]), sec = ts / 1000, pulse = 0.5 + 0.5 * Math.sin(sec * 2.2);
     const run = id => anims.find(m => m.id === id);   // a node whose learn light is still running along its link
     for (const n of T.nodes) for (const l of n.links) {   // lit links: a gold glow; a freshly learned one fills in as the light runs
       if (l < n.id || !lit.has(n.id) || !lit.has(l)) continue;
@@ -112,10 +115,14 @@ export function initTreeUI({$, S, A, ico, art, show, get, onChange, onOpen, onCl
     }
     for (const gh of ghosts) {   // what a reset switched off: its light fades out
       const f = 1 - (now - gh.t0) / 500; if (f <= 0) continue;
-      for (const id of gh.ids) { const n = T.by[id]; if (!n) continue; const [x, y] = at(n); halo(x, y, TREE_NODE_R[n.size] * 0.5, TREE_NODE_R[n.size] + 12, '255,209,102', 0.75 * f); }
+      for (const id of gh.ids) {   // its gold light fades and a gold ring closes in on it
+        const n = T.by[id]; if (!n) continue; const [x, y] = at(n), r = TREE_NODE_R[n.size];
+        halo(x, y, r * 0.5, r + 12, '255,209,102', 0.75 * f);
+        gg.strokeStyle = rgba('255,230,140', 0.85 * f); gg.lineWidth = 2 * k; gg.beginPath(); gg.arc((x + 0.5) * k, (y + 0.5) * k, (r + 1 + 9 * f) * k, 0, 7); gg.stroke();
+      }
     }
     for (const n of T.nodes) {
-      const [x, y] = at(n), r = TREE_NODE_R[n.size], st = state(n, a), h = hovAmt[n.id] || 0;
+      const [x, y] = at(n), r = TREE_NODE_R[n.size], st = litState(n, lit), h = hovAmt[n.id] || 0;
       if (st === 'learned') halo(x, y, r * 0.5, r + 12, '255,209,102', 0.75 + 0.2 * h);
       else if (st === 'ready') halo(x, y, r * 0.6, r + 7, '188,210,255', 0.1 + 0.12 * pulse + 0.5 * h);   // ready: a slow pulse, and brighter under the mouse
       else if (h > 0.01) halo(x, y, r * 0.6, r + 6, '143,149,208', 0.3 * h);
@@ -143,6 +150,14 @@ export function initTreeUI({$, S, A, ico, art, show, get, onChange, onOpen, onCl
     const dt = last ? Math.min(0.1, (ts - last) / 1000) : 0; last = ts; now = ts;   // frame-pacing-ok: a UI glow, not game motion
     for (const m of anims) if (m.t0 < 0) m.t0 = ts;
     for (const gh of ghosts) if (gh.t0 < 0) gh.t0 = ts;
+    if (keep.size) {   // the reset unwind: each node goes dark at its turn, with a soft note that falls toward the centre; the reset chord ends it
+      if (unwindT0 < 0) unwindT0 = ts; let changed = false;
+      for (const [nid, q] of keep) if (ts - unwindT0 >= q.d) {
+        keep.delete(nid); changed = true; ghosts.push({ids: [nid], t0: ts});
+        A.ui('unlearn', 1.5 - 0.6 * (q.n > 1 ? q.i / (q.n - 1) : 1)); if (!keep.size) A.ui('reset');
+      }
+      if (changed) draw();
+    }
     const a = agent();
     if (a) for (const n of TREES[a.kind].nodes) { const tgt = n.id === hovId ? 1 : 0, c = hovAmt[n.id] || 0; hovAmt[n.id] = Math.abs(tgt - c) < 0.003 ? tgt : c + (tgt - c) * E(dt, 16); }   // ~0.15 s
     anims = anims.filter(m => now - m.t0 < 1100); ghosts = ghosts.filter(gh => now - gh.t0 < 520);
@@ -153,36 +168,47 @@ export function initTreeUI({$, S, A, ico, art, show, get, onChange, onOpen, onCl
   rbtn.addEventListener('click', () => {
     const s = get.s(), a = agent(); if (!a || a.tree.length <= 1) return;
     if (!rbtn.classList.contains('sure')) { armReset(true); A.ui('click'); return; }
-    armReset(false); const ids = a.tree.filter(i => i !== 'start');
-    if (S.resetTree(s, a)) { ghosts.push({ids, t0: -1}); A.ui('reset'); onChange(); draw(); if (hov) tipFor(hov); }
+    // the reset plays out: the learned nodes go dark one by one, the furthest from the centre first (Binaya, 2026-11-30: "resetting nodes should have
+    // a nice animation of the nodes getting reset in order from furthest away from center"); the save is reset at once, only the look waits
+    armReset(false); const T = TREES[a.kind], far = id => Math.hypot(T.by[id].x, T.by[id].y);
+    const ids = a.tree.filter(i => i !== 'start').sort((p, q) => far(q) - far(p) || (p < q ? -1 : 1));
+    if (S.resetTree(s, a)) {
+      const step = Math.min(110, 900 / ids.length); keep.clear(); unwindT0 = -1;
+      ids.forEach((nid, i) => keep.set(nid, {d: i * step, i, n: ids.length}));
+      A.ui('click'); onChange(); draw(); startLoop(); if (hov) tipFor(hov);
+    }
   });
 
   // the info box: patched in place (the LEARN button is never replaced while the screen is open)
   function info(a) {
     const s = get.s(), T = TREES[a.kind], n = sel && T.by[sel], btn = $('trLearn');
-    if (!n) { $('trTitle').textContent = a.name.toUpperCase(); $('trFx').textContent = ''; $('trState').textContent = ''; btn.disabled = true; btn.style.visibility = 'hidden'; return; }
+    if (!n) { $('trTitle').textContent = a.name.toUpperCase(); $('trFx').textContent = ''; btn.disabled = true; btn.style.visibility = 'hidden'; return; }
     btn.style.visibility = 'visible';
     const fx = n.size === 'start' ? [] : fxLines(n.fx), st = n.size === 'start' ? 'learned' : state(n, a), pts = S.treePoints(s, a);
     $('trTitle').textContent = (n.name || (fx[0] || t('ui.tree.start'))).toUpperCase();
-    $('trFx').textContent = n.name ? fx.join(' · ') : '';
-    $('trState').textContent = st === 'learned' ? t('ui.tree.st.learned') : st === 'far' ? t('ui.tree.st.far') : pts < 1 ? t('ui.tree.st.nopts') : t('ui.tree.st.ready');
+    $('trFx').textContent = n.name ? fx.join(' · ') : fx.slice(1).join(' · ');
+    // no status line here either: LEARN lit or greyed and POINTS already say it (Binaya, 2026-11-30: "Don't put in extra text ... stating the obvious")
     btn.disabled = !(st === 'ready' && pts >= 1);
   }
 
-  function layout() {   // the whole-number factor: as big as lets this tree's own nodes fit the shorter side (not the whole canvas), 2 to 5 (a small screen pans)
-    const vw = view.clientWidth, vh = view.clientHeight, a = agent();
-    const E = a ? Math.max(...TREES[a.kind].nodes.map(n => Math.max(Math.abs(n.x), Math.abs(n.y)) + TREE_NODE_R[n.size])) + 4 : C;
-    k = Math.max(2, Math.min(5, Math.floor(Math.min(vw, vh) / (2 * Math.min(C, E)))));
+  function bounds(a) {   // the tree's own outline in art px round the start (nodes + 4 px), so a wide flat tree is not fitted as a square
+    let x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+    for (const n of TREES[a.kind].nodes) { const r = TREE_NODE_R[n.size] + 4; x0 = Math.min(x0, n.x - r); x1 = Math.max(x1, n.x + r); y0 = Math.min(y0, n.y - r); y1 = Math.max(y1, n.y + r); }
+    return [x0, x1, y0, y1];
+  }
+  function layout() {   // the whole-number factor: as big as lets this tree's outline fit the view, 2 to 5 (a small screen pans), centred on the outline
+    const vw = view.clientWidth, vh = view.clientHeight, a = agent(), [x0, x1, y0, y1] = a ? bounds(a) : [-C, C, -C, C];
+    k = Math.max(2, Math.min(5, Math.floor(Math.min(vw / (x1 - x0), vh / (y1 - y0)))));
     for (const c of [cv, gl]) { c.style.width = W * k + 'px'; c.style.height = W * k + 'px'; }
     cv.width = W; cv.height = W; gl.width = W * k; gl.height = W * k;
     wrap.style.width = W * k + 'px'; wrap.style.height = W * k + 'px';
-    ox = vw >= W * k ? (vw - W * k) / 2 : (vw - W * k) / 2; oy = vh >= W * k ? (vh - W * k) / 2 : (vh - W * k) / 2;
+    ox = vw / 2 - (C + (x0 + x1) / 2) * k; oy = vh / 2 - (C + (y0 + y1) / 2) * k;
     place();
   }
-  function place() {
+  function place() {   // keep the canvas covering the view (or inside it, when it is smaller)
     const vw = view.clientWidth, vh = view.clientHeight, wpx = W * k;
-    ox = wpx <= vw ? (vw - wpx) / 2 : Math.min(0, Math.max(vw - wpx, ox));
-    oy = wpx <= vh ? (vh - wpx) / 2 : Math.min(0, Math.max(vh - wpx, oy));
+    ox = Math.min(Math.max(0, vw - wpx), Math.max(Math.min(0, vw - wpx), ox));
+    oy = Math.min(Math.max(0, vh - wpx), Math.max(Math.min(0, vh - wpx), oy));
     wrap.style.left = Math.round(ox) + 'px'; wrap.style.top = Math.round(oy) + 'px';
   }
   function nodeAt(cx, cy) {   // the nearest node under a screen point (the hit radius is a little wider than the node, for a finger)
@@ -195,18 +221,27 @@ export function initTreeUI({$, S, A, ico, art, show, get, onChange, onOpen, onCl
   function pick(n, quiet) { if (!n || sel === n.id) return; sel = n.id; if (!quiet) A.ui('select'); if (touchy) hovId = sel; draw(); }
   // the hover tooltip (mouse): the node's name, what it gives and whether it can be learned, pinned above the node (Binaya, 2026-11-30)
   const tipEl = $('trTip');
-  function tipFor(n) {
+  let tipAt = null;   // the last cursor point (client px) over a node
+  function tipFor(n, cx, cy) {
     const a = agent(); if (!n || !a) { tipEl.classList.remove('on'); return; }
-    const fx = n.size === 'start' ? [] : fxLines(n.fx), st = n.size === 'start' ? 'learned' : state(n, a), pts = S.treePoints(get.s(), a);
+    const fx = n.size === 'start' ? [] : fxLines(n.fx), st = n.size === 'start' ? 'learned' : state(n, a);
     tipEl.children[0].textContent = (n.name || fx[0] || t('ui.tree.start')).toUpperCase();
     tipEl.children[1].textContent = n.name ? fx.join(' · ') : fx.slice(1).join(' · ');
     tipEl.children[1].style.display = tipEl.children[1].textContent ? '' : 'none';
-    tipEl.children[2].textContent = st === 'learned' ? t('ui.tree.st.learned') : st === 'far' ? t('ui.tree.st.far') : pts < 1 ? t('ui.tree.st.nopts') : t('ui.tree.st.ready');
+    // no status line ("READY TO LEARN", "learn a node next to it"): the node's look and the frame colour already say it, the tip only adds detail
+    // (Binaya, 2026-11-30: "Only add in sub-text for more details on the node")
     tipEl.dataset.st = st; tipEl.classList.add('on');
-    const vr = view.getBoundingClientRect(), wr = wrap.getBoundingClientRect(), r = TREE_NODE_R[n.size];
-    const nx = wr.left - vr.left + (C + n.x + 0.5) * k, top = wr.top - vr.top + (C + n.y - r - 2) * k, tw = tipEl.offsetWidth, th = tipEl.offsetHeight;
-    const lx = Math.max(4, Math.min(vr.width - tw - 4, nx - tw / 2)), ty = top - th - 4 >= 4 ? top - th - 4 : wr.top - vr.top + (C + n.y + r + 3) * k + 4;
-    tipEl.style.left = Math.round(lx / 2) * 2 + 'px'; tipEl.style.top = Math.round(ty / 2) * 2 + 'px';
+    if (cx != null) tipAt = [cx, cy]; tipPos();
+  }
+  // the tooltip sits by the cursor (Binaya, 2026-11-30: "Make the tooltip be positioned from the cursor's position"): below right of it, flipped
+  // to the other side near the view's edge, on whole UI pixels
+  function tipPos() {
+    if (!tipAt || !tipEl.classList.contains('on')) return;
+    const vr = view.getBoundingClientRect(), tw = tipEl.offsetWidth, th = tipEl.offsetHeight, mx = tipAt[0] - vr.left, my = tipAt[1] - vr.top;
+    let lx = mx + 16, ty = my + 20;
+    if (lx + tw > vr.width - 4) lx = mx - tw - 12;
+    if (ty + th > vr.height - 4) ty = my - th - 12;
+    tipEl.style.left = Math.round(Math.max(4, lx) / 2) * 2 + 'px'; tipEl.style.top = Math.round(Math.max(4, ty) / 2) * 2 + 'px';
   }
   let hov = null;
   function learn() {
@@ -214,7 +249,7 @@ export function initTreeUI({$, S, A, ico, art, show, get, onChange, onOpen, onCl
     const prev = a.tree.slice(), id0 = sel;
     if (S.learnNode(s, a, sel)) {
       const from = TREES[a.kind].by[id0].links.find(l => prev.includes(l)) || null;
-      anims.push({id: id0, from, t0: -1, seed: Math.random() * 6.28}); startLoop();
+      keep.delete(id0); anims.push({id: id0, from, t0: -1, seed: Math.random() * 6.28}); startLoop();
       A.ui('learn'); onChange(); draw(); if (hov) tipFor(hov);
     } else A.ui('deny');
   }
@@ -222,7 +257,7 @@ export function initTreeUI({$, S, A, ico, art, show, get, onChange, onOpen, onCl
   view.addEventListener('pointerdown', e => { drag = {x: e.clientX, y: e.clientY, ox, oy, moved: false, touch: e.pointerType !== 'mouse'}; touchy = drag.touch; view.setPointerCapture(e.pointerId); });
   view.addEventListener('pointermove', e => {
     if (drag) { const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.abs(dx) + Math.abs(dy) > 8) drag.moved = true; if (drag.moved) { ox = drag.ox + dx; oy = drag.oy + dy; place(); } return; }
-    if (e.pointerType === 'mouse') { const n = nodeAt(e.clientX, e.clientY); touchy = false; pick(n, true); if (n !== hov) { hov = n; hovId = n ? n.id : null; if (n) A.ui('tick'); tipFor(n); } }   // hover shows a node and its tooltip
+    if (e.pointerType === 'mouse') { const n = nodeAt(e.clientX, e.clientY); touchy = false; pick(n, true); if (n !== hov) { hov = n; hovId = n ? n.id : null; if (n) A.ui('hover'); tipFor(n, e.clientX, e.clientY); } else if (n) { tipAt = [e.clientX, e.clientY]; tipPos(); } }   // hover shows a node and its tooltip
   });
   view.addEventListener('pointerleave', () => { hov = null; if (!touchy) hovId = null; tipFor(null); });
   // a double click (or double tap) on a node learns it (Binaya, 2026-11-30: "Let double clicking on a node also learn it.")
@@ -239,7 +274,7 @@ export function initTreeUI({$, S, A, ico, art, show, get, onChange, onOpen, onCl
 
   function open(aid) {
     const s = get.s(); if (on || !s || !s.agents.some(a => a.id === aid)) return;
-    on = true; id = aid; sel = null; hov = null; hovId = null; hovAmt = {}; anims = []; ghosts = []; tipFor(null); armReset(false); A.ui('open'); onOpen(); show(el, true); layout(); draw(); startLoop();
+    on = true; id = aid; sel = null; hov = null; hovId = null; hovAmt = {}; anims = []; ghosts = []; keep.clear(); unwindT0 = -1; tipAt = null; tipFor(null); armReset(false); A.ui('open'); onOpen(); show(el, true); layout(); draw(); startLoop();
   }
   function close(quiet) { if (!on) return; on = false; cancelAnimationFrame(raf); raf = 0; armReset(false); show(el, false); if (!quiet) A.ui('close'); onClose(); }
   window.addEventListener('resize', () => { if (on) { layout(); draw(); } });

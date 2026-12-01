@@ -2,11 +2,11 @@
 // The world is a grid of cells grouped in 10x10 chunks; you own some chunks and buy more next to them.
 // Buildings stand on cells and build themselves over time; workers walk the grid around them.
 // Saves are versioned (SAVE_VERSION): old saves walk up through MIGRATIONS, then normalize() repairs anything odd.
-import {CHUNK, PET_ZONE, HOE_COST, BUILDINGS, CROPS, ORCHARD, FISH, ITEMS, RECIPES, SKILLS, SKILL_ORDER, PERKS, MAX_LEVEL, xpToNext, PET_XP, WET_FOR,
+import {CHUNK, PET_ZONE, HOE_COST, HOE_GROW, HOE_OFF, BUILDINGS, CROPS, ORCHARD, FISH, ITEMS, RECIPES, SKILLS, SKILL_ORDER, PERKS, MAX_LEVEL, xpToNext, PET_XP, WET_FOR,
   TREES, PETS, PET_AFFINITY, WORKS, WORK_SUBS, FARMER_WORKS, EGG_GROWTH, HATCH_TIME, BABY_TRIPS, BABY_SPEED, REST_TIME, TRAIN, FARMER, START, PET_NAMES,
   FOOD_PRICE, UPGRADES, FISHING, SELL_RATE, LANDS, SCATTER, NEEDS, QUARRY, BUSH_PLANT, SAPLING_COST, FEATURES, TREE_STAGE, TREE_YIELD, BUSHES, ORES,
   ROCK_STONE, TOOL_ORDER, TIERS, STATIONS, recipesFor, USES, ORDERS, EXPEDITIONS, MAX_CREW, PET_LV, HIT_TIME, CHARM, HIVE,
-  CRITTERS, CRITTER_ORDER, CATCH, FLOWER_COST, ROAD, isNight, PLOT_YIELD, UNLOCKS, LEGACY, unlockReq, skillUnlocks, BUILDING_XP, buildingXP, PETCARE_XP, lvEq, totalEq,
+  CRITTERS, CRITTER_ORDER, CATCH, FLOWER_COST, ROAD, isNight, PLOT_YIELD, UNLOCKS, LEGACY, unlockReq, skillUnlocks, BUILDING_XP, buildingXP, PETCARE_XP, petcareMealXP, lvEq, totalEq,
   REGROW_G, NIGHT_GROW, DAY_GROW, BEE_PER, BEE_MAX, LUCKY_MUL, STREAK, PET_BITE, pickN,
   GRADES, LUCK, MUTATION, MUTATIONS, MUTATION_ORDER, GREENHOUSE, QUICK_GROW, HARDY_WET, TWIN_G, GIANT_N, HEARTY_FOOD, GOLDEN_MUL, GLOW_XP,
   STAT_ORDER, STATS, MOOD, PLAY, TRAITS, TRAIT_POOL, SOIL,
@@ -18,7 +18,7 @@ import {t} from './text.js';
 import {FONT} from './font.js';
 import {mods as badgeMods, newBattleSave, normalizeBattleSave, validMoves} from './voyage.js';   // voyage.js also imports sim.js: only functions, used after both have loaded
 
-export const SAVE_VERSION = 41;
+export const SAVE_VERSION = 42;
 export {unlockReq, skillUnlocks};
 // The tutorial steps (s.tut, saved): hoe the first plot (0), pick and plant the first seed (1), mark a wild thing to clear (3), buy the first new land (4), done (5). 2 is unused (the old hoe step).
 export const TUT = {HOE: 0, SEED: 1, CLEAR: 3, LAND: 4, DONE: 5};
@@ -133,7 +133,13 @@ export const farmPlots = s => { const all = plots(s); return s._soilF && s._soil
 // make (soil = true) or unmake (false) the 4 cells of the plot at x, z; the origin must be passed in as cells[0]
 const setPlotSoil = (cells, on) => cells.forEach((c, k) => { c.soil = on; if (on) c.po = k; else delete c.po; });   // cells = plotCells(s, x, z)
 // grass that may become part of a plot (a road, a building, a tree, rock or bush, or stone land can't; wild flowers are tilled over)
-const tillable = (s, t) => !!t && !t.soil && !t.b && (!t.n || t.n.k === 'flower') && !t.road;
+// "free grass": no building, plot, path or feature on it, or only a wild flower. Every tool puts wild flowers under (flowersUnder), so a flower never blocks a placement.
+export const grassOpen = t => !!t && !t.soil && !t.b && !t.road && (!t.n || t.n.k === 'flower');
+const tillable = (s, t) => grassOpen(t);
+// removes the wild flowers on these cells (a placement, a path, the hoe or a Clear click went over them); the one place that does it
+export function flowersUnder(s, cells) {
+  for (const c of cells) if (c && c.n && c.n.k === 'flower') { c.n = null; s._feat = null; ev(s, {type: 'feat', x: c.x, z: c.z}); }
+}
 export const canTill = (s, x, z) => plotCells(s, x, z).every(t => tillable(s, t));
 export const featTiles = s => s._feat || featBuild(s);
 // the cells of a new chunk go on the end of s.tiles, in the order x, then z (cell i of a chunk = (x - cx * CS) * CS + (z - cz * CS)); the index is kept in step
@@ -232,6 +238,49 @@ function roomFor(s, x, z, self) {
   }
   return true;
 }
+// ---------- trees take up 2x2 cells (Binaya, 2026-11-30) ----------
+// A tree's data lives on ONE cell, its origin (the north-west corner of its window). The 3 other cells share the same object in t.n and have
+// t.nc = 1..3 (bit 0 = one cell east of the origin, bit 1 = one south, like a plot's po). So every "is this cell used / blocked" check sees all
+// 4 cells with no change. t.nc and the shared object are runtime only: never saved, rebuilt on load (settleTrees) and on every chunk seed.
+const TREE_WIN = [[0, 0], [1, 0], [0, 1], [1, 1]];
+export const treeCells = (s, t) => TREE_WIN.map(([i, j]) => tileAt(s, t.x + i, t.z + j));   // the 4 cells of the window whose origin is t (null where there is no land)
+export const featTile = (s, t) => t && t.nc ? tileAt(s, t.x - (t.nc & 1), t.z - (t.nc >> 1)) || t : t;   // the origin cell of the feature on t (t itself when t is not a cover cell)
+// puts the tree n on its window (origin t) and sets the cover on the 3 other cells; the caller has checked that it fits
+export function putTree(s, t, n) {
+  t.n = n; delete t.nc;
+  TREE_WIN.forEach(([i, j], k) => { if (!k) return; const c = tileAt(s, t.x + i, t.z + j); if (c) { c.n = n; c.nc = k; } });
+  s._feat = null;
+}
+// the 4 cells of a window can hold a tree: land, free of buildings, soil, paths, signs and crops, and of any feature but n itself
+// (a wild flower does not count: the caller removes it with flowersUnder; lenient: a wild bush does not count either, the tree wins; used when old saves are settled)
+const winFree = (s, t, n, lenient) => treeCells(s, t).every(c => c && !c.b && !c.soil && !c.road && !c.sign && !c.crop && !c.res && !inGh(c.x) && (!c.n || c.n === n || c.n.k === 'flower' || (lenient && c.n.k === 'bush')));
+export const treeFits = (s, t) => !!t && winFree(s, t, null, false) && roomFor(s, t.x, t.z, t);
+// something started or stopped blocking on a tree's window (or on one cell): routes and reachability are worked out again
+function blockFeat(s, t) { for (const c of t.n && t.n.k === 'tree' ? treeCells(s, t) : [t]) if (c) blockChanged(s, c.x, c.z); }
+// removes the feature on t (any cell of it); a tree also frees its 3 cover cells
+export function clearFeat(s, t) {
+  t = featTile(s, t); if (!t || !t.n) return;
+  const n = t.n, cells = n.k === 'tree' ? treeCells(s, t) : [t];
+  for (const c of cells) if (c && c.n === n) { c.n = null; delete c.nc; }
+  s._feat = null; for (const c of cells) if (c) blockChanged(s, c.x, c.z);
+}
+const occupiedF = (s, t) => (t.n && t.n.k === 'tree' ? treeCells(s, t).some(c => c && occupied(s, c)) : occupied(s, t)) || !!t.res;   // anyone on the feature's cells (or on the way to work it)
+// Settles every tree onto its 2x2 window (every load, and every bought chunk): the cover is set where the window fits (a wild bush or flower
+// on it is removed); else the first of the other 3 windows that contain the tree's cell; else the tree goes and one sapling is refunded.
+export function settleTrees(s, tiles = s.tiles) {
+  let any = false;
+  for (const t of tiles) {
+    if (!t.n || t.n.k !== 'tree' || t.nc) continue;
+    const n = t.n;
+    for (const c of treeCells(s, t)) if (c && c !== t && c.n === n) { c.n = null; delete c.nc; }   // (idempotent: start from a bare origin)
+    const home = [[0, 0], [-1, 0], [0, -1], [-1, -1]].map(([dx, dz]) => tileAt(s, t.x + dx, t.z + dz)).find(a => a && winFree(s, a, n, true));
+    t.n = null;
+    if (home) { for (const c of treeCells(s, home)) if (c && c.n && c.n !== n) c.n = null; putTree(s, home, n); }
+    else s.items.sapling = (s.items.sapling | 0) + 1;
+    any = true;
+  }
+  if (any) dirty(s);
+}
 // What a rock holds: a roll of ORES by Mining level (or by `lv`, for the seeded scatter, so a chunk never depends on the player).
 // oreMul multiplies the weight of every ore but stone (the Quarry's upgrade levels); rng = a seeded generator instead of the game's.
 function rollOre(s, oreMul = 1, rng, lv = levelOf(s, 'mining'), pure = false) {
@@ -247,17 +296,28 @@ export function spawnFeatures(s, cx, cz, list, rng = () => rand(s), inner = fals
   for (let x = 0; x < CS; x++) for (let z = 0; z < CS; z++) cells.push(tileAt(s, cx * CS + x, cz * CS + z));
   for (let i = cells.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [cells[i], cells[j]] = [cells[j], cells[i]]; }
   const rim = t => { const lx = t.x - cx * CS, lz = t.z - cz * CS; return lx < 1 || lz < 1 || lx > CS - 2 || lz > CS - 2; };
+  const trees = [];
   for (const [k, v, n] of list) {
     let left = n;
     for (const t of cells) {
       if (left <= 0) break;
       if (t.n || t.b || t.soil || t.road || (FEATURES[k].block && (!roomFor(s, t.x, t.z, t) || (inner && rim(t))))) continue;
+      if (k === 'tree' && !inner && !winFree(s, t, null, false)) continue;   // (outside the seeded scatter a tree only goes where its whole 2x2 window is free; the scatter keeps the exact old placement)
       t.n = k === 'tree' ? {k, g: 1, v: Math.floor(rng() * 5), mark: false}
         : k === 'rock' ? {k, g: 1, v: rollOre(s, 1, rng, 6, inner), mark: false}
         : k === 'bush' ? {k, g: rng(), v: v || SCATTER.bushKinds[Math.floor(rng() * SCATTER.bushKinds.length)], mark: false}
         : {k, g: 1, v: v || Math.floor(rng() * 4), mark: false};
+      if (k === 'tree') trees.push(t);
       left--;
     }
+  }
+  // the 2x2 cover of the trees goes on last (earlier, it would change where the rocks land): a bush or flower on it is removed, the tree wins;
+  // a tree whose window does not fit (only outside the seeded scatter, which keeps the window inside the chunk) is skipped
+  for (const t of trees) {
+    const win = treeCells(s, t);
+    if (win.some((c, i) => !c || c.b || c.soil || c.road || (i && c.n && FEATURES[c.n.k].block))) { t.n = null; continue; }
+    for (const c of win) if (c !== t) c.n = null;
+    putTree(s, t, t.n);
   }
   dirty(s);
 }
@@ -296,7 +356,7 @@ function genSeed(wseed, cx, cz) {
   const m = new Map(); if ((!cx && !cz) || cx >= GH_CX) return m;   // the home chunk and the greenhouse bays start empty
   const sc = {seed: wseed, wseed, tiles: [], chunks: [], lands: {}, tools: {pick: 0}, skills: {mining: {xp: 0}}, buildings: [], agents: []};
   addChunk(sc, cx, cz, 'meadow'); scatterChunk(sc, cx, cz);
-  for (const t of sc.tiles) if (t.n || t.soil) m.set(cellI(t, cx, cz), {n: t.n && {...t.n}, soil: t.soil, gr: !!t.gr, sl: t.sl | 0, crop: t.crop && JSON.parse(JSON.stringify(t.crop))});
+  for (const t of sc.tiles) if ((t.n && !t.nc) || t.soil) m.set(cellI(t, cx, cz), {n: t.n && !t.nc ? {...t.n} : null, soil: t.soil, gr: !!t.gr, sl: t.sl | 0, crop: t.crop && JSON.parse(JSON.stringify(t.crop))});   // a tree's cover cells hold no feature of their own: the cover is made again on load
   return m;
 }
 const seedOf = (s, cx, cz) => { const sm = s._seed || (s._seed = new Map()), k = key(cx, cz); let m = sm.get(k); if (!m) { m = genSeed(s.wseed, cx, cz); sm.set(k, m); } return m; };
@@ -306,15 +366,16 @@ function putSeed(t, c) {
   if (c.crop) t.crop = JSON.parse(JSON.stringify(c.crop));
 }
 // a bought chunk: its cells (just added at the end of s.tiles) get the seeded content
-function applySeed(s, cx, cz) {
+function applySeed(s, cx, cz, cover = true) {   // cover = false while loading: the saved differences come first, then settleTrees covers every tree
   const m = seedOf(s, cx, cz), base = s.tiles.length - CS * CS;
   for (const [i, c] of m) putSeed(s.tiles[base + i], c);
+  if (cover) settleTrees(s, s.tiles.slice(base));
   dirty(s);
 }
 const round6 = g => Math.round(g * 1e6) / 1e6;
 const featKey = (s, n) => n ? n.k + '|' + round6(featG(s, n)) + '|' + n.v + '|' + (n.mark ? 1 : 0) + (n.clr ? 'c' : '') + '|' + (n.o || '') : '';
 const cropKey = c => c ? JSON.stringify([c.id, round6(c.g), c.wet, c.q | 0, c.m || [], c.r | 0, c.f === undefined ? null : c.f, c.tw | 0, c.hv | 0]) : '';
-const cellUsed = t => t.soil || t.n || t.crop || t.sign || t.road || t.fert || t.gr || t.lg || t.sl;
+const cellUsed = t => t.soil || (t.n && !t.nc) || t.crop || t.sign || t.road || t.fert || t.gr || t.lg || t.sl;
 // the differences of one cell from its seeded content (sd, or undefined = a plain cell), or null when there are none
 function cellDiff(s, t, sd) {
   let d = null; const set = (k, v) => { (d || (d = {}))[k] = v; };
@@ -326,7 +387,8 @@ function cellDiff(s, t, sd) {
   if (t.lg) set('lg', t.lg | 0);
   if (t.fert) set('fert', t.fert | 0);
   if (t.sign) set('sign', t.sign);
-  if (featKey(s, t.n) !== featKey(s, sd && sd.n)) set('n', t.n ? featOut(s, t.n) : null);
+  const tn = t.nc ? null : t.n;   // a tree's cover cells are runtime only (never saved)
+  if (featKey(s, tn) !== featKey(s, sd && sd.n)) set('n', tn ? featOut(s, tn) : null);
   if (cropKey(t.crop) !== cropKey(sd && sd.crop)) { if (t.crop) { const c = {...t.crop}; for (const k in c) if (k[0] === '_') delete c[k]; set('crop', c); } else set('crop', null); }
   return d;
 }
@@ -344,7 +406,7 @@ function sparseCells(s) {
 }
 // loading: the chunk's cells are made, get their seeded content, then the saved differences (a bad entry is skipped)
 function expandChunk(s, cx, cz, list) {
-  addCells(s, cx, cz); applySeed(s, cx, cz);
+  addCells(s, cx, cz); applySeed(s, cx, cz, false);
   const base = s.tiles.length - CS * CS;
   for (const e of Array.isArray(list) ? list : []) {
     if (!Array.isArray(e) || !Number.isInteger(e[0]) || e[0] < 0 || e[0] >= CS * CS || !e[1] || typeof e[1] !== 'object') continue;
@@ -402,7 +464,7 @@ function featPlan(s, t) {
 }
 // the list of feature cells (cached), and a plan for every growing one that has none yet; plans of features that are gone are dropped
 function featBuild(s) {
-  const list = s._feat = s.tiles.filter(t => t.n), fr = s._fr || (s._fr = new Map());
+  const list = s._feat = s.tiles.filter(t => t.n && !t.nc), fr = s._fr || (s._fr = new Map());
   for (const t of list) if (!fr.has(t.n)) featPlan(s, t);
   if (fr.size > list.length) { const live = new Set(list.map(t => t.n)); for (const n of fr.keys()) if (!live.has(n)) fr.delete(n); }
   return list;
@@ -414,7 +476,7 @@ function featDue(s, e) {
   const was = featStage(n), wasBlock = blocksNow(n);
   n.g = e.th;
   // a tree or rock only closes over its cell when nobody stands there or is on the way: it waits, and tries again at the next step
-  if (!wasBlock && blocksNow(n) && (occupied(s, t) || t.res)) {
+  if (!wasBlock && blocksNow(n) && occupiedF(s, t)) {
     n.g = n.k === 'rock' ? 0.999 : TREE_STAGE[1] - 0.001; p.pg = n.g; p.hold = true;
     duePush(s, {t: s.time + 1e-6, tile: t, n, th: e.th, i: p.i}); return;
   }
@@ -424,7 +486,7 @@ function featDue(s, e) {
     if (n.k === 'rock') n.v = rollOre(s);
     if (n.k === 'bush') { const r = BUSHES[n.v].rare; n.o = r && levelOf(s, 'foraging') >= r.lvl && rand(s) < r.chance ? r.item : null; }
   } else featNext(s, t, n, p);
-  if (blocksNow(n) !== wasBlock) blockChanged(s, t.x, t.z);
+  if (blocksNow(n) !== wasBlock) blockFeat(s, t);
   if (featStage(n) !== was) ev(s, {type: 'feat', x: t.x, z: t.z});
 }
 function featStep(s) {
@@ -434,13 +496,16 @@ function featStep(s) {
 // mark or unmark a tree (axe) or rock (pick) for work; marks stay, so a marked grove keeps giving
 export function markTile(s, t, tool, on) {
   const k = tool === 'axe' ? 'tree' : tool === 'pick' ? 'rock' : null;
+  t = featTile(s, t);
   if (!toolUnlocked(s, tool) || !t || !t.n || t.n.k !== k || t.n.mark === !!on) return false;
   t.n.mark = !!on; if (on) t.n.clr = false; ev(s, {type: 'feat', x: t.x, z: t.z}); return true;
 }
-// mark or unmark a wild thing (tree of any stage, rock or rubble, bush, flower) to be cleared by the farmer or a pet. A mark replaces an axe or pick mark.
+// mark or unmark a wild thing (tree of any stage, rock or rubble, bush; never a flower: the Clear tool removes flowers at once) to be cleared by the farmer or a pet. A mark replaces an axe or pick mark.
 // An unmark is refused while a worker is on its way to it (t.res).
+export const markClearProblem = (s, t, on) => { t = featTile(s, t); return !toolUnlocked(s, 'clear') || !t || !t.n || !FEATURES[t.n.k] || t.n.k === 'flower' || !!t.n.clr === !!on || (!on && t.res) ? 'here' : null; };   // markClear and the hover cursor both ask this
 export function markClear(s, t, on) {
-  if (!toolUnlocked(s, 'clear') || !t || !t.n || !FEATURES[t.n.k] || !!t.n.clr === !!on || (!on && t.res)) return false;
+  if (markClearProblem(s, t, on)) return false;
+  t = featTile(s, t);
   t.n.clr = !!on; if (on) t.n.mark = false; ev(s, {type: 'feat', x: t.x, z: t.z}); return true;
 }
 
@@ -467,10 +532,11 @@ const comps = s => s._comp || (s._comp = areas(s));
 const compAt = (s, x, z) => comps(s).get(key(Math.floor(x), Math.floor(z)));
 function canReach(s, a, x, z) { const ca = compAt(s, a.x, a.z), cb = compAt(s, x, z); return ca === undefined || cb === undefined || ca === cb; }
 // where to stand to work a tree or rock: the nearest open cell beside it that the worker can reach
+// (a tree is 2x2: the 8 cells along its 4 sides, 2 per side; a rock has its 4 side cells)
 function standBeside(s, a, t) {
-  let best = null, bd = 1e9;
-  for (const [dx, dz] of [[0, 1], [1, 0], [-1, 0], [0, -1]]) {
-    const u = tileAt(s, t.x + dx, t.z + dz); if (blocked(u) || !canReach(s, a, u.x + 0.5, u.z + 0.5)) continue;
+  let best = null, bd = 1e9; const w = t.n && t.n.k === 'tree' ? 2 : 1;
+  for (let i = 0; i < w; i++) for (const [dx, dz, x, z] of [[0, 1, t.x + i, t.z + w], [1, 0, t.x + w, t.z + i], [-1, 0, t.x - 1, t.z + i], [0, -1, t.x + i, t.z - 1]]) {
+    const u = tileAt(s, x, z); if (blocked(u) || !canReach(s, a, u.x + 0.5, u.z + 0.5)) continue;
     const px = u.x + 0.5 - dx * 0.25, pz = u.z + 0.5 - dz * 0.25, d = Math.hypot(px - a.x, pz - a.z);
     if (d < bd) { bd = d; best = [px, pz]; }
   }
@@ -530,8 +596,11 @@ function openedBy(s, skill, from, to, out = [], seen = new Set()) {
 export const TOOL_UNLOCK = {road: 'tool:path', clear: 'tool:clear', axe: 'tool:axe', pick: 'tool:pick', flower: 'tool:flower', net: 'tool:net'};
 export const toolUnlocked = (s, tool) => !TOOL_UNLOCK[tool] || isUnlocked(s, TOOL_UNLOCK[tool]);
 // Early Farming XP is cut (Binaya, 2026-11-30: "we get farming exp too quickly and level up too quickly in the early game"): x0.25 at
-// Farming 1, rising evenly to x1 at Farming 20. It scales what is gained, not the level table, so a save keeps the levels it has.
-export const farmXpMul = L => L >= 20 ? 1 : 0.25 + 0.75 * (L - 1) / 19;
+// Farming 1, rising evenly toward x1. The mid game is cut too (Binaya, 2026-11-30: "Leveling up farming happens way too fast right now in the mid
+// game"): from x0.605 at Farming 10 down to x0.33 at 16, x0.33 to 35, back up to x1 by 45. pace.mjs (seed 1): Farming 20 at minute 77 (was 57),
+// 30 at 218 (107), 40 at 515 (231), 50 at 1020 (672). It scales what is gained, not the level table, so a save keeps the levels it has.
+const lerpL = (L, a, b, va, vb) => va + (vb - va) * Math.min(1, Math.max(0, (L - a) / (b - a)));
+export const farmXpMul = L => L <= 10 ? 0.25 + 0.75 * (L - 1) / 19 : L <= 16 ? lerpL(L, 10, 16, 0.605, 0.33) : L <= 35 ? 0.33 : lerpL(L, 35, 45, 0.33, 1);
 export function addXP(s, skill, n, a) {
   const before = levelOf(s, skill);
   s.skills[skill].xp += n * (a && a.kind !== 'farmer' ? PET_XP : 1) * (1 + landmarkBuff(s, 'xp')) * (skill === 'farming' ? farmXpMul(before) * (1 + fxOf(s.agents.find(b => b.kind === 'farmer') || {}).xp) : 1);   // landmarks: more Farm XP from every source
@@ -597,12 +666,10 @@ export const footOf = b => [b.fw, b.fd];
 export function placeProblem(s, kind, x, z, r = 0) {
   const d = BUILDINGS[kind], [fw, fd] = footprint(kind, r);
   if (!isUnlocked(s, 'build:' + kind)) return 'locked';
-  if (kind === 'msign' && !nextSignPlant(s)) return 'nosign';   // every mastered plant already has its sign
-  if (kind === 'msign_gold' && !masteryPerk(s, 'gold')) return 'nosign';
   for (let i = 0; i < fw; i++) for (let j = 0; j < fd; j++) {
     const t = tileAt(s, x + i, z + j);
     if (!t || inGh(t.x)) return 'land';   // nothing is built inside the greenhouse: only beds
-    if (t.soil || t.b || t.n || t.road) return 'busy';
+    if (!grassOpen(t)) return 'busy';   // (a wild flower is no problem: placeBuilding puts it under)
     // a cell apart from trees and rocks: their crowns would poke through the model
     for (const [dx, dz] of DIR8) if (canBlock(tileAt(s, t.x + dx, t.z + dz))) return 'tree';
   }
@@ -630,7 +697,6 @@ export function placeBuilding(s, kind, x, z, free = false, r = 0) {
   const need = free ? 0 : buildTime(s, kind);
   const [fw, fd] = footprint(kind, r), b = {id: s.nextId++, kind, x, z, fw, fd, r};
   if (gift) { s.wagon.credit[kind]--; b.gift = true; }
-  if (kind === 'msign') b.plant = nextSignPlant(s);
   if (d.workshop) Object.assign(b, {queue: [], lv: 1, made: 0, loop: true});
   if (need > 0) b.build = {t: 0, need, paid: {coins: cost.coins || 0, food: cost.food || 0, items: {...(cost.items || {})}}};
   if (d.station) Object.assign(b, {recipe: DEFAULT_RECIPE[kind] || null, items: [], reserved: [], t: 0});
@@ -639,7 +705,7 @@ export function placeBuilding(s, kind, x, z, free = false, r = 0) {
   if (d.quarry) { b.ore = 0; b.lv = 0; }
   if (d.station || kind === 'balloon') b.out = [];
   s.buildings.push(b);
-  for (let i = 0; i < fw; i++) for (let j = 0; j < fd; j++) tileAt(s, x + i, z + j).b = b.id;
+  for (let i = 0; i < fw; i++) for (let j = 0; j < fd; j++) { const c = tileAt(s, x + i, z + j); flowersUnder(s, [c]); c.b = b.id; }
   if (!free) addXP(s, 'building', buildingXP(cost.coins || 0), null);   // Building XP: a tenth of the coins it cost (square root above BUILDING_XP.knee)
   areaChanged(s, b);
   if (kind === 'greenhouse' && !b.build) ghEnsure(s);
@@ -691,7 +757,7 @@ export function moveBuilding(s, id, x, z, r = undefined) {
   const was = {x: b.x, z: b.z, fw: b.fw, fd: b.fd};
   for (const t of cellsOf(s, b)) if (t.b === b.id) t.b = 0;
   b.x = x; b.z = z; b.r = r; [b.fw, b.fd] = footprint(b.kind, r);
-  for (const t of cellsOf(s, b)) t.b = b.id;
+  flowersUnder(s, cellsOf(s, b)); for (const t of cellsOf(s, b)) t.b = b.id;
   for (const e of s.eggs) if (e.nest === b.id) { e.x += dx; e.z += dz; }
   s._hf = null; areaChanged(s, was, b); rehome(s);
   ev(s, {type: 'build', id: b.id}); return true;
@@ -705,7 +771,7 @@ export function rotateBuilding(s, id) {
   const was = {x: b.x, z: b.z, fw: b.fw, fd: b.fd};
   for (const t of cellsOf(s, b)) if (t.b === b.id) t.b = 0;
   b.r = r; [b.fw, b.fd] = footprint(b.kind, r);
-  for (const t of cellsOf(s, b)) t.b = b.id;
+  flowersUnder(s, cellsOf(s, b)); for (const t of cellsOf(s, b)) t.b = b.id;
   s._hf = null; areaChanged(s, was, b); rehome(s);
   ev(s, {type: 'build', id: b.id}); return true;
 }
@@ -738,7 +804,7 @@ export function sellBuilding(s, id) {
   if (b.ore >= 1) putItem(s, 'stone', Math.floor(b.ore) * QUARRY.stone);
   for (const it of b.out || []) putItem(s, it);
   const others = b.kind === 'nest' ? builtOf(s, 'nest').filter(o => o !== b) : [];
-  for (const a of s.agents) if (a.nest === b.id) { const f = freeNests(s, a).filter(o => o !== b); a.nest = f.length ? nearestB(a, f).id : null; }   // its pet moves to a free nest
+  for (const a of s.agents) if (a.nest === b.id) { const f = freeNests(s, a).filter(o => o !== b); a.nest = f.length ? nearestB(s, a, f).id : null; }   // its pet moves to a free nest
   for (const e of s.eggs) if (e.nest === b.id && others.length) {
     const f = freeNests(s).filter(o => o !== b), nest = f[0] || others.reduce((a, c) => s.eggs.filter(x => x.nest === c.id).length < s.eggs.filter(x => x.nest === a.id).length ? c : a);
     e.nest = nest.id; e.x = nest.x + nest.fw / 2; e.z = nest.z + nest.fd / 2 + 0.1;
@@ -789,13 +855,15 @@ const freeNests = (s, skip) => builtOf(s, 'nest').filter(n => !s.agents.some(a =
 export const homeOf = (s, a) => {
   const house = s.buildings.find(b => b.kind === 'house');
   if (a.kind === 'farmer') return house;
-  const beds = nearestB(a, builtOf(s, 'kennel')), nest = nestOf(s, a);
+  const beds = nearestB(null, a, builtOf(s, 'kennel')), nest = nestOf(s, a);
   if (nest) return beds && distTo(a, beds) <= distTo(a, nest) + BED_EXTRA ? beds : nest;
   return beds || house;
 };
-const nearestB = (a, list) => {
-  let best = null, bd = 1e9;
-  for (const b of list) { const d = Math.abs(b.x + b.fw / 2 - a.x) + Math.abs(b.z + b.fd / 2 - a.z); if (d < bd) { bd = d; best = b; } }
+// the building a walker reaches first: by walking time (travelTime) when s is given; s = null measures straight (the home choice in homeOf,
+// which is asked every frame and must not change as a pet walks)
+const nearestB = (s, a, list) => {
+  let best = null, bd = 1e9; const tt = s && list.length > 1 ? travelTime(s, a) : null;
+  for (const b of list) { const d = tt ? tt(b.x + b.fw / 2, b.z + b.fd / 2) : Math.abs(b.x + b.fw / 2 - a.x) + Math.abs(b.z + b.fd / 2 - a.z); if (d < bd) { bd = d; best = b; } }
   return best;
 };
 
@@ -912,7 +980,7 @@ function stepStats(s, dt) {
   for (const a of pets) updateMood(s, a);
 }
 // a pet with low Fun goes to a free Play mat
-function freeMat(s, a) { return nearestB(a, readyOf(s, 'playmat').filter(m => !m.res || m.res === a.id)); }
+function freeMat(s, a) { return nearestB(s, a, readyOf(s, 'playmat').filter(m => !m.res || m.res === a.id)); }
 const wantsPlay = (s, a) => a.st && s._funOn && a.st.fun < PLAY.below && enabledWorks(a).length > 0 && !!freeMat(s, a);
 // Two levels per pet (v30). FARM level: from a.xp (farm work only), cap PET_LV.max. COMBAT level: from a.cxp (battles only),
 // cap PET_LV.max + 5 for every Badge (design section 5.3). a._cap is set from it every tick (and on load), so the level
@@ -1030,30 +1098,48 @@ const ev = (s, e) => { if (s._evlog && s._evlog.length < 2000) s._evlog.push(e);
 export {ev as pushEvent, petXP, putItem, takeItem};   // for voyage.js (Sky Route runs)
 
 // ---------- player actions ----------
-export const hoeCost = s => Math.max(0, HOE_COST - 2 * s.tools.hoe);
+export const plotPrice = n => Math.round(HOE_COST + HOE_GROW[0] * n + HOE_GROW[1] * n * n);   // the full price of the farm's n-th plot (0 = the first)
+export const hoeCost = s => Math.max(1, Math.round(plotPrice(farmPlots(s).length) * (1 - HOE_OFF * s.tools.hoe)));   // greenhouse beds are priced by the farm's count too
 // returns true if the tile changed, 'poor' if you can't afford it. Seeds and clearing soil work on the whole plot under the cell;
 // the hoe (and an orchard plant on grass) makes a 2x2 plot with the cell as its north-west corner, on any cell.
+// why a paint-type tool (path, hoe, seeds, orchard plants, flowers, bushes, sapling, clear) cannot act on cell t now: null (it can), 'here' (refused) or 'gh' (a glass plant outdoors).
+// Coins are not checked (that is 'poor', the click's own message). paintTile does exactly what this allows, and the hover cursor reads it, so the cursor is red exactly when the click is refused.
+export function paintProblem(s, t, tool) {
+  if (!t || t.b || !toolUnlocked(s, tool)) return 'here';
+  const orch = !!(cropById[tool] && cropById[tool].orchard);
+  if (inGh(t.x) && (tool === 'road' || tool === 'flower' || tool === 'sapling' || tool.startsWith('bush:') || orch)) return 'here';   // inside only beds are made: no path, flowers, trees or orchard plants
+  if (tool === 'road') return grassOpen(t) ? null : 'here';   // a path on empty grass or stone land: nothing on it, never on soil
+  if (tool === 'clear' && t.road) return null;
+  if (tool === 'hoe') return canTill(s, t.x, t.z) ? null : 'here';
+  if (tool === 'clear' && t.n) return t.n.k === 'flower' ? null : markClearProblem(s, t, !t.n.clr);   // a wild flower goes at once; trees, rocks and bushes are marked
+  if (tool === 'flower') return t.soil || t.n || t.road ? 'here' : null;
+  if (tool.startsWith('bush:')) return bushProblem(s, t, tool.slice(5));
+  if (tool === 'sapling') return saplingProblem(s, t);
+  if (orch && s.crops.includes(tool) && !t.soil) return plotCells(s, t.x, t.z).every(u => tillable(s, u) && !u.res) ? null : 'here';   // an orchard plant goes on a free 2x2 of grass
+  if (!t.soil) return 'here';
+  const p = plotAt(s, t.x, t.z); if (!p) return 'here';
+  if (tool === 'clear') return p.gr || !(p.sign || p.crop) ? (p.res ? 'here' : null) : null;
+  const c = cropById[tool]; if (!c || c.orchard || !s.crops.includes(tool) || p.crop || !needMet(s, p, c)) return 'here';
+  return c.gh && !inGh(p.x) ? 'gh' : null;   // a glass plant grows only inside the greenhouse
+}
 export function paintTile(s, t, tool) {
-  if (!t || t.b || !toolUnlocked(s, tool)) return false;
-  if (inGh(t.x) && (tool === 'road' || tool === 'flower' || tool === 'sapling' || tool.startsWith('bush:') || (cropById[tool] && cropById[tool].orchard))) return false;   // inside only beds are made: no path, flowers, trees or orchard plants
-  if (tool === 'road') {   // a path on empty grass or stone land: nothing on it, never on soil
-    if (t.soil || t.n || t.road) return false;
+  const why = paintProblem(s, t, tool); if (why) return why === 'gh' ? 'gh' : false;
+  if (tool === 'road') {
     if (!pay(s, {coins: ROAD.cost})) return 'poor';
-    t.road = true; roadChanged(s, t.x, t.z); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'path'});
+    flowersUnder(s, [t]); t.road = true; roadChanged(s, t.x, t.z); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'path'});
     if ((s.stats.laid = (s.stats.laid || 0) + 1) <= BUILDING_XP.pathMax) addXP(s, 'building', BUILDING_XP.path, null);   // the first tiles of path teach a little
     return true;
   }
   if (tool === 'clear' && t.road) { delete t.road; roadChanged(s, t.x, t.z); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'clear'}); return true; }   // no refund
   if (tool === 'hoe') {
-    if (!canTill(s, t.x, t.z)) return false;
     if (!pay(s, {coins: hoeCost(s)})) return 'poor';
     const cells = plotCells(s, t.x, t.z); setPlotSoil(cells, true);
-    for (const c of cells) { c.sl = 0; if (c.n) { c.n = null; s._feat = null; ev(s, {type: 'feat', x: c.x, z: c.z}); } }   // wild flowers are tilled under
+    flowersUnder(s, cells); for (const c of cells) c.sl = 0;   // wild flowers are tilled under
     s._soil = null; for (const c of cells) roadChanged(s, c.x, c.z); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'till'}); return true;
   }
-  if (tool === 'clear' && t.n) return markClear(s, t, !t.n.clr);   // wild things are cleared by work: this marks them (v36); paths, plots and buildings stay instant
+  if (tool === 'clear' && t.n && t.n.k === 'flower') { flowersUnder(s, [t]); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'clear'}); return true; }   // a wild flower goes at once, like a path: no mark, no trip
+  if (tool === 'clear' && t.n) return markClear(s, t, !t.n.clr);   // trees, rocks and bushes are cleared by work: this marks them (v36); paths, plots, buildings and flowers stay instant
   if (tool === 'flower') {   // wild flowers on grass: pretty (decoration only; bees need orchard plants)
-    if (t.soil || t.n || t.road) return false;
     if (!pay(s, {coins: FLOWER_COST})) return 'poor';
     t.n = {k: 'flower', g: 1, v: Math.floor(rand(s) * 4), mark: false}; s._feat = null;
     s.stats.flowers = (s.stats.flowers || 0) + 1; ev(s, {type: 'feat', x: t.x, z: t.z}); return true;
@@ -1062,31 +1148,26 @@ export function paintTile(s, t, tool) {
   if (tool === 'sapling') return plantTree(s, t);
   if (cropById[tool] && cropById[tool].orchard && s.crops.includes(tool) && !t.soil) {   // an orchard plant goes on free grass (2x2, no plot, no dirt)
     const c = cropById[tool], cells = plotCells(s, t.x, t.z);
-    if (!cells.every(u => tillable(s, u)) || cells.some(u => u.res)) return false;
     if (!canSeed(s, c)) return 'poor';
     s.coins = Math.max(0, s.coins - seedCost(s, c));
     setPlotSoil(cells, true);
-    for (const u of cells) { u.gr = true; u.sl = 0; if (u.n) { u.n = null; s._feat = null; ev(s, {type: 'feat', x: u.x, z: u.z}); } }   // wild flowers go under
+    flowersUnder(s, cells); for (const u of cells) { u.gr = true; u.sl = 0; }   // wild flowers go under
     const p = cells[0]; p.crop = newCrop(s, p, c); p.order = null; p.sign = canReplant(s) ? c.id : null; s._soil = null; s._hf = null;
     s.stats.planted = (s.stats.planted || 0) + 1; addXP(s, 'farming', 1, null);
     ev(s, {type: 'tile', x: p.x, z: p.z, what: 'plant'}); return true;
   }
-  if (!t.soil) return false;
-  const p = plotAt(s, t.x, t.z); if (!p) return false;
+  const p = plotAt(s, t.x, t.z);   // soil (paintProblem has seen to every refusal)
   if (tool === 'clear') {
     if (p.gr) {   // an orchard plant on grass: clearing it takes the plant and leaves plain grass
-      if (p.res) return false;
       const cells = plotCells(s, p.x, p.z); setPlotSoil(cells, false); for (const c of cells) { c.gr = false; c.fert = 0; c.sl = 0; }
       p.crop = null; p.sign = null; p.lg = 0; p.order = null; s._soil = null; s._hf = null; ev(s, {type: 'tile', x: p.x, z: p.z, what: 'clear'}); return true;
     }
     if (p.sign || p.crop) { p.sign = null; p.crop = null; p.lg = 0; p.order = null; ev(s, {type: 'tile', x: p.x, z: p.z, what: 'clear'}); return true; }
-    if (p.res) return false;
     const cells = plotCells(s, p.x, p.z); setPlotSoil(cells, false); for (const c of cells) { c.fert = 0; c.sl = 0; roadChanged(s, c.x, c.z); }   // an empty plot goes back to grass
     s._soil = null; ev(s, {type: 'tile', x: p.x, z: p.z, what: 'clear'}); return true;
   }
   // a seed in your hand plants the crop right away; with a Seed Shed the plot remembers it for the workers
-  const c = cropById[tool]; if (!c || c.orchard || !s.crops.includes(tool) || p.crop || !needMet(s, p, c)) return false;
-  if (c.gh && !inGh(p.x)) return 'gh';   // a glass plant grows only inside the greenhouse
+  const c = cropById[tool];
   if (!canSeed(s, c)) return 'poor';
   s.coins = Math.max(0, s.coins - seedCost(s, c)); p.crop = newCrop(s, p, c); p.order = null; s.stats.planted = (s.stats.planted || 0) + 1;
   p.sign = canReplant(s) ? c.id : null;
@@ -1101,34 +1182,42 @@ export function buyCutting(s, v) {
   if (cuttingProblem(s, v) || !pay(s, {coins: BUSHES[v].cut})) return false;
   s.cuts.push(v); return true;
 }
-const grassFree = t => !!t && !t.b && !t.soil && !t.n && !t.road;
+export const saplingProblem = (s, t) => !isUnlocked(s, 'item:sapling') || !treeFits(s, t) || t.res ? 'here' : null;   // a sapling takes the whole 2x2 window, t = its north-west cell
 export function plantTree(s, t) {
-  if (!grassFree(t) || !isUnlocked(s, 'item:sapling') || !roomFor(s, t.x, t.z, t) || t.res) return false;
+  if (saplingProblem(s, t)) return false;
   if (s.items.sapling > 0) takeItem(s, 'sapling'); else if (!pay(s, {coins: SAPLING_COST})) return 'poor';
-  t.n = {k: 'tree', g: TREE_STAGE[0], v: Math.floor(rand(s) * 5), mark: false}; s._feat = null; s.stats.trees = (s.stats.trees || 0) + 1;
+  flowersUnder(s, treeCells(s, t)); putTree(s, t, {k: 'tree', g: TREE_STAGE[0], v: Math.floor(rand(s) * 5), mark: false}); s.stats.trees = (s.stats.trees || 0) + 1;
   ev(s, {type: 'feat', x: t.x, z: t.z}); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'item'}); return true;
 }
+export const bushProblem = (s, t, v) => !grassOpen(t) || !BUSHES[v] || !s.cuts.includes(v) || !isUnlocked(s, 'skill:foraging') ? 'here' : null;
 export function plantBush(s, t, v) {
-  if (!grassFree(t) || !BUSHES[v] || !s.cuts.includes(v) || !isUnlocked(s, 'skill:foraging')) return false;
+  if (bushProblem(s, t, v)) return false;
   if (!pay(s, {coins: BUSH_PLANT})) return 'poor';
-  t.n = {k: 'bush', g: 0, v, mark: false}; s._feat = null;
+  flowersUnder(s, [t]); t.n = {k: 'bush', g: 0, v, mark: false}; s._feat = null;
   ev(s, {type: 'feat', x: t.x, z: t.z}); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'item'}); return true;
 }
 // use an item from storage on a cell (Build tab, TOOLS). true, false (not here) or 'none' (you have none)
+// why a stored item cannot be used on cell t: null (it can), 'base' (not an item you can use at all) or 'here'. The count is not checked. useItem and the hover cursor both ask this.
+export function useProblem(s, id, t) {
+  if (!USES[id] || !t || t.b || !isUnlocked(s, 'item:' + id)) return 'base';
+  const p = plotAt(s, t.x, t.z), ft = featTile(s, t);
+  if (id === 'fertilizer') return !p || p.fert >= USES.fertilizer.fert ? 'here' : null;
+  if (id === 'tonic') return p && p.crop && p.crop.g < 1 || ft.n && ft.n.k === 'tree' && ft.n.g < 1 && !occupiedF(s, ft) ? null : 'here';
+  if (id === 'sapling') return treeFits(s, t) ? null : 'here';
+  return null;
+}
 export function useItem(s, id, t) {
-  if (!USES[id] || !t || t.b || !isUnlocked(s, 'item:' + id)) return false;
+  const why = useProblem(s, id, t); if (why === 'base') return false;
   if (!(s.items[id] > 0)) return 'none';
+  if (why) return false;
   const p = plotAt(s, t.x, t.z);   // fertilizer and tonic work on the whole plot
   if (id === 'fertilizer') {
-    if (!p || p.fert >= USES.fertilizer.fert) return false;
     p.fert = USES.fertilizer.fert; t = p;
   } else if (id === 'tonic') {
     if (p && p.crop && p.crop.g < 1) { p.crop.g = 1; t = p; }
-    else if (t.n && t.n.k === 'tree' && t.n.g < 1 && !occupied(s, t) && !t.res) { t.n.g = 1; featPlan(s, t); blockChanged(s, t.x, t.z); ev(s, {type: 'feat', x: t.x, z: t.z}); }
-    else return false;
+    else { t = featTile(s, t); t.n.g = 1; featPlan(s, t); blockFeat(s, t); ev(s, {type: 'feat', x: t.x, z: t.z}); }
   } else if (id === 'sapling') {
-    if (t.soil || t.n || t.road || !roomFor(s, t.x, t.z, t)) return false;
-    t.n = {k: 'tree', g: TREE_STAGE[0], v: Math.floor(rand(s) * 5), mark: false}; s._feat = null; s.stats.trees = (s.stats.trees || 0) + 1;
+    flowersUnder(s, treeCells(s, t)); putTree(s, t, {k: 'tree', g: TREE_STAGE[0], v: Math.floor(rand(s) * 5), mark: false}); s.stats.trees = (s.stats.trees || 0) + 1;
     ev(s, {type: 'feat', x: t.x, z: t.z});
   }
   takeItem(s, id); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'item'}); return true;
@@ -1172,7 +1261,7 @@ for (const c of SEED_ALL) (SEED_CHAIN[seedLine(c)] ||= []).push(c);
 for (const g of Object.values(SEED_CHAIN)) g.forEach((c, i) => { SEED_IDX[c.id] = i; if (i) SEED_PREV[c.id] = g[i - 1]; });
 for (const g of SEED_CHAIN.glass || []) if (!SEED_PREV[g.id]) SEED_PREV[g.id] = SEED_CHAIN.main.filter(c => SEED_ALL.indexOf(c) < SEED_ALL.indexOf(g)).at(-1);
 // Counts x4 (Binaya, 2026-11-30: "The amount of plants you need to pick in order to unlock a new plant is waaaaaay to low"): 40 at the start (20 plot harvests), +6 a level, 300 at most, in steps of 5
-export const seedPicks = prev => Math.min(300, Math.max(40, 5 * Math.round((30 + 6 * prev.lvl) / 5)));
+export const seedPicks = prev => Math.min(600, Math.max(80, 5 * Math.round((60 + 12 * prev.lvl) / 5)));   // x2 (Binaya, 2026-11-30: "unlocking stuff just happens so quickly")
 // the chain step of a crop: {id, n} (the previous seed and the picks it needs), or null (first of its group, orchard, rare, or a later seed of its group is owned)
 export function seedStep(s, c) {
   const p = SEED_PREV[c.id]; if (!p) return null;
@@ -1203,7 +1292,7 @@ function needScan(s, p, c) {
   const N = NEEDS[c.need], x0 = p.x, z0 = p.z;
   for (let x = x0 - N.r; x <= x0 + 1 + N.r; x++) for (let z = z0 - N.r; z <= z0 + 1 + N.r; z++) {
     const t = tileAt(s, x, z); if (!t) continue;
-    if (c.need === 'shade') { if (t.n && t.n.k === 'tree' && t.n.g >= TREE_STAGE[1]) return true; continue; }
+    if (c.need === 'shade') { if (t.n && !t.nc && t.n.k === 'tree' && t.n.g >= TREE_STAGE[1]) return true; continue; }
     if (t.n && t.n.k === 'flower') return true;
     if (t.b) { const b = buildingAt(s, x, z); if (b && built(b) && (b.kind === 'fpot' || b.kind === 'hive')) return true; }
     if (t.soil) { const q = plotAt(s, x, z); if (q && q.crop && cropById[q.crop.id].orchard && q.crop.g >= 1) return true; }
@@ -1537,8 +1626,7 @@ export function claim(s, key, reward) {
 
 // ---------- Plant Mastery (Part 7a) ----------
 // Stars come straight from the Almanac's picked count (s.almanac[id].n), so they need no counter of their own. s.mastery.seen[id] = the stars
-// already paid, so a new star is noticed once. Star 1 and 2 are multipliers (harvestValue); star 3 pays a Farming XP lump (claim key m3:<id>) and
-// opens a Mastery sign. The star total pays MASTERY_MARKS once each (claim key ms:<n>); a mark's perk stays on while the total holds.
+// already paid, so a new star is noticed once. Star 1 and 2 are multipliers (harvestValue); star 3 pays a Farming XP lump (claim key m3:<id>). The star total pays MASTERY_MARKS once each (claim key ms:<n>); a mark's perk stays on while the total holds.
 const MNEEDS = {};   // cache: the picks each star needs, per plant
 export const masteryNeedsOf = id => MNEEDS[id] || (MNEEDS[id] = masteryNeeds(cropById[id]));
 export const masteryStars = (s, id) => { if (!cropById[id]) return 0; const n = pickedOf(s, id); return masteryNeedsOf(id).filter(k => n >= k).length; };
@@ -1546,8 +1634,6 @@ export const MASTERY_TOTAL = Object.keys(cropById).length * 3;   // 174
 export const masteryTotal = s => { let n = 0; for (const id in cropById) n += masteryStars(s, id); return n; };
 export const masteryPerk = (s, perk) => { const m = MASTERY_MARKS.find(m => m.perk === perk); return !!m && masteryTotal(s) >= m.n; };
 export const masteryTitle = s => masteryPerk(s, 'title') ? t('sim.mastery.title') : '';
-// the plant the next Mastery sign shows: a 3-star plant that has no sign yet
-export const nextSignPlant = s => { const used = new Set(s.buildings.filter(b => b.kind === 'msign').map(b => b.plant)); return Object.keys(cropById).find(id => masteryStars(s, id) >= 3 && !used.has(id)) || null; };
 export function masteryCheck(s, quiet = false, only = null) {
   const m = s.mastery || (s.mastery = {seen: {}}); let any = false;
   for (const id of only ? [only] : Object.keys(cropById)) {
@@ -1815,16 +1901,16 @@ function reelIn(s, a, lv) {
 // ---------- jobs ----------
 // A job is {kind, next(a) -> bool}. next() queues steps and returns false when the trip is over.
 // Each job belongs to an activity; pets do the jobs of their assigned activity, the farmer does the rest.
-const near = (a, list, o = 0.5) => { let best = null, bd = 1e9; for (const t of list) { const d = Math.abs(t.x + o - a.x) + Math.abs(t.z + o - a.z); if (d < bd) { bd = d; best = t; } } return best; };
-// Which plot a worker takes next (v1.14): the lowest distance - NEED_PULL * seconds the plot has waited (pull capped), so far
+const near = (s, a, list, o = 0.5) => { let best = null, bd = 1e9; const tt = list.length > 1 ? travelTime(s, a) : null; for (const t of list) { const d = tt ? tt(t.x + o, t.z + o) : 0; if (d < bd) { bd = d; best = t; } } return best; };   // the one reached first
+// Which plot a worker takes next (v1.14): the lowest walking time (travelTime, in grass cells) - NEED_PULL * seconds the plot has waited (pull capped), so far
 // plots that nobody reached get their turn. Plots are measured from their middle, where workers stand. t._need = {k: what it
 // waits for, t: game time it began waiting}; not saved, cleared when the plot is served, a missing one starts counting now.
 const NEED_PULL = 0.25, NEED_PULL_MAX = 30;   // cells of pull per second waited, and the most it can add up to
 function nearPlot(s, a, list, kind) {
-  let best = null, bs = 1e9;
+  let best = null, bs = 1e9; const tt = list.length > 1 ? travelTime(s, a) : null;
   for (const t of list) {
     if (!t._need || t._need.k !== kind) t._need = {k: kind, t: s.time};
-    const sc = Math.abs(t.x + 1 - a.x) + Math.abs(t.z + 1 - a.z) - Math.min(NEED_PULL_MAX, NEED_PULL * (s.time - t._need.t));
+    const sc = (tt ? tt(t.x + 1, t.z + 1) : 0) - Math.min(NEED_PULL_MAX, NEED_PULL * (s.time - t._need.t));
     if (sc < bs) { bs = sc; best = t; }
   }
   return best;
@@ -1845,7 +1931,7 @@ const goUse = (s, a, b) => go(a, ...useCell(s, b, a));   // from the side neares
 const act = (a, dur, fn, anim = 'work') => a.steps.push({act: dur / (1 + workFast(a)), fn, anim});   // the skill tree's work speed (fxOf) shortens every swing, pick and load
 // take what's in hand to the nearest storage
 function deposit(s, a, keep = false) {   // keep: made items (not gathered), so "don't keep" does not sell them
-  const all = storages(s), st = nearestB(a, all.filter(b => canReach(s, a, ...useCell(s, b, a)))) || nearestB(a, all);
+  const all = storages(s), st = nearestB(s, a, all.filter(b => canReach(s, a, ...useCell(s, b, a)))) || nearestB(s, a, all);
   if (!st || !a.carry.length) return false;
   goUse(s, a, st); act(a, 0.4, () => { ev(s, {type: 'store', id: a.id, b: st.id, items: a.carry.slice()}); storeItems(s, a.carry, a, !keep); a.carry = []; }, 'pick'); return true;   // 'store': the view flies the items in one by one
 }
@@ -1972,7 +2058,7 @@ const JOBS = {
     make: () => ({kind: 'water', next(a, s) {
       const targets = zPlots(s, a).filter(dry);
       if (a.water <= 0) {
-        const w = nearestB(a, waterSources(s));
+        const w = nearestB(s, a, waterSources(s));
         if (this.used || !targets.length || !w) return false;
         goUse(s, a, w); act(a, 0.8, () => { a.water = waterCap(s, a); }, 'pump'); this.used = true; return true;
       }
@@ -2008,7 +2094,7 @@ const JOBS = {
     make: () => ({kind: 'forage', stored: false, next(a, s) {
       if (this.stored) return false;
       if (a.carry.length < carryCap(a)) { // count only the carry, as in harvest
-        const t = near(a, zFeats(s, a).filter(t => forageable(s, t) && canReach(s, a, t.x + 0.5, t.z + 0.5)));
+        const t = near(s, a, zFeats(s, a).filter(t => forageable(s, t) && canReach(s, a, t.x + 0.5, t.z + 0.5)));
         if (t) {
           reserve(s, t, a); go(a, t.x + 0.5, t.z + 0.5);
           act(a, 0.6 * fast(s, 'foraging', 0), () => {
@@ -2032,7 +2118,7 @@ const JOBS = {
     make: () => ({kind: 'honey', hive: null, phase: 0, next(a, s) {
       if (this.phase === 2) return false;
       if (this.phase === 1) { this.phase = 2; return deposit(s, a); }
-      const b = nearestB(a, zB(s, a, readyOf(s, 'hive')).filter(b => b.honey >= 1 && !b.res && canReach(s, a, ...useCell(s, b, a))));
+      const b = nearestB(s, a, zB(s, a, readyOf(s, 'hive')).filter(b => b.honey >= 1 && !b.res && canReach(s, a, ...useCell(s, b, a))));
       if (!b) return false;
       b.res = a.id; this.hive = b; this.phase = 1; goUse(s, a, b);
       act(a, 0.8 * fast(s, 'foraging', 0), () => {
@@ -2055,7 +2141,7 @@ const JOBS = {
     make: () => ({kind: 'quarry', quarry: null, phase: 0, next(a, s) {
       if (this.phase === 2) return false;
       if (this.phase === 1) { this.phase = 2; return deposit(s, a); }
-      const b = nearestB(a, zB(s, a, readyOf(s, 'quarry')).filter(b => b.ore >= 1 && !b.res && canReach(s, a, ...useCell(s, b, a))));
+      const b = nearestB(s, a, zB(s, a, readyOf(s, 'quarry')).filter(b => b.ore >= 1 && !b.res && canReach(s, a, ...useCell(s, b, a))));
       if (!b) return false;
       b.res = a.id; this.quarry = b; this.phase = 1; goUse(s, a, b);
       act(a, 1.2, () => {
@@ -2106,7 +2192,7 @@ const JOBS = {
     make: () => ({kind: 'collect', src: null, phase: 0, next(a, s) {
       if (this.phase === 2) return false;
       if (this.phase === 1) { this.phase = 2; return deposit(s, a, true); }
-      const b = nearestB(a, zB(s, a, outOf(s)).filter(b => !b.res && canReach(s, a, ...useCell(s, b, a))));
+      const b = nearestB(s, a, zB(s, a, outOf(s)).filter(b => !b.res && canReach(s, a, ...useCell(s, b, a))));
       if (!b) return false;
       b.res = a.id; this.src = b; this.phase = 1; goUse(s, a, b);
       act(a, 0.4, () => {
@@ -2133,7 +2219,7 @@ const JOBS = {
         }
         if (!h.reserved.length) return false;
         this.x = x; this.h = h; h.hauler = a.id; this.phase = 1;
-        const src = nearestB(a, storages(s)) || x.b; goUse(s, a, src);
+        const src = nearestB(s, a, storages(s)) || x.b; goUse(s, a, src);
         act(a, 0.4, () => {
           const got = h.reserved.splice(0, carryCap(a)); a.carry.push(...got);
           if (got.length && s.buildings.includes(src)) ev(s, {type: 'take', id: a.id, b: src.id, items: got});   // the view flies them out of the storage
@@ -2160,7 +2246,7 @@ const JOBS = {
     make: () => ({kind: 'fish', pond: null, ending: false, casts: 0, next(a, s) {
       if (this.ending) return false;
       if (!this.pond) {
-        const d = nearestB(a, freePond(s, a)); if (!d) return false;
+        const d = nearestB(s, a, freePond(s, a)); if (!d) return false;
         this.pond = d; d.res = a.id; goUse(s, a, d); return true;
       }
       const d = this.pond;
@@ -2194,7 +2280,7 @@ const JOBS = {
     cat: 'training', find: s => readyOf(s, 'yard').length > 0,
     make: () => ({kind: 'train', done: false, next(a, s) {
       if (this.done) return false;
-      const y = nearestB(a, readyOf(s, 'yard')); if (!y) return false;
+      const y = nearestB(s, a, readyOf(s, 'yard')); if (!y) return false;
       this.done = true;
       const px = y.x + 0.6 + rand(s) * (y.fw - 1.2), pz = y.z + y.fd + 0.3 + rand(s) * 0.4;
       go(a, px, pz);
@@ -2205,9 +2291,9 @@ const JOBS = {
 };
 // ---------- clearing by mark (v36) ----------
 // The Clear tool marks wild things (t.n.clr). The farmer clears any marked thing on the land; a pet with the chop work clears
-// marked trees, stumps, saplings, bushes and flowers in its zone first, a pet with the mine work marked rocks and rubble first.
+// marked trees, stumps, saplings and bushes in its zone first, a pet with the mine work marked rocks and rubble first.
 // Clearing removes the thing for good (no stump, no rubble, no regrowth). Grown trees and rocks pay like chopping and mining.
-const clrOk = t => !!(t.n && t.n.clr && !t.res);
+const clrOk = t => !!(t.n && t.n.clr && t.n.k !== 'flower' && !t.res);
 const clrChop = t => clrOk(t) && t.n.k !== 'rock';
 const clrMine = t => clrOk(t) && t.n.k === 'rock';
 function clearHits(s, n) {   // grown trees and rocks take their normal hits (tool tiers lower them); anything small takes one
@@ -2215,7 +2301,7 @@ function clearHits(s, n) {   // grown trees and rocks take their normal hits (to
   return Math.max(1, FEATURES[n.k].hits - (n.k === 'tree' ? s.tools.axe : s.tools.pick) - (n.k === 'rock' && hasPerk(s, 'mining', 0) ? 1 : 0));
 }
 function chopReward(s, a, t) {
-  const at = [t.x + 0.5, t.z + 0.5];
+  const at = [t.x + 1, t.z + 1];   // the middle of the tree's 2x2 window
   gain(s, a, 'wood', TREE_YIELD.wood + (hasPerk(s, 'foraging', 1) ? 1 : 0) + yieldOf(a, 'foraging'), 'foraging', FEATURES.tree.xp, at);
   if (rand(s) < TREE_YIELD.sapling) gain(s, a, 'sapling', 1, 'foraging', 0, at);
   s.stats.chopped = (s.stats.chopped || 0) + 1;
@@ -2238,7 +2324,9 @@ function hitJob(kind, cat, ok, clr, wide) {
       if (this.phase === 1) { this.phase = 2; return deposit(s, a); }
       if (this.phase === 2) return false;
       let t = null, spot = null;
-      const near = (p, q) => Math.hypot(p.x - a.x, p.z - a.z) - Math.hypot(q.x - a.x, q.z - a.z), l = feats(s, a);
+      const l = feats(s, a), tt = travelTime(s, a);
+      const ttF = p => p.n && p.n.k === 'tree' ? Math.min(tt(p.x + 0.5, p.z + 0.5), tt(p.x + 1.5, p.z + 0.5), tt(p.x + 0.5, p.z + 1.5), tt(p.x + 1.5, p.z + 1.5)) : tt(p.x + 0.5, p.z + 0.5);   // a tree: from the quickest of its 4 cells
+      const near = (p, q) => ttF(p) - ttF(q);   // the one reached first
       for (const f of ok ? [clr, ok] : [clr]) {
         for (const u of l.filter(f).sort(near)) { spot = standBeside(s, a, u); if (spot) { t = u; break; } }
         if (t) break;
@@ -2249,23 +2337,24 @@ function hitJob(kind, cat, ok, clr, wide) {
       const F = FEATURES[t.n.k], tier = chop ? s.tools.axe : s.tools.pick;
       const hits = clearing ? clearHits(s, t.n) : Math.max(1, F.hits - tier - (kind === 'mine' && hasPerk(s, 'mining', 0) ? 1 : 0));
       const dur = HIT_TIME * (chop ? fast(s, 'foraging', 0) : 1);
+      const mid = [t.x + (t.n.k === 'tree' ? 1 : 0.5), t.z + (t.n.k === 'tree' ? 1 : 0.5)];   // the middle of what is worked (a tree's 2x2 window)
       for (let i = 0; i < hits; i++) act(a, dur, () => {
-        if (t.x + 0.5 !== a.x) a.facing = t.x + 0.5 > a.x ? 1 : -1;
+        if (mid[0] !== a.x) a.facing = mid[0] > a.x ? 1 : -1;
         const nk = t.n ? t.n.k : kind === 'chop' ? 'tree' : 'rock';
-        ev(s, {type: 'hit', x: t.x, z: t.z, k: nk === 'rock' ? 'rock' : 'tree', last: i === hits - 1 && (nk === 'tree' || nk === 'rock')});
+        ev(s, {type: 'hit', x: t.x, z: t.z, w: nk === 'tree' ? 2 : 1, k: nk === 'rock' ? 'rock' : 'tree', last: i === hits - 1 && (nk === 'tree' || nk === 'rock')});
         if (i < hits - 1) return;
         t.res = null;
         if (clearing) {
           const n = t.n; if (!n || !n.clr) return;
           const big = n.g >= 1;
-          if (n.k === 'tree') { if (big) chopReward(s, a, t); else gain(s, a, 'wood', 1, 'foraging', 0, [t.x + 0.5, t.z + 0.5]); }
-          else if (n.k === 'rock') { if (big) mineReward(s, a, t); else gain(s, a, 'stone', 1, 'mining', 0, [t.x + 0.5, t.z + 0.5]); }
-          t.n = null; s._feat = null; blockChanged(s, t.x, t.z); ev(s, {type: 'feat', x: t.x, z: t.z}); return;
+          if (n.k === 'tree') { if (big) chopReward(s, a, t); else gain(s, a, 'wood', 1, 'foraging', 0, mid); }
+          else if (n.k === 'rock') { if (big) mineReward(s, a, t); else gain(s, a, 'stone', 1, 'mining', 0, mid); }
+          clearFeat(s, t); ev(s, {type: 'feat', x: t.x, z: t.z}); return;
         }
         if (!t.n || !ok({...t, res: null})) return;
         if (kind === 'chop') chopReward(s, a, t); else mineReward(s, a, t);
         t.n.g = 0; if (kind === 'mine') t.n.v = null; featPlan(s, t);
-        blockChanged(s, t.x, t.z); ev(s, {type: 'feat', x: t.x, z: t.z});
+        blockFeat(s, t); ev(s, {type: 'feat', x: t.x, z: t.z});
       }, 'work');
       return true;
     }}),
@@ -2380,19 +2469,25 @@ function walkGrid(s) {
   g.dirty = null; g.rev = rev; return g;
 }
 // a tiny binary heap of cell indices by cost (two parallel arrays)
+// (a hole is moved instead of swapping pairs: the same comparisons in the same order, so the same pops, only without the temporary arrays)
 function hpush(hf, hi, f, i) {
-  hf.push(f); hi.push(i);
-  for (let k = hf.length - 1; k > 0;) { const p = (k - 1) >> 1; if (hf[p] <= hf[k]) break; [hf[p], hf[k]] = [hf[k], hf[p]]; [hi[p], hi[k]] = [hi[k], hi[p]]; k = p; }
+  let k = hf.length; hf.push(f); hi.push(i);
+  while (k > 0) { const p = (k - 1) >> 1; if (hf[p] <= f) break; hf[k] = hf[p]; hi[k] = hi[p]; k = p; }
+  hf[k] = f; hi[k] = i;
 }
 function hpop(hf, hi) {
-  const top = hi[0], lf = hf.pop(), li = hi.pop();
-  if (hf.length) {
-    hf[0] = lf; hi[0] = li;
-    for (let k = 0; ;) {
-      const l = 2 * k + 1, r = l + 1; let m = k;
-      if (l < hf.length && hf[l] < hf[m]) m = l; if (r < hf.length && hf[r] < hf[m]) m = r; if (m === k) break;
-      [hf[m], hf[k]] = [hf[k], hf[m]]; [hi[m], hi[k]] = [hi[k], hi[m]]; k = m;
+  const top = hi[0], lf = hf.pop(), li = hi.pop(), n = hf.length;
+  if (n) {
+    let k = 0;
+    for (;;) {
+      const l = 2 * k + 1; if (l >= n) break;
+      const r = l + 1; let m = k, mf = lf;
+      if (hf[l] < mf) { m = l; mf = hf[l]; }
+      if (r < n && hf[r] < mf) m = r;
+      if (m === k) break;
+      hf[k] = hf[m]; hi[k] = hi[m]; k = m;
     }
+    hf[k] = lf; hi[k] = li;
   }
   return top;
 }
@@ -2459,6 +2554,77 @@ export function findPath(s, a, tx, tz) {
   }
   return out.length ? out : [[tx, tz]];
 }
+// Walking time from a walker to every cell (in grass cells: seconds at speed 1; paths and tilled soil are quicker, trees, rocks and water are
+// walked around): a Dijkstra flood over the walk grid with the same costs as findPath. Work is chosen by it, not by straight distance, so a
+// walker takes the job it reaches first (Binaya, 2026-11-30: "the farmer and pets don't calculate pathing with speed or what pathing is the
+// fastest in mind"). Kept for the last few start cells until the grid changes, so a walker looking for work from where it stands pays nothing.
+// tt(x, z): a blocked cell (a tree or rock to work) counts from its quickest open neighbour; a cell the walker cannot reach is 1e6 + distance.
+// The flood is lazy: it only runs until the cell asked about is settled (a settled cell has its final cost, so every answer is the one a full
+// flood gives), and it carries on from where it stopped when a later question needs a farther cell. A walker choosing among near jobs floods a
+// small patch instead of the whole land.
+const TT_KEEP = 8, ttCache = [];
+const D8X = DIR8.map(d => d[0]), D8Z = DIR8.map(d => d[1]);
+let ttF = new Float64Array(256), ttI = new Int32Array(256), ttN = 0;   // the running flood's heap (costs and cell indices, ttN in use); each cache entry keeps its own between questions
+function tpush(f, i) {
+  if (ttN === ttF.length) { const nf = new Float64Array(ttN * 2), ni = new Int32Array(ttN * 2); nf.set(ttF); ni.set(ttI); ttF = nf; ttI = ni; }
+  let k = ttN++;
+  while (k > 0) { const p = (k - 1) >> 1; if (ttF[p] <= f) break; ttF[k] = ttF[p]; ttI[k] = ttI[p]; k = p; }
+  ttF[k] = f; ttI[k] = i;
+}
+function tpop() {
+  const top = ttI[0], n = --ttN;
+  if (n > 0) {
+    const lf = ttF[n], li = ttI[n]; let k = 0;
+    for (;;) {
+      const l = 2 * k + 1; if (l >= n) break;
+      let m = k, mf = lf;
+      if (ttF[l] < mf) { m = l; mf = ttF[l]; }
+      if (l + 1 < n && ttF[l + 1] < mf) m = l + 1;
+      if (m === k) break;
+      ttF[k] = ttF[m]; ttI[k] = ttI[m]; k = m;
+    }
+    ttF[k] = lf; ttI[k] = li;
+  }
+  return top;
+}
+// carries a flood on until cell `goal` is settled (it has its final cost) or nothing is left to settle. Float64 costs: a rounded-down float32 would skip a cell as stale.
+function ttRun(e, goal) {
+  const {T, S, si} = e, {W, H, walk, cost} = e.G;
+  ttF = e.hf; ttI = e.hi; ttN = e.hn;
+  while (ttN && !S[goal]) {
+    const g0 = ttF[0], i = tpop(); if (g0 > T[i]) continue;
+    S[i] = 1;
+    const lx = i % W, lz = (i - lx) / W;
+    for (let d = 0; d < 8; d++) {
+      const dx = D8X[d], dz = D8Z[d], nx = lx + dx, nz = lz + dz;
+      if (nx < 0 || nz < 0 || nx >= W || nz >= H) continue;
+      const j = nx + nz * W; if (walk[j] !== 1 && j !== si) continue;
+      if (dx && dz) { const c1 = nx + lz * W, c2 = lx + nz * W; if ((walk[c1] !== 1 && c1 !== si) || (walk[c2] !== 1 && c2 !== si)) continue; }   // no squeezing between two corners
+      const ng = g0 + (dx && dz ? Math.SQRT2 : 1) * (cost[i] + cost[j]) / 2;
+      if (ng < T[j]) { T[j] = ng; tpush(ng, j); }
+    }
+  }
+  e.hf = ttF; e.hi = ttI; e.hn = ttN;
+}
+export function travelTime(s, a) {
+  const G = walkGrid(s), {x0, z0, W, H, walk} = G, sx = Math.floor(a.x), sz = Math.floor(a.z);
+  const idx = (x, z) => x < x0 || z < z0 || x >= x0 + W || z >= z0 + H ? -1 : x - x0 + (z - z0) * W, si = idx(sx, sz);
+  let e = ttCache.find(c => c.G === G && c.rev === G.rev && c.si === si);
+  if (!e) {
+    e = {G, rev: G.rev, si, T: new Float64Array(W * H).fill(Infinity), S: new Uint8Array(W * H), hf: new Float64Array(256), hi: new Int32Array(256), hn: 0};
+    if (si >= 0 && walk[si]) { e.T[si] = 0; ttF = e.hf; ttI = e.hi; ttN = 0; tpush(0, si); e.hf = ttF; e.hi = ttI; e.hn = ttN; }
+    ttCache.unshift(e); if (ttCache.length > TT_KEEP) ttCache.pop();
+  }
+  const T = e.T, S = e.S;
+  const known = j => { if (!S[j] && (walk[j] === 1 || j === si)) ttRun(e, j); return T[j]; };   // the final cost of cell j (Infinity: no way there)
+  return (x, z) => {
+    const cx = Math.floor(x), cz = Math.floor(z), i = idx(cx, cz), far = 1e6 + Math.abs(x - a.x) + Math.abs(z - a.z);
+    if (i < 0) return far;
+    const ti = known(i); if (ti < Infinity) return ti;
+    let b = Infinity; for (let d = 0; d < 8; d++) { const j = idx(cx + D8X[d], cz + D8Z[d]); if (j >= 0) { const tj = known(j); if (tj + 1 < b) b = tj + 1; } }
+    return b < Infinity ? b : far;
+  };
+}
 // A clicked critter can't wait: the farmer drops what he is doing (not in the middle of an action, except fishing),
 // puts what he carries away and goes for it.
 function takeNet(s, a) {
@@ -2475,7 +2641,7 @@ function stepAgent(s, a, dt) {
     if (a.mode === 'hungry') {
       a.restT -= dt; if (a.restT > 0) return;
       if (s.food >= upkeepOf(a)) {
-        s.food -= upkeepOf(a); addXP(s, 'petcare', PETCARE_XP.meal, null);   // feeding a pet
+        s.food -= upkeepOf(a); addXP(s, 'petcare', petcareMealXP(petLevel(a)), null);   // feeding a pet
         if (a.st) {
           if (a.st.belly < MOOD.treatBelow && (s.items.treat || 0) > 0) { takeItem(s, 'treat'); a.st.belly = Math.min(100, a.st.belly + (hasTrait(s, a, 'foodie') ? MOOD.treatFoodie : MOOD.treat)); ev(s, {type: 'float', x: a.x, z: a.z - 0.4, text: t('sim.float.treat'), color: '#ffd166'}); }
           a.st.belly = Math.min(100, a.st.belly + MOOD.meal);
@@ -2745,7 +2911,7 @@ export function serializeV31(s) {
   const out = JSON.parse(serialize(s));
   delete out.cells; delete out.wseed; out.v = 31;
   out.lands = {...s.lands};
-  out.tiles = s.tiles.map(t => { const o = {...t, res: null}; for (const k in o) if (k[0] === '_') delete o[k]; if (o.n) o.n = featOut(s, o.n); return o; });
+  out.tiles = s.tiles.map(t => { const o = {...t, res: null}; for (const k in o) if (k[0] === '_') delete o[k]; if (o.nc) { o.n = null; delete o.nc; } if (o.n) o.n = featOut(s, o.n); return o; });
   return JSON.stringify(out);
 }
 export class SaveError extends Error { constructor(code, msg) { super(msg || code); this.code = code; } }
@@ -2767,6 +2933,14 @@ function legacyFarmLevel(s) {
   return L;
 }
 export const MIGRATIONS = {
+  41(s) {
+    // v42 (the Mastery signs are gone): every msign and msign_gold building is removed (they were free, so no refund) and its tiles are freed.
+    const gone = new Set(arr(s.buildings).filter(b => b && (b.kind === 'msign' || b.kind === 'msign_gold')).map(b => b.id));
+    s.buildings = arr(s.buildings).filter(b => !(b && gone.has(b.id)));
+    for (const t of arr(s.tiles)) if (t && gone.has(t.b)) t.b = 0;
+    for (const k of ['kept', 'seen', 'fresh']) if (Array.isArray(s[k])) s[k] = s[k].filter(id => id !== 'build:msign' && id !== 'build:msign_gold');
+    s.v = 42;
+  },
   40(s) {
     // v41 (skill trees replace pet training): every agent gets a.tree = ['start'] (the learned node ids). The coins and food the old training
     // cost (TRAIN prices of every level bought, speed and carry) are refunded, and the levels go (normalize() drops speedLv and carryLv).
@@ -3262,6 +3436,7 @@ export function normalize(s) {
     orphan('buildings', b); return false;
   });
   for (const t of s.tiles) {
+    if (t.nc) { t.n = null; delete t.nc; }   // a tree's cover is runtime only: settleTrees makes it again below (a state that is normalised twice)
     t.soil = !!t.soil; if (!t.soil) delete t.po; else if (!(t.po === 0 || t.po === 1 || t.po === 2 || t.po === 3)) t.po = (t.x & 1) | ((t.z & 1) << 1);   // its corner in its plot (v33)
     t.order = null; t.b = 0; t.res = null; t.fert = Math.floor(num(t.fert, 0, 0)); t.sl = t.soil ? Math.min(SOIL.max, Math.floor(num(t.sl, 0, 0))) : 0;
     if (t.crop && (!t.soil || !cropById[t.crop.id])) { orphan('crops', {x: t.x, z: t.z, crop: t.crop}); t.crop = null; }
@@ -3273,6 +3448,7 @@ export function normalize(s) {
     }
     t.lg = Math.min(3, Math.floor(num(t.lg, 0, 0)));
     if (t.sign && !cropById[t.sign]) t.sign = null;
+    if (t.n && t.n.k === 'flower' && (t.n.clr || t.n.mark)) t.n = null;   // v42+: flowers are never a work job; an old clear mark means the player wanted it gone
     t.n = featureOk(t.n) ? t.n : (t.n && orphan('features', {x: t.x, z: t.z, n: t.n}), null);
     if (t.n && t.soil) { orphan('features', {x: t.x, z: t.z, n: t.n}); t.n = null; }
     if (t.road && !t.soil && !t.n) t.road = true; else delete t.road;   // a path (v1.3): absent = none; soil or a feature wins
@@ -3311,11 +3487,12 @@ export function normalize(s) {
   }
   fixPlots(s, orphan);
   fixGrassPlots(s);
+  settleTrees(s);   // trees take up 2x2: the cover is set (old saves: a tree whose window is taken moves to a free one, else it goes and a sapling comes back)
   ghEnsure(s);   // a farm with a finished greenhouse always has its first bay
   for (const b of s.buildings) if (b.kind === 'fishpond') b.farmer = b.farmer !== false; else delete b.farmer;
   s.notice = obj(s.notice); const dr = Math.floor(num(s.notice.dockRefund, 0, 0)); if (dr) s.notice.dockRefund = dr; else delete s.notice.dockRefund;   // one-time message for main.js
   for (const b of s.buildings) if (BUILDINGS[b.kind].station || b.kind === 'balloon') b.out = Array.isArray(b.out) ? b.out.filter(id => ITEMS[id]) : []; else delete b.out;
-  for (const b of s.buildings) { if (b.gift) b.gift = true; else delete b.gift; if (b.kind === 'msign') b.plant = cropById[b.plant] ? b.plant : null; }
+  for (const b of s.buildings) { if (b.gift) b.gift = true; else delete b.gift; }
   for (const b of s.buildings) if (BUILDINGS[b.kind].hive) b.honey = Math.min(HIVE.max, num(b.honey, 0, 0)); else delete b.honey;
   for (const b of s.buildings) if (BUILDINGS[b.kind].quarry) { b.ore = Math.min(QUARRY.max, num(b.ore, 0, 0)); b.lv = Math.min(QUARRY.up.length, Math.floor(num(b.lv, 0, 0))); } else { delete b.ore; if (!isWorkshop(b)) delete b.lv; }
   if (!s.buildings.some(b => b.kind === 'house')) {   // a farm always has its house

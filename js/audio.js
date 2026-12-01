@@ -115,24 +115,32 @@ function playLater(name, vol, ms) { setTimeout(() => play(name, vol), ms); }
 
 export function fx(name, vol = 1, rate = 1) { if (name in SFX) play(name, vol, rate); }   // a named one-shot at a pitch (the land-rise wave)
 // Skill tree sounds are made in code (no files): notes = [start s, pitch Hz, length s, level]. learn = a short rising chime (E5 A5 E6 + a high
-// sparkle), tick = a very quiet short blip (60 ms apart at most), reset = two soft falling notes.
+// sparkle), reset = two soft falling notes. Hovering a node plays the game's own 'hover' sound (the same as buttons).
 const SYN = {
   learn: [[0, 659, 0.38, 0.5], [0.075, 880, 0.38, 0.5], [0.15, 1319, 0.55, 0.45], [0.2, 2637, 0.3, 0.12]],
-  tick: [[0, 1760, 0.045, 0.1]],
   reset: [[0, 587, 0.3, 0.4], [0.11, 392, 0.45, 0.4]],
+  unlearn: [[0, 784, 0.14, 0.3]],   // one node of a reset going dark (pitched by the caller: high at the rim, low near the centre)
+  // items going into storage or a station drop with two falling wooden blips; items taken out hop up with two rising ones (Binaya, 2026-11-30:
+  // "stuff getting taken out or stored should have sfx"). Quiet: pets do this all the time.
+  store: [[0, 494, 0.07, 0.22], [0.055, 330, 0.11, 0.2]],
+  take: [[0, 330, 0.07, 0.2], [0.055, 494, 0.1, 0.18]],
 };
-let synAt = 0;
-function synth(name) {
+const synAt = {};   // name -> last start (s): a synth with a gap plays at most once per gap (one stored or taken item: 0.03 s)
+function synth(name, rate = 1, vol = 1, gap = 0) {
   if (!ctx || hidden) return;
-  const now = ctx.currentTime; if (now - synAt < 0.06 && name === 'tick') return; if (name === 'tick') synAt = now;
+  const now = ctx.currentTime;
+  if (gap) { if (now - (synAt[name] || -1) < gap) return; synAt[name] = now; }
   for (const [d, f, len, v] of SYN[name]) {
     const o = ctx.createOscillator(), g = ctx.createGain(), t0 = now + d;
-    o.type = 'triangle'; o.frequency.value = f;
-    g.gain.setValueAtTime(0.0001, t0); g.gain.linearRampToValueAtTime(v * 0.35, t0 + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t0 + len);
+    o.type = 'triangle'; o.frequency.value = f * rate;
+    g.gain.setValueAtTime(0.0001, t0); g.gain.linearRampToValueAtTime(v * 0.35 * vol, t0 + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t0 + len);
     o.connect(g); g.connect(sfxBus); o.start(t0); o.stop(t0 + len + 0.02);
   }
 }
-export function ui(name) { if (SYN[name]) return synth(name); const s = UI_MAP[name]; if (s) play(s); }
+// one item stored or taken (the view calls it as each item lands in or leaves a building): each next item in a batch is a little higher,
+// so a big load is a short rising run; a little random pitch keeps repeats alive; 0.03 s apart at most, so two pets at once never stack up
+export function item(name, j = 0) { if (SYN[name]) synth(name, (0.96 + Math.random() * 0.08) * (1 + 0.035 * Math.min(j, 8)), PET, 0.03); }
+export function ui(name, rate) { if (SYN[name]) return synth(name, rate); const s = UI_MAP[name]; if (s) play(s); }
 
 const GOLD = /^\+\d+$/;
 export function onEvents(events) {

@@ -1,4 +1,11 @@
 {
+  "changelog.1_34_0.title": "Moving day",
+  "changelog.1_34_0.1": "The MOVE tool picks up any building and puts it down somewhere new. A nest with a pet shows the pet, and you can move, turn or sell it from there.",
+  "changelog.1_34_0.2": "Trees now take up a 2x2 patch. Pets and the farmer pick work by how far they really have to walk, so they go around trees and use your paths.",
+  "changelog.1_34_0.3": "Grades and mutations show on the plant itself: a colour wash, a sweep of light, sparkles and a soft glow at night. Plants and trees sway more in the wind, and baby pets are half size.",
+  "changelog.1_34_0.4": "The cursor turns red where a click would not work. With the UI hidden, nothing on screen can be clicked by accident, and land can't be bought.",
+  "changelog.1_34_0.5": "Far trees and edges stay steady when the camera moves, and there are no more gaps of sky in the cliffs or in new land as it rises.",
+  "changelog.1_34_0.6": "Pet care now levels up at an even pace all game. New plots cost a little more to hoe each time, and the Mastery and Gold signs are gone.",
   "changelog.1_33_0.title": "Skill trees and skill unlocks",
   "changelog.1_33_0.1": "Farm level is gone. Each skill levels up on its own and opens new plants, buildings and tools as it grows.",
   "changelog.1_33_0.2": "The farmer and every pet have a skill tree. Level up to earn points, learn nodes with a click or a double click, and reset the tree for free.",

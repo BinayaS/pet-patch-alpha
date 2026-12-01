@@ -13,7 +13,7 @@
 import {CROPS, ORCHARD, FISH, PETS, ICON, produceArt, cropStage, EGG_COL, BUILDINGS, BUILD_ORDER, DECOR_ORDER, UNLOCKS, unlockReq, ITEMS, SKILLS, SKILL_ORDER, PERKS, RECIPES, RECIPE_ORDER,
   STATIONS, WORKS, WORK_LABELS, FARMER, TOOLS, TOOL_ORDER, TIERS, toolArt, USES, EXPEDITIONS, EXPEDITION_ORDER, MAX_CREW, PET_LV, ORES, ROCK_STONE, BUSHES,
   CRITTERS, CRITTER_ORDER, CATCH, CHARM, HIVE, FLOWER_COST, GRADES, MUTATIONS, MUTATION_ORDER, MUTATION, SOIL, MOOD, STATS, STAT_ORDER, TRAITS, TRAIN, PLAY,
-  PLOT_YIELD, CHUNK, ROAD, HOE_COST, WET_FOR, REGROW_HARVESTS, REGROW_G, NIGHT_GROW, DAY_GROW, BEE_PER, BEE_MAX, LUCKY_MUL, MAX_LEVEL, PET_XP, FOOD_PRICE, SELL_RATE, START,
+  PLOT_YIELD, CHUNK, ROAD, HOE_COST, HOE_OFF, WET_FOR, REGROW_HARVESTS, REGROW_G, NIGHT_GROW, DAY_GROW, BEE_PER, BEE_MAX, LUCKY_MUL, MAX_LEVEL, PET_XP, FOOD_PRICE, SELL_RATE, START,
   DAY, HATCH_TIME, BABY_TRIPS, EGG_GROWTH, REST_TIME, FISHING, TREE_YIELD, TREE_STAGE, FEATURES, GOAL_PLANTS, goalCount, baseGrow, ORDERS, FLOWERS, SCATTER, NEEDS, QUARRY, BUSH_PLANT, SAPLING_COST, MASTERY, masteryNeeds, MASTERY_MARKS, MASTERY_TITLE, STAR_ART,
   TRAIT_WORD, traitText, WORKSHOP_ORDER, WS_MULT, WS_MADE, WS_MAX, wsSlots, wsSpeed, wsUpgrade, TRADE, WAGON, WAGON_DECOR, WAGON_PARTS, BUILD_TABS, ITEM_TABS} from './data.js';
 import {GOALS, LOG_PAGES} from './goals.js';
@@ -108,7 +108,7 @@ E({id: 'level', ch: 'start', title: t('guide.level.title'), art: UIA.star, pics:
       {h: t('guide.level.h1')}, {rows}];
   }});
 E({id: 'hoe', ch: 'start', title: t('guide.hoe.title'), art: toolArt('hoe', 0), pics: [{sp: [toolArt('hoe', 0), SOIL_ART, PATH_ART], cap: t('guide.hoe.cap.1')}],
-  body: g => [t('guide.hoe.p1', {n: HOE_COST}), t('guide.hoe.p2', {cost: ROAD.cost, speed: ROAD.speed}), t('guide.hoe.p3'),
+  body: g => [t('guide.hoe.p1', {n: HOE_COST, off: Math.round(HOE_OFF * 100)}), t('guide.hoe.p2', {cost: ROAD.cost, speed: ROAD.speed}), t('guide.hoe.p3'),
     {facts: [[t('guide.hoe.fact1.label'), coins(HOE_COST), ICON.coin], [t('guide.hoe.fact2.label'), coins(ROAD.cost), PATH_ART], [t('guide.hoe.fact3.label'), t('guide.hoe.fact3.value', {n: ROAD.speed})]]}]});
 E({id: 'time', ch: 'start', title: t('guide.time.title'), art: UIA.clock, pics: [{plate: 'night', cap: t('guide.time.cap.1')}, {sp: [UIA.clock, CRITTERS.firefly.art[0], CRITTERS.butterfly.art[0]], cap: t('guide.time.cap.2')}],
   body: g => [t('guide.time.p1', {n: DAY / 60}), t('guide.time.p2'),

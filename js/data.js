@@ -28,7 +28,10 @@ export const CHUNK = {size: 10, price: n => { n = Math.max(1, Math.floor(n)); re
 export const PET_ZONE = 3;
 // Soil comes in plots: 2x2 cells with their corner on any cell (save v33; before that, even coordinates only), one crop each. A plot grows PLOT_YIELD of its crop per harvest
 // (coins, items and XP all count each one), so a field of plots keeps the pace of the old one-cell beds.
-export const HOE_COST = 4;   // coins to till one plot (2x2 grass cells) into soil; each hoe tier takes 2 off
+// coins to till one plot (2x2 grass cells) into soil. Each new plot costs more (Binaya, 2026-11-30: "make each new plot more expansive to hoe. Be careful
+// on how quickly this cost grows"): HOE_COST + n + 0.04 n^2 for the n-th farm plot (0 -> 4, 10 -> 18, 20 -> 40, 40 -> 108, 60 -> 208, 100 -> 504), a gentle
+// curve, never exponential; each hoe tier takes 25% off (HOE_OFF)
+export const HOE_COST = 4, HOE_GROW = [1, 0.04], HOE_OFF = 0.25;
 export const PLOT_YIELD = 2;
 // Paths (Path tool): packed dirt on empty grass or stone land. Everyone walks `speed` times as fast on them, and
 // routes prefer them when that is quicker overall. Clearing one gives nothing back.
@@ -179,9 +182,6 @@ export const BUILDINGS = {
   press:    {art: TR(0, 2), fw: 2, fd: 2, cost: n => scaled(24000, 1.8, n, {plank: 18, brick: 8}), time: grow(90, 1.25), station: 'workshop', workshop: true},
   loom:     {art: TR(0, 3), fw: 2, fd: 2, cost: n => scaled(48000, 1.8, n, {plank: 24, brick: 12}), time: grow(105, 1.25), station: 'workshop', workshop: true},
   wagon:    {art: ['items8', 8, 0, 2], fw: 2, fd: 2, max: 1, cost: () => ({coins: 20000, items: {plank: 12}}), time: () => 60, wagon: true},
-  // mastery signs (Part 7a): free decor, one for every plant mastered with 3 stars; the sign shows that plant. The gold sign is a reward of the 150 star mark.
-  msign:    {art: TR(7, 1), fw: 1, fd: 1, cost: () => ({}), time: () => 5, decor: 4, sign: true},
-  msign_gold: {art: TR(6, 1), fw: 1, fd: 1, max: 1, cost: () => ({}), time: () => 8, decor: 12, sign: true},
 };
 for (const [k, b] of Object.entries(BUILDINGS)) {   // a landmark's line also tells its buff: {pct} % and {max} copies
   b.label = t(`data.building.${k}.label`);
@@ -189,7 +189,7 @@ for (const [k, b] of Object.entries(BUILDINGS)) {   // a landmark's line also te
 }
 
 export const BUILD_ORDER = ['crate', 'well', 'pot', 'kennel', 'playmat', 'shed', 'nest', 'bench', 'fishpond', 'board', 'cauldron', 'sprinkler', 'balloon', 'ring', 'yard', 'greenhouse', 'quarry', 'hive', 'mill', 'jamhouse', 'press', 'loom', 'wagon', 'cab_drop', 'cab_reels', 'cab_hilo'];
-export const DECOR_ORDER = ['fence', 'fpot', 'lamp', 'seat', 'statue', 'pond', 'gnome', 'birdbath', 'sundial', 'topiary', 'arch', 'fountain', 'windmill', 'gazebo', 'gold_cat', 'scarecrow', 'gold_fountain', 'clocktower', 'gold_windmill', 'monument', 'msign', 'msign_gold'];
+export const DECOR_ORDER = ['fence', 'fpot', 'lamp', 'seat', 'statue', 'pond', 'gnome', 'birdbath', 'sundial', 'topiary', 'arch', 'fountain', 'windmill', 'gazebo', 'gold_cat', 'scarecrow', 'gold_fountain', 'clocktower', 'gold_windmill', 'monument'];
 // Build drawer tabs: every id of BUILD_ORDER and DECOR_ORDER is in exactly one (a sim test fails if one is missing).
 // A kind with no entry still shows, in the first tab.
 export const BUILD_TABS = ['farm', 'pets', 'make', 'gather', 'fun', 'decor'].map(id => [id, t(`data.buildtab.${id}`)]);
@@ -216,9 +216,8 @@ export const UNLOCKS = {
   'skill:building': ['farming', 3], 'tab:ledger': ['farming', 5], 'build:well': ['farming', 5], 'sys:grades': ['farming', 5],
   'skill:cooking': ['farming', 7], 'skill:petcare': ['farming', 7], 'build:land': ['farming', 10], 'sys:mutations': ['farming', 15],
   'skill:foraging': ['farming', 15], 'skill:fishing': ['farming', 19], 'sys:soil': ['farming', 20], 'build:greenhouse': ['farming', 21],
-  'sys:mastery': ['farming', 21], 'build:msign': ['farming', 21], 'build:shed': ['farming', 25], 'build:sprinkler': ['farming', 31],
+  'sys:mastery': ['farming', 21], 'build:shed': ['farming', 25], 'build:sprinkler': ['farming', 31],
   'build:wagon': ['farming', 48], 'sys:prizes': ['farming', 50, 'petcare', 34], 'sys:gold': ['farming', 50, 'petcare', 37],
-  'build:msign_gold': ['farming', 50, 'petcare', 38],
   // building
   'build:crate': ['building', 1], 'tool:path': ['building', 1], 'build:fpot': ['building', 3], 'build:cab_drop': ['building', 3],
   'build:gnome': ['building', 4], 'build:fence': ['building', 5], 'build:seat': ['building', 5], 'build:birdbath': ['building', 5],
@@ -349,11 +348,13 @@ export const SKILL_ORDER = ['farming', 'fishing', 'cooking', 'foraging', 'crafti
 export const MAX_LEVEL = 50;
 // XP of the two skills that have no crop to pick (tuned with tools/pace.mjs --legacy --unlocks, see claude_SKILL_UNLOCKS_PLAN.md):
 // Building XP = per x the coins a building or decor cost when you place it (at least min), plus `path` per tile of the first `pathMax` tiles of path.
-// Pet care XP = hatching an egg, a pet's meal, a pet's level-up, training a pet.
+// Pet care XP = hatching an egg, a pet's meal (1 + 1 per `mealLv` pet levels: a grown pet's care counts more, so the skill keeps its pace
+// after pets reach their level cap), a pet's level-up.
 // Above `knee` coins the XP grows only with the square root of the price, so a landmark (millions of coins) does not jump a skill to 50.
 export const BUILDING_XP = {per: 0.1, min: 1, knee: 4000, path: 0.5, pathMax: 60};
 export const buildingXP = coins => Math.max(BUILDING_XP.min, Math.round(coins <= BUILDING_XP.knee ? coins * BUILDING_XP.per : BUILDING_XP.knee * BUILDING_XP.per * Math.sqrt(coins / BUILDING_XP.knee)));
-export const PETCARE_XP = {hatch: 20, meal: 1, level: 8, train: 6};
+export const PETCARE_XP = {hatch: 20, meal: 1, mealLv: 4, level: 8};
+export const petcareMealXP = lv => PETCARE_XP.meal + Math.floor(lv / PETCARE_XP.mealLv);
 // The old Farm level was a number in the economy (order size, wagon contract, arcade price). lvEq(skill, level) = the Farm level the same
 // minute of play had when the skill is at that level, totalEq(Total level) likewise (points read from tools/pace.mjs --legacy --unlocks;
 // the levels between are interpolated). They only keep the old pace of those numbers; nothing opens by them.
@@ -403,7 +404,7 @@ export const LEGACY = {
     'build:gnome': 8, 'build:birdbath': 9, 'build:sundial': 11, 'build:topiary': 13, 'build:arch': 16, 'build:fountain': 18, 'build:windmill': 20, 'build:gazebo': 23,
     // Plant Mastery (FL12) and Workshops (Part 7 of claude_MIDGAME_PLAN.md). Every Farm level from 24 to 50 opens something:
     // rec:<good> = that trade good's recipe (a workshop also needs the level in the recipe's `wl`), ws:<n> = workshop upgrades to level n.
-    'sys:mastery': 12, 'build:msign': 12,
+    'sys:mastery': 12,
     'build:mill': 24,
     'build:wagon': 25, 'ws:2': 25,
     'rec:canesugar': 26, 'rec:potatostarch': 27,
@@ -415,7 +416,7 @@ export const LEGACY = {
     'rec:rosedye': 37, 'rec:inkdye': 38, 'ws:4': 39, 'rec:goldmeal': 40, 'rec:frostjelly': 41, 'rec:meloncooler': 42, 'rec:basket': 43,
     'sys:prizes': 44,
     'ws:5': 45, 'rec:plumconserve': 46, 'rec:mooncider': 47, 'rec:quilt': 48,
-    'sys:gold': 49, 'build:msign_gold': 50,
+    'sys:gold': 49,
     // Landmarks (the late-game coin sink): the first copies open here, the dearer copies absorb what a rich farm earns later
     'build:gold_cat': 26, 'build:scarecrow': 29, 'build:gold_fountain': 33, 'build:clocktower': 37, 'build:gold_windmill': 42, 'build:monument': 47,
   },
@@ -558,8 +559,8 @@ CROPS.push(...GLASS);
 // Retirement"): a shop or land plant of Farming level 12 or more also needs lifetime harvests (the Almanac's PICKED count)
 // of earlier plants, one plant below level 30 and two from level 30. Early plants, the classic 8 and rare seeds have none.
 // c.goal = [[plantId, count], ...]. Never a rare or land plant as a requirement. Changing a row only moves a gate.
-export const goalCount = L => {   // x3 since 2026-11-30 (Binaya: "waaaaaay to low")
-  const P = [[12, 60], [20, 180], [30, 450], [44, 900]], i = Math.max(1, P.findIndex(p => p[0] >= L)), [a, b] = [P[i - 1], P[i] || P[P.length - 1]];
+export const goalCount = L => {   // x3 since 2026-11-30 (Binaya: "waaaaaay to low"), x1.5 again the same day ("unlocking stuff just happens so quickly")
+  const P = [[12, 90], [20, 270], [30, 680], [44, 1350]], i = Math.max(1, P.findIndex(p => p[0] >= L)), [a, b] = [P[i - 1], P[i] || P[P.length - 1]];
   const n = a[1] + (b[1] - a[1]) * Math.min(1, Math.max(0, (L - a[0]) / (b[0] - a[0])));
   return n < 100 ? Math.round(n / 5) * 5 : Math.round(n / 10) * 10;
 };
@@ -608,8 +609,7 @@ export const FISHING = {cast: 7, castVar: 2, treasure: 0.06, treasureCoins: lv =
 // ---------- Plant Mastery (Part 7a, FL12 `sys:mastery`) ----------
 // Every plant (the 50 crops and the 8 orchard plants = 58) earns 3 stars from its harvest count (the Almanac's PICKED count). A star needs
 // PLOT_YIELD x W[i] / cycle crops, where cycle = the plant's grow time (an orchard plant: its fruit time), clamped to lo..hi and rounded:
-// a slow plant needs fewer picks, a fast one more. Star 1: +10% Farming XP from that plant. Star 2: +10% coins. Star 3: a Mastery sign (free
-// decor) and a Farming XP lump of `lump` x the plant's XP per crop. The star total pays the MASTERY_MARKS (all are one-time rewards).
+// a slow plant needs fewer picks, a fast one more. Star 1: +10% Farming XP from that plant. Star 2: +10% coins. Star 3: a Farming XP lump of `lump` x the plant's XP per crop. The star total pays the MASTERY_MARKS (all are one-time rewards).
 export const MASTERY = {xp: 0.10, coin: 0.10, lump: 20, W: [900, 2700, 7200], lo: [10, 30, 80], hi: [150, 450, 1200], seeds: 0.9, pets: 1.1, orderSlots: 1};
 const niceCount = n => n < 100 ? Math.round(n / 5) * 5 : Math.round(n / 10) * 10;
 export const masteryNeeds = c => [0, 1, 2].map(i => niceCount(Math.min(MASTERY.hi[i], Math.max(MASTERY.lo[i], PLOT_YIELD * MASTERY.W[i] / (c.orchard ? c.fruitEvery : c.grow)))));
@@ -619,7 +619,7 @@ export const MASTERY_MARKS = [
   {n: 25,  reward: {coins: 6000},   perk: 'seeds'},
   {n: 50,  reward: {coins: 20000},  perk: 'orders'},
   {n: 100, reward: {coins: 80000},  perk: 'pets'},
-  {n: 150, reward: {coins: 250000}, perk: 'gold'},
+  {n: 150, reward: {coins: 250000}},
   {n: 174, reward: {coins: 1000000}, perk: 'title'},
 ];
 for (const m of MASTERY_MARKS) m.text = t(`data.mastery.mark.${m.n}`);
@@ -883,7 +883,7 @@ export const FARMER = {speed: 1.7, water: 4, carry: 1, art: ['farmer8', 8, 0, 0]
 // level above 1, the farmer 1 per Farming level above 1. Saved as a.tree = the learned ids (['start', ...]); ids are content ids, never rename them.
 // fx keys: carry (+items), speed (+fraction of walk speed), trips (+trips before rest), water (+can), fast (+fraction of work speed; work = one
 // work, none = every work), yield (+items from a chopped tree or broken rock; work = 'foraging' | 'mining'), xp (+fraction of Farming XP, farmer).
-export const TREE_SIZE = 240, TREE_NODE_R = {start: 13, key: 11, notable: 8, small: 5};
+export const TREE_SIZE = 264, TREE_NODE_R = {start: 13, key: 11, notable: 8, small: 5};
 const RING = [{carry: 1}, {speed: 0.25}, {trips: 1}, {carry: 1}, {speed: 0.25}, {fast: 0.25}];   // the shared core ring, clockwise from the top
 const F_RING = [{carry: 1}, {speed: 0.1}, {trips: 1}, {carry: 1}, {speed: 0.1}, {fast: 0.15}];   // the farmer's ring: gentler speeds (it starts quicker than a pet)
 const wk = (work, fast) => ({work, fast}), yd = (work, n) => ({work, yield: n});
@@ -903,8 +903,9 @@ function makeTree(kind, spec) {
   // clean pixel lines (Binaya, 2026-11-30: "These circles, lines, and the pixel art in general is not clean"): every link runs straight up/down
   // or at exactly 2:1 (2 pixels across per pixel down), so its pixel steps are even. Ring node i sits in direction DIRS[i]; a branch keeps going that way.
   const DIRS = [[0, -1], [2, -1], [2, 1], [0, 1], [-2, 1], [-2, -1]];
-  const ringAt = i => { const [dx, dy] = DIRS[i]; return dx ? [14 * dx, 14 * dy] : [0, 28 * dy]; };
-  const stepOf = i => { const [dx, dy] = DIRS[i]; return dx ? [8 * dx, 8 * dy] : [0, 18 * dy]; };
+  // spaced out (Binaya, 2026-11-30: "space the nodes further a way from each other"): ring 36 art px out, branch steps 22 (were 31 and 18)
+  const ringAt = i => { const [dx, dy] = DIRS[i]; return dx ? [16 * dx, 16 * dy] : [0, 32 * dy]; };
+  const stepOf = i => { const [dx, dy] = DIRS[i]; return dx ? [10 * dx, 10 * dy] : [0, 22 * dy]; };
   const nodes = [{id: 'start', x: 0, y: 0, size: 'start', fx: {}, links: []}], by = {start: nodes[0]};
   const add = (id, x, y, size, fx, name) => { const n = {id, x, y, size, fx, links: [], name}; nodes.push(n); by[id] = n; return n; };
   const link = (p, q) => { by[p].links.push(q); by[q].links.push(p); };

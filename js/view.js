@@ -103,11 +103,17 @@ const AA_GLSL = `
 vec4 aaTex(sampler2D s, vec2 uv) {
   vec2 ts = vec2(textureSize(s, 0)), p = uv * ts, fw = ${NOAA ? 'vec2(1e-3)' : 'max(fwidth(p), vec2(1e-3))'}, n = floor(p), g = p - n;
   vec2 c = n + 0.5 + clamp(g / fw, 0.0, 0.5) - clamp((1.0 - g) / fw, 0.0, 0.5);
-  vec4 t = texture2D(s, c / ts);
+  // Far away (more than one texel under a screen pixel) the lookup above has nothing left to average, so the texels sparkle when the camera
+  // moves. The texture has mip levels; the explicit gradients of the ORIGINAL uv pick the level (the shifted lookup point must not choose it),
+  // capped at 8 texels per pixel (level 3) so an atlas cell's neighbour cannot bleed in from far above. At one texel per pixel or less the
+  // level is 0, so near art is exactly as crisp as before.
+  vec2 gx = dFdx(uv), gy = dFdy(uv); float gm = max(max(length(gx * ts), length(gy * ts)), 1e-4), gk = min(1.0, 8.0 / gm);
+  vec4 t = textureGrad(s, c / ts, gx * gk, gy * gk);
   return vec4(t.a > 0.0 ? t.rgb / t.a : t.rgb, t.a);
 }`;
 const AA_MAP = '#ifdef USE_MAP\n diffuseColor *= aaTex(map, vUv);\n#endif';
-export const aa = t => { t.magFilter = t.minFilter = 1006; t.generateMipmaps = false; t.premultiplyAlpha = true; t.isAA = true; return t; };   // 1006 = LinearFilter
+// Mip levels (LinearMipmapLinear, 1008) are for far-away art only: aaTex picks the level from the screen footprint, level 0 at one texel per pixel or less.
+export const aa = t => { t.magFilter = 1006; t.minFilter = 1008; t.generateMipmaps = true; t.anisotropy = 4; t.premultiplyAlpha = true; t.isAA = true; return t; };   // 1006 = LinearFilter
 const aaFrag = src => AA_GLSL + src.replace('#include <map_fragment>', AA_MAP);
 function aaBC(sh) { sh.fragmentShader = aaFrag(sh.fragmentShader); }
 const aaMat = m => { m.onBeforeCompile = aaBC; return m; };   // a MeshBasicMaterial whose map is an aa() texture
@@ -164,13 +170,16 @@ THREE.SpriteMaterial.prototype.onBeforeCompile = function (sh) {
     // leans like one at least 0.45 tall, so a seedling still moves; a tall one (an orchard tree) like a 1.25-tall plant. The direction is the wind's
     // screen-x part (smooth through zero, with a floor so plants are never still). Reduced motion: GRASS.k (uGrassK) makes it smaller, uGT slower.
     float tH = max(uTop, 0.05), hs = clamp(tH, 0.45, 1.25), hgt = max(rotatedPosition.y, 0.0), t = min(hgt / tH, 1.6);
-    float amp = windAmp(wp, uWindT), ph = fract(sin(dot(wp, vec2(12.9898, 78.233))) * 43758.5453) * 6.2832;
+    // the per-plant phase hashes the plant's cell (floor(wp + 0.5)), never its exact spot: a crop stands a little toward the camera, so its spot moves
+    // as the camera turns, and a hash of a moving spot jumps every frame (Binaya, 2026-11-30: "Crops still sometimes do a very quick shake back and forth")
+    float amp = windAmp(wp, uWindT), ph = fract(sin(dot(floor(wp + 0.5), vec2(12.9898, 78.233))) * 43758.5453) * 6.2832;
     float wave = 0.5 + 0.5 * sin(dot(wp, WDIR) * 0.9 - uGT * 2.3 + ph * 0.3);
     float dirx = clamp(uWD.x * 4.0, -1.0, 1.0) * (0.4 + 0.6 * abs(uWD.x));
     // Upright at rest (Binaya, 2026-11-30: "grass looks permanently tilted and never goes back up straight"): only the part of the wind above
     // its calm floor (windAmp 0.3) pushes downwind, as the wave rolls past; between waves the plant stands up and rocks a little either side.
     float push = max(amp - 0.3, 0.0) * (0.35 + 0.65 * wave);
-    float lean = (6.0 * push + 1.4 * sin(uGT * 1.7 + ph) + 0.5 * sin(uGT * 2.9 + ph * 1.3)) * uGrassK * 0.017453;
+    // stronger (Binaya, 2026-11-30: "Crops, trees, and bushes don't sway enough in the wind"): x1.8 the gust lean, x1.8 the rock between gusts
+    float lean = (11.0 * push + 2.5 * sin(uGT * 1.7 + ph) + 0.9 * sin(uGT * 2.9 + ph * 1.3)) * uGrassK * 0.017453;
     float L = hs * tan(lean);
     mvPosition.x += dirx * L * pow(t, 1.7); mvPosition.y -= 0.602 * L * L * abs(dirx * dirx) / tH * pow(t, 2.4); } ` : '';
   sh.vertexShader = 'uniform float spriteTilt;\n' + (on ? 'uniform float uGrassK, uGT, uTop; uniform vec2 uWD;\n' + WIND_GLSL + '\n' : '') + sh.vertexShader.replace('gl_Position = projectionMatrix * mvPosition;',
@@ -310,7 +319,10 @@ function gfxRatio(cap, dpr) {
 export function createView(canvas) {
   if (!imgs.status8) imgs.status8 = pixCanvas(STATUS_ROWS, STATUS_PAL);
   if (!imgs.plus10) imgs.plus10 = pixCanvas(PLUS_ROWS, STATUS_PAL);
-  const renderer = new THREE.WebGLRenderer({canvas, antialias: false, alpha: true});   // see-through: the page's CSS gradient is the sky
+  // MSAA smooths the polygon edges of trees, rocks, bushes and models, which crawl as the camera moves. A canvas keeps its sample count for
+  // its life, so it is decided once from the Auto guess: Low (software renderers) has none, Medium and High have it. Dev: ?msaa / ?nomsaa force it.
+  const msaa = /[?&]msaa/.test(location.search) || !/[?&]nomsaa/.test(location.search) && (() => { try { const g = document.createElement('canvas').getContext('webgl2'); const t = g ? detectTier(g) : 'low'; if (g) g.getExtension('WEBGL_lose_context')?.loseContext(); return t !== 'low'; } catch (e) { return false; } })();
+  const renderer = new THREE.WebGLRenderer({canvas, antialias: msaa, alpha: true});   // see-through: the page's CSS gradient is the sky
   renderer.setClearColor(0x000000, 0); renderer.localClippingEnabled = true;   // sites rise out of the ground
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));   // resize() sets the tier's ratio
   let veg = 2, gfxPref = 'auto', gfxTier = 'high', gfxCeil = 'high'; const gfxDetected = detectTier(renderer.getContext());
@@ -842,7 +854,8 @@ export function createView(canvas) {
           vec2 cr = corner * vec2(gs, gy);
           vec4 mv = modelViewMatrix * vec4(pw, 1.0);
           vec2 wd = (viewMatrix * vec4(WDIR.x, 0.0, WDIR.y, 0.0)).xy;   // the shared wind, in view space
-          // h: height above the feet (a card's corner, or the lift of a solid shape). Trees and bushes (sway 0.3 to 1) lean a little with the shared wind.
+          // h: height above the feet (a card's corner, or the lift of a solid shape). Trees and bushes (sway 0.3 to 1) lean with the shared wind and
+          // rock gently between gusts (stronger 2026-11-30, Binaya: "Crops, trees, and bushes don't sway enough in the wind").
           // Grass, ferns, flowers and ivy (sway above 1) bend much more: the base stays put (h to the power 1.5), a gust rolls across the field as a wave
           // (the phase follows the position along the wind), each tuft a little out of phase; all smooth, in view space (the texels stay crisp).
           float h = cr.y + vc.w * gy, amp = windAmp(position.xz, uWindT), g = clamp(sway - 1.0, 0.0, 1.5);
@@ -851,7 +864,7 @@ export function createView(canvas) {
           // Upright at rest (Binaya, 2026-11-30: "grass looks permanently tilted and never goes back up straight"): only the wind above its calm
           // floor (windAmp 0.3) bends a plant downwind, strongest as the wave passes; between waves it stands up and rocks a little either side of upright.
           float push = max(amp - 0.3, 0.0), rock = sin(uGT * 1.9 + ph) + 0.4 * sin(uGT * 3.1 + ph * 1.7);
-          float bend = min(sway, 1.0) * h * 0.07 * (push + 0.06 * rock) + g * pow(max(h, 0.0), 1.5) * uGrassK * (0.5 * push * (0.3 + 0.7 * wave) + 0.07 * rock);
+          float bend = min(sway, 1.0) * h * 0.16 * uGrassK * (push * (0.6 + 0.4 * wave) + 0.3 * rock) + g * pow(max(h, 0.0), 1.5) * uGrassK * (0.5 * push * (0.3 + 0.7 * wave) + 0.07 * rock);
           mv.xy += cr + wd * bend;
           vec4 mvPosition = mv;
           #include <fog_vertex>
@@ -996,7 +1009,7 @@ export function createView(canvas) {
   const markSp = new Map();   // cell key -> the tool mark sprite over a marked tree or rock
   const featLook = t => {
     const art = featArt(t.n);
-    return {art, k: t.n.k, v: t.n.v, st: featStage(t.n), mush: t.n.k === 'bush' && t.n.v === 'mushroom' ? (t.n.o ? 2 : 1) : 0, x: t.x, z: t.z, flip: t.n.k === 'flower' || t.n.k === 'bush' ? hash(t.x, t.z) & 1 : 0, sig: t.n.k + (art ? art.join() : '')};
+    return {art, k: t.n.k, v: t.n.v, st: featStage(t.n), mush: t.n.k === 'bush' && t.n.v === 'mushroom' ? (t.n.o ? 2 : 1) : 0, ripe: t.n.g >= 1, x: t.x, z: t.z, flip: t.n.k === 'flower' || t.n.k === 'bush' ? hash(t.x, t.z) & 1 : 0, sig: t.n.k + (art ? art.join() : '')};
   };
   // Soft round shadows under the trees and rocks of a chunk, one merged mesh (one draw call); the size follows the crown or
   // the stone. Same soft round look as the farmer's and the pets' shadows (Binaya, 2026-11-27: "fix the shadows on trees and rocks").
@@ -1013,7 +1026,8 @@ export function createView(canvas) {
     const pos = [], uv = [], idx = [], ctr = [];   // ctr: [centre x, centre z, radius, cell x, cell z] per shadow, for the land-rise pop-in
     for (const f of list) {
       const r = (FEAT_SH[f.k + f.stage] || 0) / 2; if (!r) continue;
-      const [jx, jz] = featJit(f.x, f.z), cx = f.x + 0.5 + jx, cz = f.z + 0.5 + jz, n = pos.length / 3; ctr.push(cx, cz, r, f.x, f.z);
+      const [jx, jz] = featJit(f.x, f.z), m = f.k === 'tree' ? 1 : 0.5, cx = f.x + m + jx, cz = f.z + m + jz, n = pos.length / 3;   // a tree stands on the middle of its 2x2 window (f.x, f.z = its north-west cell)
+      ctr.push(cx, cz, r, f.x, f.z);
       pos.push(cx - r, 0.012, cz - r, cx + r, 0.012, cz - r, cx + r, 0.012, cz + r, cx - r, 0.012, cz + r); uv.push(0, 0, 1, 0, 1, 1, 0, 1);
       idx.push(n, n + 2, n + 1, n, n + 3, n + 2);
     }
@@ -1023,16 +1037,20 @@ export function createView(canvas) {
   }
   function featObj(f) {   // one feature on its own while it changes: a sprite drawn like its card (a rock or a flower: its own small mesh)
     if (!f.art) return null;
-    if (f.k === 'rock' || f.k === 'flower' || f.mush) {
+    const tree3d = f.k === 'tree' && f.st > 1, bush3d = f.k === 'bush' && (f.v === 'berry' || f.v === 'herb');   // 3D shapes in the chunk mesh: they animate as that same shape, never as a card first
+    if (f.k === 'rock' || f.k === 'flower' || f.mush || tree3d || bush3d) {
       featSheet(); const vb = new VB(imgs.feat16.width, imgs.feat16.height, imgs.trees16.height + imgs.wild8.height), seed = hash(f.x, f.z) % 997;
       if (f.k === 'rock') { const [jx, jz] = featJit(f.x, f.z); vegRock(vb, f.v, f.st, f.x + 0.5 + jx, f.z + 0.55 + jz, seed); }
+      else if (tree3d) { const [jx, jz] = featJit(f.x, f.z); vegTree(vb, (f.v | 0) % 3, f.st, f.x + 1 + jx, f.z + 1.05 + jz, seed, GQ().veg); }
+      else if (bush3d) vegBush(vb, f.v === 'herb', f.ripe, f.x + 0.5, f.z + 0.55, seed, GQ().veg);
       else if (f.k === 'flower') { const sd = Math.max(0, FLOWERS.indexOf(f.v)) + 6 * (hash(f.x, f.z) % 40); vegCrossed(vb, 'flower', f.x + 0.33, f.z + 0.6, sd, 1.4); vegCrossed(vb, 'flower', f.x + 0.7, f.z + 0.49, sd + 6, 1.4); }
       else vegSmall(vb, f.art === MUSH_BUD ? 12 : f.mush === 2 ? 9 : 8, f.x + 0.5, f.z + 0.55, seed, 0.4);
       const m = vegMesh(vb, 'feat16'); if (m) m.userData.shared = true; return m;
     }
     const sp = makeSprite(f.art); setArt(sp, f.art, undefined, !!f.flip);
     const [jx, jz] = f.k === 'tree' || f.k === 'rock' ? featJit(f.x, f.z) : [0, 0];
-    sp.position.set(f.x + 0.5 + jx, 0, f.z + 0.55 + jz); return sp;
+    const m = f.k === 'tree' ? 1 : 0.5;   // a tree stands on the middle of its 2x2 window
+    sp.position.set(f.x + m + jx, 0, f.z + m + 0.05 + jz); return sp;
   }
   const dropFeatObj = o => { root.remove(o); if (o.userData.shared) o.geometry.dispose(); else o.material.dispose(); };   // a mesh shares the vegetation material
   function syncFeatures(s, now = vt) {
@@ -1042,7 +1060,7 @@ export function createView(canvas) {
       if (!chunkV.has(k)) continue;   // no view yet (out of sight): looked at when it gets one
       featDirty.delete(k);
       const [cx, cz] = k.split(',').map(Number), tiles = [], look = new Map();
-      for (let lx = 0; lx < CS; lx++) for (let lz = 0; lz < CS; lz++) { const t = tileAt(s, cx * CS + lx, cz * CS + lz); if (t && t.n) { tiles.push(t); look.set(t.x + ',' + t.z, featLook(t)); } }
+      for (let lx = 0; lx < CS; lx++) for (let lz = 0; lz < CS; lz++) { const t = tileAt(s, cx * CS + lx, cz * CS + lz); if (t && t.n && !t.nc) { tiles.push(t); look.set(t.x + ',' + t.z, featLook(t)); } }
       const prev = featWas.get(k); featWas.set(k, look);
       if (prev && !still() && !landGrow.has(k)) for (const c of new Set([...prev.keys(), ...look.keys()])) {
         const a = prev.get(c), b = look.get(c); if ((a && a.sig) === (b && b.sig)) continue;
@@ -1063,7 +1081,7 @@ export function createView(canvas) {
           for (const t of list) {
             const a = featArt(t.n); if (!a) continue;
             if (t.n.k === 'tree' || t.n.k === 'rock') {
-              const [jx, jz] = featJit(t.x, t.z), st = featStage(t.n), tree = t.n.k === 'tree', x = t.x + 0.5 + jx, z = t.z + 0.55 + jz;
+              const [jx, jz] = featJit(t.x, t.z), st = featStage(t.n), tree = t.n.k === 'tree', m = tree ? 1 : 0.5, x = t.x + m + jx, z = t.z + m + 0.05 + jz;   // a tree stands on the middle of its 2x2 window
               if (!tree) { const kind = t.n.v, seed = hash(t.x, t.z) % 997; solids.push(atFoot(x, z, vb => vegRock(vb, kind, st, x, z, seed))); }   // rocks are low-poly stones
               else if (tree && st > 1) { const kind = (t.n.v | 0) % 3, seed = hash(t.x, t.z) % 997; solids.push(atFoot(x, z, vb => vegTree(vb, kind, st, x, z, seed, q))); }   // young and mature trees are low-poly shapes
               else cards.push({art: a, x, z, sway: tree ? [0, 0.3, 0.45, 0.55][st] : 0, h: tree ? 0 : 16});
@@ -1071,7 +1089,7 @@ export function createView(canvas) {
             } else if (t.n.k === 'bush' && (t.n.v === 'berry' || t.n.v === 'herb')) { const x = t.x + 0.5, z = t.z + 0.55, herb = t.n.v === 'herb', ripe = t.n.g >= 1, seed = hash(t.x, t.z) % 997; solids.push(atFoot(x, z, vb => vegBush(vb, herb, ripe, x, z, seed, q))); }
             else if (t.n.k === 'flower') { const x = t.x + 0.5, z = t.z + 0.55, seed = Math.max(0, FLOWERS.indexOf(t.n.v)) + 6 * (hash(t.x, t.z) % 40); solids.push(atFoot(x, z, vb => { vegCrossed(vb, 'flower', x - 0.17, z + 0.05, seed, 1.4); vegCrossed(vb, 'flower', x + 0.2, z - 0.06, seed + 6, 1.4); })); }   // two flower clumps from the vegetation atlas
             else if (t.n.k === 'bush' && t.n.v === 'mushroom') { const x = t.x + 0.5, z = t.z + 0.55, glow = !!(t.n.o && BUSHES.mushroom.rare && t.n.o === BUSHES.mushroom.rare.item), bud = t.n.g < 1, seed = hash(t.x, t.z) % 997; solids.push(atFoot(x, z, vb => vegSmall(vb, bud ? 12 : glow ? 9 : 8, x, z, seed, 0.4))); }
-            else cards.push({art: a, x: t.x + 0.5, z: t.z + 0.55, sway: t.n.k === 'flower' ? 1.4 : t.n.k === 'bush' ? 0.4 : 0, flip: hash(t.x, t.z) & 1});
+            else cards.push({art: a, x: t.x + 0.5, z: t.z + 0.55, sway: t.n.k === 'flower' ? 1.4 : t.n.k === 'bush' ? 0.7 : 0, flip: hash(t.x, t.z) & 1});
           }
           v.cards = cardMesh(cards, solids); if (v.cards) { root.add(v.cards); stampGrow(v.cards.geometry, cx, cz); }
           v.sh = featShadows(tiles.filter(t => t.n.k === 'tree' || t.n.k === 'rock').map(t => ({k: t.n.k, stage: featStage(t.n), x: t.x, z: t.z}))); if (v.sh) root.add(v.sh);
@@ -1083,7 +1101,7 @@ export function createView(canvas) {
         const c = t.x + ',' + t.z, tool = t.n.k === 'tree' ? 'axe' : 'pick', art = t.n.clr ? STATUS.clear : toolArt(tool, s.tools[tool] || 0); marked.add(c);
         let sp = markSp.get(c);
         if (!sp) { sp = makeSprite(art, undefined, true, UI); sp.userData.ck = k; root.add(sp); markSp.set(c, sp); appear(sp); } else swapArt(sp, art);
-        const [jx, jz] = featJit(t.x, t.z); sp.userData.at = [t.x + 0.5 + jx, t.z + 0.55 + jz, featPx(t.n) * PX, solidFeat(t.n)];   // where it stands, its height, and whether it is a 3D shape (not a card)
+        const [jx, jz] = featJit(t.x, t.z), m = t.n.k === 'tree' ? 1 : 0.5; sp.userData.at = [t.x + m + jx, t.z + m + 0.05 + jz, featPx(t.n) * PX, solidFeat(t.n)];   // where it stands, its height, and whether it is a 3D shape (not a card)
       }
       for (const [c, sp] of markSp) if (sp.userData.ck === k && !marked.has(c)) { markSp.delete(c); vanish(sp, () => unroot(sp)); }
     }
@@ -1510,10 +1528,14 @@ export function createView(canvas) {
         };
         const x0 = cx * CS + (own(cx - 1, cz) ? 0 : inset), x1 = cx * CS + CS - (own(cx + 1, cz) ? 0 : inset);
         const z0 = cz * CS + (own(cx, cz - 1) ? 0 : inset), z1 = cz * CS + CS - (own(cx, cz + 1) ? 0 : inset);
-        if (!own(cx, cz + 1)) quad('s', x0, z1, x1, z1, x0 * CLIFF_U, x1 * CLIFF_U);   // only the open edges: a wall between two owned chunks is never seen
-        if (!own(cx, cz - 1)) quad('n', x1, z0, x0, z0, -x1 * CLIFF_U, -x0 * CLIFF_U);
-        if (!own(cx + 1, cz)) quad('e', x1, z1, x1, z0, -z1 * CLIFF_U, -z0 * CLIFF_U);
-        if (!own(cx - 1, cz)) quad('w', x0, z0, x0, z1, z0 * CLIFF_U, z1 * CLIFF_U);
+        // At an inner (concave) corner the walls of the two chunks must meet: a wall that ends where its neighbour chunk begins (x0 = chunk edge) would stop one inset
+        // short of the other chunk's wall and leave a slit to the sky. So an end beside an owned chunk whose own diagonal chunk is owned too reaches one inset
+        // further, to the line of the other wall (u runs on in world units, so the texture continues across the corner).
+        const ext = (nx0, nz0, dx, dz) => own(cx + nx0, cz + nz0) && own(cx + nx0 + dx, cz + nz0 + dz) ? inset : 0;
+        if (!own(cx, cz + 1)) { const a = x0 - ext(-1, 0, 0, 1), b = x1 + ext(1, 0, 0, 1); quad('s', a, z1, b, z1, a * CLIFF_U, b * CLIFF_U); }   // only the open edges: a wall between two owned chunks is never seen
+        if (!own(cx, cz - 1)) { const a = x0 - ext(-1, 0, 0, -1), b = x1 + ext(1, 0, 0, -1); quad('n', b, z0, a, z0, -b * CLIFF_U, -a * CLIFF_U); }
+        if (!own(cx + 1, cz)) { const a = z0 - ext(0, -1, 1, 0), b = z1 + ext(0, 1, 1, 0); quad('e', x1, b, x1, a, -b * CLIFF_U, -a * CLIFF_U); }
+        if (!own(cx - 1, cz)) { const a = z0 - ext(0, -1, -1, 0), b = z1 + ext(0, 1, -1, 0); quad('w', x0, a, x0, b, a * CLIFF_U, b * CLIFF_U); }
         if (li === 1 || li === 3 || li === 5) {   // roots hang off the bottom of the dirt and of some rock layers
           for (const [dir, nb, ax, az, bx, bz] of [['s', own(cx, cz + 1), x0, z1, x1, z1], ['n', own(cx, cz - 1), x0, z0, x1, z0], ['e', own(cx + 1, cz), x1, z0, x1, z1], ['w', own(cx - 1, cz), x0, z0, x0, z1]]) {
             if (nb) continue;
@@ -1606,10 +1628,10 @@ export function createView(canvas) {
     setArt(sp, art, col); return sp;
   }
   function setArt(sp, art, col, flip = false) {
-    const u = sp.userData, c = col ?? art[2], key = art.join() + c + flip;
+    const u = sp.userData, c = col ?? art[2], k = u.k || 1, key = art.join() + c + flip + k;   // u.k: a size factor (a baby pet is drawn at x1/2, so one of its art pixels is PX_S)
     if (u.key === key) return; u.key = key;
     sp.material.map = tex(art, c, flip); sp.material.needsUpdate = true;
-    const w = (art[1] + 4) * (u.px === UI ? 1 : u.px || PX), ch = cellH(art[0], art[1]), hh = (ch + 4) * (u.px === UI ? 1 : u.px || PX);   // a screen sprite's scale is its size in art pixels
+    const w = (art[1] + 4) * (u.px === UI ? 1 : u.px || PX) * k, ch = cellH(art[0], art[1]), hh = (ch + 4) * (u.px === UI ? 1 : u.px || PX) * k;   // a screen sprite's scale is its size in art pixels
     if (u.topU) u.topU.value = artTop(sp.material.map, u.px || PX);
     sp.center.set(0.5, u.mid ? 0.5 : 2 / (ch + 4)); sp.scale.set(w, hh, 1); u.w = w; u.h = hh;   // u.mid: the world point is the middle of the art (the land plus)
   }
@@ -1858,9 +1880,6 @@ export function createView(canvas) {
       v.jar = makeSprite(ITEMS.honey.art, undefined, true, UI); v.jar.position.set(cx, top + 0.1, b.z + 0.6); v.jar.visible = false; root.add(v.jar);
       v.hive = true; v.b = b;
     }
-    if (b.kind === 'msign' && b.plant && cropById[b.plant]) {   // a Mastery sign shows the plant it honours
-      v.plantSp = makeSprite(produceArt(cropById[b.plant]), undefined, true, UI); v.plantSp.position.set(cx, top + 0.1, b.z + 0.5); v.plantSp.visible = false; root.add(v.plantSp);
-    }
     if (b.kind === 'lamp') { v.glow = makeGlow(1.5, GOLD, cx, 0.9, b.z + 0.5, 3); v.bulb = makeGlow(0.5, GOLD, cx, 1.45, b.z + 0.5); v.glow.visible = v.bulb.visible = false; }
     if (b.kind === 'pot' || b.kind === 'cauldron') { v.glow = makeGlow(1.4, FIRE, cx, 0.35, b.z + b.fd / 2, 3); v.bulb = makeGlow(0.45, FIRE, cx, 0.55, b.z + b.fd / 2, 2); v.glow.visible = v.bulb.visible = false; }
     return v;
@@ -1922,7 +1941,7 @@ export function createView(canvas) {
     v.gone = true;
     if (v.fb) v.fb.material.dispose();
     root.remove(v.grp); disposeModel(v.model); if (v.scaf) disposeModel(v.scaf);
-    for (const o of [...(v.icons || []), ...(v.bees || []), v.bar, v.barBg, v.jar, v.plantSp, v.outSp, v.glow, v.bulb]) if (o) { root.remove(o); o.material.dispose(); }
+    for (const o of [...(v.icons || []), ...(v.bees || []), v.bar, v.barBg, v.jar, v.outSp, v.glow, v.bulb]) if (o) { root.remove(o); o.material.dispose(); }
   }
   // ---------- ambient bees (view only, never saved) ----------
   // Each finished hive has bees that leave it by day, fly a curved path to a mature orchard plant in reach (now and then a wild tree
@@ -1966,7 +1985,7 @@ export function createView(canvas) {
       if (t.soil) {
         const p = plotAt(curS, t.x, t.z);
         if (p && p.crop && !seenP.has(p) && p.crop.g >= 1 && cropById[p.crop.id].orchard) { seenP.add(p); pl.push([p.x + 1, 1.7, p.z + 1]); }
-      } else if (t.n && t.n.k === 'tree') wild.push([t.x + 0.5, 1.4, t.z + 0.5]);
+      } else if (t.n && !t.nc && t.n.k === 'tree') wild.push([t.x + 1, 1.4, t.z + 1]);   // (a tree once, at the middle of its 2x2 window)
       else if (t.n && t.n.k === 'flower') wild.push([t.x + 0.5, 0.35, t.z + 0.5]);
     }
     v.bt = {pl, wild}; return v.bt;
@@ -2159,7 +2178,6 @@ export function createView(canvas) {
         show(v.jar, full); v.jar.position.y = h + 0.1 + Math.sin(now / 500 + b.id) * 0.04;
         v.hiveOk = !b.build && !b.rb; v.top = h; v.b = b;
       }
-      if (v.plantSp) show(v.plantSp, !b.build);
       pinBuilding(v, b, h, now);
       v.ok = !sb && !v.dim && v.popT === undefined && !anims.has(v.grp);   // finished and at rest: its windows and chimney light up (stepLights)
       if (b.kind === 'lamp') { const lit = !b.build && lightK > 0.02; an.lit.visible = lit; an.off.visible = !lit; v.glow.visible = v.bulb.visible = lit; v.glow.material.opacity = lit ? lightK * (0.92 + 0.08 * Math.sin(now / 230 + b.id)) : 0; v.bulb.material.opacity = lit ? lightK * 0.7 : 0; }
@@ -2168,7 +2186,7 @@ export function createView(canvas) {
     for (const [id, v] of bldV) if (!seen.has(id)) {   // cancelled or removed: sinks into the ground in a puff of dust
       bldV.delete(id); burst(v.at[0], 0.1, v.at[1], ['#d8cfae', '#bfb48e', '#a87547'], 12, {up: 1.6, spread: 1.2, life: 0.55});
       for (const o of [v.glow, v.bulb]) if (o) o.userData.am = 'fade';
-      for (const o of [...(v.icons || []), ...(v.bees || []), v.bar, v.barBg, v.jar, v.plantSp, v.outSp, v.glow, v.bulb]) if (o) show(o, false);
+      for (const o of [...(v.icons || []), ...(v.bees || []), v.bar, v.barBg, v.jar, v.outSp, v.glow, v.bulb]) if (o) show(o, false);
       vanish(v.grp, () => dropBldView(v));
     }
   }
@@ -2352,16 +2370,13 @@ export function createView(canvas) {
   }
   // ---- crop grade + mutation effects: ONE shared program (per-material uniforms), only for crops that have a grade or a mutation ----
   // The art texels (colours, outline, edge pixels) stay on the sprite's own grid (the card is the art plus 2 art px of pad each side).
-  // The effects are made of LIGHT, not paint, and they all start at the plant itself:
-  //  - a lit rim on the inside of the silhouette (smooth across the edge texel, from a per-art field texture), a slow highlight orbits it
-  //  - a few soft sparkles / motes / hearts / drops that swell and fade (smooth in time, smooth in space)
-  //  - a little emission at night (the plant's own light is not dimmed as much as the rest of the scene)
-  //  - a pool of light on the soil under the plant: one merged mesh for all crops (cropPool): a flat disc on the soil by day (subtle) and a
-  //    light-map entry at night, exactly like the lamps (it also lights the plant and its neighbours)
+  // The effects are drawn ON the plant itself, never around it (Binaya, 2026-11-30: "The plant itself should have the colors and effects on
+  // them. Get rid of this bulky outline and this extra glow."): a colour wash or ramp, a band of light that sweeps over it, a few sparkles
+  // that swell and fade on its texels, and a little emission at night. The air around the art stays empty (no outline, halo, aura or ghost).
   // The field texture (cropField, once per art): R = exact signed distance to the art's pixel squares, G = blurred highlights (light spots bleed outward).
   // The card of a crop with an effect is drawn FX_M art px bigger on every side (vertex shader below; the art stays where it is), and the
   // field texture covers the same margin, so a glow, a ghost or a streak fades out in the air and is never cut by a straight edge.
-  const FX_M = 3;
+  const FX_M = 1;   // 1 art px: nothing is drawn in the air any more; the margin only keeps the distance field valid at the art edge
   const cropFxT = {value: 0}, cropFxNight = {value: 0};
   const CROP_FX_FRAG = `
 uniform float cfT, cfNight, cfQ, cfSeed, cfMut; uniform vec3 cfCol, cfTint; uniform vec2 cfSz; uniform sampler2D cfF;
@@ -2414,66 +2429,40 @@ vec4 cropFx() {
   if (qu) for (int k = 0; k < 5; k++) { float fk = float(k), v = 9.0 + fk * 2.7, span = H + 5.0, cyc = (t * v + fk * 5.3 + sd * 3.0) / span, st = floor(cyc);
     float yh = fract(cyc) * span - 1.5, x = cfH(vec2(fk + 3.0, st + sd)) * (W - 3.0) + 1.5, dy = yh - sc.y;
     float a = smoothstep(0.6, 0.2, abs(sc.x - x)) * smoothstep(5.0, 0.0, dy) * smoothstep(-0.5, 0.0, dy) * step(cfSd(vec2(x, clamp(yh, 1.0, H - 1.0)) / cfSz), 1.5) * (1.0 - smoothstep(1.0, 2.5, sdv));
-    cfOver(ov, vec3(0.9, 1.0, 0.55), a * (0.3 + 0.65 * (1.0 - c.a))); }   // over the art the streak is only a hint, so the texels keep their colour
-  bool art = c.a > 0.5;
+    cfOver(ov, vec3(0.9, 1.0, 0.55), a * 0.35); }   // only a hint, so the texels keep their colour
+  // Binaya, 2026-11-30: "The plant itself should have the colors and effects on them. Get rid of this bulky outline and this extra glow."
+  // Every effect is drawn ON the art texels only. Nothing is drawn in the air around the plant: no outline, no halo, no aura, no ghost.
+  if (c.a < 0.5) return vec4(0.0);
   vec3 col = c.rgb; float lum = dot(col, vec3(0.299, 0.587, 0.114)), emis = 0.0;
-  // the way the nearest edge faces, from the wide field (it works on the art and in the air around it)
-  vec2 d = vec2(1.0) / cfSz;
-  vec2 gr = vec2(cfSd(vUv + vec2(d.x, 0.0)) - cfSd(vUv - vec2(d.x, 0.0)), cfSd(vUv + vec2(0.0, d.y)) - cfSd(vUv - vec2(0.0, d.y)));
-  float ang = atan(gr.y, gr.x + 1e-4);
-  // ---- the lit edge: the colour and strength of the light that hugs the silhouette (drawn in the air around the art; the art's own edge texels only get a faint tint) ----
-  vec3 rimC = vec3(0.0); float rimA = 0.0;
-  if (q > 0.5) {   // grade: a slow highlight orbits the silhouette (two for Special); Rare and Special also get a soft sheen sweeping over the body
-    float lobes = q > 2.5 ? 2.0 : 1.0, b = 0.5 + 0.5 * cos((ang - t * (0.5 + 0.1 * q) - sd) * lobes); b = b * b * b;
-    float a = (q < 1.5 ? 0.6 : q < 2.5 ? 0.72 : 0.85) * (0.3 + 0.7 * b); rimC += gc * a; rimA += a;
-    if (art && q > 1.5) { float per = q > 2.5 ? 3.6 : 4.8, pos = fract(t / per + sd * 0.13) * (W + H * 0.7 + 8.0) - 4.0, dg = sc.x + sc.y * 0.7;
-      col += gc * smoothstep(2.1, 0.0, abs(dg - pos)) * (q > 2.5 ? 0.12 : 0.08); } }
-  if (gi) { rimC += vec3(0.78, 1.0, 0.5) * 0.7; rimA += 0.7; }   // Giant: a full-pixel line of fresh green light (a dark outline filled every gap)
-  if (gi && art) { float yy = sc.y / H; col *= 0.82 + 0.4 * yy + 0.12 * smoothstep(0.6, 1.0, yy) * (0.8 + 0.2 * sin(t * 0.8 + sd)); emis += 0.05; }   // heavy and healthy: shaded underneath, lit from the top, a slow swell of light
-  if (go) { rimC += GOLD * 0.6; rimA += 0.6;
-    if (art) { float gl2 = clamp((lum - 0.08) / 0.78, 0.0, 1.0);   // the art's own light and dark pushed toward a gold ramp (dark amber, gold, pale gold); the texels keep their own contrast
-      vec3 ramp = gl2 < 0.5 ? mix(vec3(0.32, 0.15, 0.02), vec3(1.0, 0.76, 0.18), gl2 * 2.0) : mix(vec3(1.0, 0.76, 0.18), vec3(1.0, 0.95, 0.62), gl2 * 2.0 - 1.0);
-      col = mix(col, ramp, 0.5);   // half way: clearly golden at a glance, the art still reads
-      float pos = fract(t / 3.8 + sd * 0.11) * (W + H * 0.7 + 8.0) - 4.0, dg = sc.x + sc.y * 0.7;
-      col += vec3(1.0, 0.86, 0.5) * (smoothstep(1.5, 0.0, abs(dg - pos)) * 0.14 + smoothstep(0.7, 0.0, abs(dg - pos + 2.8)) * 0.1); emis += 0.2; } }
-  if (ha) { rimC += vec3(0.6, 0.85, 1.0) * 0.5; rimA += 0.5;
-    if (art) { col = mix(col, vec3(lum) * vec3(0.8, 1.0, 1.25), 0.1); emis += 0.1;
-      for (int k = 0; k < 3; k++) { float fk = float(k);
-        vec2 p = vec2(cfH(vec2(fk + 0.3, sd)), cfH(vec2(sd, fk + 2.7))) * (cfSz - 5.0) + 2.5;
-        float on = cfA(p / cfSz), tw2 = 0.5 + 0.5 * sin(t * 1.25 + fk * 2.2 + sd), dd = length(sc - p);
-        col = mix(col, vec3(0.72, 0.92, 1.0), smoothstep(0.46, 0.3, dd) * 0.6 * on);
-        col += vec3(1.0) * smoothstep(0.17, 0.0, length(sc - p - vec2(-0.14, 0.15))) * (0.3 + 0.5 * tw2) * on; } } }
-  if (he) { float b = fract(t / 1.5 + sd * 0.1); float p = smoothstep(0.0, 0.05, b) * smoothstep(0.2, 0.09, b) + 0.6 * smoothstep(0.22, 0.28, b) * smoothstep(0.42, 0.32, b);
-    rimC += vec3(1.0, 0.42, 0.5) * (0.2 + 0.55 * p); rimA += 0.2 + 0.55 * p;
-    if (art) { col = mix(col, vec3(1.0, 0.42, 0.45), 0.05 * p); emis += 0.25 * p; } }
-  if (sw) { rimC += vec3(1.0, 0.72, 0.9) * 0.45; rimA += 0.45; }
-  if (qu && art) { float bd = fract(t / 1.5 + sd * 0.1) * (H + 4.0) - 2.0; col += vec3(0.85, 1.0, 0.6) * smoothstep(1.4, 0.0, abs(sc.y - bd)) * 0.2; }
-  if (gl) { float ew = art ? 1.0 - 0.8 * smoothstep(0.4, 0.8, lum) : 1.0;   // the cap and darker parts emit; the pale stalk keeps its value
-    rimC += GLC * (0.45 * em * ew); rimA += 0.45 * em * ew;
-    if (art) { col = col * (1.0 + 0.14 * em * ew) + GLC * (0.02 + 0.3 * f.y) * em * 0.4 * ew; emis += 0.2 * em * ew; } }
-  if (art) {
-    float ri = 1.0 - smoothstep(0.3, 1.2, -sdv);   // 1 on the edge texels, 0 deeper inside
-    if (rimA > 0.001) { float a = min(rimA, 0.88) * ri; col = col * (1.0 + 0.25 * a) + rimC / rimA * 0.08 * a; emis += a * 0.3; }   // a faint tint only: the edge texels keep their own colour
-    col *= 1.0 + n * min(emis, 0.6) * 0.6;
-    col = col * (1.0 - ov.a) + ov.rgb;
-    return vec4(min(col, 1.0), 1.0);
-  }
-  // ---- the air around the plant (Binaya, 2026-11-30: "crop shaders still suck"): shapes come from the exact distance field, so every line
-  // has one clean width and an anti-aliased edge at any zoom (never a blurred blob, never whole-texel squares); glows are ADDED light ----
-  float fade = 1.0 - smoothstep(CF_M * 0.5, CF_M * 0.95, sdv), halo = exp(-1.4 * sdv) * fade;
-  float lw = max(gi ? 1.0 : 0.6, 1.1 * aw);   // the light line: 0.6 art px (Giant: a full art px), never thinner than about one screen px
-  vec4 acc = vec4(0.0);
-  if (tw) { float off = 2.0 + 0.3 * sin(t * 0.9 + sd), gs = cfSd(vUv - vec2(off, 0.0) / cfSz);   // Twin: a pale echo of the silhouette, one step to the side
-    cfOver(acc, mix(cfTint, vec3(0.86, 0.9, 1.0), 0.6), (1.0 - smoothstep(-aw * 0.5, aw * 0.5, gs - 0.1)) * (0.4 + 0.06 * sin(t * 1.7 + sd))); }
-  if (rimA > 0.001) {
-    vec3 rc = rimC / rimA; float ra = min(rimA, 0.9);
-    cfOver(acc, mix(rc, vec3(1.0), 0.25) * (1.0 + 0.3 * n), ra * (1.0 - smoothstep(lw - aw * 0.5, lw + aw * 0.5, sdv)));   // a thin line of light hugging the art
-    cfAdd += rc * ra * halo * 0.3 * (1.0 + 0.8 * n); }
-  if (q > 1.5) cfAdd += gc * halo * (q > 2.5 ? 0.2 : 0.12) * (1.0 + n);   // Rare and Special: a soft aura of light
-  if (gl) cfAdd += GLC * (f.y * 0.35 + halo * 0.3) * em * (0.35 + 0.65 * n);   // Glowing: the bright parts light the air
-  acc.rgb = ov.rgb + acc.rgb * (1.0 - ov.a); acc.a = ov.a + acc.a * (1.0 - ov.a);
-  if (acc.a < 0.004 && dot(cfAdd, vec3(1.0)) < 0.006) return vec4(0.0);
-  return vec4(acc.rgb / max(acc.a, 1e-3), max(acc.a, 0.002));
+  float dg = sc.x + sc.y * 0.7, span = W + H * 0.7 + 8.0;
+  if (q > 0.5) {   // grade: the plant takes on the grade colour, and a soft band of light sweeps over it (more often and brighter for a better grade)
+    col = mix(col, col * (0.55 + 0.9 * gc), q < 1.5 ? 0.25 : q < 2.5 ? 0.35 : 0.45);
+    float per = q < 1.5 ? 5.6 : q < 2.5 ? 4.6 : 3.6, pos = fract(t / per + sd * 0.13) * span - 4.0;
+    col += gc * smoothstep(2.1, 0.0, abs(dg - pos)) * (0.1 + 0.05 * q); emis += 0.1 * q; }
+  if (gi) { float yy = sc.y / H; col = mix(col, col * vec3(0.85, 1.12, 0.8), 0.5);   // Giant: fresh and heavy: greener, shaded underneath, lit from the top, a slow swell of light
+    col *= 0.82 + 0.4 * yy + 0.12 * smoothstep(0.6, 1.0, yy) * (0.8 + 0.2 * sin(t * 0.8 + sd)); emis += 0.05; }
+  if (go) { float gl2 = clamp((lum - 0.08) / 0.78, 0.0, 1.0);   // Golden: the art's own light and dark pushed toward a gold ramp (the texels keep their contrast) and a gold glint
+    vec3 ramp = gl2 < 0.5 ? mix(vec3(0.32, 0.15, 0.02), vec3(1.0, 0.76, 0.18), gl2 * 2.0) : mix(vec3(1.0, 0.76, 0.18), vec3(1.0, 0.95, 0.62), gl2 * 2.0 - 1.0);
+    col = mix(col, ramp, 0.6);
+    float pos = fract(t / 3.8 + sd * 0.11) * span - 4.0;
+    col += vec3(1.0, 0.86, 0.5) * (smoothstep(1.5, 0.0, abs(dg - pos)) * 0.16 + smoothstep(0.7, 0.0, abs(dg - pos + 2.8)) * 0.1); emis += 0.2; }
+  if (ha) { col = mix(col, vec3(lum) * vec3(0.8, 1.0, 1.25), 0.25); emis += 0.1;   // Hail: frosted: paler and cooler, a few ice beads that twinkle
+    for (int k = 0; k < 3; k++) { float fk = float(k);
+      vec2 p = vec2(cfH(vec2(fk + 0.3, sd)), cfH(vec2(sd, fk + 2.7))) * (cfSz - 5.0) + 2.5;
+      float on = cfA(p / cfSz), tw2 = 0.5 + 0.5 * sin(t * 1.25 + fk * 2.2 + sd), dd = length(sc - p);
+      col = mix(col, vec3(0.72, 0.92, 1.0), smoothstep(0.46, 0.3, dd) * 0.6 * on);
+      col += vec3(1.0) * smoothstep(0.17, 0.0, length(sc - p - vec2(-0.14, 0.15))) * (0.3 + 0.5 * tw2) * on; } }
+  if (he) { float b = fract(t / 1.5 + sd * 0.1), p = smoothstep(0.0, 0.05, b) * smoothstep(0.2, 0.09, b) + 0.6 * smoothstep(0.22, 0.28, b) * smoothstep(0.42, 0.32, b);
+    col = mix(col, col * vec3(1.25, 0.8, 0.85) + vec3(0.06, 0.0, 0.02), 0.35 + 0.3 * p); emis += 0.25 * p; }   // Heart: warm pink that beats
+  if (sw) col = mix(col, col * vec3(1.15, 0.85, 1.05) + vec3(0.08, 0.0, 0.05), 0.45);   // Sweet: a candy-pink wash (its sparkles are drawn above)
+  if (qu) { float bd = fract(t / 1.5 + sd * 0.1) * (H + 4.0) - 2.0; col += vec3(0.85, 1.0, 0.6) * smoothstep(1.4, 0.0, abs(sc.y - bd)) * 0.25; }   // Quick: a band of light runs up
+  if (tw) { float px = (0.5 + 0.5 * sin(t * 0.9 + sd)) * W;   // Twin: a pale mirror shimmer slides from side to side over the plant
+    col = mix(col, vec3(0.86, 0.9, 1.0) * (0.6 + 0.5 * lum), 0.35 * smoothstep(2.5, 0.0, abs(sc.x - px))); }
+  if (gl) { float ew = 1.0 - 0.8 * smoothstep(0.4, 0.8, lum);   // Glowing: the cap and darker parts give off light; the pale stalk keeps its value
+    col = col * (1.0 + 0.2 * em * ew) + GLC * (0.04 + 0.3 * f.y) * em * 0.5 * ew; emis += 0.25 * em * ew; }
+  col *= 1.0 + n * min(emis, 0.6) * 0.6;
+  col = col * (1.0 - ov.a) + ov.rgb;
+  return vec4(min(col, 1.0), 1.0);
 }`;
   const fxMats = new Set();
   function cropFxMat(plain, seed) {
@@ -2537,45 +2526,6 @@ vec4 cropFx() {
     const t = new THREE.CanvasTexture(cv); t.magFilter = t.minFilter = 1006; t.generateMipmaps = false;   // 1006 = LinearFilter
     r = {t, w: W, h: H, tint: tw ? new THREE.Color(tr / tw, tg / tw, tb / tw) : new THREE.Color(0.6, 0.6, 0.6)}; fieldOf.set(tx, r); return r;
   }
-  // ---- the light pools: ONE merged mesh of quads (4 vertices per lit crop), drawn twice from the same buffers ----
-  // by day: a flat soft disc on the soil (layer 0, subtle); at night: a screen-facing light in the light map (layer 3, like a lamp), which also
-  // lights the plant standing in it. Colours are premultiplied by their strength; the pulse is in the vertex shader (no per-frame JS work).
-  const POOL_MAX = 700, poolPos = new Float32Array(POOL_MAX * 12), poolK = new Float32Array(POOL_MAX * 8), poolCol = new Float32Array(POOL_MAX * 12), poolP = new Float32Array(POOL_MAX * 12);
-  const poolGeo = new THREE.BufferGeometry(), poolIdx = new Uint16Array(POOL_MAX * 6);
-  for (let i = 0; i < POOL_MAX; i++) poolIdx.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3], i * 6);
-  const poolAttrs = [['position', poolPos, 3], ['aK', poolK, 2], ['aCol', poolCol, 3], ['aP', poolP, 3]].map(([n, arr, k]) => { const at = new THREE.BufferAttribute(arr, k); poolGeo.setAttribute(n, at); return at; });
-  poolGeo.setIndex(new THREE.BufferAttribute(poolIdx, 1)); poolGeo.setDrawRange(0, 0);
-  const POOL_HEAD = 'attribute vec2 aK; attribute vec3 aCol; attribute vec3 aP; uniform float uT, uAmt; varying vec2 vK; varying vec3 vC;\n';
-  const POOL_VS = 'vK = aK; vC = aCol * uAmt * (0.84 + 0.16 * sin(uT * aP.z + aP.y));\n';
-  const POOL_FS = sq => 'varying vec2 vK; varying vec3 vC; void main() { float d = length(vK); if (d >= 1.0) discard; float f = 1.0 - d; f = f * f * (3.0 - 2.0 * f); gl_FragColor = vec4(vC * ' + (sq ? 'f * f' : 'f') + ', 1.0); }';
-  const poolDay = new THREE.Mesh(poolGeo, new THREE.ShaderMaterial({uniforms: {uT: cropFxT, uAmt: {value: 0}}, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
-    vertexShader: POOL_HEAD + 'void main() { ' + POOL_VS + 'gl_Position = projectionMatrix * modelViewMatrix * vec4(position + vec3(0.0, 0.02, 0.0) + vec3(aK.x, 0.0, aK.y) * aP.x, 1.0); }', fragmentShader: POOL_FS(false)}));
-  const poolLight = new THREE.Mesh(poolGeo, new THREE.ShaderMaterial({uniforms: {uT: cropFxT, uAmt: {value: 0}}, transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
-    vertexShader: POOL_HEAD + 'void main() { ' + POOL_VS + 'vec4 mv = modelViewMatrix * vec4(position + vec3(0.0, 0.45, 0.0), 1.0); mv.xy += aK * aP.x * 1.5; gl_Position = projectionMatrix * mv; }', fragmentShader: POOL_FS(true)}));
-  poolDay.frustumCulled = poolLight.frustumCulled = false; poolDay.renderOrder = -0.5; poolLight.layers.set(3); root.add(poolDay, poolLight);
-  let poolN = 0, poolSig = 0, poolSigWas = -1;
-  const POOL_CORNER = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
-  function poolAdd(x, z, r, g, b, rad, ph, sp) {   // a light of colour (r, g, b) (already scaled by its strength) and radius rad cells, centred on the plot
-    if (poolN >= POOL_MAX) return; const n = poolN++;
-    for (let v = 0; v < 4; v++) {
-      const o = n * 4 + v; poolPos[o * 3] = x; poolPos[o * 3 + 1] = 0; poolPos[o * 3 + 2] = z; poolK[o * 2] = POOL_CORNER[v][0]; poolK[o * 2 + 1] = POOL_CORNER[v][1];
-      poolCol[o * 3] = r; poolCol[o * 3 + 1] = g; poolCol[o * 3 + 2] = b; poolP[o * 3] = rad; poolP[o * 3 + 1] = ph; poolP[o * 3 + 2] = sp;
-    }
-    poolSig = (poolSig * 31 + Math.round(x * 7 + z * 13 + (r + g + b) * 100 + rad * 10)) | 0;
-  }
-  function poolFlush() {
-    if (poolSig !== poolSigWas || poolN !== poolDay.userData.n) {
-      poolSigWas = poolSig; poolDay.userData.n = poolN; for (const at of poolAttrs) at.needsUpdate = true;
-      poolGeo.setDrawRange(0, poolN * 6);
-    }
-    const flat = GQ().light === 'flat', nk = cropFxNight.value;
-    const dayAmt = poolN ? (flat ? 0.5 + 0.5 * nk : (1 - nk) * (1 - nk)) * 0.9 : 0, lightAmt = poolN && !flat ? nk : 0;
-    poolDay.material.uniforms.uAmt.value = dayAmt; poolDay.visible = dayAmt > 0.003;
-    poolLight.material.uniforms.uAmt.value = lightAmt; poolLight.visible = lightAmt > 0.003;
-  }
-  // light by grade and mutation: [r, g, b] x strength, radius in cells. Rare and Special pool a little; Glowing, Golden, Hearty and Sweet more.
-  const POOL_Q = [null, [0.5, 0.9, 0.4, 0.22], [0.35, 0.62, 1.0, 0.42], [1.0, 0.8, 0.34, 0.62]];
-  const POOL_M = {golden: [1.0, 0.78, 0.3, 0.32], glowing: [0.7, 1.0, 0.82, 0.34], hearty: [1.0, 0.42, 0.5, 0.24], sweet: [1.0, 0.6, 0.85, 0.24], hardy: [0.5, 0.8, 1.0, 0.16]};
   const FXQ = GRADES.map(g => new THREE.Color(g.col));
   function cropFxApply(sp, c, i, cx, cz) {
     const u = sp.userData, ms = c.m || [], q = Math.min(3, c.q | 0), want = q > 0 || ms.length > 0;
@@ -2586,11 +2536,6 @@ vec4 cropFx() {
       if (tx && u.fxTex !== tx) { u.fxTex = tx; const fd = cropField(tx); f.cfF.value = fd.t; f.cfTint.value.copy(fd.tint); f.cfSz.value.set(fd.w, fd.h); f.cfK.value.set((fd.w + 2 * FX_M) / fd.w, (fd.h + 2 * FX_M) / fd.h); }
       for (const id of ms) { const k = MUTATION_ORDER.indexOf(id); if (k >= 0) mask += 1 << k; }
       f.cfQ.value = q; f.cfMut.value = mask; f.cfCol.value.copy(FXQ[q]);
-      let r = 0, g = 0, b = 0, big = 0, sp2 = 1.4; const pq = POOL_Q[q];
-      if (pq) { r += pq[0] * pq[3]; g += pq[1] * pq[3]; b += pq[2] * pq[3]; big = pq[3]; }
-      for (const id of ms) { const pm = POOL_M[id]; if (pm) { r += pm[0] * pm[3]; g += pm[1] * pm[3]; b += pm[2] * pm[3]; big = Math.max(big, pm[3]); if (id === 'glowing') sp2 = 2.0; } }
-      const mx = Math.max(r, g, b, 1e-3), kc = Math.min(1, 0.7 / mx);   // stacked lights never pass 0.8, so a graded and mutated plant is not blown out
-      if (big > 0) poolAdd(cx, cz, r * kc, g * kc, b * kc, 0.9 + 0.7 * big, (i * 0.6180339) % 1 * 9, sp2);
     } else if (u.plainMat && sp.material !== u.plainMat) {
       u.plainMat.map = sp.material.map; u.plainMat.opacity = sp.material.opacity; sp.material = u.plainMat; u.fxTex = null;
     }
@@ -2627,7 +2572,7 @@ vec4 cropFx() {
     orchShL.length = 0;
     const seen = new Set(), yr = view.yaw * Math.PI / 180, bx = -Math.sin(yr), bz = -Math.cos(yr);   // bx, bz: the camera's real forward on the ground (continuous, no quarter-turn steps)
     camUp.setFromMatrixColumn(camera.matrixWorld, 1);
-    cropFxT.value = calmMQ.matches ? 2.5 : now / 1000; cropFxNight.value = nightK; poolN = 0; poolSig = 0;   // the view clock (virtual in tests), never the wall clock; reduced motion: the effects stand still
+    cropFxT.value = calmMQ.matches ? 2.5 : now / 1000; cropFxNight.value = nightK;   // the view clock (virtual in tests), never the wall clock; reduced motion: the effects stand still
     for (const t of wantPlots(s)) {
       const i = t.x * 1000 + t.z, c = t.crop; seen.add(i);
       const was = tileWas.get(i), wet = !!(c && c.wet > 0), cx = t.x + 1 - bx * 0.3, cz = t.z + 1 - bz * 0.3;
@@ -2689,7 +2634,6 @@ vec4 cropFx() {
     }
     for (const i of tileWas.keys()) if (!seen.has(i)) tileWas.delete(i);
     orchShadows(bx, bz);
-    poolFlush();
   }
   const barSprite = (color, op) => { const sp = new THREE.Sprite(screenMat(new THREE.SpriteMaterial({color, transparent: true, opacity: op, depthTest: false}))); sp.renderOrder = 10; sp.layers.set(1); sp.userData.am = 'fade'; return sp; };   // screen space: scale = art pixels   // fades: its width is the progress
   // eggs
@@ -2739,8 +2683,8 @@ vec4 cropFx() {
       if (a.mode === 'away') { if (v) for (const o of Object.values(v)) if (o && o.isObject3D) show(o, false); continue; }   // off on an expedition: boards the balloon
       if (v) { show(v.sp, true); show(v.sh, true); }   // back from a trip
       if (!v) {
-        const art = artFor(a), sp = makeSprite(art); sp.userData.agent = a.id; root.add(sp);
-        const sh = makeShadow(art);
+        const art = artFor(a), bk = a.baby ? BABY_K : 1, sp = makeSprite(art); sp.userData.k = bk; setArt(sp, art); sp.userData.agent = a.id; root.add(sp);
+        const sh = makeShadow(art); sh.scale.multiplyScalar(bk); sh.userData.k = bk;
         const carry = makeSprite(produceArt(CROPS[0]), undefined, true), drop = makeSprite(STATUS.drop, undefined, true, UI);
         const zz = makeText(txt('view.status.sleep'), '#fff', null), hungry = makeText(txt('view.status.hungry'), '#ffb36b', null);
         const ring = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.42, 32), new THREE.MeshBasicMaterial({color: 0xffd166, transparent: true, opacity: 0.95, depthWrite: false}));
@@ -2752,7 +2696,7 @@ vec4 cropFx() {
         line.frustumCulled = false; const bob = makeSprite(['fish8', 8, 6, 0]);
         root.add(line, bob);
         for (const o of [carry, drop, zz, hungry, ring, line, bob, heart, cloud]) o.visible = false;   // markers pop in when needed
-        v = {sp, sh, carry, drop, zz, hungry, ring, line, bob, heart, cloud}; agV.set(a.id, v); appear(sp); appear(sh);   // a pet hatching pops in
+        v = {bk: a.baby, gt: 0, sp, sh, carry, drop, zz, hungry, ring, line, bob, heart, cloud}; agV.set(a.id, v); appear(sp); appear(sh);   // a pet hatching pops in
       }
       // which way the sprite faces on screen: while walking, the way it moves as seen from the camera (at any turn);
       // otherwise the sim's facing (east or west). Nearly straight up or down the screen keeps the last look.
@@ -2775,7 +2719,12 @@ vec4 cropFx() {
         const fr = Math.floor(now / 170) % 2;
         col = a.anim === 'walk' ? (wf ? 1 : 2) : a.anim === 'stand' ? 0 : (fr ? 4 : 5);
       }
-      setArt(v.sp, art, col, v.flip);   // sprites face right
+      // a baby is drawn at half size (x1/2, one art pixel = PX_S) about its feet; it grows to x1 in a short juice (0.28 s, ends at exactly 1) when it grows up
+      if (v.bk && !a.baby) { v.bk = false; v.gt = now; }
+      const bf = a.baby ? BABY_K : v.gt && now - v.gt < 280 ? BABY_K + (1 - BABY_K) * backOut((now - v.gt) / 280) : 1;
+      if (v.gt && bf === 1) v.gt = 0;
+      v.sp.userData.k = bf; setArt(v.sp, art, col, v.flip);   // sprites face right
+      if (v.sh.userData.k !== bf && !anims.has(v.sh)) { v.sh.userData.k = bf; const s0 = 0.95 * art[1] * PX * 0.8 * bf; v.sh.scale.set(s0, s0, 1); }
       if (a.anim === 'cast' && v.lastAnim !== 'cast') v.castT = now;
       v.lastAnim = a.anim;
       // standing on a fishing pond's jetty: up on its planks (3 px high), climbing on over the first half cell
@@ -2787,7 +2736,7 @@ vec4 cropFx() {
       const lineOn = !!fishing && (a.anim === 'fish' || now - (v.castT || 0) > 220); show(v.line, lineOn); show(v.bob, lineOn);
       if (lineOn) {
         const flip = v.flip;
-        const tip = tmpA.set(a.x, y0, a.z).addScaledVector(camUp, a.kind === 'farmer' ? 0.95 : 0.5).addScaledVector(camRight, (flip ? -1 : 1) * (a.kind === 'farmer' ? 0.5 : 0.2));
+        const tip = tmpA.set(a.x, y0, a.z).addScaledVector(camUp, a.kind === 'farmer' ? 0.95 : 0.5 * bf).addScaledVector(camRight, (flip ? -1 : 1) * (a.kind === 'farmer' ? 0.5 : 0.2 * bf));
         const bx = under.x + 1.45, bz = under.z + 1 + Math.sin(now / 1300 + a.id) * 0.04, by = 0.14 + Math.sin(now / 420 + a.id) * 0.012;
         const pos = v.line.geometry.attributes.position;
         pos.setXYZ(0, tip.x, tip.y, tip.z);
@@ -2797,13 +2746,13 @@ vec4 cropFx() {
         v.bob.position.set(bx, by, bz); v.bobAt = [bx, by, bz];
       }
       if (a.anim === 'walk' && now - (v.dustT || 0) > 260) { v.dustT = now; burst(a.x, 0.04, a.z + 0.05, ['#d8cfae', '#bfb48e'], 2, {up: 0.5, spread: 0.35, life: 0.35, grav: 1.5}); }
-      const headY = spriteTop(art) + PX;
+      const headY = (spriteTop(art) + PX) * bf;
       // offset along the camera's up axis so the crop sits on the hands or head on screen at any camera tilt
       // Several things carried show as a stack (Binaya, 2026-11-30: "if someone is carrying multiple items, they show stacked on top"): the first one picked
       // up at the bottom, each next one a little over half the one below higher (whole world pixels, so they overlap like a pile), at most CARRY_SHOW. A thing held up
       // for a moment (a.held, a fresh catch) sits on top. Each item is its own sprite (v.carry, v.carry1, ...), so one added pops in on top.
       const items = a.carry.filter(id => ITEMS[id]).slice(-CARRY_SHOW); if (a.held && ITEMS[a.held] && items[items.length - 1] !== a.held) { items.push(a.held); if (items.length > CARRY_SHOW) items.shift(); }
-      let up = overhead ? spriteTop(art) - PX : headY;
+      let up = overhead ? (spriteTop(art) - PX) * bf : headY;
       const flying = Math.min(v.hideN | 0, items.length);   // the newest ones are still flying out of a building: shown when each lands
       for (let i = 0; i < CARRY_SHOW; i++) {
         const key = i ? 'carry' + i : 'carry', id = items[i];
@@ -2812,7 +2761,7 @@ vec4 cropFx() {
         show(v[key], !!id && i < items.length - flying);   // put down: it shrinks where it was let go
       }
       // status markers float over the head on screen at any camera tilt and turn (world up is into the screen from above)
-      const lift = items.length > 1 ? up - (overhead ? spriteTop(art) - PX : headY) - Math.ceil(ITEMS[items[items.length - 1]].art[1] * 0.55) * PX : 0;   // markers sit above a carried stack
+      const lift = items.length > 1 ? up - (overhead ? (spriteTop(art) - PX) * bf : headY) - Math.ceil(ITEMS[items[items.length - 1]].art[1] * 0.55) * PX : 0;   // markers sit above a carried stack
       const at = (o, up, right = 0) => { o.position.set(a.x, y0, a.z).addScaledVector(camUp, up + lift); o.material.userData.off.value.x = right; };   // right: art pixels on screen
       show(v.drop, a.water > 0 && !cid && a.kind !== 'farmer'); at(v.drop, headY + (a.mode === 'hungry' ? 0.45 : 0));
       show(v.zz, a.mode === 'rest'); at(v.zz, headY + 0.1 + Math.sin(now / 400 + a.id * 2) * 0.06, 10);   // sleepers side by side bob out of step
@@ -3216,21 +3165,28 @@ vec4 cropFx() {
   // over it and drops into the building from the top, shrinking as it goes in; the building gives a small bump and two sparks as each one lands. Smooth
   // motion (no stepped time); the art keeps its pixels and only scales while it flies (it ends hidden). Off with reduced motion.
   const flies = [], flyPool = [], FLY_GAP = 0.12, FLY_T = 0.65, FLY_MAX = 48;
+  // One sound per item (Binaya, 2026-11-30: "the sfx for items going into a building should be for each item. Same thing for items being
+  // taken out of a building."): a stored item sounds as it drops into the building, a taken one as it leaves it. Items with no flier (reduced
+  // motion, the flier cap, more items than the stack shows) still sound on the same beat, from `sndQ`. `j` = the item's place in its batch.
+  const sndQ = [], SND_MAX = 16; let itemSnd = null;   // itemSnd: main sets it (the returned object's itemSound) to audio's item()
+  function itemSound(name, j) { if (itemSnd) itemSnd(name, j); }
+  function queueSounds(name, from, n, delay) { for (let j = from; j < Math.min(n, SND_MAX); j++) sndQ.push({t: -(j * FLY_GAP + delay), name, j}); }
   function storeFly(s, e) {
     const v = agV.get(e.id), b = s.buildings.find(o => o.id === e.b);
     if (!v || !b) return;
     const shown = e.items.filter(id => ITEMS[id]).slice(-CARRY_SHOW), [fw, fd] = footprint(b.kind, b.r || 0), top = modelHeight(b.kind);
+    queueSounds('store', shown.length, e.items.length, FLY_T);   // the items past the shown stack
     const p1 = new THREE.Vector3(b.x + fw / 2, top * 0.55, b.z + fd / 2), up = top + 1.1;   // ends inside the roof; flies over it at `up`
     for (let j = 0; j < shown.length; j++) {
       const i = shown.length - 1 - j, key = i ? 'carry' + i : 'carry', o = v[key];   // the top of the stack goes first
       const p0 = o && o.visible ? o.position.clone() : v.sp.position.clone().addScaledVector(camUp, 0.6);
       if (o) { const an = anims.get(o); if (an) settle(o, an); o.visible = false; }   // the flier takes its place at once
-      if (still() || flies.length >= FLY_MAX) continue;
+      if (still() || flies.length >= FLY_MAX) { sndQ.push({t: -(j * FLY_GAP + FLY_T), name: 'store', j}); continue; }
       const sp = flyPool.pop() || makeSprite(ITEMS[shown[i]].art);
       setArt(sp, ITEMS[shown[i]].art); sp.scale.set(sp.userData.w, sp.userData.h, 1); sp.renderOrder = 10; sp.position.copy(p0); sp.visible = true; root.add(sp);
       // Binaya, 2026-11-30: "fly into the air a bit before going into the building so that it shows on top of the building": a cubic curve that
       // rises straight up from the stack, crosses over the roof and drops into it from above
-      flies.push({sp, p0, c1: new THREE.Vector3(p0.x, Math.max(up, p0.y + 0.6), p0.z), c2: new THREE.Vector3(p1.x, up, p1.z), p1, t: -j * FLY_GAP, bid: b.id});
+      flies.push({sp, p0, c1: new THREE.Vector3(p0.x, Math.max(up, p0.y + 0.6), p0.z), c2: new THREE.Vector3(p1.x, up, p1.z), p1, t: -j * FLY_GAP, bid: b.id, j});
     }
   }
   // Taking out (Binaya, 2026-11-30: "a take out animation that shows the items flying out from the building to the entity"): the same flight
@@ -3238,24 +3194,26 @@ vec4 cropFx() {
   // until each one lands, so an item is never shown twice (flier and stack) or lost; the landing slot is read live, so a walking worker is followed.
   function takeFly(s, e) {
     const v = agV.get(e.id), b = s.buildings.find(o => o.id === e.b), a = s.agents.find(o => o.id === e.id);
-    if (!v || !b || !a || still()) return;
+    if (!v || !b || !a || still()) { queueSounds('take', 0, e.items.length, 0); return; }
     const [fw, fd] = footprint(b.kind, b.r || 0), top = modelHeight(b.kind), cx = b.x + fw / 2, cz = b.z + fd / 2;
     const ids = e.items.filter(id => ITEMS[id]), m = Math.min(a.carry.length, CARRY_SHOW), K = Math.min(ids.length, m, FLY_MAX - flies.length);
     v.hideN = (v.hideN | 0) + K;
+    queueSounds('take', K, e.items.length, 0);   // the items with no flier
     for (let j = 0; j < K; j++) {
       const id = ids[ids.length - K + j], sp = flyPool.pop() || makeSprite(ITEMS[id].art);
       setArt(sp, ITEMS[id].art); sp.scale.set(sp.userData.w * 0.25, sp.userData.h * 0.25, 1); sp.renderOrder = 10; sp.visible = false; root.add(sp);
       const p0 = new THREE.Vector3(cx, top * 0.55, cz), up = top + 1.1;
-      flies.push({sp, p0, c1: new THREE.Vector3(cx, up, cz), c2: new THREE.Vector3(), p1: new THREE.Vector3(cx, 0, cz), t: -j * FLY_GAP, bid: b.id, take: true, ag: e.id, slot: m - K + j, up, left: false});
+      flies.push({sp, p0, c1: new THREE.Vector3(cx, up, cz), c2: new THREE.Vector3(), p1: new THREE.Vector3(cx, 0, cz), t: -j * FLY_GAP, bid: b.id, take: true, ag: e.id, slot: m - K + j, up, left: false, j});
     }
   }
   function stepFlies(dt) {
+    for (let i = sndQ.length - 1; i >= 0; i--) { const q = sndQ[i]; q.t += dt; if (q.t >= 0) { itemSound(q.name, q.j); sndQ.splice(i, 1); } }
     for (let i = flies.length - 1; i >= 0; i--) {
       const f = flies[i]; f.t += dt;
       const k = Math.max(0, Math.min(1, f.t / FLY_T)), e = k * k * (3 - 2 * k), u = 1 - e;   // eases out and in, every drawn frame
       if (f.take) {
         if (f.t < 0) continue;   // waits inside the building (hidden)
-        if (!f.left) { f.left = true; f.sp.visible = true; const bv = bldV.get(f.bid); if (bv && bv.popT === undefined) bv.bumpT = vt; burst(f.p0.x, f.p0.y + 0.15, f.p0.z, ['#fff3c8', '#ffd166'], 2, {up: 1, spread: 0.4, life: 0.35}); }
+        if (!f.left) { f.left = true; f.sp.visible = true; itemSound('take', f.j); const bv = bldV.get(f.bid); if (bv && bv.popT === undefined) bv.bumpT = vt; burst(f.p0.x, f.p0.y + 0.15, f.p0.z, ['#fff3c8', '#ffd166'], 2, {up: 1, spread: 0.4, life: 0.35}); }
         const av = agV.get(f.ag), o = av && (av[f.slot ? 'carry' + f.slot : 'carry'] || av.sp);
         if (o) { f.p1.copy(o.position); f.c2.set(f.p1.x, Math.max(f.up, f.p1.y + 0.6), f.p1.z); }
         f.sp.position.set(0, 0, 0).addScaledVector(f.p0, u * u * u).addScaledVector(f.c1, 3 * u * u * e).addScaledVector(f.c2, 3 * u * e * e).addScaledVector(f.p1, e * e * e);
@@ -3272,6 +3230,7 @@ vec4 cropFx() {
       if (k < 1) continue;
       root.remove(f.sp); flyPool.push(f.sp); flies.splice(i, 1);
       const bv = bldV.get(f.bid); if (bv && bv.popT === undefined) bv.bumpT = vt;
+      itemSound('store', f.j);
       burst(f.p1.x, f.p1.y + 0.15, f.p1.z, ['#fff3c8', '#ffd166'], 2, {up: 1, spread: 0.4, life: 0.35});
     }
   }
@@ -3287,7 +3246,8 @@ vec4 cropFx() {
     } else if (e.type === 'spray') { const v = bldV.get(e.id); if (v) v.sprayT = vt; }
     else if (e.type === 'hit') {
       const tree = e.k === 'tree', cols = tree ? ['#4f9a3a', '#7cc45a', '#6b4425', '#356f28'] : ['#8f8a96', '#a29da9', '#6f6a76', '#d8cfae'];
-      burst(e.x + 0.5, tree ? 0.9 : 0.4, e.z + 0.5, cols, e.last ? 18 : 6, {up: e.last ? 2.6 : 1.6, spread: e.last ? 1.4 : 0.8, life: e.last ? 0.8 : 0.45});
+      const m = e.w === 2 ? 1 : 0.5;   // e.w = 2: a tree's 2x2 window, hit at its middle (e.x, e.z = its north-west cell)
+      burst(e.x + m, tree ? 0.9 : 0.4, e.z + m, cols, e.last ? 18 : 6, {up: e.last ? 2.6 : 1.6, spread: e.last ? 1.4 : 0.8, life: e.last ? 0.8 : 0.45});
     } else if (e.type === 'tool') {
       addFloat({x: e.x, z: e.z, text: txt('view.float.new_tool')}, '#ffd166', 1.6, 2.4);
       burst(e.x, 0.8, e.z, ['#ffd166', '#fff3b0', '#e08a44'], 20, {up: 2.6, spread: 1.2, life: 0.9, grav: 4});
@@ -3337,9 +3297,9 @@ vec4 cropFx() {
   }
 
   // ---------- v1.3 animations: nothing in the world pops in or out ----------
-  // show(o, on) is o.visible = on, animated: things grow in and shrink or fade out in a few 50 ms steps, the same
-  // stepped snap as the UI's steps() easing (pixel art only: sprites and models pop and rise in 50 ms steps; rings, soft shadows, lines, glows
-  // and ground fades are smooth things and ease continuously every frame instead). appear(o) / vanish(o, done) do it for things added or removed (done runs
+  // show(o, on) is o.visible = on, animated: things grow in and shrink or fade out in about 0.15 s, every drawn frame. Sprites and models
+  // pop and rise through a few key sizes (CURVE, one per 50 ms) and glide between them (superseded 2026-11-30: they used to jump in 50 ms steps);
+  // rings, soft shadows, lines, glows and ground fades ease the same way. appear(o) / vanish(o, done) do it for things added or removed (done runs
   // after the out-animation: remove and dispose there). swapArt pops a sprite when its art changes (a growth stage).
   // A tween only touches scale, opacity and visible and always ends on the exact resting values, so a sprite rests at
   // its true pixel size (the pixel rule). Off until the first frame is drawn (a loaded farm is just there) and with
@@ -3373,6 +3333,9 @@ vec4 cropFx() {
       if (m === 'fade' || m === 'xfade' || m === 'flat') {   // smooth things (rings, soft shadows, lines, ground pixels, glows) ease continuously every frame
         const p = (now - a.t0) / (STEP * c.length * (m === 'xfade' ? 1.6 : 1)), e = p * p * (3 - 2 * p);
         f = a.kind === 'out' ? (m === 'flat' ? 0.75 * (1 - e) : 1 - e) : (m === 'flat' ? 0.5 + 0.5 * backOut(p) : e);
+      } else {   // pop, rise, swap: through the same key values, but continuously every drawn frame (an animation audit, 2026-11-30: no 50 ms steps)
+        const p = Math.min(1, (now - a.t0) / (STEP * c.length)) * c.length, j = Math.min(c.length - 1, Math.floor(p)), b = j + 1 < c.length ? c[j + 1] : a.kind === 'out' ? 0 : 1;
+        f = c[j] + (b - c[j]) * (p - j);
       }
       if (m === 'pop' || m === 'swap' || m === 'flat') o.scale.set(sx * f, sy * f, a.sz);
       else if (m === 'rise') o.scale.set(a.sx, a.sy * f, a.sz);
@@ -3414,6 +3377,7 @@ vec4 cropFx() {
   const LAND = {drop: 3, dur: 0.55, step: 0.05, end: 1.1, gap: 0.12, jit: 0.15, dDur: 0.4, spark: 1.2};   // times in seconds
   const LAND_CALM = {drop: 0, dur: 0.01, step: 0, end: 0.02, gap: 0.05, jit: 0.15, dDur: 0.25, spark: 0};
   const landAnims = [], landGrow = new Map(), baseP = new WeakMap(), DUST = ['#d8cfae', '#bfb48e', '#a87547'], SPARK = ['#fff3b0', '#ffd166', '#ffffff', '#7ed957'];
+  const BABY_K = 0.5;   // a baby pet's drawn size: exactly half (one baby art pixel = PX_S)
   const backOut = p => { const q = p - 1; return 1 + 2.2 * q * q * q + 1.2 * q * q; };   // ease-out-back, a small overshoot
   const easeOut = p => { const q = 1 - p; return 1 - q * q * q; };   // settles softly, no overshoot: landed neighbours end flush
   const smooth01 = p => p * p * (3 - 2 * p);
@@ -3454,7 +3418,7 @@ vec4 cropFx() {
   function liftChunk(an, T) {
     const k = an.cx + ',' + an.cz, g = an.mesh.geometry, arr = g.attributes.position.array, yt = an.yt, st = an.st, gb = an.gb, wq = an.wq;
     for (let tx = 0; tx < CS; tx++) for (let tz = 0; tz < CS; tz++) {
-      const t = tx * CS + tz, q = riseQ(an, T, t), y = -an.P.drop * (1 - easeOut(q)), sc = riseS(an, q), X = an.x0 + an.ax[t], Z = an.z0 + an.az[t]; yt[t] = y; st[t] = sc; wq[t] = riseS(an, Math.max(0, (q - 0.4) / 0.3) * 0.4);
+      const t = tx * CS + tz, q = riseQ(an, T, t), y = -an.P.drop * (1 - easeOut(q)), sc = riseS(an, q), X = an.x0 + an.ax[t], Z = an.z0 + an.az[t]; yt[t] = y; st[t] = sc; wq[t] = sc;   // a tile's side walls grow with the tile itself, so once it has its full size no step beside it shows sky (Binaya, 2026-11-30: "When buying land. There were gaps.")
       for (let r = 0; r < 4; r++) { const i = (t * 4 + r) * 3; arr[i] = X + (gb[i] - X) * sc; arr[i + 1] = y; arr[i + 2] = Z + (gb[i + 2] - Z) * sc; }
     }
     g.attributes.position.needsUpdate = true;
@@ -3466,8 +3430,8 @@ vec4 cropFx() {
       [[0, -1], [1, 0], [0, 1], [-1, 0]].forEach(([dx, dz], w) => {   // the wall order of landRise: north, east, south, west
         const nx = tx + dx, nz = tz + dz, o = (t * 4 + w) * 12;
         let lo = y, hi = y;
-        if (nx < 0 || nz < 0 || nx >= CS || nz >= CS) { if (outer(nx, nz)) { if (Math.abs(y) > 0.06) { lo = y + (Math.min(y, 0) - y) * ws; hi = y + (Math.max(y, 0) - y) * ws; } } }
-        else { const dh = y - yt[nx * CS + nz]; if (dh > 0.06) lo = y - dh * ws; }   // walls show only once the tile has grown, then grow in; none for a sub-pixel step
+        if (nx < 0 || nz < 0 || nx >= CS || nz >= CS) { if (outer(nx, nz)) { if (Math.abs(y) > 0.0005) { lo = y + (Math.min(y, 0) - y) * ws; hi = y + (Math.max(y, 0) - y) * ws; } } }
+        else { const dh = y - yt[nx * CS + nz]; if (dh > 0.0005) lo = y - dh * ws; }   // every step gets its wall, even a small one in the last soft part of a landing (a step with no wall is a slit of sky)
         for (let r = 0; r < 4; r++) { sk[o + r * 3] = X + (sb[o + r * 3] - X) * sc; sk[o + r * 3 + 1] = r < 2 ? lo : hi; sk[o + r * 3 + 2] = Z + (sb[o + r * 3 + 2] - Z) * sc; }
       });
     }
@@ -3701,7 +3665,8 @@ vec4 cropFx() {
     cam, camera, scene, renderer, resize, pick, clampCam, keys, maxDist,
     setCursor(t, ok, w = 1, d = 1) {
       cursor.visible = !!t; if (!t) return;
-      cursor.scale.set(w, d, 1); cursor.position.set(t.x + w / 2, curS && isSoil(t.x, t.z) ? LIP + 0.01 : 0.02, t.z + d / 2);   // over a bed: above its raised edge cursor.material.color.set(ok ? 0xffffff : 0xff6b6b);
+      cursor.scale.set(w, d, 1); cursor.position.set(t.x + w / 2, curS && isSoil(t.x, t.z) ? LIP + 0.01 : 0.02, t.z + d / 2);   // over a bed: above its raised edge
+      cursor.material.color.set(ok ? 0xffffff : 0xff1010); cursor.material.opacity = ok ? 0.25 : 0.55;   // clearly red where the click would do nothing
     },
     setHomeMark(b) {   // b: a building or null
       homeMark.visible = !!b; if (!b) return;
@@ -3744,6 +3709,9 @@ vec4 cropFx() {
     orbit(dx, dy) { cine.idle = 0; cam.yaw -= dx * 0.35; cam.pitch += dy * 0.25; clampCam(); },
     zoomBy(f) { cine.idle = 0; cam.dist *= f; clampCam(); },
     reset() { cine.idle = 0; Object.assign(cam, HOME); if (cine.t > 0) cam.yaw = Math.round(view.yaw / 360) * 360; },   // nearest whole turn, so the orbit never spins back
+    // the player's camera reset (R, the camera button): only the angle goes home; where the camera looks and how far it is stay (Binaya, 2026-11-30:
+    // "Pressing R to reset the camera should only reset the camera angle and not the camera's position"). The yaw goes to the nearest whole turn.
+    resetAngle() { cine.idle = 0; cam.yaw = Math.round(view.yaw / 360) * 360 + HOME.yaw; cam.pitch = HOME.pitch; },
     showMarks(on) { marksOn = on; },   // the hide-UI key: the readable layer (status markers, bars, world text) on or off
     setClock(sec) { clockLock = sec == null ? null : sec * 1000; if (clockLock !== null) vt = clockLock; },   // dev: freeze the view clock (wind, clouds, sway) at sec; null = run again
     focus(x, z) { cine.idle = 0; cam.x = x; cam.z = z; clampCam(); },
@@ -3767,6 +3735,7 @@ vec4 cropFx() {
     get artPx() { return PX / perPx() * (window.devicePixelRatio || 1); },   // device px per world art pixel at the camera target (the far-camera rule hides minor pop-ups under FAR_PX)
     critterAt(id) { const v = critV.get(id); return v ? {x: v.x, z: v.z} : null; },
     redrawGround, landRise, get landBusy() { return landAnims.length; },
+    set itemSound(f) { itemSnd = f; }, get itemSound() { return itemSnd; },   // one store/take sound per item (see sndQ)
     setPlace, get place() { return place; },
     render(s, selected, draw = true, dt = 0) {
       if (clockLock === null) vt += dt * 1000; growClock += dt; growU.value = growClock; const now = vt; decoU.time.value = now / 1000; homeU.uT.value = now / 1000; groundU.time.value = now / 1000;
