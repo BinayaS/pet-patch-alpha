@@ -32,7 +32,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.34.0';
+const VERSION = 'v1.35.0';
 const VER_LABEL = t('ui.ver', {v: VERSION});   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -1285,8 +1285,8 @@ function infoFor(id, split = false) {
     }
     const gLock = !!gl && gl.reason === 'harvest';
     const n = c.regrow || 1, cyc = c.grow * (1 + (n - 1) * (1 - REGROW_G)), cpm = Math.round((c.sell * pickN(c) * n -(S.seedCost(s, c) || 0)) / cyc * 60);   // a plot's coins a minute: n harvests (a regrower regrows from 60%) minus one seed
-    const top = `<div class="itext"><b>${ico(produceArt(c), 24)}${c.name.toUpperCase()} · ${traitWord(c, true)}</b>${c.desc} ${traitText(c)}${c.need ? ' ' + t('ui.info.needs', {what: NEEDS[c.need].text}) : ''}${have ? '' : lvLock ? ' ' + t('ui.info.needsFarming', {n: c.lvl, you: lv('farming')}) : gLock ? ' ' + t('ui.info.harvestFirst', {list: gl.goal.map(g => `${g.n} ${S.cropById[g.id].name}`).join(t('ui.info.and'))}) : gl && gl.reason === 'rare' ? ' ' + t('ui.info.rare') : ' ' + t('ui.info.seedsUnlock', {n: fmt(c.unlock)})}</div>`;
-    return [id, have, tool === v, S.canPay(s, {coins: c.unlock}), lvLock, gLock && gl.goal.map(g => g.have).join('/'), S.canReplant(s), S.masteryStars(s, v), S.pickedOf(s, v)].join() + '|' + top + `<div class="stl">
+    const top = `<div class="itext"><b>${ico(produceArt(c), 24)}${c.name.toUpperCase()} · ${traitWord(c, true)}</b>${c.desc} ${traitText(c)}${c.need ? ' ' + t('ui.info.needs', {what: NEEDS[c.need].text}) : ''}${have ? (S.rareHeld(s, c) ? ' ' + t('ui.info.rareAfter', {name: S.cropById[c.after].name}) : '') : lvLock ? ' ' + t('ui.info.needsFarming', {n: c.lvl, you: lv('farming')}) : gLock ? ' ' + t('ui.info.harvestFirst', {list: gl.goal.map(g => `${g.n} ${S.cropById[g.id].name}`).join(t('ui.info.and'))}) : gl && gl.reason === 'rare' ? ' ' + t('ui.info.rare') : ' ' + t('ui.info.seedsUnlock', {n: fmt(c.unlock)})}</div>`;
+    return [id, have, S.rareHeld(s, c), tool === v, S.canPay(s, {coins: c.unlock}), lvLock, gLock && gl.goal.map(g => g.have).join('/'), S.canReplant(s), S.masteryStars(s, v), S.pickedOf(s, v)].join() + '|' + top + `<div class="stl">
       <span>${ico(UI.clock, 18, false)}${t('ui.info.growsIn')}</span><b>${clock(c.grow)}</b><span>${ico(ICON.drop, 18)}${t('ui.info.waterings')}</span><b>${c.dry ? t('ui.info.none') : t('ui.tool.count', {n: Math.ceil(1 / (WET_FOR * (c.wetMul ?? 1)))})}</b>
       <span>${ico(ICON.seeds, 18)}${t('ui.info.seedCost')}</span><b>${S.seedCost(s, c) || t('ui.cost.free')}</b><span>${ico(produceArt(c), 18)}${t('ui.info.pickGives')}</span><b>x${pickN(c)}</b>
       ${have && !S.canReplant(s) ? `<span>${ico(ICON.sign, 18)}${t('ui.info.replanting')}</span><b>${t('ui.info.seedShed')}</b>` : ''}<span>${coinI()}${t('ui.info.sellsFor')}</span><b>${t('ui.info.each', {n: c.sell})}</b><span>${ico(UI.star, 18, false)}${t('ui.info.farmingXp')}</span><b>${c.xp}</b><span>${foodI()}${t('ui.info.petFood')}</span><b>${c.food}</b><span>${coinI()}${t('ui.info.plotEarns')}</span><b>${t('ui.info.perMin', {n: cpm})}</b></div>${masteryRow(c, have)}`;
@@ -2510,6 +2510,7 @@ function paintAt(e) {
   else if (!r && tool === 'hoe' && !tl.soil && !tl.b && painted.size === 1) warnOnce(sentence(tillWhy(tl)));
   else if (!r && S.cropById[tool] && S.cropById[tool].orchard) warnOnce(tl.soil && !tl.gr ? t('ui.warn.orchardPlot') : t('ui.warn.orchardRoom'));
   else if (!r && S.cropById[tool] && S.cropById[tool].need && tl.soil && !S.needMet(s, S.plotAt(s, tl.x, tl.z), S.cropById[tool])) warnOnce(t('ui.warn.need', {short: NEEDS[S.cropById[tool].need].short, text: NEEDS[S.cropById[tool].need].text}));
+  else if (!r && S.cropById[tool] && S.rareHeld(s, S.cropById[tool])) warnOnce(t('ui.warn.rareHeld', {name: S.cropById[S.cropById[tool].after].name}));
   else if (!r && S.cropById[tool] && !tl.soil && !tl.b) warnOnce(t('ui.warn.seedPlot'));
   if (r === true && S.cropById[tool] && s.tut < S.TUT.CLEAR) { s.tut = S.TUT.CLEAR; toast(t('ui.toast.planted'), 7500); }
 }

@@ -235,7 +235,7 @@ export const UNLOCKS = {
   'build:pot': ['cooking', 1], 'skill:brewing': ['cooking', 13],
   // foraging
   'tool:axe': ['foraging', 1], 'item:sapling': ['foraging', 1], 'skill:crafting': ['foraging', 5], 'skill:mining': ['foraging', 9],
-  'skill:catching': ['foraging', 25], 'skill:beekeeping': ['foraging', 25],
+  'skill:catching': ['foraging', 20], 'skill:beekeeping': ['foraging', 20],
   // crafting
   'build:bench': ['crafting', 1], 'build:mill': ['crafting', 24], 'ws:2': ['crafting', 25], 'rec:canesugar': ['crafting', 26],
   'rec:potatostarch': ['crafting', 29], 'build:jamhouse': ['crafting', 31], 'rec:peachpreserve': ['crafting', 33], 'ws:3': ['crafting', 35],
@@ -322,7 +322,7 @@ export const TRAIT_POOL = ['foodie', 'social', 'homebody', 'playful', 'tireless'
 export const CHARM = {per: 10, max: 3};
 // Beehives: jars per second = (base + per x nectar nearby, up to `flowers` nectar) / jar. Nectar comes only from mature orchard plants
 // (ORCHARD below) with a plot cell within `reach` of the hive; with none in reach the hive makes nothing.
-export const HIVE = {max: 5, reach: 3, base: 0.2, per: 0.12, flowers: 10, jar: 60, wax: 0.25, xp: 6};
+export const HIVE = {max: 5, reach: 3, base: 0.2, per: 0.12, flowers: 10, jar: 60, wax: 0.25, xp: 15};
 // One-off upgrades bought in the Farm tab: {label, cost, art, blurb}. None yet.
 export const UPGRADES = {};
 
@@ -350,9 +350,10 @@ export const MAX_LEVEL = 50;
 // Building XP = per x the coins a building or decor cost when you place it (at least min), plus `path` per tile of the first `pathMax` tiles of path.
 // Pet care XP = hatching an egg, a pet's meal (1 + 1 per `mealLv` pet levels: a grown pet's care counts more, so the skill keeps its pace
 // after pets reach their level cap), a pet's level-up.
-// Above `knee` coins the XP grows only with the square root of the price, so a landmark (millions of coins) does not jump a skill to 50.
-export const BUILDING_XP = {per: 0.1, min: 1, knee: 4000, path: 0.5, pathMax: 60};
-export const buildingXP = coins => Math.max(BUILDING_XP.min, Math.round(coins <= BUILDING_XP.knee ? coins * BUILDING_XP.per : BUILDING_XP.knee * BUILDING_XP.per * Math.sqrt(coins / BUILDING_XP.knee)));
+// Above `knee` coins the XP grows only with the price to the power `pow` (0.65; it was the square root, and Building 45 to 50 then took 3x the step
+// before), so a landmark (millions of coins) still does not jump a skill to 50.
+export const BUILDING_XP = {per: 0.1, min: 1, knee: 4000, pow: 0.65, path: 0.5, pathMax: 60};
+export const buildingXP = coins => Math.max(BUILDING_XP.min, Math.round(coins <= BUILDING_XP.knee ? coins * BUILDING_XP.per : BUILDING_XP.knee * BUILDING_XP.per * Math.pow(coins / BUILDING_XP.knee, BUILDING_XP.pow)));
 export const PETCARE_XP = {hatch: 20, meal: 1, mealLv: 4, level: 8};
 export const petcareMealXP = lv => PETCARE_XP.meal + Math.floor(lv / PETCARE_XP.mealLv);
 // The old Farm level was a number in the economy (order size, wagon contract, arcade price). lvEq(skill, level) = the Farm level the same
@@ -370,6 +371,16 @@ export const lvEq = (skill, L) => Math.round(interp(skill === 'farming' ? FARMIN
 export const totalEq = total => Math.round(interp(TOTAL_EQ, total));
 export const xpToNext = L => Math.round(40 * Math.pow(1.13, L - 1));
 export const PET_XP = 0.5;
+// Skills that gain from a fixed list of actions (Foraging, Mining, Catching, Beekeeping, Brewing, Pet care) have no crop that grows in value, so their XP
+// per action was flat while the XP to the next level grows 13% a level: every 5-level step took about 1.8x the one before and none of them got near
+// level 50 (Binaya, 2026-11-30: "fix all of the largest balance issues"). From level `from` on, each action of these skills pays (1 + growth[skill])
+// ^ (level - from) times its XP, so the steps stay within about 1.5x of each other. Farming has its own curve (farmXpMul in sim.js).
+// Retuned the same day, after a bot fix: foragers had never picked bushes (honey came first) and the cauldron had no herbs, so Foraging and Brewing
+// ran 10 h slower than the numbers below were set for. With the bot picking bushes, Foraging 0.06 -> 0.03, Brewing 0.04 -> 0.025, Beekeeping
+// 0.045 -> 0.04 keep Foraging, Brewing and Beekeeping 50 at 14-18 h with the rest. Fishing (the end of its fish list at level 14 made 20-25 take
+// 3x the step before) gets a small 0.012.
+export const GATHER_XP = {growth: {foraging: 0.03, mining: 0.05, catching: 0.055, beekeeping: 0.04, brewing: 0.025, petcare: 0.04, fishing: 0.012}, from: 10};
+export const gatherXpMul = (skill, L) => GATHER_XP.growth[skill] ? Math.pow(1 + GATHER_XP.growth[skill], Math.max(0, L - GATHER_XP.from)) : 1;
 // The Farm level system that existed before 2026-11-29, FROZEN: the save migration (v38 -> v39) turns it into the set of ids a save
 // keeps, and tools/pace.mjs keeps its bot on the same progress curve. Never edit. farmXp[L] = total XP of every skill at Farm level L;
 // unlocks = id -> the Farm level it needed.
@@ -518,7 +529,7 @@ const ROSTER = [
   {id: 'mossmelon', group: 'woods', family: 'gourd', trait: 'thirsty', lvl: 14, need: 'shade'},
   {id: 'owlfern', group: 'woods', family: 'fern', trait: 'regrows', lvl: 18, need: 'shade'},
   {id: 'truffleroot', group: 'woods', family: 'root', trait: 'big', lvl: 22, need: 'shade'},
-  {id: 'rainbowbell', group: 'flowers', family: 'bell', trait: 'bee', lvl: 24, need: 'bloom'},
+  {id: 'rainbowbell', group: 'flowers', family: 'bell', trait: 'bee', lvl: 26, need: 'bloom'},   // level 26 (was 24, the level of Velvetcap, which paid the same: no reason to plant it); no other crop sits at 26
   {id: 'petalpea', group: 'flowers', family: 'vine', trait: 'fast', lvl: 29, need: 'bloom'},
   {id: 'sunwheel', group: 'flowers', family: 'stalk', trait: 'big', lvl: 35, need: 'bloom'},
   {id: 'nectarbud', group: 'flowers', family: 'bud', trait: 'lucky', arg: 'sweet', lvl: 41, need: 'bloom'},
@@ -555,6 +566,11 @@ export const cropNet = c => c.regrow ? (c.sell * pickN(c) * c.regrow - c.seed) /
   }
 }
 CROPS.push(...GLASS);
+// Rare seeds (Binaya, 2026-11-30: fix the coin economy): a rare seed is a good find, never a skip. It pays at most about 2x the best normal seed the player can
+// plant (c.after = the lowest chain crop that nets at least half of it). It can be planted only once the player owns that crop, so the harvest goals and the
+// seed chain gate it like every normal crop; c.lvl = the Farming level of that crop (shown on the card). Before this a tier 46 rare seed paid 4.7x a normal
+// seed at the level it was found (Farming 28), needed no goals, and made the income per hour 10x for the rest of the game.
+for (const c of CROPS) if (c.rare) { const g = CROPS.filter(o => !o.rare && !o.gh).sort((a, b) => a.lvl - b.lvl).find(o => cropNet(o) >= cropNet(c) / 2); if (g) { c.after = g.id; c.lvl = g.lvl; } }
 // Harvest goals (Binaya, 2026-11-28: "mid game plants require you to have farmed a number of other plants, like Rusty's
 // Retirement"): a shop or land plant of Farming level 12 or more also needs lifetime harvests (the Almanac's PICKED count)
 // of earlier plants, one plant below level 30 and two from level 30. Early plants, the classic 8 and rare seeds have none.
@@ -643,11 +659,12 @@ export const wsUpgrade = (kind, lv) => {   // the price of the upgrade from leve
   const base = {mill: 3000, jamhouse: 6000, press: 12000, loom: 24000}[kind];
   return {coins: Math.round(base * 1.7 ** (lv - 1)), items: {plank: 4 + 4 * lv, brick: 2 + 3 * lv}};
 };
+const WS_XP = 2;   // a workshop good gives Crafting XP = WS_XP x the square root of its value (was 1.5: Crafting 45 to 50 took longer than a day)
 const TRADE_DEF = [
   ['mill', 'cornmeal', [['puffcorn', 3]], 1],
   ['mill', 'thistleflour', [['thistlecorn', 3]], 1],
   ['mill', 'potatostarch', [['pebblepot', 3]], 2],
-  ['mill', 'canesugar', [['candystalk', 3]], 2],
+  ['mill', 'canesugar', [['mossbean', 4]], 2],
   ['mill', 'sunseedmeal', [['sunwheel', 3]], 3],
   ['mill', 'goldmeal', [['goldgourd', 1], ['puffcorn', 2]], 4],
   ['jamhouse', 'dewberryjam', [['dewberry', 3], ['canesugar', 1]], 1],
@@ -665,7 +682,7 @@ const TRADE_DEF = [
   ['loom', 'cottonthread', [['cloudpuff', 3]], 1],
   ['loom', 'fernfiber', [['fern', 3]], 1],
   ['loom', 'rosedye', [['bramblerose', 3]], 2],
-  ['loom', 'inkdye', [['inkcap', 3]], 3],
+  ['loom', 'inkdye', [['inkcap', 3]], 1],   // level 1: the first loom goods must be makeable from crops a player has (fern and cloudpuff alone left the loom idle, and it never reached level 2)
   ['loom', 'basket', [['fernfiber', 2], ['wood', 2]], 4],
   ['loom', 'quilt', [['cottonthread', 1], ['rosedye', 1], ['inkdye', 1]], 5],
 ];
@@ -676,7 +693,7 @@ export const TRADE = (() => {
   for (const [ws, id, needs, wl] of TRADE_DEF) {
     const raw = needs.reduce((n, [i, k]) => n + price[i] * k, 0), value = Math.ceil(raw * WS_MULT[ws]);
     price[id] = value; col[ws] = (col[ws] ?? -1) + 1;
-    out.push({id, name: t(`data.trade.${id}.name`), ws, wl, needs, raw, value, time: Math.round(20 + 5 * Math.sqrt(raw)), xp: Math.max(4, Math.round(1.5 * Math.sqrt(value))), desc: t(`data.trade.${id}.desc`), art: TR(col[ws], WORKSHOP_ORDER.indexOf(ws))});
+    out.push({id, name: t(`data.trade.${id}.name`), ws, wl, needs, raw, value, time: Math.round(20 + 5 * Math.sqrt(raw)), xp: Math.max(4, Math.round(WS_XP * Math.sqrt(value))), desc: t(`data.trade.${id}.desc`), art: TR(col[ws], WORKSHOP_ORDER.indexOf(ws))});
   }
   return out;
 })();
@@ -758,6 +775,9 @@ for (const id of Object.keys(RECIPES)) {
   if (has(`data.recipe.${id}.name`)) RECIPES[id].name = t(`data.recipe.${id}.name`);
   if (has(`data.recipe.${id}.blurb`)) RECIPES[id].blurb = t(`data.recipe.${id}.blurb`);
 }
+// Bench and cauldron recipes give 1.5x the XP they were written with (Binaya, 2026-11-30: "fix all of the largest balance issues"): the recipes stop at
+// level 7, so Crafting and Brewing fell behind the other skills (10 to 15 took 3x the step before, brewing ended at 38). Tools are made once: no change.
+for (const r of Object.values(RECIPES)) if (!r.ws && !r.out.tool && (r.station === 'crafting' || r.station === 'brewing')) r.xp = Math.round(r.xp * 1.5);
 export const STATIONS = {cooking: 'pot', crafting: 'bench', brewing: 'cauldron', mill: 'mill', jamhouse: 'jamhouse', press: 'press', loom: 'loom'};   // which building runs which recipes
 export const RECIPE_ORDER = Object.keys(RECIPES);
 export const recipesFor = kind => RECIPE_ORDER.filter(id => STATIONS[RECIPES[id].station] === kind);

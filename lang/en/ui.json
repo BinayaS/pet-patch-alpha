@@ -471,6 +471,8 @@
   "ui.info.needs": "Needs {what}.",
   "ui.info.needsFarming": "Needs Farming level {n}.",
   "ui.info.harvestFirst": "Harvest {list} first.",
+  "ui.info.rareAfter": "Needs {name} first.",
+  "ui.warn.rareHeld": "Needs {name} first.",
   "ui.info.and": " and ",
   "ui.info.rare": "Found on expeditions.",
   "ui.info.toUnlock": "To unlock this plant:",
@@ -537,7 +539,7 @@
   "ui.tree.start": "START",
   "ui.tree.aria": "Skill tree",
   "ui.tree.closeAria": "Close the skill tree",
-  "ui.tree.canvasAria": "The skill tree",
+  "ui.tree.canvasAria": "The skill tree",
   "ui.tree.fx.carry": "CARRY +{n}",
   "ui.tree.fx.speed": "WALK SPEED +{n}%",
   "ui.tree.fx.trips": "TRIPS BEFORE REST +{n}",

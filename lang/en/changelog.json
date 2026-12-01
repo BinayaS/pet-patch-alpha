@@ -1,4 +1,11 @@
 {
+  "changelog.1_35_0.title": "Life in the grass",
+  "changelog.1_35_0.1": "Small wild critters live in the lush, wild parts of your land: rabbits, bluebirds, squirrels by the trees and a hedgehog at night. They come and go, and run off when someone comes near.",
+  "changelog.1_35_0.2": "A rare seed now shows which crop to grow first. After that it pays well, but it no longer skips half the game.",
+  "changelog.1_35_0.3": "Every skill now levels at a steady pace all game. Foraging, Mining, Catching, Beekeeping, Brewing and Pet care give more XP as they level, and Farming slows down in its late levels.",
+  "changelog.1_35_0.4": "Crafting, Brewing and Building level up faster: bench and cauldron recipes, workshop goods and costly buildings give more XP.",
+  "changelog.1_35_0.5": "Cane sugar is made from moss beans, and the loom makes ink dye from its first level, so the jamhouse and the loom have work to do.",
+  "changelog.1_35_0.6": "Catching and Beekeeping open at Foraging 20, hive honey gives more XP, and Rainbowbell opens at Farming 26.",
   "changelog.1_34_0.title": "Moving day",
   "changelog.1_34_0.1": "The MOVE tool picks up any building and puts it down somewhere new. A nest with a pet shows the pet, and you can move, turn or sell it from there.",
   "changelog.1_34_0.2": "Trees now take up a 2x2 patch. Pets and the farmer pick work by how far they really have to walk, so they go around trees and use your paths.",

@@ -84,10 +84,11 @@ for (let y = 0; y < 8; y++) STATUS_ROWS[y] += CLEAR_ICON[y];
 Object.assign(STATUS_PAL, {e: '#9be36f', E: '#3fa34d', k: '#8a5a2b', p: '#f06aa0', P: '#ffa3c6', y: '#ffd23f', Y: '#c27a14', f: '#fff2b0'});
 const imgs = {};
 const ASSET_V = new URL(import.meta.url).search;   // the ?v= tag index.html gave this file, so sprites refresh with each release
-const OPTIONAL_SHEETS = ['trade8'];   // the Mastery & Workshops art (trade8.png): the game still starts without it
+const OPTIONAL_SHEETS = ['trade8', 'fauna8'];   // the Mastery & Workshops art (trade8.png) and the wild critters (fauna8.png): the game still starts without them
+const EXTRA_SHEETS = ['fauna8'];   // loaded with every sheet list (view-only art: data.js does not list it), in the same parallel batch, not counted by the loading bar
 export function loadSheets(names, onOne) {   // onOne: called as each sheet is in (the loading bar)
-  return Promise.all(names.map(n => new Promise((res, rej) => {
-    const i = new Image(); i.onload = () => { if (onOne) onOne(); res(imgs[n] = i); }; i.src = 'sprites/' + n + '.png' + ASSET_V;
+  return Promise.all(names.concat(EXTRA_SHEETS.filter(n => !names.includes(n))).map(n => new Promise((res, rej) => {
+    const bar = names.includes(n), i = new Image(); i.onload = () => { if (onOne && bar) onOne(); res(imgs[n] = i); }; i.src = 'sprites/' + n + '.png' + ASSET_V;
     // an optional sheet that is not there yet draws as empty cells; any other missing sheet is an error
     i.onerror = () => { if (!OPTIONAL_SHEETS.includes(n)) return rej(new Error('missing sprite sheet ' + n)); const c = document.createElement('canvas'); c.width = 64; c.height = 32; res(imgs[n] = c); };
   })));
@@ -2064,6 +2065,248 @@ export function createView(canvas) {
     beeMesh.visible = n > 0; beeGeo.setDrawRange(0, n * 6);
     if (n) { beeP.needsUpdate = beeD.needsUpdate = true; beeU.uTime.value = now / 1000; }
   }
+  // ---------- wild critters (view only, never saved, no sim) ----------
+  // Small animals that come and go on wild land: a rabbit (peeks out of the grass, hops in, nibbles, hops off), a bluebird (flies in, pecks,
+  // flies off), a squirrel (runs out from a mature tree, sits with an acorn, runs back) and, at night, a hedgehog (walks, sniffs, walks on).
+  // Pure scenery: no clicks, no catch, nothing in `s`. They keep clear of plots, buildings and paths, and leave when the farmer or a pet comes near.
+  // Wild land = a chunk whose natural things (mature trees 3, bushes 2, flowers 1, young trees 1, rocks 0.5 points per thing) outweigh what is built
+  // (building cells 3, plots 2, paths 1; each costs 1.5 natural points): score = (natural - 1.5 x built) / 14. Only chunks with score >= 0.5 get
+  // critters: 1 at once at 0.5, 2 at 1, 3 at 1.6; the whole view holds 3 + one per lush chunk (score >= 1), at most 8. One draw call draws all of them
+  // (a ground shadow quad and a sprite quad each). Off on ?test pages (they must stay identical); the dev hook wildlife() can still make one.
+  const WILD_MAX = 10, WILD_ON = !new URLSearchParams(location.search).has('test');
+  const W_RAB = 0, W_BIRD = 1, W_SQ = 2, W_HEDGE = 3, W_NAMES = ['rabbit', 'bird', 'squirrel', 'hedgehog'];
+  const W_ENTER = 0, W_IDLE = 1, W_MOVE = 2, W_LEAVE = 3, W_FADE = 4;
+  // cells of fauna8 (row * 8 + col)
+  const C_SIT = 0, C_NIB = 1, C_HOP = 2, C_PEEK = 3, C_TWI = 4, C_STAND = 8, C_PECK = 9, C_UP = 10, C_DOWN = 11, C_LOOK = 12, C_RUN = 16, C_SQSIT = 18, C_SQNIB = 19, C_FLICK = 20, C_WALK = 24, C_SNIFF = 26;
+  const WILD_FAR_PX = 6;   // zoomed out until one art pixel is under 6 device pixels (the default zoom is about 9; a critter is 6 art pixels, 36 px): they would look like specks, so none come and the ones there leave
+  const W_FLEE = [2.3, 2.6, 2.0, 1.6];   // a farmer or a pet closer than this (cells) sends it off
+  let wSeed = (Date.now() ^ 0x9e3779b9) >>> 0 || 1;
+  const wr = (a = 0, b = 1) => { wSeed ^= wSeed << 13; wSeed >>>= 0; wSeed ^= wSeed >>> 17; wSeed ^= wSeed << 5; wSeed >>>= 0; return a + (wSeed / 4294967296) * (b - a); };   // xorshift: never touches Math.random (the sim's seeded rolls)
+  const wPool = [], wAct = [], wScore = new Map(), wV = new THREE.Vector3();
+  for (let i = 0; i < WILD_MAX; i++) wPool.push({k: 0, st: 0, t: 0, age: 0, x: 0, z: 0, y: 0, dx: 1, dz: 0, tx: 0, tz: 0, fx: 0, fz: 0, ox: 0, oz: 0, u: 0, hd: 0.3, hs: 0.5, pz: 0, ph: 0, cell: 0, a: 0, ck: '', trx: 0, trz: 0, ft: 0, fr: 0, moves: 0, leaving: false, fast: false, sp: 0, dev: false});
+  const wGeo = new THREE.BufferGeometry(), wIdx = new Uint16Array(WILD_MAX * 12), wC = new Float32Array(WILD_MAX * 24), wUv = new Float32Array(WILD_MAX * 16);
+  for (let i = 0; i < WILD_MAX * 2; i++) {   // quad 2i = the ground shadow (flag 1), quad 2i+1 = the sprite (flag 0)
+    wIdx.set([i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 2, i * 4 + 1, i * 4 + 3], i * 6);
+    for (let c = 0; c < 4; c++) { wC[i * 12 + c * 3] = (c & 1) - 0.5; wC[i * 12 + c * 3 + 1] = 0.5 - (c >> 1); wC[i * 12 + c * 3 + 2] = i & 1 ? 0 : 1; wUv[i * 8 + c * 2] = c & 1; wUv[i * 8 + c * 2 + 1] = 1 - (c >> 1); }
+  }
+  const wP = new THREE.BufferAttribute(new Float32Array(WILD_MAX * 24), 3).setUsage(35048), wI = new THREE.BufferAttribute(new Float32Array(WILD_MAX * 32), 4).setUsage(35048);   // aPos; aInfo = facing x, facing z, cell, alpha
+  wGeo.setIndex(new THREE.BufferAttribute(wIdx, 1)); wGeo.setAttribute('position', new THREE.BufferAttribute(wC, 3)); wGeo.setAttribute('uv', new THREE.BufferAttribute(wUv, 2));
+  wGeo.setAttribute('aPos', wP); wGeo.setAttribute('aInfo', wI); wGeo.setDrawRange(0, 0);
+  const wU = {uMap: {value: null}, spriteTilt};
+  const wMesh = new THREE.Mesh(wGeo, new THREE.ShaderMaterial({uniforms: wU, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    vertexShader: `attribute vec3 aPos; attribute vec4 aInfo; uniform float spriteTilt; varying vec2 vUv; varying float vA; varying float vS;
+      void main() {
+        vec3 rightW = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+        float fl = aInfo.x * rightW.x + aInfo.y * rightW.z < 0.0 ? 1.0 : 0.0, col = mod(aInfo.z, 8.0), row = floor(aInfo.z / 8.0);
+        vS = position.z; vA = aInfo.w;
+        if (vS > 0.5) {   // the soft round shadow lies on the ground under the animal (smaller and fainter while it flies)
+          vUv = uv; vA *= 1.0 - clamp(aPos.y * 0.3, 0.0, 0.7);
+          vec4 mv = viewMatrix * vec4(aPos.x + position.x * 0.8, 0.012, aPos.z + position.y * 0.8, 1.0); gl_Position = projectionMatrix * mv; return;
+        }
+        vUv = vec2((col + (fl > 0.5 ? 1.0 - uv.x : uv.x)) / 8.0, (3.0 - row + uv.y) / 4.0);   // 8 x 4 cells
+        vec4 mvPosition = viewMatrix * vec4(aPos, 1.0); mvPosition.xy += position.xy + vec2(0.0, 0.5);   // an 8 px cell = 1 world unit, feet on the point, facing the camera
+        gl_Position = projectionMatrix * mvPosition;
+        float z0 = mvPosition.z; vec4 tp = mvPosition; tp.z = min(z0 + (aPos.y + 0.3) * spriteTilt, z0 * 0.3); tp.xy *= tp.z / z0;
+        vec4 tc = projectionMatrix * tp; gl_Position.z = clamp(tc.z / tc.w, -1.0, 1.0) * gl_Position.w;
+      }`,
+    fragmentShader: AA_GLSL + `uniform sampler2D uMap; varying vec2 vUv; varying float vA; varying float vS;
+      void main() {
+        if (vS > 0.5) { float d = length(vUv - 0.5) * 2.0; float a = (1.0 - smoothstep(0.0, 1.0, d)) * 0.34 * vA; if (a < 0.01) discard; gl_FragColor = vec4(0.0, 0.0, 0.0, a); return; }
+        vec4 c = aaTex(uMap, vUv); if (c.a < 0.02) discard; gl_FragColor = vec4(c.rgb, c.a * vA);
+      }`}));
+  wMesh.frustumCulled = false; wMesh.visible = false; wMesh.renderOrder = 4; root.add(wMesh);
+  // is a spot open grass a small animal can stand on (a flower cell counts): no plot, building, path, tree, rock or bush on the cell
+  const wFree = (x, z) => { const t = tileAt(curS, Math.floor(x), Math.floor(z)); return !!t && !t.soil && !t.b && !t.road && (!t.n || t.n.k === 'flower'); };
+  // a spot with room round it: the cell is open and none of its 8 neighbours is a plot, a building or a path
+  function wClear(x, z) {
+    if (!wFree(x, z)) return false;
+    const cx = Math.floor(x), cz = Math.floor(z);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const t = tileAt(curS, cx + i, cz + j); if (!t || t.soil || t.b || t.road) return false; }
+    return true;
+  }
+  let thX = 0, thZ = 0, wSpawnT = 1.5;
+  function wThreat(x, z, r) {   // the nearest farmer or pet inside r cells (thX, thZ), else false
+    let best = r;
+    for (const a of curS.agents) { if (a.mode === 'away') continue; const d = Math.hypot(a.x - x, a.z - z); if (d < best) { best = d; thX = a.x; thZ = a.z; } }
+    return best < r;
+  }
+  function wChunkScore(k, cx, cz, now) {   // the wild-land score of a chunk, worked out again every 6 s of view time (cheap: 100 cells)
+    let w = wScore.get(k); if (w && now - w.t < 6000) return w;
+    if (!w) wScore.set(k, w = {t: 0, score: 0, trees: []});
+    w.t = now; w.trees.length = 0; let nat = 0, built = 0;
+    for (let x = cx * CS; x < cx * CS + CS; x++) for (let z = cz * CS; z < cz * CS + CS; z++) {
+      const t = tileAt(curS, x, z); if (!t) continue;
+      if (t.b) built += 3; else if (t.soil) built += 2; else if (t.road) built += 1;
+      else if (t.n && !t.nc) {
+        const n = t.n;
+        if (n.k === 'tree') { if (featStage(n) > 1) { nat += 3; w.trees.push(t.x + 1, t.z + 1); } else nat += 1; }
+        else if (n.k === 'bush') nat += 2; else if (n.k === 'flower') nat += 1; else if (n.k === 'rock') nat += 0.5;
+      }
+    }
+    w.score = Math.max(0, nat - 1.5 * built) / 14; return w;
+  }
+  // how far a straight walk from (x, z) in direction ang stays on open ground, up to maxD (steps of 0.25)
+  function wClearDist(x, z, ang, maxD) { const c = Math.cos(ang), s = Math.sin(ang); let d = 0; while (d + 0.25 <= maxD && wFree(x + c * (d + 0.25), z + s * (d + 0.25))) d += 0.25; return d; }
+  function wPickMove(e, base, jit, minD, maxD) {   // aim at the longest open run among a few angles round `base`; false when nothing is open
+    let best = 0, ba = 0;
+    for (let i = 0; i < 6; i++) { const a = base + (i === 0 ? 0 : wr(-jit, jit) * (1 + i * 0.25)), d = wClearDist(e.x, e.z, a, maxD); if (d > best + 0.01 || (i === 0 && d > 0)) { best = d; ba = a; if (best >= maxD) break; } }
+    if (best < minD) return false;
+    const d = Math.min(best, wr(minD, maxD)); e.tx = e.x + Math.cos(ba) * d; e.tz = e.z + Math.sin(ba) * d; e.dx = Math.cos(ba); e.dz = Math.sin(ba); return true;
+  }
+  function wFreeRec(e) { const i = wAct.indexOf(e); if (i >= 0) wAct.splice(i, 1); wPool.push(e); }
+  function wSpawn(k, x, z, ck, trx, trz) {
+    if (!wPool.length) return null;
+    const e = wPool.pop(); wAct.push(e);
+    e.k = k; e.st = W_ENTER; e.age = 0; e.x = x; e.z = z; e.y = 0; e.a = 0; e.u = 0; e.pz = 0; e.ft = 0; e.fr = 0; e.ph = wr(0, 6.28); e.ck = ck; e.trx = trx; e.trz = trz; e.leaving = false; e.fast = false; e.sp = 0; e.dev = false;
+    e.fx = x; e.fz = z;   // where it lands or stands
+    const ang = wr(0, 6.28); e.dx = Math.cos(ang); e.dz = Math.sin(ang);
+    e.moves = k === W_RAB ? (wr() < 0.6 ? 1 : 0) : k === W_HEDGE ? 1 + (wr() < 0.5 ? 1 : 0) : k === W_SQ ? 1 : 0;
+    if (k === W_RAB) { e.t = wr(1.1, 1.8); e.cell = C_PEEK; }
+    else if (k === W_BIRD) {   // flies in from 5 cells away, 3 up, facing the way it flies
+      e.t = 1.2; e.ox = x + e.dx * 5; e.oz = z + e.dz * 5; e.cell = C_UP; e.dx = -e.dx; e.dz = -e.dz; e.x = e.ox; e.z = e.oz; e.y = 3;
+    } else { e.t = 0.35; e.cell = k === W_SQ ? C_RUN : C_WALK; }
+    return e;
+  }
+  const wDone = e => { if (e.leaving) { e.st = W_FADE; e.cell = e.k === W_RAB ? C_SIT : e.k === W_SQ ? C_SQSIT : e.k === W_HEDGE ? C_WALK : C_STAND; } else wIdle(e); };
+  function wIdle(e) {   // sit, nibble, peck, look about for a while
+    e.st = W_IDLE; e.age = 0; e.ft = 0; e.fr = 0; e.x = Math.round(e.x / PX) * PX; e.z = Math.round(e.z / PX) * PX; e.y = 0;
+    e.t = e.k === W_RAB ? wr(4, 8) : e.k === W_BIRD ? wr(3.5, 7) : e.k === W_SQ ? wr(3.5, 6.5) : wr(2, 3.5);
+  }
+  function wLeave(e, fromThreat) {
+    if (e.st === W_FADE || e.st === W_LEAVE) return;
+    e.st = W_LEAVE; e.age = 0; e.leaving = true; e.fast = fromThreat; e.u = 0; e.pz = 0;
+    const away = fromThreat ? Math.atan2(e.z - thZ, e.x - thX) : wr(0, 6.28);
+    if (e.k === W_BIRD) { e.dx = Math.cos(away); e.dz = Math.sin(away); e.cell = C_UP; return; }
+    if (e.k === W_SQ) {   // back to its tree
+      const ang = Math.atan2(e.trz - e.z, e.trx - e.x); e.tx = e.trx; e.tz = e.trz; e.dx = Math.cos(ang); e.dz = Math.sin(ang); return;
+    }
+    if (!wPickMove(e, away, fromThreat ? 0.7 : 2, 0.5, e.k === W_RAB ? 5 : 4)) { e.st = W_FADE; e.cell = e.k === W_RAB ? C_SIT : C_WALK; }   // nowhere open to go: ducks into the grass
+  }
+  function wFrame(e, dt, list, lo, hi) {   // a drawn idle frame from list, held for a random time in [lo, hi]
+    e.ft -= dt; if (e.ft <= 0) { e.fr = Math.floor(wr(0, list.length)); e.ft = wr(lo, hi); }
+    return list[e.fr % list.length];
+  }
+  function wStep(e, dt) {
+    e.age += dt; e.t -= dt;
+    const k = e.k;
+    if (e.st === W_FADE) { e.a -= dt * 2.2; return; }
+    if (wildFar || calmMQ.matches || place === 'gh' || (!e.dev && (k === W_HEDGE ? nightK < 0.25 : nightK > 0.65))) { if (e.st === W_ENTER && k !== W_BIRD) e.st = W_FADE; else wLeave(e, false); }   // the far camera, reduced motion and the wrong time of day send them off
+    else if (e.st !== W_LEAVE && !(k === W_BIRD && e.st === W_ENTER) && wThreat(e.x, e.z, W_FLEE[k])) wLeave(e, true);
+    const st = e.st, leaving = st === W_LEAVE;
+    if (st === W_FADE) return;
+    if (st === W_ENTER) {
+      if (k === W_RAB) {   // peeks over the grass, then hops out
+        e.a = Math.min(1, e.age / 0.5); e.cell = C_PEEK;
+        if (e.t <= 0) { e.a = 1; if (wPickMove(e, wr(0, 6.28), 3, 0.5, 1.6)) { e.st = W_MOVE; e.u = 0; e.pz = 0.1; e.cell = C_SIT; } else wIdle(e); }
+      } else if (k === W_BIRD) {   // drops in from above
+        const u = Math.min(1, e.age / 1.2), s = u * u * (3 - 2 * u); e.a = Math.min(1, e.age / 0.2);
+        e.x = e.ox + (e.fx - e.ox) * s; e.z = e.oz + (e.fz - e.oz) * s; e.y = (1 - s) * 3 + Math.sin(u * Math.PI) * 0.3;
+        e.cell = Math.floor(e.age * 14) % 2 ? C_UP : C_DOWN;
+        if (e.age >= 1.2) { e.x = e.fx; e.z = e.fz; wIdle(e); }
+      } else {   // runs out from behind its tree / walks out of the grass
+        e.a = Math.min(1, e.age / (k === W_HEDGE ? 0.7 : 0.3));
+        if (e.a >= 1) { if (wPickMove(e, wr(0, 6.28), 3, 1, k === W_SQ ? 3 : 2.5)) { e.st = W_MOVE; e.sp = k === W_SQ ? 2 : 0.45; } else wIdle(e); }
+      }
+    } else if (st === W_IDLE) {
+      if (k === W_RAB) e.cell = wFrame(e, dt, [C_SIT, C_NIB, C_NIB, C_NIB, C_SIT, C_TWI], 0.35, 1.1);
+      else if (k === W_BIRD) e.cell = wFrame(e, dt, [C_STAND, C_PECK, C_PECK, C_STAND, C_LOOK], 0.2, 0.9);
+      else if (k === W_SQ) e.cell = wFrame(e, dt, [C_SQNIB, C_SQSIT, C_SQNIB, C_SQNIB, C_FLICK], 0.28, 0.8);
+      else e.cell = C_SNIFF;
+      if (e.t <= 0) {
+        if (e.moves > 0) {   // a short hop or a few steps to the next nibbling spot
+          e.moves--;
+          if (wPickMove(e, wr(0, 6.28), 3, 0.4, k === W_RAB ? 1.2 : 2)) { e.st = W_MOVE; e.u = 0; e.pz = 0; e.sp = k === W_SQ ? 1.6 : 0.45; } else wLeave(e, false);
+        } else wLeave(e, false);
+      }
+    } else if (k === W_BIRD) {   // leaving: the bird flies off, climbing
+      if (leaving) {
+        const u = Math.min(1, e.age / 1.4); e.x += e.dx * dt * 3; e.z += e.dz * dt * 3; e.y += dt * (1 + u * 3.2);
+        e.cell = Math.floor(e.age * 14) % 2 ? C_UP : C_DOWN; e.a = u > 0.65 ? Math.max(0, 1 - (u - 0.65) / 0.35) : 1;
+        if (e.age >= 1.4) e.a = 0;
+      }
+    } else if (k === W_RAB) {   // hop, land, a beat, hop
+      if (e.pz > 0) { e.pz -= dt; e.cell = C_SIT; return; }
+      if (e.u <= 0) {
+        const rem = Math.hypot(e.tx - e.x, e.tz - e.z);
+        if (rem < 0.06) { e.x = Math.round(e.x / PX) * PX; e.z = Math.round(e.z / PX) * PX; wDone(e); return; }
+        const step = Math.min(rem, leaving ? 0.62 : 0.42); e.ox = e.x; e.oz = e.z; e.fx = e.x + (e.tx - e.x) / rem * step; e.fz = e.z + (e.tz - e.z) / rem * step;
+        if (!wFree(e.fx, e.fz)) { wDone(e); return; }
+        e.hd = leaving && e.fast ? 0.22 : 0.3; e.dx = (e.tx - e.x) / rem; e.dz = (e.tz - e.z) / rem; e.u = 1e-4;
+      }
+      e.u += dt / e.hd;
+      if (e.u >= 1) { e.x = e.fx; e.z = e.fz; e.y = 0; e.u = 0; e.pz = leaving ? 0.04 : 0.14; e.cell = C_SIT; }
+      else { e.x = e.ox + (e.fx - e.ox) * e.u; e.z = e.oz + (e.fz - e.oz) * e.u; e.y = Math.sin(e.u * Math.PI) * 0.2; e.cell = e.u > 0.12 && e.u < 0.88 ? C_HOP : C_SIT; }
+    } else {   // squirrel and hedgehog walk smoothly
+      const sp = k === W_SQ ? (leaving ? (e.fast ? 3.4 : 2.4) : e.sp) : leaving ? (e.fast ? 1.1 : 0.6) : 0.45;
+      const dx = e.tx - e.x, dz = e.tz - e.z, d = Math.hypot(dx, dz), step = Math.min(d, sp * dt);
+      if (d < 0.03) { wDone(e); return; }
+      const nx = e.x + dx / d * step, nz = e.z + dz / d * step;
+      if (!(leaving && k === W_SQ && d < 0.9) && !wFree(nx, nz)) { wDone(e); return; }   // the squirrel's last steps end at the trunk, which is not open grass
+      e.x = nx; e.z = nz; e.dx = dx / d; e.dz = dz / d; e.y = 0;
+      e.cell = (k === W_SQ ? C_RUN : C_WALK) + (Math.floor(e.age * (k === W_SQ ? 9 : 3.2)) & 1);
+      if (leaving && k === W_SQ && d - step < 0.3) { e.st = W_FADE; e.x = e.tx; e.z = e.tz; }
+    }
+  }
+  function stepWild(s, now, dt) {
+    if (!WILD_ON && !wAct.length) return;
+    if (clockLock !== null) dt = 0;   // dev: a frozen clock freezes them too (repeatable shots)
+    dt = Math.min(dt, 0.1);
+    if (document.hidden) return;
+    if (!wU.uMap.value) { if (!imgs.fauna8) return; wU.uMap.value = aa(new THREE.CanvasTexture(imgs.fauna8)); }
+    if (dt > 0) {
+      for (let i = wAct.length - 1; i >= 0; i--) { const e = wAct[i]; wStep(e, dt); if (e.a <= 0 && (e.st === W_FADE || (e.st === W_LEAVE && e.k === W_BIRD && e.age > 1.4))) wFreeRec(e); }
+      if (WILD_ON && !calmMQ.matches && !wildFar && place !== 'gh') { wSpawnT -= dt; if (wSpawnT <= 0) { wSpawnT = wr(0.7, 2.2); wTrySpawn(now); } }
+    }
+    let n = 0;
+    for (const e of wAct) {
+      if (e.a <= 0.003) continue;
+      for (let q = 0; q < 2; q++) for (let c = 0, o = (n * 2 + q) * 12, oi = (n * 2 + q) * 16; c < 4; c++, o += 3, oi += 4) {
+        wP.array[o] = e.x; wP.array[o + 1] = e.y; wP.array[o + 2] = e.z; wI.array[oi] = e.dx; wI.array[oi + 1] = e.dz; wI.array[oi + 2] = e.cell; wI.array[oi + 3] = e.a;
+      }
+      n++;
+    }
+    wMesh.visible = n > 0; wGeo.setDrawRange(0, n * 12);
+    if (n) wP.needsUpdate = wI.needsUpdate = true;
+  }
+  function wTrySpawn(now) {
+    if (wAct.length >= WILD_MAX) return;
+    const night = nightK > 0.65, day = nightK < 0.25; if (!night && !day) return;
+    let lush = 0, tot = 0;
+    for (const [k, c] of chunkV) { if (!chunkSeen(c.cx, c.cz, 0)) continue; const w = wChunkScore(k, c.cx, c.cz, now); if (w.score >= 1) lush++; if (w.score >= 0.5) tot += w.score; }
+    if (!tot || wAct.length >= Math.min(8, 3 + lush)) return;
+    let pick = wr(0, tot), pk = null, pc = null, pw = null;
+    for (const [k, c] of chunkV) { if (!chunkSeen(c.cx, c.cz, 0)) continue; const w = wChunkScore(k, c.cx, c.cz, now); if (w.score < 0.5) continue; pick -= w.score; pk = k; pc = c; pw = w; if (pick <= 0) break; }
+    if (!pc) return;
+    let have = 0; for (const e of wAct) if (e.ck === pk) have++;
+    if (have >= (pw.score >= 1.6 ? 3 : pw.score >= 1 ? 2 : 1)) return;
+    let kind;
+    if (night) kind = W_HEDGE; else { const r = wr(0, 8); kind = r < 3 ? W_RAB : r < 6 ? W_BIRD : W_SQ; }
+    let trx = 0, trz = 0;
+    for (let tr = 0; tr < 8; tr++) {
+      let x, z;
+      if (kind === W_SQ) {   // beside a mature tree
+        if (!pw.trees.length) { kind = W_RAB; continue; }
+        const i = Math.floor(wr(0, pw.trees.length / 2)) * 2; trx = pw.trees[i]; trz = pw.trees[i + 1]; const a = wr(0, 6.28); x = trx + Math.cos(a) * 1.3; z = trz + Math.sin(a) * 1.3;
+      } else { x = pc.cx * CS + wr(0.5, CS - 0.5); z = pc.cz * CS + wr(0.5, CS - 0.5); }
+      if (!wClear(x, z) || wThreat(x, z, 3.6)) continue;
+      wV.set(x, 0, z).project(camera); if (Math.abs(wV.x) > 0.9 || Math.abs(wV.y) > 0.9 || wV.z > 1) continue;   // only in view
+      wSpawn(kind, x, z, pk, trx, trz); return;
+    }
+  }
+  // dev: make one appear now, at (x, z) or by the camera target; kind: rabbit, bird, squirrel, hedgehog, or 'clear' to send them all away at once
+  function wildlife(kind, x, z) {
+    if (kind === 'clear') { while (wAct.length) wFreeRec(wAct[0]); return {n: 0}; }
+    const k = kind == null ? Math.floor(wr(0, 3)) : typeof kind === 'number' ? kind : W_NAMES.indexOf(kind); if (k < 0) throw new Error('wildlife kinds: ' + W_NAMES.join(', ') + ', clear');
+    const cx0 = x ?? view.x, cz0 = z ?? view.z; let sx = null, sz = null, trx = 0, trz = 0;
+    if (k === W_SQ) {   // beside the nearest mature tree
+      let bd = 1e9; for (const [ck, c] of chunkV) { const w = wChunkScore(ck, c.cx, c.cz, 0); for (let i = 0; i < w.trees.length; i += 2) { const d = Math.hypot(w.trees[i] - cx0, w.trees[i + 1] - cz0); if (d < bd) { bd = d; trx = w.trees[i]; trz = w.trees[i + 1]; } } }
+      if (bd < 1e9) for (let r = 1.2; r < 3 && sx === null; r += 0.4) for (let a = 0; a < 6.28; a += 0.5) { const px = trx + Math.cos(a) * r, pz = trz + Math.sin(a) * r; if (wClear(px, pz)) { sx = px; sz = pz; break; } }
+    } else for (let r = 0; r < 5 && sx === null; r += 0.5) for (let a = 0; a < 6.28; a += 0.6) { const px = cx0 + Math.cos(a) * r, pz = cz0 + Math.sin(a) * r; if (wClear(px, pz)) { sx = px; sz = pz; break; } }
+    if (sx === null) return null;
+    sx = Math.round(sx / PX) * PX; sz = Math.round(sz / PX) * PX;
+    const e = wSpawn(k, sx, sz, 'dev', trx, trz); if (!e) return null;
+    e.dev = true; return {kind: W_NAMES[k], x: sx, z: sz};
+  }
   function syncBuildings(s, now, dt) {
     const seen = new Set();
     for (const b of s.buildings) {
@@ -3527,7 +3770,7 @@ vec4 cropFx() {
   }
 
   // ---------- camera ----------
-  let started = false, farCam = false;
+  let started = false, farCam = false, wildFar = false;
   // How far the camera may zoom out grows with the owned land (Binaya, 2026-11-28): ZOOM.base frames one chunk plus a margin,
   // each extra chunk of the land's longer side adds ZOOM.step, and ZOOM.cap is the one hard limit. Narrow screens get the same factor
   // as HOME. cam.dist is clamped at once, view.dist follows it smoothly, so a bigger or smaller limit never jumps the picture.
@@ -3538,7 +3781,7 @@ vec4 cropFx() {
   function updScreen() {
     const dpr = window.devicePixelRatio || 1, pr = renderer.getPixelRatio(), dev = window.uiPxDev || Math.max(1, Math.round(2 * dpr));
     SCR.px.value = Math.max(1, Math.round(dev * pr / dpr)); renderer.getDrawingBufferSize(SCR.size.value);
-    farCam = canvas.clientHeight > 0 && PX / perPx() * dpr < FAR_PX;
+    farCam = canvas.clientHeight > 0 && PX / perPx() * dpr < FAR_PX; wildFar = canvas.clientHeight > 0 && PX / perPx() * dpr < WILD_FAR_PX;
   }
   function resize() {
     const w = canvas.clientWidth, h = canvas.clientHeight; if (!w || !h) return;
@@ -3723,6 +3966,7 @@ vec4 cropFx() {
     setNight(on) { nightOn = on; },
     setGrade(on) { if (on !== undefined) gradeOn = !!on; return gradeOn; }, GRADE, SKY, CLOUDC,   // dev: the cozy grade on/off (never saved) and its key sets, to tune live (read each frame)
     get night() { return nightK; }, get drawCalls() { return renderer.info.render.calls; }, get triangles() { return renderer.info.render.triangles; },
+    wildlife, get wild() { return {on: WILD_ON, all: wAct.length, drawn: wGeo.drawRange.count / 12, list: wAct.map(e => ({k: W_NAMES[e.k], st: e.st, x: +e.x.toFixed(2), z: +e.z.toFixed(2), a: +e.a.toFixed(2), cell: e.cell})), scores: [...wScore].map(([k, w]) => [k, +w.score.toFixed(2)])}; },   // dev: wild critters
     get bees() { return {all: beeAct.length, out: beeGeo.drawRange.count / 6}; },   // dev: ambient bees in use / drawn now
     // where a critter is drawn right now (its sprite glides between the spots the model gives)
     // the readable markers placed last frame, in css px of the canvas (dev: for crops and checks)
@@ -3758,7 +4002,7 @@ vec4 cropFx() {
         }
         scene.fog.color.setRGB(Math.min(1, f[0]), Math.min(1, f[1]), Math.min(1, f[2]));
       }
-      syncTiles(s, now); syncBuildings(s, now, dt); stepLights(s, now); syncEggs(s, now); syncAgents(s, now, selected); syncCritters(s, now, dt); stepBees(s, now, dt); stepMarks(now); declutter(); stepFloats(dt); stepParts(dt); stepFlies(dt); stepAnims(now); stepLand(dt); warm = true;
+      syncTiles(s, now); syncBuildings(s, now, dt); stepLights(s, now); syncEggs(s, now); syncAgents(s, now, selected); syncCritters(s, now, dt); stepBees(s, now, dt); stepWild(s, now, dt); stepMarks(now); declutter(); stepFloats(dt); stepParts(dt); stepFlies(dt); stepAnims(now); stepLand(dt); warm = true;
       if (!draw) return;   // test mode steps many frames and draws only the last
       renderer.autoClear = false;
       renderer.clear();

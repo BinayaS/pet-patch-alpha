@@ -6,7 +6,7 @@ import {CHUNK, PET_ZONE, HOE_COST, HOE_GROW, HOE_OFF, BUILDINGS, CROPS, ORCHARD,
   TREES, PETS, PET_AFFINITY, WORKS, WORK_SUBS, FARMER_WORKS, EGG_GROWTH, HATCH_TIME, BABY_TRIPS, BABY_SPEED, REST_TIME, TRAIN, FARMER, START, PET_NAMES,
   FOOD_PRICE, UPGRADES, FISHING, SELL_RATE, LANDS, SCATTER, NEEDS, QUARRY, BUSH_PLANT, SAPLING_COST, FEATURES, TREE_STAGE, TREE_YIELD, BUSHES, ORES,
   ROCK_STONE, TOOL_ORDER, TIERS, STATIONS, recipesFor, USES, ORDERS, EXPEDITIONS, MAX_CREW, PET_LV, HIT_TIME, CHARM, HIVE,
-  CRITTERS, CRITTER_ORDER, CATCH, FLOWER_COST, ROAD, isNight, PLOT_YIELD, UNLOCKS, LEGACY, unlockReq, skillUnlocks, BUILDING_XP, buildingXP, PETCARE_XP, petcareMealXP, lvEq, totalEq,
+  CRITTERS, CRITTER_ORDER, CATCH, FLOWER_COST, ROAD, isNight, PLOT_YIELD, UNLOCKS, LEGACY, unlockReq, skillUnlocks, BUILDING_XP, buildingXP, PETCARE_XP, petcareMealXP, lvEq, totalEq, gatherXpMul,
   REGROW_G, NIGHT_GROW, DAY_GROW, BEE_PER, BEE_MAX, LUCKY_MUL, STREAK, PET_BITE, pickN,
   GRADES, LUCK, MUTATION, MUTATIONS, MUTATION_ORDER, GREENHOUSE, QUICK_GROW, HARDY_WET, TWIN_G, GIANT_N, HEARTY_FOOD, GOLDEN_MUL, GLOW_XP,
   STAT_ORDER, STATS, MOOD, PLAY, TRAITS, TRAIT_POOL, SOIL,
@@ -597,13 +597,13 @@ export const TOOL_UNLOCK = {road: 'tool:path', clear: 'tool:clear', axe: 'tool:a
 export const toolUnlocked = (s, tool) => !TOOL_UNLOCK[tool] || isUnlocked(s, TOOL_UNLOCK[tool]);
 // Early Farming XP is cut (Binaya, 2026-11-30: "we get farming exp too quickly and level up too quickly in the early game"): x0.25 at
 // Farming 1, rising evenly toward x1. The mid game is cut too (Binaya, 2026-11-30: "Leveling up farming happens way too fast right now in the mid
-// game"): from x0.605 at Farming 10 down to x0.33 at 16, x0.33 to 35, back up to x1 by 45. pace.mjs (seed 1): Farming 20 at minute 77 (was 57),
+// game"): from x0.605 at Farming 10 down to x0.33 at 16, x0.33 to 28, then down evenly to x0.08 at 50 (2026-11-30: the bot had Farming 50 at 3h18, long before any other skill reached 40; the late levels are slowed so Farming keeps pace with the other skills; the slope is long so no 5-level step takes over 2.5x the one before). pace.mjs (seed 1): Farming 20 at minute 77 (was 57),
 // 30 at 218 (107), 40 at 515 (231), 50 at 1020 (672). It scales what is gained, not the level table, so a save keeps the levels it has.
 const lerpL = (L, a, b, va, vb) => va + (vb - va) * Math.min(1, Math.max(0, (L - a) / (b - a)));
-export const farmXpMul = L => L <= 10 ? 0.25 + 0.75 * (L - 1) / 19 : L <= 16 ? lerpL(L, 10, 16, 0.605, 0.33) : L <= 35 ? 0.33 : lerpL(L, 35, 45, 0.33, 1);
+export const farmXpMul = L => L <= 10 ? 0.25 + 0.75 * (L - 1) / 19 : L <= 16 ? lerpL(L, 10, 16, 0.605, 0.33) : L <= 28 ? 0.33 : lerpL(L, 28, 50, 0.33, 0.08);
 export function addXP(s, skill, n, a) {
   const before = levelOf(s, skill);
-  s.skills[skill].xp += n * (a && a.kind !== 'farmer' ? PET_XP : 1) * (1 + landmarkBuff(s, 'xp')) * (skill === 'farming' ? farmXpMul(before) * (1 + fxOf(s.agents.find(b => b.kind === 'farmer') || {}).xp) : 1);   // landmarks: more Farm XP from every source
+  s.skills[skill].xp += n * (a && a.kind !== 'farmer' ? PET_XP : 1) * (1 + landmarkBuff(s, 'xp')) * gatherXpMul(skill, before) * (skill === 'farming' ? farmXpMul(before) * (1 + fxOf(s.agents.find(b => b.kind === 'farmer') || {}).xp) : 1);   // landmarks: more Farm XP from every source
   const after = levelOf(s, skill);
   if (after > before) {
     const f = s.agents.find(b => b.kind === 'farmer');
@@ -706,7 +706,7 @@ export function placeBuilding(s, kind, x, z, free = false, r = 0) {
   if (d.station || kind === 'balloon') b.out = [];
   s.buildings.push(b);
   for (let i = 0; i < fw; i++) for (let j = 0; j < fd; j++) { const c = tileAt(s, x + i, z + j); flowersUnder(s, [c]); c.b = b.id; }
-  if (!free) addXP(s, 'building', buildingXP(cost.coins || 0), null);   // Building XP: a tenth of the coins it cost (square root above BUILDING_XP.knee)
+  if (!free) addXP(s, 'building', buildingXP(cost.coins || 0), null);   // Building XP: a tenth of the coins it cost (a power below 1 above BUILDING_XP.knee)
   areaChanged(s, b);
   if (kind === 'greenhouse' && !b.build) ghEnsure(s);
   ev(s, {type: 'build', id: b.id}); return true;
@@ -1119,7 +1119,7 @@ export function paintProblem(s, t, tool) {
   if (!t.soil) return 'here';
   const p = plotAt(s, t.x, t.z); if (!p) return 'here';
   if (tool === 'clear') return p.gr || !(p.sign || p.crop) ? (p.res ? 'here' : null) : null;
-  const c = cropById[tool]; if (!c || c.orchard || !s.crops.includes(tool) || p.crop || !needMet(s, p, c)) return 'here';
+  const c = cropById[tool]; if (!c || c.orchard || !s.crops.includes(tool) || p.crop || rareHeld(s, c) || !needMet(s, p, c)) return 'here';
   return c.gh && !inGh(p.x) ? 'gh' : null;   // a glass plant grows only inside the greenhouse
 }
 export function paintTile(s, t, tool) {
@@ -1246,6 +1246,8 @@ export function buyUpgrade(s, id) {
   s.upgrades[id] = true; return true;
 }
 export const cropLocked = (s, c) => c.orchard ? !isUnlocked(s, 'build:hive') : levelOf(s, 'farming') < c.lvl;   // an orchard plant needs the Beehive, then its own Beekeeping level (c.bk)
+// a rare seed in the bag that cannot be planted yet: the normal crop that holds it back (data.js c.after) is not owned
+export const rareHeld = (s, c) => !!(c.rare && c.after && !s.crops.includes(c.after));
 // lifetime items picked of one crop (the Almanac's PICKED count; a Twin counts 2)
 export const pickedOf = (s, id) => (s.almanac[id] && s.almanac[id].n) || 0;
 // Seed chains (Binaya, 2026-11-28: "Seeds unlock way too quickly and too many at once"): the non-orchard, non-rare crops
@@ -1922,7 +1924,7 @@ const ripe = t => t.crop && cropRipe(t.crop) && !t.res;
 // If you are broke and nothing grows, seeds are free so the farm can never stall.
 const broke = s => !plots(s).some(t => t.crop) && !s.agents.some(a => a.carry.length) && storedCount(s) === 0 && s.coins < Math.min(...s.crops.map(id => seedCost(s, cropById[id])));
 const canSeed = (s, c) => s.coins >= seedCost(s, c) || broke(s);
-const plantable = (s, t) => canReplant(s) && t.soil && t.sign && cropById[t.sign] && !t.crop && !t.res && needMet(s, t, cropById[t.sign]) && canSeed(s, cropById[t.sign]);
+const plantable = (s, t) => canReplant(s) && t.soil && t.sign && cropById[t.sign] && !t.crop && !t.res && needMet(s, t, cropById[t.sign]) && !rareHeld(s, cropById[t.sign]) && canSeed(s, cropById[t.sign]);
 const choppable = t => t.n && t.n.k === 'tree' && t.n.mark && t.n.g >= 1 && !t.res;
 const minable = t => t.n && t.n.k === 'rock' && t.n.mark && t.n.g >= 1 && !t.res;
 const forageable = (s, t) => t.n && t.n.k === 'bush' && t.n.g >= 1 && !t.res && levelOf(s, 'foraging') >= BUSHES[t.n.v].lvl;

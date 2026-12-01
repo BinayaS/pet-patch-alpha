@@ -218,6 +218,7 @@ export function startDev(pp) {
     },
     build() { for (const b of s().buildings) if (b.build) b.build.t = b.build.need; },
     critter() { s()._critT = 1e9; },
+    wildlife(kind, x, z) { return view.wildlife(kind, x, z); },   // background critters (view only): one of rabbit, bird, squirrel, hedgehog appears now; 'clear' sends them all away
     // ---- force, roll, isolate, watch: check one event on its own (all through the real sim code, nothing is faked) ----
     // force(name, opts): make that event happen now with the outcome you choose; no args lists the names. Returns what it did + the events it pushed.
     force(name, opts = {}) {
@@ -346,7 +347,7 @@ export function startDev(pp) {
     'step(frames=1, dt=1/60) advance(seconds)': 'test mode (?dev&test) only: advance the game exactly, drawing the last frame',
     'coins(n) food(n)': 'add coins / pet food', 'items({id:n})': 'add items to storage', 'level(skill?, n?)': 'level up one or every skill',
     'till(x,z) plant(crop,x,z)': 'act on a cell like a player (till makes a 2x2 plot with that cell as its north-west corner, on any cell; plant goes on the plot holding the cell)', 'road(x0,z0,x1?,z1?)': 'lay paths over a rectangle (pays like a player)', 'place(kind,x,z,free=true)': 'place a building site',
-    'grow()': 'ripen crops, bushes, flowers', 'build()': 'finish every building site', 'critter()': 'spawn a critter soon',
+    'grow()': 'ripen crops, bushes, flowers', 'build()': 'finish every building site', 'critter()': 'spawn a critter soon', 'wildlife(kind?, x?, z?)': 'one background wild critter (rabbit, bird, squirrel, hedgehog) appears now near the camera or at x, z (view only, not saved; works in test pages); "clear" removes them all',
     'unlockAll()': 'every skill to its top level (everything open, no level-up cards)',
     'stress(n, {fill})': 'own n chunks (spiral, no limit, free), optionally tilled and planted ~30%; returns counts. For tools/claude_stress.cjs',
     'gh(on = true)': 'go inside the greenhouse (builds one free if the farm has none); gh(false) goes back to the farm. force("ghbay") buys its next bay',
