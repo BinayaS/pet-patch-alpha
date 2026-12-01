@@ -2070,10 +2070,10 @@ export function createView(canvas) {
   // flies off), a squirrel (runs out from a mature tree, sits with an acorn, runs back) and, at night, a hedgehog (walks, sniffs, walks on).
   // Pure scenery: no clicks, no catch, nothing in `s`. They keep clear of plots, buildings and paths, and leave when the farmer or a pet comes near.
   // Wild land = a chunk whose natural things (mature trees 3, bushes 2, flowers 1, young trees 1, rocks 0.5 points per thing) outweigh what is built
-  // (building cells 3, plots 2, paths 1; each costs 1.5 natural points): score = (natural - 1.5 x built) / 14. Only chunks with score >= 0.5 get
-  // critters: 1 at once at 0.5, 2 at 1, 3 at 1.6; the whole view holds 3 + one per lush chunk (score >= 1), at most 8. One draw call draws all of them
+  // (building cells 3, plots 2, paths 1; each costs 1.5 natural points): score = (natural - 1.5 x built) / 14. Only chunks with score >= 0.3 get
+  // critters: 1 at once at 0.3, 2 at 0.6, 3 at 1, 4 at 1.5; the whole view holds 4 + two per lush chunk (score >= 1), at most 12 (Binaya 2026-12-01: more often). One draw call draws all of them
   // (a ground shadow quad and a sprite quad each). Off on ?test pages (they must stay identical); the dev hook wildlife() can still make one.
-  const WILD_MAX = 10, WILD_ON = !new URLSearchParams(location.search).has('test');
+  const WILD_MAX = 14, WILD_ON = !new URLSearchParams(location.search).has('test');
   const W_RAB = 0, W_BIRD = 1, W_SQ = 2, W_HEDGE = 3, W_NAMES = ['rabbit', 'bird', 'squirrel', 'hedgehog'];
   const W_ENTER = 0, W_IDLE = 1, W_MOVE = 2, W_LEAVE = 3, W_FADE = 4;
   // cells of fauna8 (row * 8 + col)
@@ -2124,7 +2124,7 @@ export function createView(canvas) {
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const t = tileAt(curS, cx + i, cz + j); if (!t || t.soil || t.b || t.road) return false; }
     return true;
   }
-  let thX = 0, thZ = 0, wSpawnT = 1.5;
+  let thX = 0, thZ = 0, wSpawnT = 0.8;
   function wThreat(x, z, r) {   // the nearest farmer or pet inside r cells (thX, thZ), else false
     let best = r;
     for (const a of curS.agents) { if (a.mode === 'away') continue; const d = Math.hypot(a.x - x, a.z - z); if (d < best) { best = d; thX = a.x; thZ = a.z; } }
@@ -2255,7 +2255,7 @@ export function createView(canvas) {
     if (!wU.uMap.value) { if (!imgs.fauna8) return; wU.uMap.value = aa(new THREE.CanvasTexture(imgs.fauna8)); }
     if (dt > 0) {
       for (let i = wAct.length - 1; i >= 0; i--) { const e = wAct[i]; wStep(e, dt); if (e.a <= 0 && (e.st === W_FADE || (e.st === W_LEAVE && e.k === W_BIRD && e.age > 1.4))) wFreeRec(e); }
-      if (WILD_ON && !calmMQ.matches && !wildFar && place !== 'gh') { wSpawnT -= dt; if (wSpawnT <= 0) { wSpawnT = wr(0.7, 2.2); wTrySpawn(now); } }
+      if (WILD_ON && !calmMQ.matches && !wildFar && place !== 'gh') { wSpawnT -= dt; if (wSpawnT <= 0) { wSpawnT = wr(0.4, 1.2); wTrySpawn(now); } }
     }
     let n = 0;
     for (const e of wAct) {
@@ -2272,13 +2272,13 @@ export function createView(canvas) {
     if (wAct.length >= WILD_MAX) return;
     const night = nightK > 0.65, day = nightK < 0.25; if (!night && !day) return;
     let lush = 0, tot = 0;
-    for (const [k, c] of chunkV) { if (!chunkSeen(c.cx, c.cz, 0)) continue; const w = wChunkScore(k, c.cx, c.cz, now); if (w.score >= 1) lush++; if (w.score >= 0.5) tot += w.score; }
-    if (!tot || wAct.length >= Math.min(8, 3 + lush)) return;
+    for (const [k, c] of chunkV) { if (!chunkSeen(c.cx, c.cz, 0)) continue; const w = wChunkScore(k, c.cx, c.cz, now); if (w.score >= 1) lush++; if (w.score >= 0.3) tot += w.score; }
+    if (!tot || wAct.length >= Math.min(12, 4 + 2 * lush)) return;
     let pick = wr(0, tot), pk = null, pc = null, pw = null;
-    for (const [k, c] of chunkV) { if (!chunkSeen(c.cx, c.cz, 0)) continue; const w = wChunkScore(k, c.cx, c.cz, now); if (w.score < 0.5) continue; pick -= w.score; pk = k; pc = c; pw = w; if (pick <= 0) break; }
+    for (const [k, c] of chunkV) { if (!chunkSeen(c.cx, c.cz, 0)) continue; const w = wChunkScore(k, c.cx, c.cz, now); if (w.score < 0.3) continue; pick -= w.score; pk = k; pc = c; pw = w; if (pick <= 0) break; }
     if (!pc) return;
     let have = 0; for (const e of wAct) if (e.ck === pk) have++;
-    if (have >= (pw.score >= 1.6 ? 3 : pw.score >= 1 ? 2 : 1)) return;
+    if (have >= (pw.score >= 1.5 ? 4 : pw.score >= 1 ? 3 : pw.score >= 0.6 ? 2 : 1)) return;
     let kind;
     if (night) kind = W_HEDGE; else { const r = wr(0, 8); kind = r < 3 ? W_RAB : r < 6 ? W_BIRD : W_SQ; }
     let trx = 0, trz = 0;
