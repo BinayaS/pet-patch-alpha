@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title data-t="ui.page.title">Pet Patch</title>
-<link rel="preload" href="fonts/bramble.woff2?v=1.39.1-202612020446" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/bramble-small.woff2?v=1.39.1-202612020446" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/bramble.woff2?v=1.40.0-202612022200" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/bramble-small.woff2?v=1.40.0-202612022200" as="font" type="font/woff2" crossorigin>
 <style>
 /* loading screen (Binaya, 2026-11-30: "a loading screen while stuff is loading in the background"): plain HTML + CSS, on the
    first paint, over everything. The title menu's logo, a sprout that grows in 3 drawn frames (4 CSS px per art px, a hero
@@ -29,16 +29,16 @@ html.mq-land #bName{font-size:32px;line-height:36px}html.mq-land #bName span{dis
 #bTxt{font:16px/16px var(--f-small);color:var(--paper);text-shadow:2px 0 #000,-2px 0 #000,0 2px #000,0 -2px #000}
 /* THE PIXEL RULE (UI): one UI pixel = 2 CSS px. Icons draw at 2 CSS px per art pixel, our Bramble fonts (art/font) at 16px
    (one font pixel = 2 CSS px), borders and outlines in 2px steps. Bramble = mixed-case text, Bramble Small = caps labels. */
-@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.39.1-202612020446) format('woff2');font-display:block}
-@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.39.1-202612020446) format('woff2');font-display:block}
+@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.40.0-202612022200) format('woff2');font-display:block}
+@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.40.0-202612022200) format('woff2');font-display:block}
 /* UI look (v1.4): the farm's own palette and shape language (Hades: UI drawn in the world's art) as a Stardew-style
    hotbar. Cream paper, wood edges, a dark brown outline, leaf green = can afford / done, soft red = can't. */
-:root{--u:2px;--hb:110px;
+:root{--u:2px;--hb:78px;
   --ink:#3e2a1f;--line:#3e2a1f;--cream:#f3e9d2;--cream2:#e8d8b5;--cream3:#cdb88a;--wood:#8a5a3b;--wood2:#6b4129;--leaf:#6fae4a;--leaf2:#3f7a2c;
   --paper:#f3e9d2;--head:#6b4129;--warn:#8f3524;--good:#3f7a2c;--dim:#cdb88a;--hov:#faf2de;--sel:#fff9ea;--on:#e4f1cd;--gold:#e8b53a;--berry:#c8553d;--berry2:#8f3524;--dark:#3e2a1f;--soft:#6b4a33;--f-body:Bramble,monospace;--f-small:'Bramble Small',Bramble,monospace}
 :root.dark{--ink:#f1e6cc;--line:#0f0a12;--cream:#2a2133;--cream2:#372c44;--cream3:#1c1524;--wood:#6b4a33;--wood2:#3f2a1d;--soft:#c2b296;--paper:#f3e9d2;--head:#e6bf8c;--warn:#ff9a85;--good:#9be36d;--dim:#a99bb8;--hov:#463a56;--sel:#4b3d5e;--on:#2e4a2c;--dark:#0f0a12;--leaf2:#4f9a2c;color-scheme:dark}
 :root.dark #desk{background:linear-gradient(#08070b,#0d0b12 55%,#15111f)}
-:root.dark .tab,:root.dark .card,:root.dark .tbtn,:root.dark .sb,:root.dark #goal,:root.dark #fl{box-shadow:inset 0 -4px 0 var(--cream3),inset 0 2px 0 #fff2,0 0 0 2px var(--wood)}
+:root.dark .tab,:root.dark .card,:root.dark .tbtn,:root.dark .sb,:root.dark .qrow{box-shadow:inset 0 -4px 0 var(--cream3),inset 0 2px 0 #fff2,0 0 0 2px var(--wood)}
 :root.dark .panel,:root.dark .pf{box-shadow:inset 0 0 0 2px var(--cream2),0 0 0 2px var(--wood),0 0 0 4px var(--line),0 6px 0 4px #0006}
 *{box-sizing:border-box;min-width:0}
 /* UI size (Settings, main.js applyUI): the whole page is zoomed by --z, the 3D view is zoomed back so it stays full
@@ -59,10 +59,10 @@ img.px,canvas.px{image-rendering:pixelated;display:block;flex:none}
 /* every HUD piece is one panel: cream paper, a wood edge, a dark outline (2px steps) */
 .panel,.pf{background:var(--cream);color:var(--ink);box-shadow:inset 0 0 0 2px var(--cream2),0 0 0 2px var(--wood),0 0 0 4px var(--line),0 6px 0 4px #0003}
 /* every button: raised, lighter on hover, pressed in when held */
-.tab,.card,.tbtn,.sb,#goal,#fl{background:var(--cream2);box-shadow:inset 0 -4px 0 var(--cream3),inset 0 2px 0 #fff9,0 0 0 2px var(--wood);color:var(--ink)}
-.tab:hover,.card:hover,.tbtn:hover,.sb:hover,#goal:hover,#fl:hover{background:var(--hov)}
-.tab:active,.card:active,.tbtn:active,.sb:active,.xbtn:active,#fl:active{transform:translateY(2px)}
-.tab:active,.card:active,.tbtn:active,.sb:active,#fl:active{box-shadow:inset 0 2px 0 var(--cream3),0 0 0 2px var(--wood)}
+.tab,.card,.tbtn,.sb,.qrow{background:var(--cream2);box-shadow:inset 0 -4px 0 var(--cream3),inset 0 2px 0 #fff9,0 0 0 2px var(--wood);color:var(--ink)}
+.tab:hover,.card:hover,.tbtn:hover,.sb:hover,.qrow:hover{background:var(--hov)}
+.tab:active,.card:active,.tbtn:active,.sb:active,.xbtn:active,.qrow:active{transform:translateY(2px)}
+.tab:active,.card:active,.tbtn:active,.sb:active,.qrow:active{box-shadow:inset 0 2px 0 var(--cream3),0 0 0 2px var(--wood)}
 .tab:focus-visible,.card:focus-visible,.tbtn:focus-visible,.sb:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 
 
@@ -71,11 +71,12 @@ img.px,canvas.px{image-rendering:pixelated;display:block;flex:none}
   background:radial-gradient(ellipse at 50% 55%,#10091a55 0,#10091aaa 70%,#07040dee 100%)}
 html.titled #title{display:flex;animation:aFade .25s ease-out}
 html.titled #menu{z-index:6}
-html.titled #wallet,html.titled #bottom,html.titled #goal,html.titled #toolchip,html.titled #info,html.titled #ver,html.titled #clock,html.titled #help,html.titled #tut,html.titled #toast{visibility:hidden}
+html.titled #wallet,html.titled #bottom,html.titled #toolchip,html.titled #info,html.titled #ver,html.titled #clock,html.titled #help,html.titled #tut,html.titled #toast{visibility:hidden}
 /* the hide-UI key (main.js hideUI): everything on top of the world goes away */
-body.noui #ui,body.noui #menu,body.noui #menuBtn,body.noui #wallet,body.noui #goal,body.noui #clock,body.noui #ver,body.noui #toast,body.noui #tip,body.noui #toolchip,body.noui #info,body.noui #banner,body.noui #tut,body.noui #help,body.noui #bottom,body.noui #lvl,body.noui #saveic,body.noui #fl,body.noui #tasks,body.noui #ghLeave,body.noui #title,body.noui #wnew,body.noui #lmap,body.noui #tree,body.noui #arc,body.noui #utip,body.noui #bt,body.noui #guide,body.noui #rt,body.noui #rtchip{visibility:hidden!important}
+body.noui #ui,body.noui #menu,body.noui #menuBtn,body.noui #wallet,body.noui #clock,body.noui #ver,body.noui #toast,body.noui #tip,body.noui #toolchip,body.noui #info,body.noui #banner,body.noui #tut,body.noui #help,body.noui #bottom,body.noui #lvl,body.noui #saveic,body.noui #tasks,body.noui #ghLeave,body.noui #title,body.noui #wnew,body.noui #lmap,body.noui #tree,body.noui #arc,body.noui #utip,body.noui #bt,body.noui #guide,body.noui #rt,body.noui #rtchip{visibility:hidden!important}
 #title.out{opacity:0;transition:opacity .15s ease-out;pointer-events:none}
-html.titled:has(#menu.open) #tCard{visibility:hidden}
+html.titled:has(#menu.open) :is(#tCard,#tSign){visibility:hidden;opacity:0}
+#tCard,#tSign{transition:opacity .15s ease-out,visibility .15s}   /* the title card and the AI sign step away while Settings is open on the title screen */
 #tCard{display:flex;flex-direction:column;align-items:center;gap:12px;width:min(300px,100%)}
 #tName{margin:0 0 6px;font:64px/60px var(--f-body);color:var(--paper);text-align:center;text-transform:uppercase;letter-spacing:0;
   text-shadow:0 4px 0 var(--wood2),4px 0 var(--line),-4px 0 var(--line),0 -4px var(--line),4px 4px 0 var(--line),-4px 4px 0 var(--line),0 8px 0 var(--line),4px 8px 0 var(--line),-4px 8px 0 var(--line)}
@@ -133,7 +134,7 @@ html.mq-land #title{padding:8px}
 
 /* the "desktop" the farm sits on */
 #desk{position:fixed;inset:0;background:linear-gradient(#121117,#17151f 55%,#221d30)}
-#help{display:none;position:fixed;z-index:4;--ay:-8px;left:16px;top:112px;width:min(340px,calc(100% - 32px));padding:12px 16px 14px;max-height:calc(100% - 112px - var(--hb) - 16px);overflow:hidden}   /* under the coins plate, never over it (Binaya, 2026-12-01: "ui issues where things overlap") */
+#help{display:none;position:fixed;z-index:4;--ay:-8px;left:16px;top:var(--wb,112px);width:min(340px,calc(100% - 32px));padding:12px 16px 14px;max-height:calc(100% - var(--wb,112px) - var(--hb) - 16px);overflow:hidden}   /* under the coins plate, never over it (Binaya, 2026-12-01: "ui issues where things overlap") */
 #help h2{margin:0 0 6px;text-align:center;color:var(--warn);font:16px/16px var(--f-small)}
 #help p{margin:6px 0}
 #help .x{position:absolute;right:6px;top:6px}
@@ -142,7 +143,7 @@ html.mq-land #title{padding:8px}
 #help h2{padding:0 32px}
 /* WHAT'S NEW: a centred panel over everything (title menu and drawer too); the list scrolls with the game's own bar */
 #wnew{display:none;position:fixed;z-index:7;--ay:-8px;left:50%;top:112px;translate:-50% 0;width:min(420px,calc(100% - 32px));max-height:calc(100% - 112px - var(--hb) - 16px);flex-direction:column;padding:12px 16px 14px}
-html.mq-land #wnew{top:64px;max-height:calc(100% - 64px - var(--hb) - 16px)}
+html.mq-land #wnew,html.mq-narrow #wnew{top:var(--wb,64px);max-height:calc(100% - var(--wb,64px) - var(--hb) - 16px)}   /* under the coins and the quests (they span the top on a phone) */
 html:has(#wnew.on) #menu{visibility:hidden}   /* WHAT'S NEW sits between the HUD and the hotbar, and the Settings drawer it came from steps away until it closes */
 #wnew.on{display:flex}
 #wnew h2{margin:0 0 8px;padding:0 32px;text-align:center;color:var(--warn);font:16px/16px var(--f-small);flex:none}
@@ -156,30 +157,43 @@ html:has(#wnew.on) #menu{visibility:hidden}   /* WHAT'S NEW sits between the HUD
 .wnv li::before{content:'';position:absolute;left:2px;top:8px;width:8px;height:8px;background:var(--gold);box-shadow:0 0 0 2px var(--wood)}
 /* SKILL TREE: a full screen of its own (js/tree-ui.js). One pixel canvas drawn at a low art resolution and scaled by one whole number (nearest), so every pixel is
    square; the glow under it is smooth. The text sits in the UI around the canvas (a night-sky look, gold for what is learned). */
-#tree{display:none;position:fixed;z-index:8;inset:0;flex-direction:column;background:#0b0d24 radial-gradient(ellipse at 50% 45%,#1d2150 0,#0b0d24 70%);color:#f1e6cc;font:16px/16px var(--f-small)}
+#tree{display:none;position:fixed;z-index:8;inset:0;flex-direction:column;background:#160f22 radial-gradient(ellipse at 50% 48%,#2b203d 0,#191228 52%,#0e0a16 100%);color:var(--ink);font:16px/16px var(--f-small)}
 #tree.on{display:flex}
-#trHead{flex:none;display:flex;align-items:center;gap:16px;padding:10px 12px;background:#14173a;box-shadow:inset 0 -2px 0 #343968}
-#trHead h2{margin:0;flex:1;min-width:0;font:16px/24px var(--f-small);color:#ffd166;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#trPts{flex:none;padding:4px 8px;background:#0b0d24;box-shadow:inset 0 0 0 2px #e9b53a;color:#ffd166;white-space:nowrap}
+#trHead{flex:none;display:flex;align-items:center;gap:12px;padding:10px 14px;background:var(--cream);color:var(--ink);box-shadow:inset 0 -2px 0 var(--cream2),0 2px 0 var(--wood),0 4px 0 var(--line),0 6px 14px #0005;z-index:2}
+#trHead h2{margin:0;flex:1;min-width:0;font:16px/24px var(--f-small);color:var(--head);letter-spacing:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#trCount{flex:none;padding:4px 8px;background:var(--cream2);box-shadow:inset 0 2px 0 var(--cream3),0 0 0 2px var(--wood);color:var(--soft);font:14px/16px var(--f-small);white-space:nowrap}
+#trPts{flex:none;padding:4px 10px;background:var(--cream2);box-shadow:inset 0 2px 0 var(--cream3),0 0 0 2px var(--wood);color:var(--head);white-space:nowrap;transition:background .2s,box-shadow .2s,color .2s}
+#trPts.has{background:var(--gold);box-shadow:inset 0 -3px 0 #b88418,inset 0 2px 0 #fff7,0 0 0 2px var(--line);color:#2b1a10}
 #trHead .xbtn{flex:none}
-#trReset{flex:none;padding:4px 8px;background:#0b0d24;box-shadow:inset 0 0 0 2px #5d64a8;color:#bcd2ff;font:16px/16px var(--f-small);white-space:nowrap;cursor:pointer;transition:background .15s,color .15s}
-#trReset:hover:not(:disabled){background:#1d2150}#trReset:active:not(:disabled){transform:translateY(2px)}
-#trReset:disabled{opacity:.4;cursor:default}
-#trReset.sure{background:var(--berry);color:#fff;box-shadow:inset 0 0 0 2px #fff5}
+#trReset{flex:none;padding:6px 10px;background:var(--cream2);box-shadow:inset 0 -4px 0 var(--cream3),inset 0 2px 0 #fff9,0 0 0 2px var(--wood);color:var(--ink);font:16px/16px var(--f-small);white-space:nowrap;cursor:pointer}
+#trReset:hover:not(:disabled){background:var(--hov)}#trReset:active:not(:disabled){transform:translateY(2px);box-shadow:inset 0 2px 0 var(--cream3),0 0 0 2px var(--wood)}
+#trReset:disabled{opacity:.42;cursor:default}
+#trReset.sure{background:var(--berry);color:#fff;box-shadow:inset 0 -4px 0 var(--berry2),inset 0 2px 0 #fff5,0 0 0 2px var(--line)}
 #tree.on #trWrap{animation:trIn .22s cubic-bezier(.2,.8,.2,1)}
 @keyframes trIn{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
 #trView{flex:1 1 auto;min-height:0;position:relative;overflow:hidden;touch-action:none;user-select:none;cursor:grab}
+#trView:active{cursor:grabbing}
 #trWrap{position:absolute;left:0;top:0}
 #trWrap canvas{position:absolute;left:0;top:0;image-rendering:pixelated}
-/* the node tooltip (hover): dark card, 2px rim, the title gold, the state in the colour of the node's state */
-#trTip{position:absolute;left:0;top:0;display:none;flex-direction:column;gap:2px;max-width:260px;padding:6px 8px;background:#14173a;box-shadow:0 0 0 2px #5d64a8;pointer-events:none;z-index:2}
-#trTip.on{display:flex}#trTip b{color:#ffd166;font:16px/20px var(--f-small);font-weight:normal}#trTip span{color:#f1e6cc;font:16px/20px var(--f-body)}
+#trZoom{position:absolute;right:14px;bottom:14px;z-index:2;display:flex;align-items:center;gap:6px;padding:6px;background:var(--cream);box-shadow:inset 0 0 0 2px var(--cream2),0 0 0 2px var(--wood),0 0 0 4px var(--line),0 4px 0 4px #0004}
+#trZoom button{min-width:28px;height:28px;padding:0 6px;border:0;background:var(--cream2);box-shadow:inset 0 -3px 0 var(--cream3),inset 0 2px 0 #fff9,0 0 0 2px var(--wood);color:var(--ink);font:14px/14px var(--f-small);cursor:pointer}
+#trZoom button:hover{background:var(--hov)}#trZoom button:active{transform:translateY(2px);box-shadow:inset 0 2px 0 var(--cream3),0 0 0 2px var(--wood)}
+#trZLbl{min-width:44px;text-align:center;color:var(--head);font:13px/14px var(--f-small)}
+/* the node tooltip (hover): warm parchment card with wood frame and sector ribbon stripe */
+#trTip{position:absolute;left:0;top:0;display:none;flex-direction:column;gap:4px;max-width:280px;padding:8px 10px;background:var(--cream);color:var(--ink);box-shadow:inset 0 0 0 2px var(--cream2),0 0 0 2px var(--wood),0 0 0 4px var(--line),0 6px 0 4px #0005;border-top:4px solid var(--tip-col,var(--wood));pointer-events:none;z-index:3}
+#trTip.on{display:flex}#trTip b{color:var(--head);font:15px/18px var(--f-small);font-weight:normal;letter-spacing:.5px}#trTip span{color:var(--ink);font:15px/19px var(--f-body)}
 html.mq-narrow #trTip{display:none!important}   /* phones: the bar under the tree already shows the node, so no floating tip covers the nodes */
-#trTip[data-st=learned]{box-shadow:0 0 0 2px #a8741a}#trTip[data-st=ready]{box-shadow:0 0 0 2px #bcd2ff}
-#trInfo{flex:none;display:flex;align-items:center;gap:16px;padding:10px 12px;background:#14173a;box-shadow:inset 0 2px 0 #343968;min-height:84px}
-#trText{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
-#trTitle{color:#ffd166;font:16px/20px var(--f-small)}#trFx{font:16px/20px var(--f-body);color:#f1e6cc}
-#trInfo .tbtn{flex:none;width:auto;margin:0;min-width:96px;justify-content:center;min-height:44px;color:var(--ink)}
+#trTip[data-st=learned]{box-shadow:inset 0 0 0 2px var(--cream2),0 0 0 2px var(--gold),0 0 0 4px var(--line),0 6px 0 4px #0005}#trTip[data-st=ready]{box-shadow:inset 0 0 0 2px var(--cream2),0 0 0 2px var(--leaf),0 0 0 4px var(--line),0 6px 0 4px #0005}
+#trInfo{flex:none;display:flex;align-items:center;gap:16px;padding:10px 14px;background:var(--cream);color:var(--ink);box-shadow:inset 0 2px 0 var(--cream2),0 -2px 0 var(--wood),0 -4px 0 var(--line),0 -6px 14px #0005;min-height:80px;z-index:2}
+#trText{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+#trRow{display:flex;align-items:center;gap:8px;min-width:0}
+#trTag{flex:none;padding:2px 6px;background:var(--cream2);box-shadow:inset 0 0 0 2px var(--wood);color:var(--head);font:12px/14px var(--f-small);letter-spacing:.5px}
+#trTag[hidden]{display:none}
+#trTitle{color:var(--head);font:16px/20px var(--f-small);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#trFx{font:16px/20px var(--f-body);color:var(--ink)}
+#trInfo .tbtn{flex:none;width:auto;margin:0;min-width:116px;justify-content:center;min-height:44px;color:var(--ink)}
+#trInfo .tbtn:not(:disabled){background:var(--leaf);color:#fff;text-shadow:0 2px 0 var(--leaf2);box-shadow:inset 0 -4px 0 var(--leaf2),inset 0 2px 0 #fff5,0 0 0 2px var(--line)}
+#trInfo .tbtn:not(:disabled):hover{filter:brightness(1.06)}
 /* LAND MAP: a centred panel with one pixel canvas of chunks (js/landmap.js). One canvas pixel = one UI pixel (2 CSS px), drawn crisp;
    a farm bigger than the box scrolls (styled bar) and drags */
 #lmap{display:none;position:fixed;z-index:7;--ay:-8px;left:50%;top:50%;translate:-50% -50%;width:min(560px,calc(100% - 32px));max-height:calc(100% - 32px);flex-direction:column;padding:12px 16px 14px}
@@ -203,28 +217,33 @@ html.titled #saveic{visibility:hidden}
 /* phones: no long-press callouts, text selection, pinch zoom or double-tap zoom on the game UI (pan-x pan-y lets panels scroll but never zoom the page) */
 body{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 html,body,button,#menu,#info,#help,#bottom,#lvl{touch-action:pan-x pan-y}
-#toolchip.on{display:flex}#banner.on{display:flex}#goal.on{display:flex}#tip.on{display:block}#toast.on{display:block}#tut.on{display:block}#help.on{display:flex;flex-direction:column}#info.on{display:flex}#lvl.on{display:flex;flex-direction:column}
+#toolchip.on{display:flex}#banner.on{display:flex}#tip.on{display:block}#toast.on{display:block}#tut.on{display:block}#help.on{display:flex;flex-direction:column}#info.on{display:flex}#lvl.on{display:flex;flex-direction:column}
 
 /* top-left status plate: coins, pet food (once pets are open), the skill you last gained XP in (icon, level, bar) and what it opens next */
 #wallet{position:absolute;left:14px;top:14px;z-index:3;padding:6px 8px;display:flex;flex-direction:column;gap:6px;min-width:210px;font:16px/16px var(--f-small)}
 #wallet .wrow{display:flex;align-items:center;gap:14px;padding:0 2px}
 #wallet .wrow>span{display:flex;align-items:center;gap:6px}
 #wallet .wrow>span:empty{display:none}
-#fl{display:flex;align-items:center;gap:8px;padding:4px 8px 6px;text-align:left;width:100%}
-#fl .fb{flex:1;display:flex;flex-direction:column;gap:6px}   /* 32px of text and bar: the 20px unlock icons beside it then centre on whole UI pixels */
-#fl .ft{display:flex;justify-content:space-between;gap:16px;white-space:nowrap}   /* 16px: the two texts use two fonts and must not run together */
-#fl .ft .rw{min-width:0;overflow:hidden;display:flex;justify-content:flex-end;gap:8px}
-#fl .ft .on1{min-width:0;overflow:hidden;text-overflow:ellipsis}
-#fl .ft .at{flex:none}
-#fl .ft>span:first-child{flex:none;display:flex;align-items:center;gap:6px}   /* the skill's icon, then "FARMING LV 12" */
-#fl .gbar i{transition:width .3s cubic-bezier(.2,.8,.2,1)}   /* the bar glides when XP comes in and when another skill takes the plate */
-#fl .ft .mo{font-style:normal}
-html.mq-narrow #fl .ft .mo,html.mq-land #fl .ft .mo{display:none}
 /* a stat list: icon and label at the left, the number at the right */
 .stl{display:grid;grid-template-columns:1fr auto;gap:4px 8px;align-items:center;background:var(--cream);padding:4px 8px;margin:4px 0 6px;font:16px/16px var(--f-small);box-shadow:inset 0 0 0 2px var(--cream3)}
 .stl>span{display:flex;align-items:center;gap:6px}.stl>b{font-weight:400;text-align:right}
 html.mq-narrow .sumb,html.mq-land .sumb{display:none}
-#fl .nx{display:flex;gap:4px;align-items:center}
+/* the quest list (Binaya, 2026-12-02: "a quest list that guides the player on what they can work on at their current moment ... like a goal sheet"):
+   the next open goals from goals.js, each a row with a box, the goal and its reward; a count goal shows its count and a bar */
+#quests{display:none;flex-direction:column;gap:6px}#quests.on{display:flex}
+#quests .qh{display:flex;align-items:center;gap:6px;padding:0 2px;background:none;border:0;box-shadow:none;color:var(--head);font:16px/16px var(--f-small);text-align:left;cursor:pointer}
+#quests .qh .rw{margin-left:auto;padding-left:8px;color:var(--soft)}
+#quests .ql{display:flex;flex-direction:column;gap:8px}
+.qrow{display:grid;grid-template-columns:20px 1fr auto;column-gap:8px;row-gap:4px;align-items:center;padding:6px 8px 8px;text-align:left;font:16px/16px var(--f-small);white-space:nowrap;width:100%}
+.qrow .qb{width:20px;height:20px;box-sizing:border-box;background:var(--cream);box-shadow:inset 0 0 0 2px var(--wood2);display:grid;place-items:center}
+.qrow .qt{min-width:0}
+.qrow .rw{display:flex;align-items:center;gap:4px;color:var(--soft)}
+.qrow .qp{grid-column:2/4;display:flex;align-items:center;gap:8px}.qrow .qp .gbar{flex:1}.qrow .qp b{font-weight:400;color:var(--soft);min-width:48px;text-align:right}
+.qrow.got .qb{box-shadow:inset 0 0 0 2px var(--leaf2)}.qrow.got .qt{color:var(--soft)}
+.qrow.q-in{animation:qIn .25s cubic-bezier(.2,.8,.3,1)}@keyframes qIn{from{opacity:0;translate:-12px 0}}
+.qrow.got .qb{animation:qTick .25s cubic-bezier(.3,1.6,.5,1)}@keyframes qTick{from{scale:.4}}   /* juice: ends at scale 1 */
+.qrow.q-out{animation:qOut .3s ease-in .45s forwards;pointer-events:none}@keyframes qOut{to{opacity:0;translate:-12px 0}}
+@media (prefers-reduced-motion:reduce){.qrow.q-in,.qrow.got .qb{animation:none}.qrow.q-out{animation:aFadeOut .15s forwards}}
 .gbar{height:10px;box-sizing:border-box;background:var(--cream3);border:2px solid var(--wood2)}   /* the fill sits inside the outline, so the outline always shows (Binaya, 2026-11-29) */
 .gbar i{display:block;height:100%;background:var(--leaf);box-shadow:inset 0 2px 0 #fff4;transition:width .3s cubic-bezier(.2,.8,.2,1)}   /* every bar glides between refreshes */
 .gbar.red i{background:var(--berry)}
@@ -256,34 +275,55 @@ html.mq-land #toolchip{bottom:calc(var(--hb) + 10px)}
 .tab.held::after{content:'';position:absolute;left:-4px;top:-4px;width:10px;height:10px;background:var(--gold);box-shadow:0 0 0 2px var(--line)}
 .xbtn{width:24px;height:24px;background:var(--berry);color:#fff;font:16px/24px var(--f-small);text-align:center;box-shadow:inset 0 -4px 0 var(--berry2),inset 0 2px 0 #fff5,0 0 0 2px var(--line);flex:none}
 .xbtn:hover{background:#dd6a50}
-
 /* the hotbar: one big button for each open tab, a small gear for settings */
 #bottom{position:absolute;left:50%;bottom:12px;z-index:2;max-width:calc(100% - 16px);padding:6px;display:flex;gap:8px;overflow-x:auto;overflow-y:hidden}
 #tabs{display:flex;flex-direction:column;align-items:center;gap:10px}   /* the rows keep a clear gap (Binaya, 2026-11-30: "There needs to be a gap between the rows"); each tab's 2 px outline sits in it */
-.hrow{display:flex;gap:6px;justify-content:center;align-items:center}
+.hrow{display:flex;gap:8px;justify-content:center;align-items:center}
 .hrow:not(:has(.tab:not([hidden]))){display:none}
 .tab{position:relative;flex:none;min-width:72px;height:56px;padding:0 8px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font:16px/16px var(--f-small);white-space:nowrap}
 .tab[hidden]{display:none}
 .tab .ti{display:grid;place-items:center;height:36px}
-
 .tab.gear{min-width:48px;width:48px;align-self:center;height:48px}
 .tab.on{background:var(--cream);box-shadow:inset 0 -4px 0 var(--leaf),inset 0 2px 0 #fff9,0 0 0 2px var(--line),0 0 0 4px var(--gold)}
 /* Minimal bottom bar (Binaya, 2026-11-27: "make this UI more minimal"): no frame round the buttons, square icon buttons;
    the name shows in a small tag above a button on hover, a new thing is a small red dot (phones keep their own sizes below) */
-#bottom.panel{background:none;box-shadow:none;padding:4px;gap:6px}
+#bottom.panel{background:none;box-shadow:none;padding:4px;gap:8px}
 html:not(.mq-narrow):not(.mq-land) #bottom{overflow:visible}
 html:not(.mq-narrow):not(.mq-land) .tab{min-width:0;width:48px;height:48px;padding:0}
-html:not(.mq-narrow):not(.mq-land) .hrow.sm .tab,html:not(.mq-narrow):not(.mq-land) .hrow.sm .tab.gear{width:40px;height:40px}
-html:not(.mq-narrow):not(.mq-land) .hrow{gap:8px}
 .tab .tl{pointer-events:none}
 html:not(.mq-narrow):not(.mq-land) .tab .tl{position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);padding:2px 6px 4px;background:var(--cream);box-shadow:0 0 0 2px var(--wood),0 0 0 4px var(--line);display:none}
 .tab .new{font-size:0;line-height:0;width:10px;height:10px;padding:0;right:-4px;top:-4px}
-.hrow.sm .tab .new{top:0}   /* the bottom row's NEW mark stays clear of the row above */
+/* MORE: a pop-up of the other buttons hangs above the MORE button (right edges line up; main.js keeps it on screen). It rises and fades in
+   and out (showUI); its buttons are the same game buttons, with the label always shown. A NEW mark sits in the 8 px gap, never on a neighbour. */
+.morewrap{position:relative;display:flex}
+#more{display:none;position:absolute;right:0;bottom:calc(100% + 14px);z-index:3;padding:10px;grid-template-columns:repeat(3,auto);gap:12px 10px;--ay:8px}
+#more.on{display:grid}
+#more .tab{min-width:96px;width:auto;height:56px;padding:0 8px;flex-direction:column;gap:2px}
+#more .tab .ti{height:36px}
+#more .tab .tl{position:static;transform:none;display:block;padding:0;background:none;box-shadow:none}
 .new{position:absolute;right:-4px;top:-8px;z-index:1;font:16px/16px var(--f-small);font-style:normal;color:#fff;background:var(--berry);padding:0 4px 2px;box-shadow:0 0 0 2px var(--line);pointer-events:none}
 .new[hidden]{display:none}
 
+/* movable and resizable panels (layout.js, desktop with a mouse only): the corner grip is five whole UI pixels, the header shows a grab hand, a reset glides */
+#grips{position:fixed;left:0;top:0;width:0;height:0;z-index:4;pointer-events:none}
+.grip{display:none;position:fixed;width:20px;height:20px;cursor:nwse-resize;touch-action:none;pointer-events:auto;color:var(--soft);--ax:0;--ay:0}
+html.lay .edge.on{display:block}
+html.lay .grip.on{display:block;animation:aIn .2s cubic-bezier(.2,.8,.3,1)}
+.grip::before{content:'';position:absolute;right:4px;bottom:4px;width:2px;height:2px;background:currentColor;box-shadow:-4px 0 currentColor,0 -4px currentColor,-8px 0 currentColor,-4px -4px currentColor,0 -8px currentColor}
+.grip:hover{color:var(--ink)}
+.edge{display:none;position:fixed;touch-action:none;pointer-events:auto}
+.edge.ns{cursor:ns-resize}.edge.ew{cursor:ew-resize}.edge.nwse{cursor:nwse-resize}.edge.nesw{cursor:nesw-resize}
+html.lay-drag,html.lay-drag *{cursor:grabbing!important}
+html.lay-size,html.lay-size *{cursor:nwse-resize!important}
+html.lay-size[data-lay="ns"],html.lay-size[data-lay="ns"] *{cursor:ns-resize!important}
+html.lay-size[data-lay="ew"],html.lay-size[data-lay="ew"] *{cursor:ew-resize!important}
+html.lay-size[data-lay="nesw"],html.lay-size[data-lay="nesw"] *{cursor:nesw-resize!important}
+html.lay-drag,html.lay-size{-webkit-user-select:none;user-select:none}
+.lay-glide{transition:left .2s cubic-bezier(.2,.8,.3,1),top .2s cubic-bezier(.2,.8,.3,1),width .2s cubic-bezier(.2,.8,.3,1),height .2s cubic-bezier(.2,.8,.3,1)}
+.sb:disabled{opacity:.5;cursor:default;pointer-events:none}
+@media (prefers-reduced-motion:reduce){.lay-glide{transition:none}html.lay .grip.on{animation-duration:1ms}}
 /* the drawer above the hotbar: cards on the left, the selected card's details on the right */
-#menu{--mw:min(1040px,calc(var(--W) - 20px));position:absolute;left:calc((var(--W) - var(--mw)) / 2);right:auto;margin:0;bottom:calc(var(--hb) + 16px);width:var(--mw);height:auto;min-height:200px;max-height:max(220px,min(round(down,calc(var(--H) * .32),2px),300px));
+#menu{--mw:min(1040px,calc(var(--W) - 20px));position:absolute;left:calc((var(--W) - var(--mw)) / 2);right:auto;margin:0;bottom:calc(var(--hb) + 16px);width:var(--mw);height:auto;min-height:200px;max-height:max(220px,min(round(down,calc(var(--H) * .36),2px),420px));   /* grows with the screen (Binaya, 2026-12-02: "make the UI responsive and dynamic") */
   display:none;grid-template-columns:minmax(0,1fr) 290px;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden;z-index:2}
 #menu.open{display:grid}
 /* the Pets sheet: a wider drawer (and a slimmer info column) so every column shows; phones keep their own layout below */
@@ -307,41 +347,8 @@ html.mq-narrow:has(#menu.open) #info,html.mq-land:has(#menu.open) #info{display:
 #menu[data-tab="settings"]{grid-template-columns:minmax(0,1fr)}
 #detail .dbody{flex:1 1 auto;min-height:0;overflow-y:auto;padding:0 10px 12px}
 #menu[data-tab="settings"] #detail{display:none}
-/* Ledger: a pixel table. The header buttons sort (a pixel arrow shows the direction); rows are patched in place; the grid scrolls with the game's own scrollbar */
-#menu[data-tab="ledger"]{grid-template-columns:minmax(0,1fr)}
-#menu[data-tab="ledger"] #detail{display:none}
-.lg{grid-column:1/-1;display:flex;flex-direction:column;gap:6px;min-width:0}
-.lg-pages{display:flex;gap:8px;margin-bottom:2px}
-.lg-pages .sb{padding:6px 12px;font:16px/16px var(--f-small)}
-.lg-pages .sb.on{background:var(--on);box-shadow:inset 0 -4px 0 var(--leaf),0 0 0 2px var(--leaf2)}
-.lg-body{display:flex;flex-direction:column;gap:4px;min-width:0}
-.lg-row{display:grid;gap:6px;align-items:center;box-sizing:border-box;width:100%;min-width:0;min-height:34px;padding:4px 8px;background:var(--cream);color:var(--ink);text-align:left;font:16px/16px var(--f-small);box-shadow:inset 0 0 0 2px var(--cream3)}
-.lg-fields .lg-row{grid-template-columns:minmax(0,1.7fr) minmax(0,1.3fr) minmax(0,.9fr) minmax(0,.7fr) minmax(0,.7fr) minmax(0,.8fr) minmax(0,.9fr)}
-.lg-fields.lg-soil .lg-row{grid-template-columns:minmax(0,1.6fr) minmax(0,1.2fr) minmax(0,.9fr) minmax(0,.7fr) minmax(0,.7fr) minmax(0,.8fr) minmax(0,.9fr) minmax(0,.7fr)}
 .sb.dim{opacity:.55}
 .soilb{display:flex;width:100%;justify-content:space-between;align-items:center;gap:8px;padding:6px 10px;margin-top:6px;font:16px/16px var(--f-small)}.soilb span{display:flex;align-items:center;gap:4px}
-.lg-almanac .lg-row{grid-template-columns:minmax(0,1.7fr) minmax(0,.8fr) minmax(0,1.3fr) minmax(0,.7fr) minmax(0,1.1fr)}
-button.lg-row:hover{background:var(--hov)}
-button.lg-row:active{background:var(--cream2)}
-.lg-row>span{display:flex;align-items:center;gap:4px;min-width:0;overflow:hidden;white-space:nowrap}
-.lg-row b{font-weight:400;overflow:hidden;text-overflow:ellipsis}
-.lg-row .dim{color:var(--dim)}
-.lg-row .yes{color:var(--good)}
-.lg-head{position:sticky;top:0;z-index:1;background:var(--wood);color:var(--paper);box-shadow:inset 0 -2px 0 var(--wood2),0 0 0 2px var(--wood2)}
-.lg-head button{display:flex;align-items:center;gap:4px;padding:0;background:none;box-shadow:none;color:inherit;font:16px/16px var(--f-small);white-space:nowrap}
-.lg-head button:hover,.lg-head button.on{color:var(--gold)}
-.lg-head .ar{display:none;flex:none;width:10px;height:6px;background:var(--gold)}
-.lg-head .ar.up{display:block;-webkit-mask:var(--arU) 0 0/100% 100% no-repeat;mask:var(--arU) 0 0/100% 100% no-repeat}
-.lg-head .ar.dn{display:block;-webkit-mask:var(--arD) 0 0/100% 100% no-repeat;mask:var(--arD) 0 0/100% 100% no-repeat}
-.lg .gem{flex:none;display:inline-block;width:10px;height:10px;background:var(--gc);box-shadow:0 0 0 2px var(--line),inset -2px -2px 0 #0003,inset 2px 2px 0 #fff6}
-.lg .slot{flex:none;display:inline-block;width:14px;height:14px;box-shadow:inset 0 0 0 2px var(--cream3)}
-.lg .l-short{display:none}
-.lg-pages .sb{flex:0 0 auto}
-html.mq-narrow #menu[data-tab="ledger"]{grid-template-rows:auto minmax(0,1fr)}
-/* Ledger page ARCADE: one row per cabinet */
-.lg-arcade .lg-row{grid-template-columns:minmax(0,1.5fr) minmax(0,.6fr) minmax(0,.6fr) minmax(0,.7fr) minmax(0,1.7fr)}
-html.mq-narrow .lg-arcade .lg-row{grid-template-columns:minmax(0,1.5fr) minmax(0,.6fr) minmax(0,.6fr) minmax(0,.8fr)}
-html.mq-narrow .lg-arcade .c-bonus{display:none}
 /* Arcade cabinet: the screen is drawn at k whole device px per art pixel (js/arcade-ui.js picks the largest k that fits); the frame, bars and buttons are UI (--u = one UI pixel, fonts at 8 x --u = 16px); the panes inside the screen use --su (1 font pixel = 1 art pixel). Floors draw on the canvas, every other screen is DOM in .arc-pane. */
 #arc{display:none;position:fixed;inset:0;z-index:20;align-items:center;justify-content:center;background:#141317d9;touch-action:pan-x pan-y;-webkit-user-select:none;user-select:none}
 #arc{--u:2px;--su:4px}   /* --u: one UI pixel (the chrome); --su: one art pixel of the screen (js/arcade-ui.js layout(): k device px, or the UI pixel when k < 2). Panes inside the screen use --su as their --u. */
@@ -442,40 +449,6 @@ html.mq-land .arc-pad{margin-top:0;align-self:end}
 .arc-b:disabled{opacity:.5;cursor:default;transform:none}
 .arc-b:focus-visible{outline:calc(var(--u)*1) solid var(--gold);outline-offset:calc(var(--u)*1)}
 html.mq-narrow .arc-b,html.mq-land .arc-b{min-height:max(calc(var(--u)*16),44px)}
-/* phones: its own compact Ledger. Each row has two lines (the crop and its coins, then the details); the header becomes a row of SORT chips. */
-html.mq-narrow .lg-pages{flex-wrap:wrap;gap:6px}
-html.mq-narrow .lg-pages .sb{min-height:44px;display:flex;align-items:center;justify-content:center}
-html.mq-narrow .lg-pages .sb[data-lpage]{flex:1 1 0}
-html.mq-narrow .lg-pages .sb[data-lsoil]{flex:1 0 100%}
-html.mq-narrow .lg-head{display:flex;flex-wrap:wrap;align-items:center;gap:2px 4px;padding:4px 6px;top:-2px}
-html.mq-narrow .lg-head::before{content:'SORT';color:var(--dim);padding-right:4px}
-html.mq-narrow .lg-head>span{flex:none;overflow:visible}
-html.mq-narrow .lg-head button{position:relative;min-height:32px;padding:0 6px;box-shadow:inset 0 0 0 2px var(--wood2)}
-html.mq-narrow .lg-head button.on{box-shadow:inset 0 0 0 2px var(--gold)}
-html.mq-narrow .lg-head button::before{content:'';position:absolute;inset:-6px -2px}   /* the touch area reaches 44 px */
-html.mq-narrow .lg-head .c-water,html.mq-narrow .lg-head .c-time{display:none}
-html.mq-narrow .lg-fields .lg-row:not(.lg-head),html.mq-narrow .lg-almanac .lg-row:not(.lg-head){padding:6px 8px;gap:4px 6px;min-height:0;align-items:center}
-html.mq-narrow .lg-fields .lg-row:not(.lg-head){grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,.7fr) minmax(0,.95fr)}
-html.mq-narrow .lg-almanac .lg-row:not(.lg-head){grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) minmax(0,1fr)}
-html.mq-narrow .lg-fields .c-water,html.mq-narrow .lg-fields .c-time{display:none}
-html.mq-narrow .lg-fields .c-crop{grid-column:1/4;grid-row:1}
-html.mq-narrow .lg-fields .c-value{grid-column:4;grid-row:1;justify-content:flex-end}
-html.mq-narrow .lg-fields .c-grade{grid-column:1;grid-row:2}
-html.mq-narrow .lg-fields .c-mut{grid-column:2;grid-row:2}
-html.mq-narrow .lg-fields .c-grow{grid-column:3;grid-row:2}
-html.mq-narrow .lg-fields .c-soil{grid-column:4;grid-row:2;justify-content:flex-end}
-.lg .sl-l{display:none;font-style:normal;color:var(--soft)}
-html.mq-narrow .lg .sl-l{display:inline}
-html.mq-narrow .lg-almanac .c-crop{grid-column:1/3;grid-row:1}
-html.mq-narrow .lg-almanac .c-vpm{grid-column:3;grid-row:1;justify-content:flex-end}
-html.mq-narrow .lg-almanac .c-n{grid-column:1;grid-row:2}
-html.mq-narrow .lg-almanac .c-grade{grid-column:2;grid-row:2}
-html.mq-narrow .lg-almanac .c-mut{grid-column:3;grid-row:2}
-html.mq-narrow .lg-almanac .lg-row:not(.lg-head) .c-n::before{content:'PICKED ';color:var(--soft)}
-html.mq-narrow .lg-almanac .lg-row:not(.lg-head) .c-mut::before{content:'MUT ';color:var(--soft)}
-html.mq-narrow .lg-almanac .lg-row:not(.lg-head) .c-vpm::after{content:'/MIN';color:var(--soft)}
-html.mq-narrow .lg-fields .c-grade:not(:has(.dim)) .gn,html.mq-narrow .lg-almanac .c-grade .gn{display:inline}
-html.mq-narrow .lg-row:not(.lg-head) .c-grow,html.mq-narrow .lg-row:not(.lg-head) .c-mut,html.mq-narrow .lg-row:not(.lg-head) .c-grade,html.mq-narrow .lg-row:not(.lg-head) .c-n{color:var(--ink)}
 
 /* cards: a readable icon, the name, the price or state */
 .card{position:relative;display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 2px 6px;min-height:104px;text-align:center;font:16px/16px var(--f-small)}
@@ -544,12 +517,14 @@ html.mq-narrow .kr .kb{width:96px}
 .vtrack i{position:absolute;left:0;top:6px;height:10px;background:var(--leaf);box-shadow:inset 0 2px 0 #fff4}
 .vtrack u{position:absolute;top:2px;width:12px;height:20px;margin-left:-6px;background:var(--wood);text-decoration:none;box-shadow:inset 0 2px 0 #fff4,0 0 0 2px var(--line)}
 .vtrack:hover u{background:#a06c47}
+.vtrack s{position:absolute;top:2px;width:2px;height:4px;margin-left:-1px;background:var(--wood2);pointer-events:none}   /* UI SIZE: a tick at every crisp size (one UI pixel = whole device px) */
+.vol.vw>b{width:120px;white-space:nowrap}.vol>b.vb2 small{font:16px/16px var(--f-small);color:var(--good);margin-right:6px}
 .vol>b{width:44px;text-align:right;font-weight:400;flex:none}
 
 /* the sell-pet-food strip under the cards (Storage, Pets) */
 
 /* detail text blocks (the selected card, or a building / pet clicked in the world) */
-#info{position:absolute;left:14px;bottom:calc(var(--hb) + 16px);width:270px;max-height:round(down,calc(var(--H) * .6),2px);overflow:hidden;padding:0;display:none;z-index:3;--ax:-12px;--ay:0}
+#info{position:absolute;left:14px;bottom:calc(var(--hb) + 16px);width:270px;max-height:round(down,min(calc(var(--H) * .6),calc(var(--H) - var(--hb) - 16px - var(--wb,0px))),2px);overflow:hidden;padding:0;display:none;z-index:3;--ax:-12px;--ay:0}
 #info.on{flex-direction:column}   /* the text scrolls in .ibody; the building's buttons (.acts) sit below it, never over it */
 #info .ibody{position:relative;flex:1 1 auto;min-height:0;overflow-y:auto;padding:10px 10px 8px}   /* position: the X and the Guide book scroll with the text, so they never sit over it */
 #info .ix{position:absolute;right:6px;top:6px;z-index:2}
@@ -592,7 +567,7 @@ html.mq-narrow #tasks .xbtn::before{inset:-10px -6px -10px -10px}
 /* Card drawers (Plant, Storage, Skills, Pets, Build): short cards, the icon beside the name and price, 4 to a row; a bar
    (planted share, skill XP, pet mood) is a thin strip along the card's bottom, so a row is about 59px tall, not 110-136
    (Binaya, 2026-11-27: "smaller vertical wise"; "All the menus for like storage, skills, journal, etc. take up too much space vertically") */
-#menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) #grid{--gmin:172px;grid-template-columns:repeat(auto-fill,minmax(var(--gmin),1fr));gap:8px 6px}   /* 172px: 4 to a row in the 1040px drawer, and a 12-letter name fits beside the icon */
+#menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) #grid{--gmin:172px;grid-template-columns:repeat(auto-fill,minmax(var(--gmin),1fr));gap:8px}   /* 172px: 4 to a row in the 1040px drawer, and a 12-letter name fits beside the icon */
 #menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) .card:not(.goalrow){display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:auto auto;column-gap:6px;row-gap:4px;align-content:start;align-items:center;justify-items:start;text-align:left;min-height:0;padding:6px 6px 12px}   /* align-content:start, and .sub is at least 20px: centring leftover space or an icon beside a 21px block gave half UI pixels */
 #menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) .card:not(.goalrow) .ic{grid-row:1/3;width:auto;height:auto;min-width:32px;min-height:32px;padding:2px}   /* 32px for 8x8 art, 40px for 16x16 (buildings) */
 #menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) .card:not(.goalrow) :is(.nm,.sub){grid-column:2;max-height:none;white-space:nowrap}
@@ -604,14 +579,14 @@ html.mq-narrow #tasks .xbtn::before{inset:-10px -6px -10px -10px}
    missed): it takes the cards' height and scrolls; on phones it sits under the cards at one fixed height */
 /* a picked pet's work list needs rows, so the Pets drawer is a little taller, at one fixed height: a height that changed when a pet was picked
    shrank the drawer between the press and the release on another card, and the click was lost */
-html:not(.mq-narrow):not(.mq-land) #menu[data-tab="pets"]{height:max(250px,min(round(down,calc(var(--H) * .36),2px),320px));max-height:none}
+html:not(.mq-narrow):not(.mq-land) #menu[data-tab="pets"]{height:max(250px,min(round(down,calc(var(--H) * .4),2px),460px));max-height:none}
 html:not(.mq-narrow) #menu #detail{contain:size}
 html.mq-narrow #menu[data-tab="crops"] #detail{height:130px}
 #menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) .card:not(.goalrow) .sub>span{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px;white-space:nowrap}   /* a cost of several parts (coins and planks) wraps part by part */
 #menu:is([data-tab="crops"],[data-tab="storage"],[data-tab="skills"],[data-tab="pets"],[data-tab="farm"],[data-tab="log"]) .card:not(.goalrow) .sub .cp+.cp{margin-left:0}
 /* Skills tab (Binaya, 2026-11-28): a grid of icon tiles, the icon at hero size (2 UI px per art px) and "level/top" under it, no name; a locked skill is grey
    with its skill level. The numbers and the thin XP bar are patched in place (main.js syncSkills). The pane on the right lists what each level opens. */
-#menu[data-tab="skills"] #grid{--gmin:104px;gap:8px 6px}
+#menu[data-tab="skills"] #grid{--gmin:104px;gap:8px}
 #menu[data-tab="skills"] .card.skt:not(.goalrow){display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:4px;text-align:center;padding:8px 4px 14px}
 #menu[data-tab="skills"] .card.skt:not(.goalrow) .ic{width:48px;height:48px;min-width:0;min-height:0;padding:0}
 #menu[data-tab="skills"] .card.skt:not(.goalrow) .nm{display:none}
@@ -724,7 +699,7 @@ html.mq-land .dtabs{top:-8px;margin:-8px -8px 0;padding:8px 8px 6px}
 html.mq-narrow .cfil .sb{min-height:32px}
 .card .tr{color:var(--head);white-space:normal}   /* a plant's trait word / where it grows, in Bramble Small */
 .card .ic .qm{position:absolute;inset:0;display:grid;place-items:center;font:normal 16px/16px var(--f-body);color:var(--paper);text-shadow:2px 2px 0 #0008;pointer-events:none}
-.pv{margin-left:auto}.pv .sb{padding:2px 8px}
+.hd:has(>.pv){flex-wrap:wrap;row-gap:8px}.pv{margin-left:auto;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}.pv .sb{padding:2px 8px}   /* gaps of 8px: the 2px rings never touch; a narrow drawer wraps the switch under the title, never cuts it */
 .pv .sb.on{background:var(--on);box-shadow:inset 0 -4px 0 var(--leaf),0 0 0 2px var(--leaf2)}
 .ptab{grid-column:1/-1;overflow-x:auto;padding:2px 2px 8px;scrollbar-width:auto;scrollbar-color:auto}
 /* a drawn pixel scrollbar so sideways scroll is always visible (never the default grey one) */
@@ -800,17 +775,13 @@ html.mq-narrow .tbtn.tgl{justify-self:start;min-width:152px}
 #banner{position:fixed;z-index:9;left:50%;top:10px;width:max-content;display:none;align-items:center;gap:10px;max-width:calc(100% - 24px);background:var(--berry);color:#fff;padding:6px 10px;font:16px/24px var(--f-body);--ay:-8px;box-shadow:0 0 0 2px var(--line)}
 #banner .sb{flex:none;padding:4px 10px;font:16px/16px var(--f-small);white-space:nowrap}
 /* the goal chip, top centre: what to try next and what it pays */
-#goal{position:fixed;z-index:3;left:50%;top:14px;width:max-content;display:none;align-items:center;gap:8px;padding:6px 12px 6px 8px;font:16px/16px var(--f-small);white-space:nowrap;max-width:calc(100% - 520px);overflow:hidden;--ay:-8px}
-#goal:active{transform:translateY(2px)}   /* the chip is centred by a measured left (CENTRED in main.js), so a press only moves it down */
-#goal span{overflow:hidden;text-overflow:ellipsis}
-#goal .rw{color:var(--soft)}
 /* LEAVE: inside the greenhouse, top right under the clock; the way back to the farm (no hint text) */
-#ghLeave{position:absolute;right:14px;top:62px;left:auto;width:max-content;min-width:0;margin:0;z-index:3;display:none;justify-content:center;padding:6px 14px;font:16px/16px var(--f-small);--ay:-8px}#ghLeave.on{display:flex}html.gh #goal{display:none!important}
+#ghLeave{position:absolute;right:14px;top:62px;left:auto;width:max-content;min-width:0;margin:0;z-index:3;display:none;justify-content:center;padding:6px 14px;font:16px/16px var(--f-small);--ay:-8px}#ghLeave.on{display:flex}html.gh #quests{display:none!important}
 #tip{position:fixed;pointer-events:none;background:var(--dark);color:var(--paper);padding:4px 8px;display:none;white-space:nowrap;z-index:5;box-shadow:0 0 0 2px var(--line)}
 #tip .land{display:inline-flex;align-items:center;gap:8px}#tip .land .cp.ok{color:#9be36d}#tip .land .cp.no{color:#ff9a85}   /* the price of land for sale: red when you cannot pay */
 #utip{position:fixed;left:0;top:0;pointer-events:none;background:var(--dark);color:var(--paper);padding:4px 8px;display:none;max-width:320px;z-index:30;box-shadow:0 0 0 2px var(--line);font:16px/16px var(--f-small)}#utip.on{display:block}
 /* messages sit under the status plate, out of the way of the farm */
-#toast{position:fixed;left:16px;top:122px;background:var(--dark);color:var(--paper);padding:8px 14px;display:none;max-width:min(340px,calc(100% - 32px));z-index:6;--ax:-16px;--ay:0;box-shadow:0 0 0 2px var(--wood);cursor:pointer}
+#toast{position:fixed;left:16px;top:var(--wb,122px);background:var(--dark);color:var(--paper);padding:8px 14px;display:none;max-width:min(340px,calc(100% - 32px));z-index:6;--ax:-16px;--ay:0;box-shadow:0 0 0 2px var(--wood);cursor:pointer}
 /* the skill level-up card: centred, never pauses the game */
 #lvl{--lw:min(420px,calc(var(--W) - 24px));position:fixed;z-index:7;left:calc((var(--W) - var(--lw)) / 2);top:50%;translate:0 -50%;width:var(--lw);max-height:round(down,calc(var(--H) - 16px),2px);padding:12px 14px 14px;text-align:center;display:none}
 #lvl .lk0{font:16px/16px var(--f-small);color:var(--warn);letter-spacing:2px}
@@ -823,7 +794,11 @@ html.mq-narrow .tbtn.tgl{justify-self:start;min-width:152px}
 #lvl .lu .ic{flex:none;width:44px;height:44px;display:grid;place-items:center;background:var(--cream3);box-shadow:inset 0 0 0 2px #0002}
 #lvl .lu b{display:block;font-weight:400;color:var(--ink)}#lvl .lu i{display:block;font-style:normal;color:var(--soft);margin-top:4px}
 #lvl .lmore{font:16px/16px var(--f-small);color:var(--soft);margin-top:8px}   /* "+2 MORE": what the card does not list (they are all in the Skills tab) */
-#lvl .tbtn{width:auto;margin:8px auto 0;padding:6px 32px;justify-content:center}
+#lvl .tbtn{width:auto;margin:0;padding:6px 32px;justify-content:center}
+#lvl .lbs{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:8px}#lvl .lbs .tbtn{padding:6px 16px}#lvl .lbs .tbtn span{display:inline-flex;align-items:center;gap:4px}
+#lvl .lu.lt{grid-column:1/-1;box-shadow:inset 0 -4px 0 var(--cream3),0 0 0 2px var(--warn)}   /* the skill tree point row: full width, a gold rim so it stands out from what the level opened */
+.new:not([hidden]){animation:tnPop .25s cubic-bezier(.3,1.6,.5,1)}@keyframes tnPop{from{scale:.4;opacity:0}}   /* NEW marks pop in (juice: ends at scale 1) */
+.tbtn .new.tn{position:static;display:inline-block;margin-left:8px;vertical-align:middle}   /* the badge on the SKILL TREE button sits after its name with a gap */
 /* tutorial: a bobbing yellow pixel arrow; its tip sits on the point (left, top) */
 #tut{position:fixed;z-index:8;pointer-events:none;display:none;width:0;height:0}
 #tut .in{position:absolute;left:0;bottom:0;display:flex;flex-direction:column;align-items:center;animation:bob 1.2s ease-in-out infinite}   /* main.js updateTutorial sets left = -half its width in whole px */
@@ -844,28 +819,25 @@ html.mq-narrow .tbtn.tgl{justify-self:start;min-width:152px}
 /* phones held upright: a bottom sheet, an icons-only hotbar, a one-row status plate */
 
 html.mq-narrow #clock,html.mq-narrow #ver{display:none}
-html.mq-narrow #wallet{left:8px;top:8px;right:8px;min-width:0;flex-direction:row;align-items:center;padding:4px 6px;gap:8px}
+html.mq-narrow #wallet{left:8px;top:8px;right:8px;min-width:0;padding:4px 6px;gap:6px}
+html.mq-narrow .qrow,html.mq-land .qrow{padding:4px 8px 6px}
 html.mq-narrow #wallet .wrow{gap:8px}
-html.mq-narrow #fl{flex:1;padding:2px 6px 4px}
-html.mq-narrow #fl .nx{display:none}
-html.mq-narrow #goal{top:62px;max-width:calc(100% - 20px)}
-html.mq-narrow #help{top:112px;max-height:calc(100% - 112px - var(--hb) - 16px)}html.mq-land #help{top:64px;max-height:calc(100% - 64px - var(--hb) - 16px)}   /* the welcome card stays under the coins and the goal chip, above the hotbar */
-html.mq-narrow #toast{top:114px;left:10px;max-width:calc(100% - 20px)}
-html.mq-narrow #bottom{bottom:6px;gap:6px;padding:6px;max-width:calc(100% - 8px)}
+html.mq-land #help{top:var(--wb,64px);max-height:calc(100% - var(--wb,64px) - var(--hb) - 16px)}   /* the welcome card stays under the coins and the quests, above the hotbar */
+html.mq-narrow #toast{top:var(--wb,114px);left:10px;max-width:calc(100% - 20px)}
+html.mq-narrow #bottom{bottom:6px;gap:8px;padding:6px;max-width:calc(100% - 8px)}
 /* the whole hotbar always fits: a tab is 44 wide and shrinks (down to 34) when there are many; its touch area still reaches 44 (::before) */
 html.mq-narrow .tab,html.mq-narrow .tab.gear{flex:none;min-width:40px;width:40px;height:48px;padding:0}
-/* phones: two rows of up to 6 tabs (6 x 40 + 5 x 6 gaps + 12 padding = 282), so every tab shows whole; --hb follows */
-html.mq-narrow{--hb:112px}html.mq-narrow #bottom{overflow:visible}
-html.mq-narrow .hrow.sm .tab,html.mq-narrow .hrow.sm .tab.gear{width:36px;min-width:36px;height:40px}
+/* phones: one row of 5 tabs (5 x 40 + 4 x 6 gaps + 12 padding = 236), so every tab shows whole; --hb follows */
+html.mq-narrow{--hb:72px}html.mq-narrow #bottom{overflow:visible}
 html.mq-narrow #bottom{scrollbar-width:none}html.mq-narrow #bottom::-webkit-scrollbar{display:none}   /* tabs keep their 40px: a bar that does not fit scrolls sideways, no bar shown */
 html.mq-narrow .tab::before,html.mq-land .tab::before{content:'';position:absolute;inset:-4px -6px}
 html.mq-narrow .tab .tl{display:none}
 html.mq-narrow #menu{--mw:calc(var(--W) - 12px);max-height:none;bottom:calc(var(--hb) + 12px);height:max(300px,round(down,calc(var(--H) * .5),2px));max-height:max(300px,round(down,calc(var(--H) * .5),2px));grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto auto}   /* a fixed height: a taller detail pane takes room from the grid, so the drawer and the card under the pointer never move (an auto height made hover flicker every frame) */
 html.mq-narrow #detail{grid-column:1;grid-row:3;max-height:130px;box-shadow:inset 0 2px 0 var(--wood)}
 html.mq-narrow #menu.picked #detail{max-height:max(130px,round(down,calc(var(--H) * .26),2px))}   /* a picked card (a pet, an item) gets room for its buttons */
-html.mq-narrow #grid{--gmin:112px;grid-template-columns:repeat(auto-fill,minmax(var(--gmin),1fr));gap:8px 6px;padding:8px}
+html.mq-narrow #grid{--gmin:112px;grid-template-columns:repeat(auto-fill,minmax(var(--gmin),1fr));gap:8px;padding:8px}
 /* touch targets: every control on a phone is at least 44 CSS px to hit (taller, or a hit area that reaches past the drawing) */
-html.mq-narrow .tbtn,html.mq-narrow .set .sb,html.mq-narrow #goal,html.mq-narrow #fl{min-height:44px}
+html.mq-narrow .tbtn,html.mq-narrow .set .sb{min-height:44px}
 html.mq-narrow .goalrow{min-height:44px!important}
 html.mq-narrow .xbtn,html.mq-narrow .pv .sb{position:relative}
 html.mq-narrow .xbtn::before,html.mq-narrow .pv .sb::before{content:"";position:absolute;inset:-12px -2px}
@@ -874,25 +846,27 @@ html.mq-narrow .vtrack{height:44px}
 html.mq-narrow .vtrack::before,html.mq-narrow .vtrack i{top:18px}
 html.mq-narrow .vtrack u{top:12px}
 html.mq-narrow .card{min-height:96px}
-html.mq-narrow #info{left:8px;right:auto;width:calc(var(--W) - 16px);bottom:calc(var(--hb) + 12px);max-height:round(down,min(calc(var(--H) * .7),calc(var(--H) - var(--hb) - 128px)),2px)}
-html.mq-w1000:not(.mq-narrow) #goal{max-width:calc(100% - 460px)}
+html.mq-narrow #info{left:8px;right:auto;width:calc(var(--W) - 16px);bottom:calc(var(--hb) + 12px);max-height:round(down,min(calc(var(--H) * .7),calc(var(--H) - var(--hb) - 12px - var(--wb,116px))),2px)}
 /* phones held sideways: a short screen, so a compact hotbar and a wide, low drawer */
-html.mq-land{--hb:88px}
+html.mq-land{--hb:62px}
 html.mq-land #ver,html.mq-land #clock{display:none}
 html.mq-land #wallet{min-width:0;padding:4px 6px;left:8px;top:8px;gap:4px}
-html.mq-land #fl .nx{display:none}
-html.mq-land #goal{top:8px;max-width:calc(100% - 520px)}
-html.mq-land #toast{top:8px;left:auto;right:8px;max-width:196px}   /* top right: the coins are at the left, the goal chip in the middle (it stops 240 px short of the right edge), the building panel is at the left below them */
+html.mq-land #toast{top:8px;left:auto;right:8px;max-width:196px}   /* top right: the coins and quests are at the left, the building panel is at the left below them */
 html.mq-land .tab{min-width:44px;height:40px;padding:0 4px;flex-direction:row;gap:4px}
 html.mq-land .tab .ti{height:30px}
 html.mq-land .tab .tl{display:none}
 html.mq-land .tab.gear{height:40px}
-html.mq-land .hrow.sm .tab,html.mq-land .hrow.sm .tab.gear{min-width:40px;width:40px;height:32px;padding:0}
-html.mq-land .hrow.sm .tab .ti{height:26px}
-html.mq-land #bottom{bottom:6px;padding:4px;gap:6px}
+html.mq-land #bottom{bottom:6px;padding:4px;gap:8px;overflow:visible}
+@media (max-width:340px){#more{grid-template-columns:repeat(2,auto)}}   /* a very narrow phone: two columns, three rows */
+html.mq-land #more .tab{height:48px;flex-direction:column}
+html.mq-land #more .tab .ti{height:26px}
+html.mq-land #more{gap:8px;padding:8px}
 html.mq-land #menu{max-height:none;bottom:calc(var(--hb) + 10px);height:calc(var(--H) - var(--hb) - 86px);min-height:200px;grid-template-columns:minmax(0,1fr) 220px}
-html.mq-land #menu[data-tab="settings"],html.mq-land #menu[data-tab="ledger"]{grid-template-columns:minmax(0,1fr)}
-html.mq-land #grid{--gmin:112px;grid-template-columns:repeat(auto-fill,minmax(var(--gmin),1fr));gap:8px 6px;padding:8px}
+html.mq-land #menu[data-tab="settings"]{grid-template-columns:minmax(0,1fr)}
+/* on the title screen there is no hotbar: Settings is a big centred panel, as tall as its content up to the full screen (Binaya, 2026-12-02: "main menu settings doesn't fill up the screen properly") */
+html.titled #menu[data-tab="settings"]{--mw:min(760px,calc(var(--W) - 32px));top:16px;bottom:calc(100% - var(--H) + 16px);margin:auto 0;height:fit-content;min-height:0;max-height:calc(var(--H) - 32px)}
+html.titled.mq-land #menu[data-tab="settings"]{--mw:calc(var(--W) - 32px)}   /* a landscape phone keeps its full width for the two columns */
+html.mq-land #grid{--gmin:112px;grid-template-columns:repeat(auto-fill,minmax(var(--gmin),1fr));gap:8px;padding:8px}
 /* Settings on a short screen: two columns, so the save buttons sit next to the sliders and not below the fold */
 html.mq-land #menu[data-tab="settings"] #grid{grid-template-columns:1fr 1fr;gap:6px}
 html.mq-land #menu[data-tab="settings"] .set{grid-column:auto;padding:6px}
@@ -901,7 +875,7 @@ html.mq-land #menu[data-tab="settings"] .set:is(:nth-child(6),:nth-child(7)){gri
 html.mq-land #menu[data-tab="settings"] .set:has(.vol){grid-column:span 2;grid-row:auto}   /* the sliders need two columns: label, track and value on one row */
 html.mq-land .card{min-height:92px}
 /* Pets and Storage have a sell bar under the cards: here the cards go sideways (icon left, name and price right) so two rows show above it */
-html.mq-land #info{width:240px;bottom:calc(var(--hb) + 10px);max-height:calc(var(--H) - var(--hb) - 100px)}   /* its top stays under the coins (up to 86 px tall) */
+html.mq-land #info{width:240px;bottom:calc(var(--hb) + 10px);max-height:round(down,calc(var(--H) - var(--hb) - 10px - var(--wb,90px)),2px)}   /* its top stays under the coins and quests */
 
 /* showing and hiding UI: a short eased slide and fade (main.js showUI); the drawer slides up from the hotbar */
 .a-in{animation:aIn .2s cubic-bezier(.2,.8,.3,1)}.a-out{animation:aOut .15s cubic-bezier(.5,0,.8,.4) forwards;pointer-events:none}
@@ -933,7 +907,7 @@ html:not(.mq-narrow):not(.mq-land) #toast.alt{top:auto;left:auto;bottom:12px;rig
 @keyframes glint{from{box-shadow:0 0 0 6px #ffd166}}
 @media (prefers-reduced-motion:reduce){#grid.a-swap,.card.a-pick,.tab.on,.a-hop,#toast.a-glint{animation:none}#toast.a-glint.a-in,#toast.a-glint.a-out{animation-duration:1ms}}
 /* fingers need bigger buttons */
-@media (pointer:coarse){.xbtn{width:32px;height:32px;line-height:32px}.tbtn{padding:10px 8px}}
+@media (pointer:coarse){.xbtn{width:32px;height:32px;line-height:32px}.tbtn{padding:10px 8px}#info .gbk{right:48px}#info .gbk~.itext:first-of-type{padding-right:78px}}   /* the bigger X: the back button keeps its ring clear of it
 /* the Guide on a landscape phone (about 390px tall): thinner bars and padding so a 1x plate page fits without scrolling (guide.css loads later, so the selectors carry html.mq-land) */
 html.mq-land #guide.one .ghead,html.mq-land #guide.one .gfoot{height:36px}html.mq-land #guide.one .gin{padding:8px 16px 4px}html.mq-land #guide.one .gfig{margin:8px 0}html.mq-land #guide.one h1{margin-bottom:8px}html.mq-land #guide.one .gcv{gap:6px}html.mq-land #guide.one .gcv h1{margin:0}html.mq-land #guide.one .gcv .gsp2{margin-top:0}html.mq-land #guide.one .gcv p{margin:0}
 </style>
@@ -949,15 +923,22 @@ window.applyTheme = function () {
 };
 applyTheme();
 window.applyUI = function () {
-  var want = window.uiWant || 1; try { want = +localStorage.getItem('bramble.pref.ui') || want; } catch (e) {}
-  // one UI pixel (2 CSS px) must be a whole number n of device pixels: zoom z = n / (2 x devicePixelRatio).
-  // The wanted size snaps to 50 / 100 / 150 / 200% (an old saved 75% goes to 100%), then steps down until the page is >= 360 CSS px each way.
-  var dpr = window.devicePixelRatio || 1, sizes = [0.5, 1, 1.5, 2], v = 1, i, n = 1, z = 0.5;
-  sizes.forEach(function (s) { if (Math.abs(s - want) <= Math.abs(v - want)) v = s; });
+  var want = window.uiWant || 'auto'; try { want = localStorage.getItem('bramble.pref.ui') || want; } catch (e) {}
+  // one UI pixel (2 CSS px) must be a whole number n of device pixels: zoom z = n / (2 x devicePixelRatio). Every whole n is a size
+  // (on a plain screen 50, 100, 150, 200, 250, 300% ...), up to the biggest that keeps the page >= 360 CSS px each way.
+  // AUTO (the default; Binaya, 2026-12-02: "Add in more UI sizes and make the UI responsive and dynamic") picks n from the screen height,
+  // so the page is about 900 CSS px tall (1080p: 100%, 1440p: 150%, 4K: 250%), never smaller than 75% with a mouse or 100% on touch,
+  // and it follows the window as it is resized or moved to another screen.
+  var dpr = window.devicePixelRatio || 1, v = 1, n = 1, z = 0.5, auto = want === 'auto' || !(+want > 0);
   var maxN = Math.max(1, Math.floor(Math.min(innerWidth, innerHeight) * 2 * dpr / 360));   // most device px per UI pixel that keeps the page >= 360 CSS px each way
-  n = Math.max(1, Math.round(2 * v * dpr)); window.uiMaxN = maxN;
-  if (n > maxN) { n = maxN; v = n / (2 * dpr); }   // the wanted size is too big for this screen: the biggest whole-pixel size that fits (the label shows it)
-  z = n / (2 * dpr);
+  window.uiMaxN = maxN;
+  if (auto) {
+    var coarse = window.matchMedia && matchMedia('(pointer: coarse)').matches, nMin = Math.ceil(2 * dpr * (coarse ? 1 : 0.75) - 1e-6);
+    n = Math.min(maxN, Math.max(nMin, Math.round(innerHeight * dpr * 2 / 900)));
+    z = n / (2 * dpr);
+  } else z = Math.max(0.5, Math.min(Math.min(innerWidth, innerHeight) / 360, 4, +want));   // a picked size (Settings slider, 5% steps; Binaya, 2026-12-02): any size that fits; in-between ones may give uneven UI pixels
+  n = Math.max(1, auto ? n : Math.round(2 * z * dpr)); v = z; window.uiAuto = auto;
+  window.uiMaxZ = Math.max(0.5, Math.min(4, Math.floor(Math.min(innerWidth, innerHeight) / 360 * 20 + 1e-6) / 20));   // the slider's top: the biggest 5% step that keeps the page >= 360 CSS px each way
   var r = document.documentElement, W = innerWidth / z, H = innerHeight / z;
   r.style.setProperty('--z', z); window.uiZ = z; window.uiSize = v; window.uiPxDev = n;   // uiPxDev: device px per UI pixel
   // browsers differ on zoom (Chrome 128+ reports rects in real px and scales vh; older engines may not): measure it
@@ -969,7 +950,7 @@ window.applyUI = function () {
   var ev = function (x, k) { return Math.floor(x / k) * k; };   // --W is a multiple of 4 so a centred panel (even width) gets an even left
   var q = 1 / (dpr * z), up = function (d) { return Math.ceil(Math.ceil(d - 1e-6) * q * 1e7) / 1e7 + 'px'; };   // the page's size in whole device px (a 390 px phone at 2.625 is 1023.75): a hair over, so it never rounds down
   r.style.setProperty('--sw', up(innerWidth * dpr)); r.style.setProperty('--sh', up(innerHeight * dpr));
-  r.style.setProperty('--W', ev(W, 4) + 'px'); r.style.setProperty('--H', ev(rc.height / window.rectZ || H, 2) + 'px');
+  r.style.setProperty('--W', ev(W, 4) + 'px'); r.style.setProperty('--H', ev(H, 2) + 'px');   // innerHeight / z: a 100vh probe is not scaled by the zoom in Chrome, so at 60% it said 800 for a 1333 px page and panels stopped 40% short (Binaya, 2026-12-02)
   r.classList.toggle('mq-w1000', W <= 1000); r.classList.toggle('mq-w1100', W <= 1100); r.classList.toggle('mq-narrow', W <= 700);
   r.classList.toggle('mq-tall', W > 700 && H >= 800); r.classList.toggle('mq-land', H <= 500 && innerWidth > innerHeight);
   return z;
@@ -1016,15 +997,14 @@ bootP(0.06);
     <div id="lmView"><canvas id="lmCv" data-t-aria="ui.lmap.canvasAria"></canvas></div>
 </div>
 <div id="tree" role="dialog" data-t-aria="ui.tree.aria">
-    <div id="trHead"><h2 id="trName"></h2><span id="trPts"></span><button id="trReset" data-t="ui.tree.reset"></button><button class="xbtn" id="treeX" data-t-aria="ui.tree.closeAria">X</button></div>
-    <div id="trView"><div id="trWrap"><canvas id="trGlow"></canvas><canvas id="trCv" data-t-aria="ui.tree.canvasAria"></canvas><div id="trPortrait"></div></div><div id="trTip" aria-hidden="true"><b></b><span></span></div></div>
-    <div id="trInfo"><div id="trText"><div id="trTitle"></div><div id="trFx"></div></div><button class="tbtn" id="trLearn" data-t="ui.tree.learn"></button></div>
+    <div id="trHead"><h2 id="trName"></h2><span id="trCount"></span><span id="trPts"></span><button id="trReset" data-t="ui.tree.reset"></button><button class="xbtn" id="treeX" data-t-aria="ui.tree.closeAria">X</button></div>
+    <div id="trView"><div id="trWrap"><canvas id="trGlow"></canvas><canvas id="trCv" data-t-aria="ui.tree.canvasAria"></canvas><div id="trPortrait"></div></div><div id="trTip" aria-hidden="true"><b></b><span></span></div><div id="trZoom"><button id="trZOut" type="button" aria-label="Zoom out">-</button><span id="trZLbl">100%</span><button id="trZIn" type="button" aria-label="Zoom in">+</button><button id="trZFit" type="button" aria-label="Reset view">FIT</button></div></div>
+    <div id="trInfo"><div id="trText"><div id="trRow"><span id="trTag" hidden></span><div id="trTitle"></div></div><div id="trFx"></div></div><button class="tbtn" id="trLearn" data-t="ui.tree.learn"></button></div>
 </div>
 <div id="ver"></div>
 <div id="saveic" aria-hidden="true"></div>
 <div id="clock"></div>
 <div id="banner" class="pf" role="status"></div>
-<button id="goal" class="pf" data-t-title="ui.goal.tip"></button>
 <input id="importFile" type="file" accept=".json,.txt,application/json" hidden>
 <div id="strip">
   <canvas id="view" data-t-aria="ui.view.aria"></canvas>
@@ -1036,7 +1016,7 @@ bootP(0.06);
   </div>
   <div id="toolchip" class="pf"></div>
   <button id="ghLeave" class="tbtn pf"><span data-t="ui.gh.leave"></span></button>
-  <div id="wallet" class="panel"><div class="wrow"><span id="wCoins" data-t-title="ui.wallet.coinsTip"></span><span id="wFood" data-t-title="ui.wallet.foodTip"></span></div><button id="fl" data-t-title="ui.wallet.levelTip"><span class="fb"><span class="ft"></span><span class="gbar"><i></i></span></span><span class="nx"></span></button></div>
+  <div id="wallet" class="panel"><div class="wrow"><span id="wCoins" data-t-title="ui.wallet.coinsTip"></span><span id="wFood" data-t-title="ui.wallet.foodTip"></span></div><div id="quests"><button class="qh" data-t-title="ui.quest.tip"></button><div class="ql"></div></div></div>
   <div id="info" class="panel" aria-live="polite"></div>
   <div id="tasks" class="panel" role="dialog" data-t-aria="ui.tasks.aria"></div>
   <div id="menu" class="panel" role="dialog" data-t-aria="ui.menu.aria">
@@ -1060,11 +1040,11 @@ bootP(0.06);
 <div id="err" data-t="ui.err.lib">The 3D library did not load. Reload the page to try again.</div>
 <script src="vendor/three.min.js" onload="bootP(0.3)"></script>
 <!-- the version tag on every game file: bump it on each release so browsers fetch fresh copies (sprites follow it too) -->
-<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.39.1-202612020446", "./js/view.js": "./js/view.js?v=1.39.1-202612020446", "./js/sim.js": "./js/sim.js?v=1.39.1-202612020446",
-  "./js/data.js": "./js/data.js?v=1.39.1-202612020446", "./js/veg.js": "./js/veg.js?v=1.39.1-202612020446", "./js/models.js": "./js/models.js?v=1.39.1-202612020446", "./js/goals.js": "./js/goals.js?v=1.39.1-202612020446", "./js/dev.js": "./js/dev.js?v=1.39.1-202612020446", "./js/audio.js": "./js/audio.js?v=1.39.1-202612020446", "./js/font.js": "./js/font.js?v=1.39.1-202612020446",
-  "./js/arcade.js": "./js/arcade.js?v=1.39.1-202612020446", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.39.1-202612020446", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.39.1-202612020446", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.39.1-202612020446", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.39.1-202612020446", "./js/frame_clock.js": "./js/frame_clock.js?v=1.39.1-202612020446",
-  "./js/battle.js": "./js/battle.js?v=1.39.1-202612020446", "./js/battle-data.js": "./js/battle-data.js?v=1.39.1-202612020446", "./js/battle-ui.js": "./js/battle-ui.js?v=1.39.1-202612020446", "./js/arena.js": "./js/arena.js?v=1.39.1-202612020446",
-  "./js/voyage.js": "./js/voyage.js?v=1.39.1-202612020446", "./js/guide.js": "./js/guide.js?v=1.39.1-202612020446", "./js/guide-data.js": "./js/guide-data.js?v=1.39.1-202612020446", "./js/route-ui.js": "./js/route-ui.js?v=1.39.1-202612020446", "./js/route.js": "./js/route.js?v=1.39.1-202612020446", "./js/route-data.js": "./js/route-data.js?v=1.39.1-202612020446", "./js/changelog.js": "./js/changelog.js?v=1.39.1-202612020446", "./js/landmap.js": "./js/landmap.js?v=1.39.1-202612020446", "./js/text.js": "./js/text.js?v=1.39.1-202612020446"}}</script>
+<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.40.0-202612022200", "./js/view.js": "./js/view.js?v=1.40.0-202612022200", "./js/sim.js": "./js/sim.js?v=1.40.0-202612022200",
+  "./js/data.js": "./js/data.js?v=1.40.0-202612022200", "./js/veg.js": "./js/veg.js?v=1.40.0-202612022200", "./js/models.js": "./js/models.js?v=1.40.0-202612022200", "./js/goals.js": "./js/goals.js?v=1.40.0-202612022200", "./js/dev.js": "./js/dev.js?v=1.40.0-202612022200", "./js/devreport.js": "./js/devreport.js?v=1.40.0-202612022200", "./js/audio.js": "./js/audio.js?v=1.40.0-202612022200", "./js/font.js": "./js/font.js?v=1.40.0-202612022200",
+  "./js/arcade.js": "./js/arcade.js?v=1.40.0-202612022200", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.40.0-202612022200", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.40.0-202612022200", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.40.0-202612022200", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.40.0-202612022200", "./js/frame_clock.js": "./js/frame_clock.js?v=1.40.0-202612022200",
+  "./js/battle.js": "./js/battle.js?v=1.40.0-202612022200", "./js/battle-data.js": "./js/battle-data.js?v=1.40.0-202612022200", "./js/battle-ui.js": "./js/battle-ui.js?v=1.40.0-202612022200", "./js/arena.js": "./js/arena.js?v=1.40.0-202612022200",
+  "./js/voyage.js": "./js/voyage.js?v=1.40.0-202612022200", "./js/guide.js": "./js/guide.js?v=1.40.0-202612022200", "./js/guide-data.js": "./js/guide-data.js?v=1.40.0-202612022200", "./js/route-ui.js": "./js/route-ui.js?v=1.40.0-202612022200", "./js/route.js": "./js/route.js?v=1.40.0-202612022200", "./js/route-data.js": "./js/route-data.js?v=1.40.0-202612022200", "./js/changelog.js": "./js/changelog.js?v=1.40.0-202612022200", "./js/landmap.js": "./js/landmap.js?v=1.40.0-202612022200", "./js/layout.js": "./js/layout.js?v=1.40.0-202612022200", "./js/text.js": "./js/text.js?v=1.40.0-202612022200"}}</script>
 <script type="module">import './js/main.js';</script>
 </body>
 </html>

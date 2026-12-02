@@ -3,7 +3,7 @@
 // Buildings stand on cells and build themselves over time; workers walk the grid around them.
 // Saves are versioned (SAVE_VERSION): old saves walk up through MIGRATIONS, then normalize() repairs anything odd.
 import {cropTypeLv, CHUNK, PET_ZONE, HOE_COST, HOE_GROW, HOE_OFF, BUILDINGS, CROPS, ORCHARD, FISH, ITEMS, ITEM_GROUPS, itemHasKind, RECIPES, SKILLS, SKILL_ORDER, PERKS, MAX_LEVEL, xpToNext, PET_XP, WET_FOR,
-  TREES, TREE_MAX_PTS, PET_FAV_SNACK, BOND, PETS, PET_AFFINITY, WORKS, WORK_SUBS, FARMER_WORKS, EGG_GROWTH, HATCH_TIME, BABY_TRIPS, BABY_SPEED, REST_TIME, TRAIN, FARMER, START, PET_NAMES,
+  TREES, FARM_TREE, TREE_MAX_PTS, TREE_MASTERY_MARKS, treePointsFromLevels, treeNextLevelGap, PET_FAV_SNACK, BOND, PETS, PET_AFFINITY, WORKS, WORK_SUBS, FARMER_WORKS, EGG_GROWTH, HATCH_TIME, BABY_TRIPS, BABY_SPEED, REST_TIME, TRAIN, FARMER, START, PET_NAMES,
   FOOD_PRICE, UPGRADES, FISHING, SELL_RATE, LANDS, SCATTER, NEEDS, QUARRY, BUSH_PLANT, SAPLING_COST, FEATURES, TREE_STAGE, TREE_YIELD, BUSHES, ORES,
   ROCK_STONE, TOOL_ORDER, TIERS, STATIONS, recipesFor, USES, ORDERS, EXPEDITIONS, MAX_CREW, PET_LV, HIT_TIME, CHARM, HIVE,
   CRITTERS, CRITTER_ORDER, CATCH, FLOWER_COST, ROAD, isNight, PLOT_YIELD, UNLOCKS, LEGACY, unlockReq, skillUnlocks, BUILDING_XP, buildingXP, PETCARE_XP, petcareMealXP, lvEq, totalEq, gatherXpMul,
@@ -18,7 +18,7 @@ import {t} from './text.js';
 import {FONT} from './font.js';
 import {mods as badgeMods, newBattleSave, normalizeBattleSave, validMoves} from './voyage.js';   // voyage.js also imports sim.js: only functions, used after both have loaded
 
-export const SAVE_VERSION = 43;
+export const SAVE_VERSION = 45;
 export {unlockReq, skillUnlocks, cropTypeLv};
 // The tutorial steps (s.tut, saved): hoe the first plot (0), pick and plant the first seed (1), mark a wild thing to clear (3), buy the first new land (4), done (5). 2 is unused (the old hoe step).
 export const TUT = {HOE: 0, SEED: 1, CLEAR: 3, LAND: 4, DONE: 5};
@@ -42,6 +42,7 @@ export function newGame(seed) {
     found: {}, cropsFound: {}, log: {}, sell: {}, claimed: {}, kept: [], almanac: {}, cuts: [],
     arcade: newArcade(), battle: newBattleSave(),
     mastery: {seen: {}}, wagon: {c: [], gap: 0, n: 0, credit: {}},
+    tree: ['start'],
   };
   addChunk(s, 0, 0, 'meadow');
   placeBuilding(s, 'house', 1, 1, true);
@@ -491,7 +492,7 @@ function featDue(s, e) {
 }
 function featStep(s) {
   if (!s._feat) featBuild(s);
-  const h = s._due; while (h && h.length && h[0].t <= s.time) featDue(s, duePop(h));
+  const h = s._due; let guard = 0; while (h && h.length && h[0].t <= s.time && guard++ < 2000) featDue(s, duePop(h));
 }
 // mark or unmark a tree (axe) or rock (pick) for work; marks stay, so a marked grove keeps giving
 export function markTile(s, t, tool, on) {
@@ -908,6 +909,7 @@ export function makeAgent(s, kind, opts = {}) {   // exported for the name test
     a.bond = 0; a.hat = 'none'; a.petCd = 0; a.zoomT = 0; a.rushT = 0; a.hopT = 0;
     a.want = null; a.wantCd = BOND.wantMin + Math.floor(rand(s) * (BOND.wantMax - BOND.wantMin));
   }
+  a._s = s;
   return a;
 }
 // ---------- pet stats, mood and traits (v1.7) ----------
@@ -1009,7 +1011,7 @@ export const combatLevel = a => a.kind === 'farmer' ? 1 : combatLevelInfo(a)[0];
 const petPerk = (a, i) => petLevel(a) >= PET_LV.perks[i][0];
 function petXP(s, a, n) {
   if (a.kind === 'farmer') return;
-  const before = petLevel(a); a.xp = (a.xp || 0) + n * (1 + (a._mt ? MOOD.tiers[a._mt].xp : 0) + arcadeXpBonus(s) + (bondRank(a) >= 4 ? BOND.rank4Xp : 0));
+  const before = petLevel(a); a.xp = (a.xp || 0) + n * (1 + (a._mt ? MOOD.tiers[a._mt].xp : 0) + arcadeXpBonus(s) + (bondRank(a) >= 4 ? BOND.rank4Xp : 0) + farmFx(s).petxp);
   if (petLevel(a) > before) { ev(s, {type: 'float', x: a.x, z: a.z, text: t('sim.float.level', {n: petLevel(a)}), color: '#9be564'}); addXP(s, 'petcare', PETCARE_XP.level, null); }
   if (petLevel(a) >= 10 && a.traits && a.traits.length < 2) a.traits.push(rollTrait(s, a.traits));   // a second trait at pet level 10
 }
@@ -1046,51 +1048,73 @@ export function landmarkBuff(s, kind) {
 }
 export const charmOf = s => s.buildings.reduce((n, b) => n + (built(b) && BUILDINGS[b.kind].decor || 0), 0);
 export const charmBonus = s => Math.min(CHARM.max, Math.floor(charmOf(s) / CHARM.per));
-// ---------- skill trees (data.js TREES) ----------
-// The summed effects of the learned nodes of one agent, worked out again only when its learned list changes (a._fx is a cache, never saved).
-const NOFX = {carry: 0, speed: 0, trips: 0, water: 0, xp: 0, fast: {}, all: 0, yield: {}, key: null, luckypaw: 0, forager: 0, cheer: 0};
-export function fxOf(a) {
-  const tr = TREES[a.kind]; if (!tr || !a.tree) return NOFX;
-  if (a._fx && a._fxN === a.tree.length) return a._fx;
-  const o = {carry: 0, speed: 0, trips: 0, water: 0, xp: 0, fast: {}, all: 0, yield: {}, key: null, luckypaw: 0, forager: 0, cheer: 0};
-  for (const id of a.tree) {
-    const n = tr.by[id]; if (!n) continue; const f = n.fx;
-    for (const k of ['carry', 'speed', 'trips', 'water', 'xp', 'luckypaw', 'forager', 'cheer']) if (f[k]) o[k] += f[k];
-    if (f.key) o.key = f.key;
+// ---------- Unified PoE 2 Farm Passive Skill Tree (data.js FARM_TREE) ----------
+const NOFX = {carry: 0, speed: 0, trips: 0, water: 0, xp: 0, grow: 0, coin: 0, luck: 0, station: 0, petxp: 0, bondxp: 0, fast: {}, all: 0, yield: {}, key: null, keys: {}, luckypaw: 0, forager: 0, cheer: 0};
+function computeTreeFx(list) {
+  const o = {carry: 0, speed: 0, trips: 0, water: 0, xp: 0, grow: 0, coin: 0, luck: 0, station: 0, petxp: 0, bondxp: 0, fast: {}, all: 0, yield: {}, key: null, keys: {}, luckypaw: 0, forager: 0, cheer: 0};
+  for (const id of list) {
+    const n = FARM_TREE.by[id]; if (!n) continue; const f = n.fx;
+    for (const k of ['carry', 'speed', 'trips', 'water', 'xp', 'grow', 'coin', 'luck', 'station', 'petxp', 'bondxp', 'luckypaw', 'forager', 'cheer']) if (f[k]) o[k] += f[k];
+    if (f.key) { o.key = f.key; o.keys[f.key] = true; }
     if (f.fast) { if (f.work) o.fast[f.work] = (o.fast[f.work] || 0) + f.fast; else o.all += f.fast; }
     if (f.yield) o.yield[f.work] = (o.yield[f.work] || 0) + f.yield;
   }
-  for (const k of ['speed', 'xp', 'all', 'luckypaw', 'forager', 'cheer']) o[k] = Math.round(o[k] * 100) / 100;
-  a._fx = o; a._fxN = a.tree.length; return o;
+  for (const k of ['speed', 'xp', 'grow', 'coin', 'luck', 'station', 'petxp', 'bondxp', 'all', 'luckypaw', 'forager', 'cheer']) o[k] = Math.round(o[k] * 100) / 100;
+  return o;
+}
+export function farmFx(s) {
+  if (!s || !s.tree) return NOFX;
+  if (s._fx && s._fxN === s.tree.length) return s._fx;
+  s._fx = computeTreeFx(s.tree); s._fxN = s.tree.length;
+  return s._fx;
+}
+export function fxOf(x) {
+  if (!x) return NOFX;
+  if (x.agents) return farmFx(x);           // called with state s
+  if (x._s && x._s.tree) return farmFx(x._s); // called with agent a -> reads unified farm tree s.tree
+  if (x.tree) return computeTreeFx(x.tree);
+  return NOFX;
 }
 const workFast = a => { const f = fxOf(a); return f.all + (a._doing && f.fast[a._doing] || 0) + ((a.rushT || 0) > 0 ? BOND.treatFast : 0) + (a.kind !== 'farmer' && bondRank(a) >= 2 ? BOND.rank2Fast : 0); };   // the current work's speed bonus (a fraction)
 const yieldOf = (a, work) => fxOf(a).yield[work] || 0;
-// points: pets earn 1 per 2 pet levels (up to TREE_MAX_PTS = 10 at Lv 20), farmer 1 per Farming level above 1 (up to 10); each learned node costs 1
-export const treeEarned = (s, a) => a.kind === 'farmer' ? Math.min(TREE_MAX_PTS, Math.max(0, levelOf(s, 'farming') - 1)) : Math.min(TREE_MAX_PTS, Math.floor(petLevel(a) / 2));
-export const treePoints = (s, a) => Math.max(0, treeEarned(s, a) - (a.tree.length - 1));
-// exclusive groups (Keystones): learning one locks every other node in the same group until reset
-export function treeLockedBy(a, id) {
-  const tr = TREES[a.kind], n = tr && tr.by[id];
-  if (!n || !n.excl || a.tree.includes(id)) return null;
-  for (const lid of a.tree) { const o = tr.by[lid]; if (o && o.id !== id && o.excl === n.excl) return o; }
-  return null;
+// Option A leveling: stepped points from total skill levels gained + Battle Ring badges (+2 each) + Plant Mastery marks (+1 each)
+export function treeEarned(s) {
+  const gained = Math.max(0, totalLevel(s) - 1);
+  const fromLv = treePointsFromLevels(gained);
+  const fromBadges = (s.battle && s.battle.badges ? s.battle.badges.length : 0) * 2;
+  const mStars = masteryTotal(s);
+  let fromMast = 0; for (const m of TREE_MASTERY_MARKS) if (mStars >= m) fromMast++;
+  return Math.min(TREE_MAX_PTS, fromLv + fromBadges + fromMast);
 }
-// a node can be learned when it is not learned yet, not locked by an exclusive node, and touches a learned one
-export const treeReach = (a, id) => { const n = TREES[a.kind] && TREES[a.kind].by[id]; return !!n && !a.tree.includes(id) && !treeLockedBy(a, id) && n.links.some(l => a.tree.includes(l)); };
-export function learnNode(s, a, id) {
-  if (!a || !TREES[a.kind] || !treeReach(a, id) || treePoints(s, a) < 1) return false;
-  a.tree.push(id); a._fx = null;
-  ev(s, {type: 'float', x: a.x, z: a.z, text: t('sim.float.stronger'), color: '#ffd166'});
+export const treePoints = s => {
+  if (!s.tree) s.tree = ['start'];
+  return Math.max(0, treeEarned(s) - (s.tree.length - 1));
+};
+export const treeNextGap = s => treeNextLevelGap(Math.max(0, totalLevel(s) - 1));
+export function treeLockedBy() { return null; }
+export function treeReach(sOrA, id) {
+  const list = sOrA && sOrA.agents ? (sOrA.tree || ['start']) : (sOrA && sOrA._s ? (sOrA._s.tree || ['start']) : (sOrA && sOrA.tree) || ['start']);
+  const n = FARM_TREE.by[id];
+  return !!n && !list.includes(id) && n.links.some(l => list.includes(l));
+}
+export function learnNode(s, aOrId, maybeId) {
+  const id = typeof aOrId === 'string' ? aOrId : maybeId;
+  if (!s) return false;
+  if (!s.tree) s.tree = ['start'];
+  if (!treeReach(s, id) || treePoints(s) < 1) return false;
+  s.tree.push(id); s._fx = null;
+  const fm = s.agents && s.agents[0];
+  if (fm) ev(s, {type: 'float', x: fm.x, z: fm.z, text: t('sim.float.stronger'), color: '#ffd166'});
   return true;
 }
-// reset the tree: every learned node is forgotten and all the points come back (points = levels - learned nodes). Free (assumed).
-export function resetTree(s, a) {
-  if (!a || !a.tree || a.tree.length <= 1) return false;
-  a.tree = ['start']; a._fx = null; return true;
+// Free animated reset: forgets all learned nodes on the unified farm tree and refunds every point
+export function resetTree(s) {
+  if (!s || !s.tree || s.tree.length <= 1) return false;
+  s.tree = ['start']; s._fx = null; return true;
 }
-export const waterCap = (s, a) => (a.kind === 'farmer' ? FARMER.water : PETS[a.kind].water) + fxOf(a).water + 2 * s.tools.can;
+export const waterCap = (s, a) => (a.kind === 'farmer' ? FARMER.water : PETS[a.kind].water) + fxOf(s || a).water + 2 * s.tools.can;
 export const carryCap = a => a.kind === 'farmer' ? Math.max(1, FARMER.carry + fxOf(a).carry) : capOf(a);
-export const upkeepOf = a => Math.max(1, 1 + Math.floor((a.tree.length - 1) / 5) - (petPerk(a, 1) ? 1 : 0));   // a big tree costs food like training did (14 nodes: 3 a rest, 2 with Light eater)
+export const upkeepOf = a => Math.max(1, 1 + Math.floor(((a._s && a._s.tree ? a._s.tree.length : 1) - 1) / 18) - (petPerk(a, 1) ? 1 : 0));
 
 // ---------- pet bond, direct petting, hand-feeding, wants, cosmetics & fetch toy ----------
 export function bondRank(a) {
@@ -1107,7 +1131,7 @@ export function bondInfo(a) {
 export function addBond(s, a, n) {
   if (!a || a.kind === 'farmer' || n <= 0) return;
   const before = bondRank(a);
-  a.bond = (a.bond || 0) + n;
+  a.bond = (a.bond || 0) + n * (1 + farmFx(s).bondxp);
   const after = bondRank(a);
   if (after > before) {
     ev(s, {type: 'float', x: a.x, z: a.z - 0.3, text: t('sim.float.bond', {n: after}), color: '#ff99cc'});
@@ -1598,7 +1622,7 @@ function stepStation(s, b, dt) {
   if (!r || b.items.length < recipeCount(r)) { b.t = 0; return; }
   if (r.ws) return stepWorkshop(s, b, r, dt);
   const [sk, pi] = STATION_FAST[r.station];
-  b.t += dt * (hasPerk(s, sk, pi) ? 1.25 : 1) * badgeMods(s).cookMul;   // the Kiln Badge: cooking and brewing 25% faster (crafting too: one station clock)
+  b.t += dt * (hasPerk(s, sk, pi) ? 1.25 : 1) * badgeMods(s).cookMul * (1 + farmFx(s).station);   // the Kiln Badge + unified tree station speed
   if (b.t < r.time) return;
   if (r.out.items && b.out.length >= OUT_CAP) { b.t = r.time; return; }   // the out box is full: wait for a pet to carry it away
   const at = {x: b.x + b.fw / 2, z: b.z + b.fd / 2};
@@ -1945,7 +1969,7 @@ export const quarryOre = (s, b) => rollOre(s, QUARRY.ore[b.lv | 0]);
 
 // ---------- critters ----------
 // Critters flutter around while the game runs. They are never saved (a reload starts with a quiet sky). Each sits at
-// a spot, hops to a new one now and then, and flies off after a while. Click one with the bug net: the farmer goes.
+// a spot, hops to a new one now and then, and flies off after a while. Click one with the bug net: you swing at it (swingNet).
 export const crittersOf = s => s._crit || (s._crit = []);
 // Critters show up near things, not on land types (v1.24): each CRITTERS row has near = [kinds, radius]. The things are trees, rocks,
 // bushes and wild flowers (any growth stage), crops, mature orchard plants and built fishponds, ponds, flower pots, lamps and hives.
@@ -1962,16 +1986,38 @@ const critSpots = (s, C) => { const m = critSources(s); return C.near[0].flatMap
 // not on the island's rim: a critter there hangs over the edge (and is hard to reach with the net)
 const inland = (s, t) => tileAt(s, t.x - 1, t.z) && tileAt(s, t.x + 1, t.z) && tileAt(s, t.x, t.z - 1) && tileAt(s, t.x, t.z + 1);
 const critterOk = (s, C, t) => !!t && !inGh(t.x) && !blocked(t) && !t.b && !!inland(s, t);   // not inside a building's model
-export function netCritter(s, id) {
-  if (!toolUnlocked(s, 'net') || !crittersOf(s).some(c => c.id === id)) return false;
-  s._net = id; return true;
+// The player's own net swing (v1.40): at once, no farmer. `id` = the critter the pointer is on (optional); without it the nearest critter
+// within CATCH.reach of (x, z) is swung at. Returns false (nothing happens) without the net tool or inside the cooldown, else
+// 'hit' / 'miss' / 'whiff' (no critter near: only the swing shows). A miss startles the critter: it hops a short way and can be swung at again.
+export function swingNet(s, x, z, id) {
+  if (!toolUnlocked(s, 'net') || (s._swingCd || 0) > 0) return false;
+  s._swingCd = CATCH.swing;
+  let c = id ? crittersOf(s).find(c => c.id === id) : null;
+  if (!c) { let bd = CATCH.reach; for (const o of crittersOf(s)) { const d = Math.hypot(o.x - x, o.z - z); if (d < bd) { bd = d; c = o; } } }
+  if (!c) { ev(s, {type: 'swing', x, z}); return 'whiff'; }
+  const C = CRITTERS[c.k], nq = forced(s, 'net'), ok = nq !== undefined ? nq : rand(s) < Math.min(0.97, CATCH.chance(levelOf(s, 'catching')) + (hasPerk(s, 'catching', 0) ? 0.15 : 0));
+  ev(s, {type: 'swing', x: c.x, z: c.z});
+  if (ok) {
+    crittersOf(s).splice(crittersOf(s).indexOf(c), 1);
+    logItem(s, 'c:' + c.k); s.coins += C.coins; s.stats.earned += C.coins; s.stats.critters = (s.stats.critters || 0) + 1;
+    addXP(s, 'catching', C.xp, null);
+    ev(s, {type: 'float', x: c.x, z: c.z, text: '+' + C.coins, color: '#ffd166'});
+  } else {
+    addXP(s, 'catching', 1, null);
+    for (let i = 0; i < 8; i++) {   // startled: a short hop to a fitting cell
+      const a = rand(s) * Math.PI * 2, r = CATCH.startle[0] + rand(s) * (CATCH.startle[1] - CATCH.startle[0]), nx = c.x + Math.cos(a) * r, nz = c.z + Math.sin(a) * r;
+      if (critterOk(s, C, tileAt(s, Math.floor(nx), Math.floor(nz)))) { c.x = nx; c.z = nz; break; }
+    }
+    c.hop = CATCH.hop[0];
+  }
+  ev(s, {type: 'critter', id: c.id, k: c.k, ok, caught: true, by: 'player', x: c.x, z: c.z});
+  return ok ? 'hit' : 'miss';
 }
-export const netTarget = s => s._net ? crittersOf(s).find(c => c.id === s._net) || null : null;
 function stepCritters(s, dt) {
   const list = crittersOf(s), night = isNight(s.time);
+  if (s._swingCd > 0) s._swingCd = Math.max(0, s._swingCd - dt);
   for (let i = list.length - 1; i >= 0; i--) {
     const c = list[i], C = CRITTERS[c.k];
-    if (s._net === c.id) continue;   // it waits for the net
     c.t += dt;
     if (c.t >= c.life || ((C.when === 'night') !== night && c.t > 3)) { list.splice(i, 1); ev(s, {type: 'critter', id: c.id, gone: true}); continue; }
     c.hop -= dt;
@@ -1980,7 +2026,6 @@ function stepCritters(s, dt) {
     const nx = c.x + (rand(s) - 0.5) * 4, nz = c.z + (rand(s) - 0.5) * 4;
     if (critterOk(s, C, tileAt(s, Math.floor(nx), Math.floor(nz)))) { c.x = nx; c.z = nz; }
   }
-  if (s._net && !netTarget(s)) s._net = null;
   s._critT = (s._critT || 0) + dt;
   if (s._critT < CATCH.every || list.length >= CATCH.max + (hasPerk(s, 'catching', 1) ? 1 : 0)) return;
   s._critT = 0;
@@ -2230,12 +2275,6 @@ function stepSpots(s, dt) {
     break;
   }
 }
-// 1-tap quick replant on an empty tilled plot that remembers its last harvested crop.
-export function replantPlot(s, t) {
-  const p = t && t.soil ? plotAt(s, t.x, t.z) : null;
-  if (!p || p.crop || !p._last || !cropById[p._last]) return false;
-  return paintTile(s, p, p._last) === true;
-}
 const JOBS = {
   harvest: {
     cat: 'farming', find: (s, a) => zPlots(s, a).some(ripe),
@@ -2352,8 +2391,8 @@ const JOBS = {
         if (b.res === a.id) b.res = null;
         if (!s.buildings.includes(b)) return;
         const at = [b.x + 1, b.z + 1], n0 = a.carry.length;
-        let took = 0;
-        while (roomOf(a) > 0) {
+        let took = 0, qGuard = 0;
+        while (roomOf(a) > 0 && qGuard++ < 64) {
           if (b.lf && b.lf.length) {
             took += takePile(s, a, b.lf, 'mining', 0, at);
             if (!b.lf.length) delete b.lf;
@@ -2373,28 +2412,6 @@ const JOBS = {
           ev(s, {type: 'quarry', id: b.id});
           if (a.carry.length > n0) ev(s, {type: 'take', id: a.id, b: b.id, items: a.carry.slice(n0)});
         }
-      }, 'work');
-      return true;
-    }}),
-  },
-  // the farmer walks to the critter you clicked with the bug net and swings
-  net: {
-    cat: 'catching', find: s => !!netTarget(s),
-    make: () => ({kind: 'net', phase: 0, id: null, next(a, s) {
-      const c = netTarget(s);   // the job is for one critter: a new click starts a new job (takeNet)
-      if (!c || this.phase >= 2 || (this.id !== null && c.id !== this.id)) return false;
-      if (this.phase === 0) { this.phase = 1; this.id = c.id; go(a, c.x - 0.45, c.z + 0.05); return true; }
-      this.phase = 2; a.facing = c.x >= a.x ? 1 : -1;
-      act(a, CATCH.swing, () => {
-        const i = crittersOf(s).indexOf(c); if (i < 0) return;
-        crittersOf(s).splice(i, 1); if (s._net === c.id) s._net = null;
-        const C = CRITTERS[c.k], nq = forced(s, 'net'), ok = nq !== undefined ? nq : rand(s) < Math.min(0.97, CATCH.chance(levelOf(s, 'catching')) + (hasPerk(s, 'catching', 0) ? 0.15 : 0));
-        if (ok) {
-          logItem(s, 'c:' + c.k); s.coins += C.coins; s.stats.earned += C.coins; s.stats.critters = (s.stats.critters || 0) + 1;
-          addXP(s, 'catching', C.xp, a);
-          ev(s, {type: 'float', x: c.x, z: c.z, text: '+' + C.coins, color: '#ffd166'});
-        } else addXP(s, 'catching', 1, a);
-        ev(s, {type: 'critter', id: c.id, k: c.k, ok, caught: true, x: c.x, z: c.z});
       }, 'work');
       return true;
     }}),
@@ -2671,7 +2688,7 @@ function finishTrip(s, a) {
   }
   if (a._mt === 'glum') a.energy = Math.min(a.energy, cyclesOf(a, s));   // Glum: the meal comes 1 trip sooner
   // Sprinter keystone: short trips (<= 4.5 tiles from start) cost 0 energy
-  const shortTrip = fx.key === 'sprinter' && a._sx != null && Math.hypot(a.x - a._sx, a.z - a._sz) <= 4.5;
+  const shortTrip = (fx.keys && fx.keys.sprinter) && a._sx != null && Math.hypot(a.x - a._sx, a.z - a._sz) <= 4.5;
   if (!shortTrip) a.energy--;
   if (a.energy <= 0) { a.mode = 'tohome'; const h = homeOf(s, a); if (h) go(a, ...restSpot(s, a, h)); }
 }
@@ -2889,16 +2906,8 @@ export function travelTime(s, a) {
     return b < Infinity ? b : far;
   };
 }
-// A clicked critter can't wait: the farmer drops what he is doing (not in the middle of an action, except fishing),
-// puts what he carries away and goes for it.
-function takeNet(s, a) {
-  if (!['idle', 'work'].includes(a.mode) || (a.job && a.job.kind === 'net' && a.job.id === s._net) || !netTarget(s)) return;
-  const st = a.steps[0]; if (st && !st.go && !(a.job && a.job.kind === 'fish')) return;
-  dropJob(s, a); a.steps = []; a.job = null; a.mode = 'idle'; a.lookT = 0;
-}
 function stepAgent(s, a, dt) {
   if (a.mode === 'away') return;   // on an expedition: not on the island
-  if (s._net && a.kind === 'farmer') takeNet(s, a);
   // rest and food
   if (a.mode === 'rest' || a.mode === 'hungry') {
     a.anim = 'stand';
@@ -2976,8 +2985,6 @@ export function buySoil(s) {
   for (const t of plots(s)) ev(s, {type: 'tile', x: t.x, z: t.z, what: 'soil'});
   return true;
 }
-// Ledger button alias: upgrades the farm-wide soil tier once (returns 1 if upgraded, 0 if not)
-export function buySoilAll(s) { return buySoil(s) ? 1 : 0; }
 export const almanacOf = (s, id) => s.almanac[id] || (s.almanac[id] = {n: 0, q: 0, m: []});
 // the Special grade (3) rolls only inside the greenhouse
 export const gradeOpen = (s, t, q) => q <= 0 || (q === 3 ? inGh(t.x) : levelOf(s, 'farming') >= GRADES[q].fl);   // GRADES[q].fl = the Farming level that opens it
@@ -2996,6 +3003,8 @@ export function luckOf(s, t, a, c) {
   if (a && a._mt === 'joyful') parts.push([luckName('joyful'), MOOD.joyfulLuck]);
   if (a && hasTrait(s, a, 'greenpaw')) parts.push([luckName('greenpaw'), TRAITS.greenpaw.luck]);
   if (c && c.trait === 'lucky') parts.push([luckName('lucky'), LUCK.lucky]);
+  const tluck = farmFx(s).luck;
+  if (tluck > 0) parts.push(['Skill tree', tluck]);
   return {total: 1 + parts.reduce((n, p) => n + p[1], 0), parts};
 }
 // P(Special) = .01 L, P(Rare) = .03 L, P(Uncommon) = .10 L; a grade that is not open counts as the best open one
@@ -3033,7 +3042,7 @@ export const almanacDone = (s, id) => !!s.almanac[id] && s.almanac[id].m.length 
 export function harvestValue(s, t) {
   const c = t.crop, C = cropById[c.id], q = clampQ(c.q), has = id => hasMut(c, id);
   const stars = masteryStars(s, c.id);   // Plant Mastery: star 1 = +10% XP from this plant, star 2 = +10% coins
-  const sl = soilLevel(s), items = c.lf > 0 ? c.lf : pickN(C) + (has('giant') ? GIANT_N : 0), am = almanacDone(s, c.id) ? MOOD.almanacMul : 1, gm = GRADES[q].coin * (has('golden') ? GOLDEN_MUL : 1) * am * (1 + SOIL.coin * sl) * arcadeCoinMul(s) * (stars >= 2 ? 1 + MASTERY.coin : 1), xm = GRADES[q].xp * (has('glowing') ? GLOW_XP : 1) * (stars >= 1 ? 1 + MASTERY.xp : 1);
+  const sl = soilLevel(s), items = c.lf > 0 ? c.lf : pickN(C) + (has('giant') ? GIANT_N : 0), am = almanacDone(s, c.id) ? MOOD.almanacMul : 1, gm = GRADES[q].coin * (has('golden') ? GOLDEN_MUL : 1) * am * (1 + SOIL.coin * sl) * arcadeCoinMul(s) * (stars >= 2 ? 1 + MASTERY.coin : 1) * (1 + farmFx(s).coin), xm = GRADES[q].xp * (has('glowing') ? GLOW_XP : 1) * (stars >= 1 ? 1 + MASTERY.xp : 1);
   return {items, coins: Math.round(C.sell * items * gm), xp: Math.round(C.xp * items * xm), food: has('hearty') ? HEARTY_FOOD : 0, treats: has('sweet') ? 1 : 0, coinMul: gm, xpMul: xm, almanacMul: am, soilMul: 1 + SOIL.coin * sl};
 }
 // Hot streak (Fast crops): the XP of a pick x (1 + STREAK.per for each Fast pick in a row, up to +STREAK.max); a row breaks after STREAK.gap s.
@@ -3043,8 +3052,8 @@ export function streakMul(s, C) {
   const st = s._streak, n = st && s.time - st.t <= STREAK.gap ? st.n + 1 : 0;
   s._streak = {t: s.time, n}; return 1 + Math.min(STREAK.max, STREAK.per * n);
 }
-// crop growth speed from the Farming perk and the badges (the one place the Sprout Badge's growMul applies)
-const growRate = s => (hasPerk(s, 'farming', 1) ? 1.15 : 1) * badgeMods(s).growMul;
+// crop growth speed from the Farming perk, the badges, and the unified skill tree
+const growRate = s => (hasPerk(s, 'farming', 1) ? 1.15 : 1) * badgeMods(s).growMul * (1 + farmFx(s).grow);
 // Night bloom crops grow x2 at night and x0.6 by day; inside the greenhouse the hour never matters (always the night rate)
 const nightMul = (s, C, t) => C.night ? (isNight(s.time) || (t && inGh(t.x)) ? NIGHT_GROW : DAY_GROW) : 1;
 // inside the greenhouse everything grows GREENHOUSE.growMul x as fast
@@ -3260,6 +3269,16 @@ function legacyFarmLevel(s) {
   return L;
 }
 export const MIGRATIONS = {
+  44(s) {
+    // v45 (unified PoE 2 farm passive skill tree): moves learned nodes to s.tree = ['start'] so every player gets all Option A points ready to spend
+    if (!Array.isArray(s.tree) || !s.tree.length) s.tree = ['start'];
+    s.v = 45;
+  },
+  43(s) {
+    // v44 (you swing the bug net yourself): the farmer has no catching work any more, so that row leaves his work list
+    for (const a of s.agents || []) if (a && a.kind === 'farmer' && Array.isArray(a.works)) a.works = a.works.filter(e => !e || e.w !== 'catching');
+    s.v = 44;
+  },
   42(s) {
     // v43 (pet interactions + exclusive keystones + 10-point skill tree cap): add bond/hat fields and reset any tree over the new cap or with multiple keystones
     for (const a of s.agents || []) {
@@ -3867,7 +3886,19 @@ export function normalize(s) {
   const tr = obj(s.trip);
   s.trip = s.trip && EXPEDITIONS[tr.to] ? {to: tr.to, t: num(tr.t, 0, 0), crew: arr(tr.crew).filter(id => s.agents.some(a => a.id === id && a.kind !== 'farmer'))} : (s.trip && orphan('trips', s.trip), null);
   if (s.trip && !s.trip.crew.length) s.trip = null;
+  {   // unified farm skill tree: only known ids in FARM_TREE, each connected to 'start'
+    const want = new Set(arr(s.tree)), got = ['start'];
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const id of want) {
+        const n = FARM_TREE.by[id];
+        if (!got.includes(id) && n && n.links.some(l => got.includes(l))) { got.push(id); grew = true; }
+      }
+    }
+    s.tree = got; delete s._fx; delete s._fxN;
+  }
   for (const a of s.agents) {
+    a._s = s;
     if (!Number.isFinite(a.id)) a.id = s.nextId++;
     a._cap = levelCap(s);
     a.cxp = num(a.cxp, 0, 0);

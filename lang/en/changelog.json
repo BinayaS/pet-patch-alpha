@@ -1,4 +1,11 @@
 {
+  "changelog.1_40_0.title": "Quest list, one big skill tree and movable panels",
+  "changelog.1_40_0.1": "The top left now shows a quest list: the next goals you can work on, with a bar for goals that count. Tap a quest to go where you work on it.",
+  "changelog.1_40_0.2": "The skill trees are now one big farm tree to explore, with new pixel art.",
+  "changelog.1_40_0.3": "You now swing the bug net yourself to catch critters.",
+  "changelog.1_40_0.4": "A simpler hotbar (Plant, Build, Pets, Bag and More). Panels can be moved and resized, and UI SIZE is a real slider with an AUTO size.",
+  "changelog.1_40_0.5": "Taps now hit what you see: trees, rocks, plants and buildings. An empty plot only plants when you hold a seed.",
+  "changelog.1_40_0.6": "Fixed: crop details are easier to read, the Pets tabs no longer get cut off, and the game no longer freezes when left alone. The Ledger tab is gone for now; soil upgrades stay in Build, Tools.",
   "changelog.1_39_1.title": "Faster first crops and a clearer seed menu",
   "changelog.1_39_1.1": "Early crops grow about a third faster, and the first new seeds need fewer harvests to open.",
   "changelog.1_39_1.2": "Shop seeds no longer need a Farming level. New kinds of plants (shade, bloom and glass plants, trees and orchards) still open with levels.",

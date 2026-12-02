@@ -23,6 +23,7 @@ const td = (prefix, key, vars) => t(prefix + key, vars);   // a key made from a 
 import {CHANGELOG} from './changelog.js';
 import {initLandMap} from './landmap.js';
 import {initTreeUI} from './tree-ui.js';
+import {initLayout} from './layout.js';
 
 if (typeof THREE === 'undefined') { document.getElementById('err').style.display = 'block'; throw new Error('three.js missing'); }
 
@@ -32,7 +33,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.39.1';
+const VERSION = 'v1.40.0';
 const VER_LABEL = t('ui.ver', {v: VERSION});   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -65,6 +66,8 @@ const ls = {
   del(k) { try { localStorage.removeItem(k); } catch (e) {} },
 };
 const pref = {get(k, d) { return ls.get('bramble.pref.' + k) ?? d; }, set(k, v) { ls.set('bramble.pref.' + k, v); }};
+// movable and resizable panels (desktop with a mouse): the saved layout is the UI preference `layout` (layout.js)
+const LAYO = initLayout({$, pref, utipHide: () => utipHide(), onChange: () => { infoKey = ''; menuKey = ''; }});
 let tasksPop = pref.get('tasks', '') === '1';   // the TASKS popover beside the pet panel: open or closed, remembered across pets and visits
 // colour theme (Settings: light / dark / auto), a UI preference kept in localStorage like the volumes, not in the save
 const THEMES = ['light', 'dark', 'auto'];
@@ -543,8 +546,10 @@ function setTool(t) {
   if (view) { view.showGrid(!!tool && !look()); view.setMoving(movingB(tool) ? moveId(tool) : null); if (!ghostKind(tool)) view.setGhost(null); }
   menuKey = ''; infoKey = '';
   // The drawer steps aside while you work (Binaya, 2026-11-30: "the menu doesn't keep getting in the way when the player is trying to place
-  // things in the world"): picking a tool that acts on the world tucks the drawer away; putting the tool down (Esc, the pill's X, right-click,
-  // the tool running out) brings it back on the same tab and scroll, ready for the next pick. Opening or closing a tab yourself ends this.
+  // things in the world"): picking a tool that acts on the world tucks the drawer away. When the tool runs out (the last seed planted) the
+  // drawer comes back on the same tab and scroll, ready for the next pick. Putting the tool down yourself (the pill's X, Esc, right-click)
+  // leaves it closed (Binaya, 2026-12-02: "hitting the x button to deselect should not pop open the menu again"). Opening or closing a tab
+  // yourself ends this too.
   // On touch the drawer stays open at the pick, so a tap can just read a card's details (Binaya, 2026-11-30: "Having the menu hide when
   // I single tap a plant is going to be frustrating if I want to just look at the details"); the first press on the world tucks it away.
   if (tool && !look() && menuOpen && !touchPick) { stow = {tab, sc: $('grid').scrollTop}; openMenu(false, undefined, true); }
@@ -563,7 +568,7 @@ let touchPick = false;   // the last press was a finger or pen (not a mouse): pi
 addEventListener('pointerdown', e => { touchPick = e.pointerType !== 'mouse'; }, true);
 chip.addEventListener('click', e => {
   e.stopPropagation();
-  if (e.target.closest('.tc-stop')) { A.ui('click'); setTool(null); }
+  if (e.target.closest('.tc-stop')) { A.ui('click'); stow = null; setTool(null); }   // the X: done with the tool, the drawer stays closed
   else if (e.target.closest('.tc-rot')) rotateHeld();
 });
 // turns the building in your hand a quarter turn clockwise (the R key and the chip's rotate button)
@@ -582,19 +587,19 @@ const TABS = [
   {id: 'crops', label: t('ui.tab.crops.label'), bar: t('ui.tab.crops.bar'), icon: () => SKILLS.farming.icon},
   {id: 'farm', label: t('ui.tab.farm.label'), bar: t('ui.tab.farm.bar'), icon: () => UI.build},
   {id: 'pets', label: t('ui.tab.pets.label'), bar: t('ui.tab.pets.bar'), icon: () => ['items8', 8, 0, 0]},
-  {id: 'storage', label: t('ui.tab.storage.label'), bar: t('ui.tab.storage.bar'), icon: () => UI.box},
+  {id: 'storage', label: t('ui.tab.storage.label'), bar: t('ui.tab.storage.btn'), icon: () => UI.box},
   {id: 'skills', label: t('ui.tab.skills.label'), bar: t('ui.tab.skills.bar'), icon: () => UI.star},
-  {id: 'ledger', label: t('ui.tab.ledger.label'), bar: t('ui.tab.ledger.bar'), icon: () => ['goods8', 8, 3, 1]},
+  {id: 'tree', label: t('ui.tab.tree.label'), bar: t('ui.tab.tree.bar'), icon: () => STAR_ART.gold},   // not a drawer tab: it opens the unified Farm Skill Tree (js/tree-ui.js)
   {id: 'log', label: t('ui.tab.log.label'), bar: t('ui.tab.log.bar'), icon: () => UI.page},
   {id: 'map', label: t('ui.tab.map.label'), bar: t('ui.tab.map.bar'), icon: () => UI.map},   // not a drawer tab: it opens the land map (js/landmap.js)
   {id: 'guide', label: t('ui.tab.guide.label'), bar: t('ui.tab.guide.bar'), icon: () => UI.book},   // not a drawer tab: it opens the Guide book (js/guide.js)
   {id: 'look', label: t('ui.tab.look.label'), bar: t('ui.tab.look.bar'), icon: () => UI.mag},   // not a drawer tab: it picks the LOOK tool (hover or tap a thing to read its popup)
-  {id: 'settings', label: t('ui.tab.settings.label'), bar: '', icon: () => UI.gear},
+  {id: 'settings', label: t('ui.tab.settings.label'), bar: t('ui.tab.settings.bar'), icon: () => UI.gear},
 ];
-const tabOpen = id => id === 'settings' || id === 'guide' || id === 'look' || !s || (id === 'map' ? S.isUnlocked(s, 'build:land') : S.isUnlocked(s, 'tab:' + id));
+const tabOpen = id => id === 'settings' || id === 'guide' || id === 'look' || !s || (id === 'map' ? S.isUnlocked(s, 'build:land') : id === 'tree' ? S.isUnlocked(s, 'tab:skills') : S.isUnlocked(s, 'tab:' + id));
 // ids (as in UNLOCKS) that just opened: they carry a NEW badge until their tab has been looked at (in memory only)
 const newSet = new Set();
-const tabOfId = id => { const [k, v] = id.split(':'); return k === 'tab' ? v : k === 'skill' ? 'skills' : k === 'build' || k === 'rec' || k === 'ws' || k === 'tool' ? 'farm' : k === 'egg' ? 'pets' : k === 'sys' ? (['mood', 'fun', 'traits'].includes(v) ? 'pets' : ['mastery', 'prizes', 'gold'].includes(v) ? 'log' : 'ledger') : 'crops'; };
+const tabOfId = id => { const [k, v] = id.split(':'); return k === 'tab' ? v : k === 'skill' ? 'skills' : k === 'build' || k === 'rec' || k === 'ws' || k === 'tool' ? 'farm' : k === 'egg' ? 'pets' : k === 'sys' ? (['mood', 'fun', 'traits'].includes(v) ? 'pets' : ['mastery', 'prizes', 'gold'].includes(v) ? 'log' : v === 'soil' ? 'farm' : 'crops') : 'crops'; };
 function clearNew(t) { let any = false; for (const id of [...newSet]) if (tabOfId(id) === t) { newSet.delete(id); any = true; } if (any) { tabsKey = ''; menuKey = ''; } }
 // what an unlock id is called and looks like: {name, art, tab}
 function unlockInfo(id) {
@@ -669,22 +674,64 @@ function openMenu(open, t, auto) {
   if (!menuOpen) { selCard = null; hover = null; renderMenu.tab = null; }
   menuKey = ''; infoKey = ''; tabsKey = ''; renderMenu(); renderInfo(); updateTabs(); syncChip(); gridMore();
 }
-const BAR_TOP = 5;   // the first 5 of TABS (used most) are the top row of the hotbar; the rest are the smaller bottom row
+// The hotbar is one row: PLANT, BUILD, PETS, BAG and MORE. MORE opens a small pop-up above it with the other buttons (Binaya, 2026-12-02:
+// "make this be 5 buttons. plant, build, pets, bag, more. More will have a pop up to show the rest of the buttons."). Reference: Stardew's
+// hotbar plus a small pop-up of the same game buttons. A NEW badge on a button in the pop-up also shows on MORE.
+const BAR_IDS = ['crops', 'farm', 'pets', 'storage'];
+const MORE_IDS = TABS.map(t => t.id).filter(id => !BAR_IDS.includes(id));
+const MORE_DRAWER = ['skills', 'log', 'settings'];   // the MORE buttons that open the drawer (map, guide and look do not)
+const moreShown = () => shownUI($('more'));
+function setMore(on) {
+  const m = $('more'); if (!m || on === moreShown()) return;
+  showUI(m, on);
+  if (on) {   // keep the pop-up on screen: it hangs from MORE's right edge, so only the left edge can leave the screen
+    m.style.marginRight = '0px';
+    const r = m.getBoundingClientRect(), sc = m.offsetWidth ? r.width / m.offsetWidth : 1, over = 8 - r.left;
+    if (over > 0) m.style.marginRight = -Math.ceil(over / sc / 2) * 2 + 'px';
+  }
+  tabsKey = ''; updateTabs();
+}
 function buildTabs() {
-  const btn = tb => `<button class="tab${tb.id === 'settings' ? ' gear' : ''}" data-tab="${tb.id}" data-tip="${tb.label}" aria-label="${tb.label}"><span class="ti">${ico(tb.icon(), 30, false, '')}</span>${tb.bar ? `<span class="tl">${tb.bar}</span>` : ''}<i class="new" hidden>${t('ui.new')}</i></button>`;
-  $('tabs').innerHTML = `<div class="hrow">${TABS.slice(0, BAR_TOP).map(btn).join('')}</div><div class="hrow sm">${TABS.slice(BAR_TOP).map(btn).join('')}</div>`;
+  const btn = tb => `<button class="tab" data-tab="${tb.id}" data-tip="${tb.label}" aria-label="${tb.label}"><span class="ti">${ico(tb.icon(), 30, false, '')}</span>${tb.bar ? `<span class="tl">${tb.bar}</span>` : ''}<i class="new" hidden>${t('ui.new')}</i></button>`;
+  const more = `<button class="tab" data-tab="more" data-tip="${t('ui.tab.more.label')}" aria-label="${t('ui.tab.more.label')}" aria-haspopup="true"><span class="ti">${ico(UI.menu, 30, false, '')}</span><span class="tl">${t('ui.tab.more.bar')}</span><i class="new" hidden>${t('ui.new')}</i></button>`;
+  const pop = `<div id="more" class="panel" role="menu">${TABS.filter(tb => MORE_IDS.includes(tb.id)).map(btn).join('')}</div>`;
+  $('tabs').innerHTML = `<div class="hrow">${TABS.filter(tb => BAR_IDS.includes(tb.id)).map(btn).join('')}<div class="morewrap">${more}${pop}</div></div>`;
 }
 // patch the hotbar in place: which tabs are open, which is on, which carry a NEW badge
 let tabsKey = '';
 function updateTabs() {
   if (!s) return;
-  const key = TABS.map(t => tabOpen(t.id) + ':' + newSet.has('tab:' + t.id)).join() + menuOpen + tab + tool + logNew();
+  const tpts = S.treePoints(s), mo = moreShown(), key = TABS.map(t => tabOpen(t.id) + ':' + newSet.has('tab:' + t.id)).join() + menuOpen + tab + tool + logNew() + ':' + tpts + mo;
   if (key === tabsKey) return; tabsKey = key;
+  let moreNew = false;
   for (const b of $('tabs').querySelectorAll('.tab')) {
-    const id = b.dataset.tab, shown = tabOpen(id), was = !b.hidden; b.hidden = !shown; if (shown && !was) replay(b, 'a-tabin');   // a tab that just opened pops in
+    const id = b.dataset.tab; if (id === 'more') continue;
+    const shown = tabOpen(id), was = !b.hidden; b.hidden = !shown; if (shown && !was) replay(b, 'a-tabin');   // a tab that just opened pops in
     b.classList.toggle('on', id === 'look' ? tool === 'look' : menuOpen && tab === id);
-    b.querySelector('.new').hidden = id === 'settings' ? !logNew() : !newSet.has('tab:' + id) || (menuOpen && tab === id);
+    const nb = b.querySelector('.new');
+    let nw = false;
+    if (id === 'tree') { nw = shown && tpts > 0; nb.textContent = nw ? String(tpts) : ''; nb.hidden = !nw; }
+    else { nw = shown && (id === 'settings' ? logNew() : newSet.has('tab:' + id) && !(menuOpen && tab === id)); nb.hidden = !nw; }
+    if (nw && MORE_IDS.includes(id)) moreNew = true;
   }
+  const mb = $('tabs').querySelector('.tab[data-tab="more"]');
+  mb.classList.toggle('on', mo || (menuOpen && MORE_DRAWER.includes(tab)) || tool === 'look');
+  mb.querySelector('.new').hidden = !moreNew || mo;   // while the pop-up is open the badge shows on the button inside it
+  mb.setAttribute('aria-expanded', mo);
+}
+// Skill trees (one per pet and one for the farmer) are found through badges: a tree is "new" while it has a point to spend that the player
+// has not looked at yet. The seen mark is the points earned when the tree was last opened (pref `tree.<agent id>`); it never goes backwards for a
+// new game (earned below the mark counts as unseen). The badge shows on the Pets hotbar tab, the pet or farmer card and the SKILL TREE button.
+const treeSeenMem = new Map();   // read the pref once per agent, not every frame
+const treeSeen = a => { if (!treeSeenMem.has(a.id)) treeSeenMem.set(a.id, +pref.get('tree.' + a.id, 0) || 0); return treeSeenMem.get(a.id); };
+const treeNew = a => !!a && !!a.tree && S.treePoints(s, a) > 0 && (S.treeEarned(s, a) > treeSeen(a) || S.treeEarned(s, a) < treeSeen(a));
+const treeNewAny = () => !!s && s.agents.some(treeNew);
+const treeBadge = () => `<i class="new tn">${t('ui.new')}</i>`;
+function openTree(aid) {
+  const a = s.agents.find(a => a.id === aid); if (!a) return;
+  pref.set('tree.' + a.id, String(S.treeEarned(s, a))); treeSeenMem.set(a.id, S.treeEarned(s, a));
+  tabsKey = ''; menuKey = ''; infoKey = ''; updateTabs();
+  TUI.open(aid);
 }
 // one card of the drawer: icon, name, price or state. sub = price / state html; lvb = a small count at the right edge
 function card({id, icon, name, sub = '', bar = null, state = '', act = false, lvb = '', title = '', extra = ''}) {
@@ -736,9 +783,6 @@ function renderMenu() {
   let key, html = '';
   $('menu').dataset.tab = tab; $('menu').classList.toggle('tbl', tab === 'pets' && petView !== 'cards' && pets.length > 0); $('menu').classList.toggle('tsk', tab === 'pets' && petView === 'tasks' && pets.length > 0);   // the sheet needs a wider drawer
   newCard = new Set([...newSet].map(id => { const [k, v] = id.split(':'); return k === 'tool' ? (v === 'path' ? 'tool:road' : 'tool:' + v) : k === 'item' ? 'use:' + v : id; }));
-  if (tab === 'ledger') {   // patched in place, never redrawn (see renderLedger)
-    menuKey = 'ledger'; renderLedger(); renderMenu.tab = tab; $('vlabel').textContent = t('ui.vlabel.ledger'); updateTabs(); return;
-  }
   if (tab === 'crops') {
     const {m} = plantedCounts();
     const ALL = [...CROPS, ...ORCHARD], mOn = S.isUnlocked(s, 'sys:mastery');
@@ -810,7 +854,7 @@ function renderMenu() {
     const homeFull = nests > 0 && S.homesFree(s) <= 0;
     key = JSON.stringify([tab, selCard, nests, S.homesUsed(s), fl, kinds.map(k => [S.eggCost(s, k), payK(S.eggCost(s, k)), S.eggLocked(s, k)]), s.eggs.length,
       petView === 'tasks' ? [taskPick, taskOpen, pets.map(taskStruct), farmer ? taskStruct(farmer) : 0] :   // the TASKS list patches energy, status and switches in place, so only its shape is in the key
-      [pets.map(a => [a.name, a.baby, a.energy, a.speedLv, a.carryLv, a.mode, worksKey(a), S.petLevel(a), S.combatLevel(a)]), farmer ? [farmer.mode, worksKey(farmer)] : 0], nk, petView, areasOn, petView === 'sheet' ? [petSort, petRows(s, petSort).map(a => a.id)] : 0]);
+      [pets.map(a => [a.name, a.baby, a.energy, a.speedLv, a.carryLv, a.mode, worksKey(a), S.petLevel(a), S.combatLevel(a), treeNew(a)]), farmer ? [farmer.mode, worksKey(farmer), treeNew(farmer)] : 0], nk, petView, areasOn, petView === 'sheet' ? [petSort, petRows(s, petSort).map(a => a.id)] : 0]);
     if (key === menuKey) return;
     let eggs = hd(`${ico(['items8', 8, 0, 0], 20)} ${t('ui.pets.eggs')}`, nests ? `<span class="rw">${t('ui.pets.homes', {a: S.homesUsed(s), b: nests})}</span>` : `<span class="rw">${t('ui.pets.nestFirst')}</span>`);
     if (homeFull) eggs += `<div class="note sm">${t('ui.pets.homeFull')}</div>`;
@@ -822,13 +866,13 @@ function renderMenu() {
     const tz = teaserId(id => id.startsWith('egg:')); if (tz) eggs += teaserCard(tz);
     let mine = hd(`${ico(ICON.heart, 20)} ${t('ui.pets.count', {n: pets.length})}`, pets.length ? `<span class="pv"><button class="sb${areasOn ? ' on' : ''}" data-act="areas" data-tip="${t('ui.pets.areasTip')}">${t('ui.pets.areas')}</button><button class="sb${petView === 'cards' ? ' on' : ''}" data-act="pview" data-v="cards">${t('ui.pets.cards')}</button><button class="sb${petView === 'sheet' ? ' on' : ''}" data-act="pview" data-v="sheet">${t('ui.pets.sheet')}</button><button class="sb${petView === 'tasks' ? ' on' : ''}" data-act="pview" data-v="tasks">${t('ui.pets.tasks')}</button></span>` : '');
     if (petView === 'tasks' && pets.length) mine += taskListHtml(s, farmer, pets);
-    else if (farmer && (petView === 'cards' || !pets.length)) mine += card({id: 'farmer:' + farmer.id, icon: ico(FARMER.art, 32), name: t('ui.pets.you'), sub: workLabel(farmer).toUpperCase(), title: t('ui.pets.youTip')});
+    else if (farmer && (petView === 'cards' || !pets.length)) mine += card({id: 'farmer:' + farmer.id, icon: ico(FARMER.art, 32), name: t('ui.pets.you'), sub: workLabel(farmer).toUpperCase(), title: t('ui.pets.youTip'), extra: treeNew(farmer) ? treeBadge() : ''});
     if (!pets.length) mine += `<div class="note">${t('ui.pets.none')}</div>`;
     else if (petView === 'sheet') mine += petTableHtml(s, petSort);
     else if (petView === 'cards') for (const a of pets) {   // the TASKS view has its own card per pet (no second pet card under it)
       const d = PETS[a.kind];
       mine += card({id: 'pet:' + a.id, icon: ico(petArt(a), 32), lvb: S.petLevel(a), name: a.name.toUpperCase(), bar: Math.max(0, a.energy) / S.cyclesOf(a, s),
-        sub: workLabel(a).toUpperCase(), title: t('ui.pets.cardTip', {name: a.name, kind: d.name.toLowerCase(), farm: S.petLevel(a), fight: S.combatLevel(a)})});
+        sub: workLabel(a).toUpperCase(), title: t('ui.pets.cardTip', {name: a.name, kind: d.name.toLowerCase(), farm: S.petLevel(a), fight: S.combatLevel(a)}), extra: treeNew(a) ? treeBadge() : ''});
     }
     html = pets.length ? mine + eggs : eggs + mine;   // your pets first once you have some: they are what you come back to
   } else if (tab === 'farm') {
@@ -934,14 +978,14 @@ function renderMenu() {
     }
     html += jr.html;   // Sky Routes: Badges and Field Guide
   } else {
-    key = JSON.stringify([tab, keysOpen, s.stats, Math.floor((Date.now() - lastSaved) / 10000), readOnly, nightLook, cinePref, dayPart(), uiZ(), pref.get('ui', '1'), theme(), gfxPref(), view ? view.gfx.tier : '', logNew()]);
+    key = JSON.stringify([tab, keysOpen, s.stats, Math.floor((Date.now() - lastSaved) / 10000), readOnly, nightLook, cinePref, dayPart(), uiZ(), pref.get('ui', '1'), window.uiMaxZ, theme(), gfxPref(), view ? view.gfx.tier : '', logNew(), LAYO.available(), LAYO.changed()]);
     if (key === menuKey) return;
     if (keysOpen) html = kbHtml(); else
     html = `<div class="set"><button class="sb" data-act="title">${t('ui.set.title')}</button><button class="sb" data-act="cam">${t('ui.set.cam')}</button><button class="sb" data-act="guide">${t('ui.set.guide')}</button><button class="sb wn" data-act="wnew">${t('ui.wn')}${logNew() ? `<i class="new">${t('ui.new')}</i>` : ''}</button><button class="sb" data-act="keys">${t('ui.set.controls')}</button></div>
       <div class="set"><span>${t('ui.set.sound')}</span>${[['master', t('ui.set.master')], ['music', t('ui.set.music')], ['sfx', t('ui.set.effects')]].map(([k, n]) => `<div class="vol" data-vol="${k}"><span>${n}</span><div class="vtrack" role="slider" aria-label="${t('ui.set.volume', {name: n})}" aria-valuemin="0" aria-valuemax="100"><i></i><u></u></div><b></b></div>`).join('')}</div>
       <div class="set"><button class="sb" data-act="export">${t('ui.set.export')}</button><button class="sb" data-act="import">${t('ui.set.import')}</button><button class="sb" data-act="paste">${t('ui.set.paste')}</button><button class="sb" data-act="reset">${t('ui.set.newFarm')}</button>
         <p>${readOnly ? t('ui.set.notSaving') : lastSaved ? t('ui.set.savedAgo', {ago: secs((Date.now() - lastSaved) / 1000)}) : ''}${t('ui.set.savesStay')}</p></div>
-      <div class="set"><span>${t('ui.set.display')}</span>${[['bright', t('ui.set.bright'), t('ui.set.brightAria')], ['ui', t('ui.set.uiSize'), t('ui.set.uiSizeAria')]].map(([k, n, a]) => { const L = slideVals(k); return `<div class="vol vw"><span>${n}</span><div class="vtrack" data-slide="${k}" tabindex="0" role="slider" aria-label="${a}" aria-valuemin="${Math.round(L[0] * 100)}" aria-valuemax="${Math.round(L[L.length - 1] * 100)}"><i></i><u></u></div><b></b></div>`; }).join('')}<p>${t('ui.set.displayNote')} ${UI_SIZES.filter(uiFits).length < UI_SIZES.length ? t('ui.set.sizesSkipped') : ''}</p></div>
+      <div class="set"><span>${t('ui.set.display')}</span>${[['bright', t('ui.set.bright'), t('ui.set.brightAria')], ['ui', t('ui.set.uiSize'), t('ui.set.uiSizeAria')]].map(([k, n, a]) => { const L = slideVals(k); return `<div class="vol vw"><span>${n}</span><div class="vtrack" data-slide="${k}" tabindex="0" role="slider" aria-label="${a}" aria-valuemin="${Math.round(L[0] * 100)}" aria-valuemax="${Math.round(L[L.length - 1] * 100)}"><i></i><u></u>${k === 'ui' ? uiCrisp().map(c => `<s style="left:${Math.round(1000 * (c - L[0]) / (L[L.length - 1] - L[0] || 1)) / 10}%"></s>`).join('') : ''}</div><b></b></div>`; }).join('')}<button class="sb${window.uiAuto ? ' on' : ''}" data-act="uiauto">${t('ui.set.uiAuto', {state: window.uiAuto ? t('ui.on') : t('ui.off')})}</button>${LAYO.available() ? `<button class="sb" data-act="rlayout"${LAYO.changed() ? '' : ' disabled'}>${t('ui.set.resetLayout')}</button>` : ''}<p>${t('ui.set.displayNote')}</p></div>
       <div class="set"><button class="sb" data-act="theme">${t('ui.set.theme', {mode: td('ui.set.theme_', theme()).toUpperCase()})}</button><button class="sb${nightLook ? ' on' : ''}" data-act="night">${t('ui.set.night', {state: nightLook ? t('ui.on') : t('ui.off')})}</button><p>${t('ui.set.dayNote', {part: dayPart(), min: DAY / 60})}</p></div>
       <div class="set"><button class="sb" data-act="gfx">${t('ui.set.gfx', {mode: td('ui.set.gfx_', gfxPref()).toUpperCase()})}</button><p>${gfxPref() === 'auto' ? t('ui.set.gfxAuto', {tier: td('ui.set.gfx_', (view ? view.gfx.tier : 'high')).toUpperCase()}) : t('ui.set.gfxFixed')}</p></div>
       <div class="set"><button class="sb${cinePref ? ' on' : ''}" data-act="cine">${t('ui.set.cine', {state: cinePref ? t('ui.on') : t('ui.off')})}</button><p>${t('ui.set.cineNote')}</p></div>
@@ -967,26 +1011,32 @@ const CWHERE = {shop: t('ui.where.shop'), woods: t('ui.where.woods'), flowers: t
 // trait names and their one line (traitWord, traitText) live in data.js, shared with the Guide: cards are narrow, so a key plant says INGREDIENT there
 // volume sliders (Settings): patched in place, so a drag is never interrupted by a redraw
 function syncVol() {
-  for (const v of document.querySelectorAll('.vol')) {
+  for (const v of document.querySelectorAll('.vol[data-vol]')) {   // the sound rows only: the DISPLAY rows below keep their own label (a cached UI size label once showed "0%")
     const x = A.getVolume(v.dataset.vol), p = Math.round(x * 100);
     v.querySelector('i').style.width = p + '%'; v.querySelector('u').style.left = p + '%'; v.querySelector('b').textContent = p + '%'; v.querySelector('.vtrack').setAttribute('aria-valuenow', p);
   }
-  for (const t of document.querySelectorAll('.vtrack[data-slide]')) {   // brightness and UI size: stepped sliders
-    const k = t.dataset.slide, L = slideVals(k), i = slideDrag && slideDrag.t === t ? slideDrag.i : slideIdx(k), p = L.length > 1 ? Math.round(100 * i / (L.length - 1)) : 0, row = t.parentNode;
-    row.querySelector('i').style.width = p + '%'; row.querySelector('u').style.left = p + '%'; row.querySelector('b').textContent = Math.round(L[i] * 100) + '%'; t.setAttribute('aria-valuenow', Math.round(L[i] * 100));
+  for (const tk of document.querySelectorAll('.vtrack[data-slide]')) {   // brightness and UI size: stepped sliders
+    const k = tk.dataset.slide, L = slideVals(k), drag = slideDrag && slideDrag.t === tk, i = drag ? slideDrag.i : slideIdx(k), row = tk.parentNode;
+    const val = k === 'ui' && !drag ? window.uiSize || 1 : L[i], span = L[L.length - 1] - L[0], p = span > 0 ? Math.max(0, Math.min(100, Math.round(1000 * (val - L[0]) / span) / 10)) : 0, b = row.querySelector('b');   // the real size when it is not 5%-aligned (a crisp snap)
+    row.querySelector('i').style.width = p + '%'; row.querySelector('u').style.left = p + '%'; tk.setAttribute('aria-valuenow', Math.round(val * 100));
+    if (k === 'ui') { const c = uiIsCrisp(val), txt = Math.round(val * 100) + '%', key = (c ? 'c' : 'n') + txt; if (b.dataset.k !== key) { b.dataset.k = key; b.className = 'vb2'; b.innerHTML = (c ? `<small>${t('ui.set.crisp')}</small>` : '') + txt; } }
+    else b.textContent = Math.round(L[i] * 100) + '%';
   }
 }
 // stepped sliders (Settings > DISPLAY). bright: 50-150% in 5% steps, a CSS filter on the farm canvas (nothing set at 100%).
-// ui: only the sizes that fit this screen (uiFits); a drag shows the step and applies it on release, because applyUI rebuilds every icon.
+// ui: only the sizes that fit this screen (uiSizes); a drag shows the step and applies it on release, because applyUI rebuilds every icon.
 const briPref = () => { const v = +pref.get('bright', '1'); return v >= 0.5 && v <= 1.5 ? v : 1; };
 const applyBright = () => { const b = briPref(), c = $('view'); if (c) c.style.filter = Math.abs(b - 1) < 1e-6 ? '' : `brightness(${b})`; };
-const slideVals = k => k === 'ui' ? UI_SIZES.filter(uiFits) : Array.from({length: 21}, (_, i) => Math.round((0.5 + i * 0.05) * 100) / 100);
+const slideVals = k => k === 'ui' ? uiSizes() : Array.from({length: 21}, (_, i) => Math.round((0.5 + i * 0.05) * 100) / 100);
 const slideIdx = (k, v = k === 'ui' ? window.uiSize || 1 : briPref()) => { const L = slideVals(k); let b = 0; L.forEach((x, i) => { if (Math.abs(x - v) < Math.abs(L[b] - v)) b = i; }); return b; };
 let slideDrag = null, volDrag = null;
 function slideSet(k, i, commit) {   // pick step i; bright applies at once, ui only on commit
   const v = slideVals(k)[i];
   if (k === 'bright') { pref.set('bright', String(v)); applyBright(); }
-  else if (commit && v !== (window.uiSize || 1)) { window.uiWant = v; pref.set('ui', String(v)); onResize(); menuKey = ''; }
+  else if (commit) {   // a picked size turns AUTO off; a pick within 3% of a crisp size lands on it
+    const c = uiCrisp().find(x => Math.abs(x - v) <= 0.03 + 1e-9), w = c || v;
+    if (Math.abs(w - (window.uiSize || 1)) > 1e-6 || window.uiAuto) { window.uiWant = w; pref.set('ui', String(Math.round(w * 10000) / 10000)); onResize(); menuKey = ''; }
+  }
   syncVol();
 }
 applyBright();
@@ -1029,13 +1079,14 @@ let cinePref = pref.get('cine', '0') === '1', cineForce = false;   // cineForce:
 // UI size: index.html's applyUI() zooms the page by uiZ (the 3D view is zoomed back). Screen points (mouse, projected
 // world points, getBoundingClientRect) are real px: divide by uiZ before using them as CSS positions.
 // The choices are the wanted size; applyUI picks the real zoom so one UI pixel is a whole number of device pixels (window.uiPxDev).
-const UI_SIZES = [0.5, 1, 1.5, 2];   // no 75%: on a 1x screen it gives 1.5 device px per UI pixel
+// every UI size this screen takes: one UI pixel = n whole device px (n = 1, 2, 3 ...), from 50% (or the smallest step above it) to 400%
 const uiZ = () => window.uiZ || 1, scrW = () => innerWidth / uiZ();
-const uiFits = v => v <= 1 || Math.round(2 * v * (devicePixelRatio || 1)) <= (window.uiMaxN || 1e9);   // a size is skipped when its device px per UI pixel is more than the screen takes
+// the UI SIZE slider: every 5% from 50% to the biggest size that fits (applyUI: uiMaxZ); the crisp sizes (one UI pixel = whole device px) get ticks
+const uiSizes = () => { const L = [], mx = window.uiMaxZ || 1; for (let v = 0.5; v < mx + 1e-6; v += 0.05) L.push(Math.round(v * 100) / 100); return L; };
+const uiCrisp = () => { const d = devicePixelRatio || 1, mx = window.uiMaxZ || 1, L = []; for (let n = 1; n / (2 * d) <= mx + 0.003; n++) { const v = n / (2 * d); if (v > 0.497) L.push(v); } return L; };
+const uiIsCrisp = v => uiCrisp().some(c => Math.abs(c - v) < 0.0051);
 let showDone = false;   // Log tab: finished milestones folded away
-// the status plate (top left): coins, pet food once pets are open, and the skill you last gained XP in (its level, bar and next unlock)
-let hudSkill = 'farming'; const hudXp = {};
-function hudPick() { for (const k of SKILL_ORDER) { const x = s.skills[k].xp; if (hudXp[k] !== undefined && x > hudXp[k]) hudSkill = k; hudXp[k] = x; } return hudSkill; }
+// the status plate (top left): coins, pet food once pets are open, and the quest list under them (updateQuests)
 // a wallet number counts to its new value (about .4 s, ease-out, a bigger jump takes a little longer up to .5 s); only the text node
 // changes, the icon markup is written once, so nothing under the pointer is replaced. Test pages and reduced motion jump at once.
 const wCnt = [], calmNum = matchMedia('(prefers-reduced-motion: reduce)');
@@ -1063,29 +1114,13 @@ function walletNumTick(now) {
   if (more) walletRaf = requestAnimationFrame(walletNumTick);
 }
 function updateWallet() {
-  const hk = hudPick(), sk = s.skills && s.skills[hk];
-  const fast = s.coins + '|' + s.food + '|' + hk + '|' + (sk ? sk.xp : 0) + '|' + s.tut + '|' + (s.skills ? s.skills.farming.xp : 0);
-  if (updateWallet.fast === fast) return; updateWallet.fast = fast;
-  const pf = S.isUnlocked(s, 'tab:pets'), f = pf ? `${foodI()}${fmt(s.food)}` : '', c = `${coinI()}${fmt(s.coins)}`, [fl, fxp, fneed] = S.levelInfo(s, hk), left = S.nextUnlocks(s, hk).filter(u => u.kind === 'unlock');
-  const nu = left.length ? {fl: left[0].lvl, ids: left.filter(u => u.lvl === left[0].lvl).map(u => u.id)} : null;
-  const k = f + c + '|' + hk + '|' + fl + '|' + (nu ? nu.fl + nu.ids.join() : 0) + '|' + (fneed ? Math.round(100 * fxp / fneed) : 100);
-  if (updateWallet.k !== k) {
-    updateWallet.k = k;
-    wCount($('wFood'), pf ? foodI() : '', s.food); wCount($('wCoins'), coinI(), s.coins);
-    // a number that changed hops
-    if (updateWallet.f !== undefined && updateWallet.f !== f) replay($('wFood'), 'a-hop');
-    if (updateWallet.c !== undefined && updateWallet.c !== c) replay($('wCoins'), 'a-hop');
-    updateWallet.f = f; updateWallet.c = c;
-    // what the next level opens, by name ("SKILLS AT LV 2"); the phone plate drops the "+N"
-    const names = nu ? nu.ids.map(id => unlockInfo(id).name.toUpperCase()) : [];
-    $('fl').querySelector('.ft').innerHTML = `<span>${ico(SKILLS[hk].icon, 16, false, '')}${t('ui.skill.lv', {skill: SKILLS[hk].name.toUpperCase(), n: fl})}</span><span class="rw">${nu ? `<span class="on1">${names[0]}</span>${names.length > 1 ? `<i class="mo"> +${names.length - 1}</i>` : ''}<span class="at"> <span class="atw">${t('ui.wallet.at')} </span>${t('ui.wallet.atLv', {n: nu.fl})}</span>` : `<span class="at">${t('ui.wallet.allOpen')}</span>`}</span>`;
-    { const rw = $('fl').querySelector('.rw');   // never clip a word: the next unlock shows whole or not at all (the tooltip has it)
-      const fits = () => { const L = rw.getBoundingClientRect().left - 0.5; return [...rw.children].every(c => c.style.display === 'none' || (c.getBoundingClientRect().left >= L && c.scrollWidth <= c.clientWidth + 0.5)); };
-      if (!fits()) rw.style.display = 'none'; }
-    $('fl').querySelector('.gbar i').style.width = (fneed ? Math.round(100 * fxp / fneed) : 100) + '%';
-    $('fl').querySelector('.nx').innerHTML = nu ? nu.ids.slice(0, 4).map(id => ico(unlockInfo(id).art, 36, false)).join('') : '';
-    $('fl').title = nu ? t('ui.wallet.tipNext', {skill: SKILLS[hk].name, lv: fl, req: reqText(nu.ids[0]), list: nu.ids.map(id => unlockInfo(id).name).join(', ')}) : t('ui.wallet.tipAll', {skill: SKILLS[hk].name, lv: fl});
-  }
+  const pf = S.isUnlocked(s, 'tab:pets'), f = pf ? `${foodI()}${fmt(s.food)}` : '', c = `${coinI()}${fmt(s.coins)}`, k = f + c;
+  if (updateWallet.k === k) return; updateWallet.k = k;
+  wCount($('wFood'), pf ? foodI() : '', s.food); wCount($('wCoins'), coinI(), s.coins);
+  // a number that changed hops
+  if (updateWallet.f !== undefined && updateWallet.f !== f) replay($('wFood'), 'a-hop');
+  if (updateWallet.c !== undefined && updateWallet.c !== c) replay($('wCoins'), 'a-hop');
+  updateWallet.f = f; updateWallet.c = c;
 }
 
 function missing(c) {
@@ -1393,7 +1428,9 @@ function infoFor(id, split = false) {
       ${gathered ? bbtn(`data-keep="${v}"`, `<span>${t('ui.info.keep')}</span><span class="c">${s.sell[v] ? t('ui.info.keepNo') : t('ui.info.keepYes')}</span>`, !s.sell[v]) : ''}`;
   }
   if (kind === 'skill' && v === 'farm') {
-    return [id, S.totalLevel(s)].join() + `|<div class="skhead"><div class="itext"><b>${ico(TOTAL_ART, 24)}${t('ui.info.farmLevel')}</b></div>${skBlock('farm')}</div><div class="itext">${t('ui.info.farmNote')}</div>`;
+    const pts = S.treePoints(s), gap = S.treeNextGap(s);
+    const treeBtn = bbtn('data-tree="1"', `<span>${ico(UI.star, 18, false)}${t('ui.tree.btn')}</span><span class="c">${t('ui.tree.pointsNext', {n: pts, g: gap})}</span>`, false, false);
+    return [id, S.totalLevel(s), pts, s.tree ? s.tree.length : 1].join() + `|<div class="skhead"><div class="itext"><b>${ico(TOTAL_ART, 24)}${t('ui.info.farmLevel')}</b></div>${skBlock('farm')}</div>${treeBtn}<div class="itext">${t('ui.info.farmNote')}</div>`;
   }
   if (kind === 'skill' && v === 'tools') return [id, JSON.stringify(s.tools)].join() + `|<div class="itext"><b>${ico(toolArt('axe', s.tools.axe), 24)}${t('ui.skills.tools').toUpperCase()}</b>${t('ui.info.toolsNote')}</div>` +
     TOOL_ORDER.map(tk => `<div class="unl got"><b>${ico(toolArt(tk, s.tools[tk]), 18)}</b>${t('ui.info.toolLine', {name: TOOLS[tk].name, tier: TIERS[s.tools[tk]], about: TOOLS[tk].about})}</div>`).join('');
@@ -1425,14 +1462,13 @@ function infoFor(id, split = false) {
   }
   if (kind === 'pet' || kind === 'farmer') {
     const a = s.agents.find(a => a.id === +v); if (!a) return null;
-    const d = PETS[a.kind], pts = S.treePoints(s, a);
-    const treeBtn = bbtn(`data-tree="1" data-id="${a.id}"`, `<span>${ico(UI.star, 18, false)}${t('ui.tree.btn')}</span><span class="c">${t('ui.tree.points', {n: pts})}</span>`, false, false);
+    const d = PETS[a.kind];
     const away = a.mode === 'away';
     // the world panel (split) keeps the pet's own info and a TASKS button; the work list lives in the #tasks popover (patchTasks)
     const jobs = split ? `<div class="tsrow"><button class="tbtn tsk${tasksPop ? ' on' : ''}" data-tasks="tog" aria-pressed="${tasksPop}">${ico(UI.page, 16, false)}<span>${t('ui.pets.tasks')}</span></button></div>` : `<div class="works">${worksHtml(a)}</div>`;
-    if (!d) return [id, statusOf(a), worksKey(a), split && tasksPop, a.tree.length, pts].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}${t('ui.pets.you')}</b>${t('ui.pet.farmer', {status: statusOf(a)})}</div>
+    if (!d) return [id, statusOf(a), worksKey(a), split && tasksPop, S.carryCap(a)].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}${t('ui.pets.you')}</b>${t('ui.pet.farmer', {status: statusOf(a)})}</div>
       ${jobs}
-      ${isec(t('ui.pet.sec.skills'), '', `${treeBtn}<div class="cells"><span class="w">${t('ui.pet.carry', {n: S.carryCap(a)})}</span></div>`)}`;
+      <div class="cells"><span class="w">${t('ui.pet.carry', {n: S.carryCap(a)})}</span></div>`;
     const [pl, pxp, pneed] = S.petLevelInfo(a);
     const [br, bxp, bneed] = S.bondInfo(a), favId = S.favSnackOf(a), favIt = ITEMS[favId], favN = s.items[favId] || 0, trN = s.items.treat || 0;
     const pcd = Math.ceil(a.petCd || 0), tcd = Math.ceil(s._toyCd || 0), zt = Math.ceil(a.zoomT || 0), rt = Math.ceil(a.rushT || 0);
@@ -1459,7 +1495,7 @@ function infoFor(id, split = false) {
     const mv = moodOn ? (a._mv ?? S.moodValue(s, a)) : null, tier = mv == null ? '' : S.moodTier(mv), shown = (a.traits || []).filter(t => TRAITS[t] && !TRAITS[t].later);
     const bonus = moodOn ? S.petBonuses(s, a) : [];
     const pk = RUI.pet(s, a), nestB = a.nest != null ? s.buildings.find(b => b.id === a.nest && b.kind === 'nest') : null;
-    return [pk.key, id, a.name, relAsk === a.id, away, statusOf(a), moodOn ? 'm' : a.energy, a.tree.length, a.baby, worksKey(a), pts, S.carryCap(a), pl, Math.floor(pxp), tier, funOn, trOn, shown.join('+'), S.arcadeXpBonus(s), split && tasksPop, split && nestB ? nestSec(nestB).key : '', br, Math.floor(bxp), pcd, tcd, zt, rt, trN, favN, a.hat || '', a.want ? a.want.kind + ':' + (a.want.item || '') : ''].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}<button class="rnb" data-rename="${a.id}" aria-label="${t('ui.pet.rename')}"><span>${a.name.toUpperCase()}</span>${ico(UI.pencil, 16, false, '')}</button></b>
+    return [pk.key, id, a.name, relAsk === a.id, away, statusOf(a), moodOn ? 'm' : a.energy, a.baby, worksKey(a), S.carryCap(a), pl, Math.floor(pxp), tier, funOn, trOn, shown.join('+'), S.arcadeXpBonus(s), split && tasksPop, split && nestB ? nestSec(nestB).key : '', br, Math.floor(bxp), pcd, tcd, zt, rt, trN, favN, a.hat || '', a.want ? a.want.kind + ':' + (a.want.item || '') : ''].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}<button class="rnb" data-rename="${a.id}" aria-label="${t('ui.pet.rename')}"><span>${a.name.toUpperCase()}</span>${ico(UI.pencil, 16, false, '')}</button></b>
       <div class="psub"><span>${a.baby ? t('ui.pet.baby', {name: d.name.toUpperCase()}) : d.name.toUpperCase()}</span><span>${statusOf(a).toUpperCase()}</span></div></div>
       ${jobs}
       ${careHtml}
@@ -1471,7 +1507,7 @@ function infoFor(id, split = false) {
       ${moodOn && !trOn ? `<div class="pb dim">${t('ui.pet.traitsOpen', {req: reqHtml('sys:traits', true)})}</div>` : ''}
       <div class="cells"><span class="w">${ico(ICON.heart, 16)}${d.fav && WORKS[d.fav] ? t('ui.pet.lovesSpeed', {name: WORKS[d.fav].toUpperCase()}) : t('ui.pet.favSpeed')}</span><span class="w">${foodI()}${t('ui.pet.eats', {n: S.upkeepOf(a)})}</span></div></div>
       ${isec(t('ui.skills.lv', {n: pl}), pneed ? t('ui.skills.xp', {a: fmt(Math.floor(pxp)), b: fmt(pneed)}) : t('ui.skills.max'), `<div class="irow"><span>${ico(UI.star, 18, false)}</span>${bar(pneed ? pxp / pneed : 1)}</div>
-      ${treeBtn}<div class="cells"><span class="w">${t('ui.pet.carry', {n: S.capOf(a)})}</span></div>
+      <div class="cells"><span class="w">${t('ui.pet.carry', {n: S.capOf(a)})}</span></div>
       ${PET_LV.perks.map(([L, text]) => `<div class="unl${pl >= L ? ' got' : ''}"><b>${t('ui.skills.lv', {n: L})}</b>${text}</div>`).join('')}`)}
       ${pk.html}${split && nestB ? nestSec(nestB).html : ''}`;
   }
@@ -1483,18 +1519,25 @@ function plotInfo(key) {
   if (!tl || !tl.crop) return null;
   if (S.cropById[tl.crop.id].orchard) return orchardInfo(key, tl);
   const c = tl.crop, C = S.cropById[c.id], q = c.q | 0, G = GRADES[q], m = c.m || [], v = S.harvestValue(s, tl), L = S.luckOf(s, tl, null, C), ripe = c.g >= 1, pct = Math.floor(c.g * 100);
-  const sl = S.soilLevel(s), st = soilTier(sl), soilRow = S.isUnlocked(s, 'sys:soil') ? (sl >= SOIL.max ? `<div class="itext small">${st.name.toUpperCase()} · ${t('ui.plot.soilBest', {n: sl})}</div>` : `<button class="sb soilb${s.coins >= S.soilCost(sl) ? '' : ' dim'}" data-soil="farm"><span>${st.name.toUpperCase()} · ${t('ui.plot.soilUp', {a: sl, b: Math.min(SOIL.max, sl + Math.floor(V.mods(s).soilMul))})}</span><span>${coinI()}${fmt(S.soilCost(sl))}</span></button>`) : '';
+  const sl = S.soilLevel(s), st = soilTier(sl), soilRow = S.isUnlocked(s, 'sys:soil') ? `<div class="stl"><span>${st.name.toUpperCase()}</span><b>${t('ui.skills.lv', {n: sl})}</b></div>` + (sl >= SOIL.max ? `<div class="itext small">${t('ui.plot.soilBest')}</div>` : `<button class="sb soilb${s.coins >= S.soilCost(sl) ? '' : ' dim'}" data-soil="farm"><span>${t('ui.plot.soilUp', {b: Math.min(SOIL.max, sl + Math.floor(V.mods(s).soilMul))})}</span><span>${coinI()}${fmt(S.soilCost(sl))}</span></button>`) : '';
   const left = S.timeLeft(s, tl), lg = S.canReplant(s) ? tl.lg | 0 : 0;
   const slots = Array.from({length: q}, (_, i) => m[i] ? `<div class="unl got"><b>${ico(MUTATIONS[m[i]].art, 18)}</b>${MUTATIONS[m[i]].name}: ${MUTATIONS[m[i]].text}</div>` : `<div class="unl"><b>-</b>${t('ui.plot.emptySlot')}</div>`).join('');
   const k = [key, c.id, q, m.join('.'), pct, Math.ceil(c.wet), tl.fert, tl.lg, S.canReplant(s), Math.round(L.total * 100), S.arcadeCoinMul(s), Math.ceil(left / 5), sl, s.coins >= S.soilCost(sl)].join();
+  const row = (label, val) => `<span>${label}</span><b>${val}</b>`, mul = n => 'x' + (+n.toFixed(2));
+  const from = [q ? t('ui.plot.fromGrade', {grade: G.name}) : '', m.includes('golden') ? t('ui.plot.golden') : '', v.soilMul > 1 ? t('ui.plot.soilPlus', {n: Math.round((v.soilMul - 1) * 100)}) : '', S.arcadeCoinMul(s) > 1 ? t('ui.plot.arcadePlus', {part: ARCADE_BONUS.cab_reels.part, n: Math.round((S.arcadeCoinMul(s) - 1) * 100)}) : '', v.almanacMul > 1 ? t('ui.plot.almanacPlus', {n: Math.round((v.almanacMul - 1) * 100)}) : ''].filter(Boolean);
+  const pick = `<div class="stl">${row(ico(produceArt(C), 18) + t('ui.plot.crops'), t('ui.tool.count', {n: v.items}))}${row(coinI() + t('ui.plot.coins'), fmt(v.coins))}${row(ico(UI.star, 18, false) + t('ui.info.farmingXp'), v.xp)}${v.food ? row(foodI() + t('ui.info.petFood'), '+' + v.food) : ''}${v.treats ? row(itemIco('treat', 18) + t('ui.plot.treats'), '+' + v.treats) : ''}</div>`
+    + (v.coinMul > 1.001 || v.xpMul > 1.001 ? `<div class="stl">${v.coinMul > 1.001 ? row(t('ui.plot.priceMul'), mul(v.coinMul)) : ''}${v.xpMul > 1.001 ? row(t('ui.plot.xpMul'), mul(v.xpMul)) : ''}</div>` : '')
+    + (from.length ? `<div class="itext small">${t('ui.plot.from', {list: from.join(', ')})}</div>` : '');
+  const luck = S.bestGrade(s, tl) > 0 ? isec(t('ui.plot.secLuck'), mul(L.total), `<div class="itext small">${t('ui.plot.luckWhat')}</div>
+    <div class="stl">${row(t('ui.plot.luckBase'), '1.00')}${L.parts.map(p => row(p[0].toUpperCase(), '+' + p[1].toFixed(2))).join('')}</div>
+    <div class="itext small">${t('ui.plot.luckPets', {joy: MOOD.joyfulLuck, paw: TRAITS.greenpaw.luck})}${!S.canReplant(s) && q ? ' ' + t('ui.plot.shedKeeps') : ''}</div>`) : '';
   return k + `|<div class="itext"><b>${ico(produceArt(C), 28)}${C.name.toUpperCase()}</b><span style="color:${q ? G.col : 'inherit'}">${G.name.toUpperCase()}</span> · ${ripe ? t('ui.plot.ripe') : t('ui.plot.growing')}</div>
-    <div class="irow"><span>${ico(UI.clock, 18, false)}</span>${bar(c.g)}</div>
-    <div class="cells"><span class="w">${pct}%${ripe ? '' : ' · ' + t('ui.b.left', {time: secs(left)})}</span><span class="w">${ico(ICON.drop, 18)} ${ripe ? t('ui.plot.grown') : S.inGh(tl.x) ? t('ui.gh.dry') : c.wet > 0 ? t('ui.plot.wet', {time: secs(c.wet)}) : t('ui.plot.dry')}</span></div>
-    ${slots}
-    <div class="itext small"><b>${t('ui.plot.luck', {n: L.total.toFixed(2)})}</b>${L.parts.map(p => `${p[0]} +${p[1].toFixed(2)}`).join(', ')}. ${t('ui.plot.luckNote', {joy: MOOD.joyfulLuck, paw: TRAITS.greenpaw.luck})} ${t('ui.plot.lineage', {name: lg ? GRADES[lg].name : t('ui.info.none').toLowerCase()})}${S.canReplant(s) ? '' : ' ' + t('ui.plot.shedKeeps')}.</div>
-    <div class="itext"><b>${t('ui.plot.ifPicked')}</b></div><div class="stl"><span>${ico(produceArt(C), 18)}${t('ui.plot.crops')}</span><b>${t('ui.tool.count', {n: v.items})}</b><span>${coinI()}${t('ui.plot.coins')}</span><b>${fmt(v.coins)}</b><span>${ico(UI.star, 18, false)}${t('ui.info.farmingXp')}</span><b>${v.xp}</b>${v.food ? `<span>${foodI()}${t('ui.info.petFood')}</span><b>+${v.food}</b>` : ''}${v.treats ? `<span>${itemIco('treat', 18)}${t('ui.plot.treats')}</span><b>+${v.treats}</b>` : ''}</div>
-    ${soilRow}
-    <div class="itext small">${t('ui.plot.pays', {n: +v.coinMul.toFixed(2), parts: (v.soilMul > 1 ? ', ' + t('ui.plot.soilPlus', {n: Math.round((v.soilMul - 1) * 100)}) : '') + (m.includes('golden') ? ', ' + t('ui.plot.golden') : '') + (S.arcadeCoinMul(s) > 1 ? ', ' + t('ui.plot.arcadePlus', {part: ARCADE_BONUS.cab_reels.part, n: Math.round((S.arcadeCoinMul(s) - 1) * 100)}) : '') + (v.almanacMul > 1 ? ', ' + t('ui.plot.almanacPlus', {n: Math.round((v.almanacMul - 1) * 100)}) : ''), xp: +v.xpMul.toFixed(2)})}</div>`;
+    ${isec(t('ui.plot.secGrowth'), '', `<div class="irow"><span>${ico(UI.clock, 18, false)}</span>${bar(c.g)}</div>
+    <div class="cells"><span class="w">${pct}%${ripe ? '' : ' · ' + t('ui.b.left', {time: secs(left)})}</span><span class="w">${ico(ICON.drop, 18)} ${ripe ? t('ui.plot.grown') : S.inGh(tl.x) ? t('ui.gh.dry') : c.wet > 0 ? t('ui.plot.wet', {time: secs(c.wet)}) : t('ui.plot.dry')}</span></div>`)}
+    ${q ? isec(t('ui.plot.secMut'), `${m.length}/${q}`, slots) : ''}
+    ${isec(t('ui.plot.ifPicked'), '', pick)}
+    ${luck}
+    ${soilRow ? isec(t('ui.plot.secSoil'), '', soilRow) : ''}`;
 }
 // an orchard plant's panel: growing to mature, then the fruit timer; no water, no grade
 function orchardInfo(key, tl) {
@@ -1512,97 +1555,12 @@ function plotTap(e) {
   if (S.tapSpotAt(s, tile.x, tile.z)) { A.ui('buy'); save(); return true; }
   const p = S.plotAt(s, tile.x, tile.z);
   if (!p) return false;
-  if (!p.crop) {
-    if (S.replantPlot(s, p)) { A.ui('buy'); save(); return true; }
-    return false;
-  }
+  if (!p.crop) return false;   // an empty plot plants only with a seed in hand (Binaya, 2026-12-02: no tap-to-replant)
   const key = p.x + ',' + p.z;
   if (view.place === 'gh' && S.cropRipe(p.crop) && S.harvestPlot(s, p)) { A.ui('buy'); selP = null; infoKey = ''; renderInfo(); save(); return true; }
   if (menuOpen) openMenu(false);
   selP = key; selB = null; selected = null; A.ui('select'); infoKey = ''; renderInfo(); return true;
 }
-// ---------- Ledger tab: Fields (every planted plot) and Almanac (every crop), one pixel table each ----------
-// The table is built once per page; every refresh only patches the cells that changed and moves rows, so a click is never lost.
-let lgPage = 'fields';
-const lgSort = {fields: ['value', -1], almanac: ['crop', 1], arcade: ['cab', 1]};
-const LG_COLS = {
-  fields: [['crop', t('ui.lg.fields.crop')], ['grade', t('ui.lg.fields.grade'), t('ui.lg.fields.grade.s')], ['mut', t('ui.lg.fields.mut')], ['grow', t('ui.lg.fields.grow'), t('ui.lg.fields.grow.s')], ['water', t('ui.lg.fields.water')], ['time', t('ui.lg.fields.time')], ['value', t('ui.lg.fields.value'), t('ui.lg.fields.value.s')], ['soil', t('ui.lg.fields.soil'), t('ui.lg.fields.soil.s')]],
-  almanac: [['crop', t('ui.lg.almanac.crop')], ['n', t('ui.lg.almanac.n'), t('ui.lg.almanac.n.s')], ['grade', t('ui.lg.almanac.grade')], ['mut', t('ui.lg.almanac.mut')], ['vpm', t('ui.lg.almanac.vpm'), t('ui.lg.almanac.vpm.s')]],
-  arcade: [['cab', t('ui.lg.arcade.cab'), t('ui.lg.arcade.cab.s')], ['plays', t('ui.lg.arcade.plays'), t('ui.lg.arcade.plays.s')], ['best', t('ui.lg.arcade.best')], ['beat', t('ui.lg.arcade.beat'), t('ui.lg.arcade.beat.s')], ['bonus', t('ui.lg.arcade.bonus')]],
-};
-const gemI = q => `<i class="gem" style="--gc:${GRADES[q].col}"></i>`;
-const cropCell = C => `${ico(produceArt(C), 24, false)}<b>${C.name.toUpperCase()}</b>`;
-const lgCols = () => LG_COLS[lgPage].filter(c => c[0] !== 'soil' || S.isUnlocked(s, 'sys:soil'));
-function lgRows() {
-  const out = [];
-  if (lgPage === 'fields') {
-    for (const tl of S.plots(s)) {
-      if (!tl.crop) continue;
-      const c = tl.crop, C = S.cropById[c.id], q = c.q | 0, m = c.m || [], v = S.harvestValue(s, tl), ripe = S.cropRipe(c), left = ripe ? 0 : S.timeLeft(s, tl), gp = C.orchard && c.g >= 1 ? c.f : c.g;   // an orchard plant: its fruit timer once mature
-      out.push({key: tl.x + ',' + tl.z, cells: {
-        crop: cropCell(C), grade: q ? `${gemI(q)}<b class="gn">${GRADES[q].name.toUpperCase()}</b>` : '<b class="dim">-</b>',
-        mut: q ? Array.from({length: q}, (_, i) => m[i] ? ico(MUTATIONS[m[i]].art, 18, false) : '<i class="slot"></i>').join('') : '<b class="dim">-</b>',
-        grow: ripe ? t('ui.lg.ripe') : Math.floor(gp * 100) + '%', water: ripe || C.orchard ? '-' : c.wet > 0 ? secs(c.wet) : t('ui.lg.dry'), time: ripe ? '-' : secs(left), value: `${coinI()}${fmt(v.coins)}`, soil: S.soilLevel(s) ? `<i class="sl-l">${t('ui.lg.soil')} </i>` + S.soilLevel(s) : '<b class="dim">-</b>'},
-        sort: {crop: C.name, grade: q, mut: m.length, grow: gp, water: ripe ? -1 : c.wet, time: left, value: v.coins, soil: S.soilLevel(s)}});
-    }
-  } else if (lgPage === 'arcade') {
-    CABS.forEach((c, i) => {
-      const d = BUILDINGS[c], ar = s.arcade, got = ar.beat[c], built = S.readyOf(s, c).length > 0;
-      out.push({key: c, cells: {cab: `${ico(d.art, 24, false)}<b${built ? '' : ' class="dim"'}>${d.label.toUpperCase()}</b>`, plays: fmt(ar.plays[c]), best: ar.best[c] + '/' + ARCADE.floors, beat: got ? `<b class="yes">${t('ui.lg.yes')}</b>` : `<b class="dim">${t('ui.lg.no')}</b>`,
-        bonus: got ? `<b>${ARCADE_BONUS[c].text.toUpperCase()}</b>` : `<b class="dim">${ARCADE_BONUS[c].text.toUpperCase()}</b>`}, sort: {cab: i, plays: ar.plays[c], best: ar.best[c], beat: +got, bonus: +got}});
-    });
-  } else {
-    for (const C of CROPS) {
-      const al = s.almanac[C.id]; if (!al && !s.crops.includes(C.id)) continue;
-      const q = al ? al.q : 0, n = al ? al.n : 0, f = al ? al.m.length : 0, vpm = Math.round(C.sell * pickN(C) * GRADES[q].coin / (C.grow / 60));
-      out.push({key: C.id, cells: {crop: cropCell(C), n: fmt(n), grade: n ? `${gemI(q)}<b class="gn">${GRADES[q].name.toUpperCase()}</b>` : '<b class="dim">-</b>', mut: `${f}/${MUTATION_ORDER.length}`, vpm: `${coinI()}${fmt(vpm)}`},
-        sort: {crop: C.name, n, grade: q, mut: f, vpm}});
-    }
-  }
-  const [sc, sd] = lgSort[lgPage];
-  return out.sort((a, b) => { const x = a.sort[sc], y = b.sort[sc]; return (typeof x === 'string' ? x.localeCompare(y) : x - y) * sd || a.key.localeCompare(b.key) * sd; });
-}
-function renderLedger() {
-  const g = $('grid'), cols = lgCols(), soilOn = lgPage === 'fields' && S.isUnlocked(s, 'sys:soil');
-  let root = g.firstElementChild && g.firstElementChild.id === 'ledger' && g.firstElementChild.dataset.page === lgPage && !!g.firstElementChild.dataset.soil === soilOn ? g.firstElementChild : null;
-  if (!root) {
-    g.innerHTML = `<div class="lg lg-${lgPage}${soilOn ? ' lg-soil' : ''}" id="ledger" data-page="${lgPage}"${soilOn ? ' data-soil="1"' : ''}><div class="lg-pages">${['fields', 'almanac', 'arcade'].map(p => `<button class="sb${lgPage === p ? ' on' : ''}" data-lpage="${p}">${td('ui.lg.page.', p)}</button>`).join('')}${soilOn ? `<button class="sb" data-lsoil="1">${t('ui.lg.allSoil')}</button>` : ''}</div>
-      <div class="lg-row lg-head">${cols.map(([id, label, short]) => `<span class="c-${id}"><button data-lsort="${id}"><span class="l-long">${label}</span><span class="l-short">${short || label}</span><i class="ar"></i></button></span>`).join("")}</div><div class="lg-body"></div><div class="lg-empty"></div></div>`;
-    root = g.firstElementChild; root._rows = new Map(); g.scrollTop = 0;
-  }
-  if (soilOn) {
-    const sb = root.querySelector('[data-lsoil]'), sl = S.soilLevel(s), st = soilTier(sl), max = sl >= SOIL.max;
-    if (sb) {
-      const next = Math.min(SOIL.max, sl + Math.floor(V.mods(s).soilMul)), c = S.soilCost(sl);
-      const txt = max ? `${st.name.toUpperCase()} (${t('ui.max')})` : `SOIL LV ${sl} -> ${next} · ${fmt(c)}`;
-      if (sb.textContent !== txt) sb.textContent = txt;
-      sb.classList.toggle('dim', !max && s.coins < c);
-    }
-  }
-  const [sc, sd] = lgSort[lgPage];
-  for (const b of root.querySelectorAll('[data-lsort]')) { const on = b.dataset.lsort === sc, cls = 'ar' + (on ? (sd > 0 ? ' up' : ' dn') : ''), ar = b.lastElementChild; b.classList.toggle('on', on); if (ar.className !== cls) ar.className = cls; }
-  const rows = lgRows(), body = root.querySelector('.lg-body'), seen = new Set();
-  rows.forEach((r, i) => {
-    seen.add(r.key); let el = root._rows.get(r.key);
-    if (!el) {
-      el = document.createElement(lgPage === 'fields' ? 'button' : 'div'); el.className = 'lg-row';
-      if (lgPage === 'fields') el.dataset.lfocus = r.key;
-      el.innerHTML = cols.map(([id]) => `<span class="c-${id}"></span>`).join(''); el._c = [...el.children]; el._h = []; root._rows.set(r.key, el);
-    }
-    cols.forEach(([id], j) => { if (el._h[j] !== r.cells[id]) { el._h[j] = r.cells[id]; el._c[j].innerHTML = r.cells[id]; } });
-    if (body.children[i] !== el) body.insertBefore(el, body.children[i] || null);
-  });
-  for (const [k, el] of root._rows) if (!seen.has(k)) { el.remove(); root._rows.delete(k); }
-  const em = root.querySelector('.lg-empty'), msg = rows.length ? '' : lgPage === 'fields' ? t('ui.lg.emptyFields') : t('ui.lg.emptyCrops');
-  if (em.textContent !== msg) em.textContent = msg;
-}
-$('grid').addEventListener('click', e => {
-  const b = e.target.closest('button'); if (!b || !s) return;
-  if (b.dataset.lpage) { lgPage = b.dataset.lpage; A.ui('click'); renderLedger(); }
-  else if (b.dataset.lsoil) { if (S.buySoil(s)) { const sl = S.soilLevel(s); toast(`${soilTier(sl).name} · ${t('ui.toast.soilLevel', {n: sl})}`); A.ui('buy'); renderLedger(); } else { toast(S.soilLevel(s) >= SOIL.max ? t('ui.lg.noUpgrade') : t('ui.toast.noCoinsShort')); A.ui('deny'); } }
-  else if (b.dataset.lsort) { const k = b.dataset.lsort, cur = lgSort[lgPage]; lgSort[lgPage] = cur[0] === k ? [k, -cur[1]] : [k, k === 'crop' || k === 'cab' ? 1 : -1]; A.ui('click'); renderLedger(); }
-  else if (b.dataset.lfocus) { const [x, z] = b.dataset.lfocus.split(',').map(Number); selP = b.dataset.lfocus; selB = null; selected = null; view.focus(x + 1, z + 1); A.ui('select'); openMenu(false); }
-});
 // ---------- the greenhouse as a place (v34): ENTER in its info panel, LEAVE on the screen. The farm keeps running while you are inside. ----------
 const ghLeaveBtn = $('ghLeave');
 function ghEnter() {
@@ -1664,8 +1622,11 @@ function patchTasks(a) {
   }
   showUI(el, true);
   const rc = document.documentElement.classList, cover = rc.contains('mq-narrow') || rc.contains('mq-land') || (inf.offsetParent ? inf.offsetParent.clientWidth : 9999) < inf.offsetLeft + 2 * inf.offsetWidth + 40;
-  el.classList.toggle('cover', cover);
-  if (cover) { el.style.top = ''; el.style.minHeight = inf.offsetHeight + 'px'; }
+  if (LAYO.custom('tasks')) { el.classList.remove('cover'); return; }   // the player put it somewhere (layout.js): its place and size are theirs
+  const beside = LAYO.custom('info') && inf.offsetWidth ? (inf.offsetLeft + inf.offsetWidth + 16 + el.offsetWidth <= scrW() - 8 ? inf.offsetLeft + inf.offsetWidth + 16 : inf.offsetLeft - 16 - el.offsetWidth >= 8 ? inf.offsetLeft - 16 - el.offsetWidth : -1) : -1;   // a moved world panel: the tasks sit at its right, else at its left
+  el.classList.toggle('cover', beside < 0 && cover);
+  el.style.left = beside >= 0 ? g2(beside) + 'px' : '';
+  if (beside < 0 && cover) { el.style.top = ''; el.style.minHeight = inf.offsetHeight + 'px'; }
   else { el.style.minHeight = ''; el.style.top = g2(Math.max(0, Math.min(inf.offsetTop, inf.offsetTop + inf.offsetHeight - el.offsetHeight))) + 'px'; }
 }
 // the action button under a selected card: it names what the held thing does (PLANT, USE, PLACE IT), picks it up and tucks the drawer
@@ -1773,7 +1734,7 @@ function syncPetStats() {
     if (mv != null && w) { const t = MOOD.tiers[S.moodTier(mv)]; if (w.textContent !== t.label.toUpperCase()) { w.textContent = t.label.toUpperCase(); w.style.color = t.col; } const r = String(Math.round(mv)); if (n.textContent !== r) n.textContent = r; }
   }
 }
-// One row per pet, sortable columns. Pure (state in, html out) so it can move to the Ledger later.
+// One row per pet, sortable columns. Pure (state in, html out) so it can move elsewhere later.
 const PCOLS = [
   {id: 'name', label: t('ui.pcol.name'), w: 84, text: true}, {id: 'kind', label: t('ui.pcol.kind'), w: 100, text: true}, {id: 'lv', label: t('ui.pcol.lv'), w: 92}, {id: 'clv', label: t('ui.pcol.clv'), w: 100},
   {id: 'mood', label: t('ui.pcol.mood'), w: 76, open: 'sys:mood'}, {id: 'energy', label: t('ui.pcol.energy'), w: 80},
@@ -1844,20 +1805,14 @@ function snapGrid() {
 }
 new ResizeObserver(snapGrid).observe($('grid'));
 // bars centred at the bottom or top: left:50% with translate(-50%) gives half pixels, so the bar's left edge is set here to an even number of CSS px (a whole UI pixel)
-const CENTRED = ['bottom', 'toolchip', 'goal', 'banner'].map($);
+const CENTRED = ['bottom', 'toolchip', 'banner'].map($);
 function snapCentred() {
   const W = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--W')); if (!W) return;
+  { const w = $('wallet'), wb = Math.ceil((w.offsetTop + w.offsetHeight + 8) / 2) * 2 + 'px';   // the wallet grows with the quest list: the toast and the left panel keep 8 px under it
+    if (document.documentElement.style.getPropertyValue('--wb') !== wb) document.documentElement.style.setProperty('--wb', wb); }
   for (const el of CENTRED) {
-    if (el.id === 'goal' && el.style.maxWidth) el.style.maxWidth = '';
     const w = parseFloat(getComputedStyle(el).width); if (!w) continue;
     let x = Math.max(0, Math.floor((W - w) / 4) * 2);
-    if (el.id === 'goal') {   // the goal chip shares the top row with the wallet at 900-1180 px wide: keep 8 px clear of it and of the version text, and shorten the chip to fit
-      const wl = $('wallet').getBoundingClientRect(), vr = $('ver').getBoundingClientRect();
-      if (wl.width && el.offsetTop < $('wallet').offsetTop + $('wallet').offsetHeight - 4) {   // layout position: the slide-in animation moves getBoundingClientRect up by 8 px, which made the chip on a phone look level with the wallet
-        const minX = Math.ceil((wl.right + 8) / 2) * 2;
-        if (x < minX) { x = minX; el.style.maxWidth = Math.max(120, Math.floor(((vr.width && vr.top < 60 ? vr.left : W - 8) - 8 - x) / 2) * 2) + 'px'; }
-      }
-    }
     const px = x + 'px'; if (el.style.left !== px) el.style.left = px;
   }
 }
@@ -1967,16 +1922,26 @@ const guideBtn = id => { const g = guideFor(id); return g ? `<button class="gbk"
 // the land map: one pixel canvas of chunks; a click on a chunk moves the camera there (js/landmap.js)
 const TUI = initTreeUI({$, S, A, ico, art: petArt, show: showUI, get: {s: () => s}, onChange() { menuKey = ''; infoKey = ''; }, onOpen() { utipHide(); }, onClose() { utipHide(); menuKey = ''; infoKey = ''; }});
 const LM = initLandMap({$, S, A, show: showUI, get: {s: () => s, view: () => view}, isDot: b => buildCat(b.kind) !== 'decor', onOpen: () => { utipHide(); }, onClose: () => { utipHide(); }});
-$('menuX').onclick = () => { A.ui('click'); openMenu(false); };
+// Closing the drawer yourself (its X, its hotbar tab, the menu key) puts the held seed or build down too (Binaya, 2026-12-02: "we can get
+// out of the planting menu but we still are holding a plant and are able to plant crops"). The drawer that steps aside by itself keeps it.
+// On touch the drawer stays open at the pick (see setTool), and closing it is how you go and use the tool (the tutorial points at the X),
+// so a finger keeps the tool.
+function closeMenu() { openMenu(false); if (tool && !look() && !touchPick) { stow = null; setTool(null); } }
+$('menuX').onclick = () => { A.ui('click'); closeMenu(); };
 $('bottom').addEventListener('click', e => {
   const b = e.target.closest('.tab'); if (!b) return;
   A.ui('click'); const id = b.dataset.tab;
+  if (id === 'more') { setMore(!moreShown()); return; }
+  if (MORE_IDS.includes(id)) setMore(false);
   if (id === 'guide') { guideOpen(); return; }
+  if (id === 'tree') { openMenu(false); LM.close(true); TUI.open(); return; }
   if (id === 'map') { if (!LM.on) openMenu(false); LM.toggle(); return; }
   LM.close(true);
   if (id === 'look') { setTool(tool === 'look' ? null : 'look'); if (tool && scrW() < 700) openMenu(false); return; }
-  if (menuOpen && tab === id) openMenu(false); else openMenu(true, id);
+  if (menuOpen && tab === id) closeMenu(); else openMenu(true, id);
 });
+document.addEventListener('pointerdown', e => { if (moreShown() && !e.target.closest('.morewrap')) setMore(false); }, true);   // a press anywhere else closes the pop-up
+addEventListener('resize', () => setMore(false));
 // a small soft tick when the mouse moves onto a button, a card or a tab (Binaya, 2026-11-30: "Hovering a button should play a
 // simple small sound."). Mouse only: a tap on a phone already plays the click sound. Once per entry, not again while the mouse moves inside.
 let hovEl = null;
@@ -2084,6 +2049,8 @@ $('menu').addEventListener('click', e => {
   else if (b.dataset.act === 'keyreset') { kbStop(); kbNow = Object.fromEntries(KEYBINDS.map(a => [a.id, [...a.def]])); kbSave(); A.ui('click'); }
   else if (b.dataset.act === 'guide') { A.ui('click'); guideOpen(); }
   else if (b.dataset.act === 'theme') { pref.set('theme', THEMES[(THEMES.indexOf(theme()) + 1) % THEMES.length]); window.applyTheme(); A.ui('click'); }
+  else if (b.dataset.act === 'uiauto') { pref.set('ui', window.uiAuto ? String(window.uiSize || 1) : 'auto'); window.uiWant = undefined; A.ui('click'); onResize(); menuKey = ''; }   // AUTO off keeps the size it had picked
+  else if (b.dataset.act === 'rlayout') { LAYO.reset(); A.ui('click'); menuKey = ''; }
   else if (b.dataset.act === 'cine') { cinePref = !cinePref; pref.set('cine', cinePref ? '1' : '0'); A.ui('click'); }
   else if (b.dataset.act === 'gfx') { const L = GFX_PICKS, n = L[(L.indexOf(gfxPref()) + 1) % L.length]; ls.set('bramble.gfx', n); ls.del('bramble.gfx.auto'); view.setGfx(n, 'high'); gfxMon.reset(); A.ui('click'); }   // a new pick forgets what Auto stepped down to
   else if (b.dataset.act === 'night') { nightLook = !nightLook; pref.set('night', nightLook ? '1' : '0'); view.setNight(nightLook); A.ui('click'); }
@@ -2176,7 +2143,7 @@ function panelClick(e) {
   else if (d.tasks) { tasksPop = d.tasks === 'tog' ? !tasksPop : false; pref.set('tasks', tasksPop ? '1' : ''); A.ui('click'); }
   else if (d.soil) { if (S.buySoil(s)) { const sl = S.soilLevel(s); toast(`${soilTier(sl).name} · ${t('ui.toast.soilLevel', {n: sl})}`); A.ui('buy'); } else { toast(t('ui.toast.noCoinsShort')); A.ui('deny'); } }
   else if (d.do) { const want = holdOf(d.do); if (!want || tool !== want) pickSlot(d.do, true); if (want && tool === want && menuOpen) { stow = {tab, sc: $('grid').scrollTop}; openMenu(false, undefined, true); } }
-  else if (d.tree) { if (a) TUI.open(a.id); }
+  else if (d.tree) { TUI.open(); }
   else if (d.petact && a) {
     let ok = false;
     if (d.petact === 'pet') ok = S.petAgent(s, a);
@@ -2445,17 +2412,60 @@ function payGoals() {
   const sum = {coins: 0, food: 0, items: {}};
   for (const g of got) { sum.coins += g.reward.coins || 0; sum.food += g.reward.food || 0; for (const [id, n] of Object.entries(g.reward.items || {})) sum.items[id] = (sum.items[id] || 0) + n; }
   toast(got.length === 1 ? t('ui.goal.one', {text: got[0].text, reward: rewardShort(got[0].reward)}) : t('ui.goal.many', {n: got.length, reward: rewardShort(sum)}), 4500, 2);
-  menuKey = ''; infoKey = ''; updateWallet.k = ''; save(); A.ui('goal');
+  menuKey = ''; infoKey = ''; save(); A.ui('goal');
 }
-// the goal chip (top centre): the next open goal and what it pays; a click opens the Journal
-function updateGoal() {
-  const g = s && s.tut >= S.TUT.CLEAR ? nextGoals(s, 1)[0] : null, el = $('goal');
-  const k = g ? g.id : '';
-  if (updateGoal.k === k) return; updateGoal.k = k;
-  if (!g) { showUI(el, false); return; }
-  el.innerHTML = `${ico(UI.page, 18, false)}<span><span class="nx">${t('ui.goal.next')}</span>${g.text.toUpperCase()}</span><span class="rw">${rewardHtml(g.reward)}</span>`; showUI(el, true, true);   // a new goal slides in again
+// the quest list (top left, under the wallet; Binaya, 2026-12-02: "a quest list that guides the player on what they can work on at their
+// current moment ... like a goal sheet"): the next open goals of goals.js in list order, 3 rows (2 on a phone, 1 on a short landscape screen).
+// Rows are kept as nodes and only their counts and bars are patched while values tick, so a click is never lost. A goal that gets done ticks
+// its box and slides out; a new goal slides in. The header opens the Journal; a row opens the tab where the goal is worked on.
+const QOUT_MS = 800;   // the tick shows, then the row slides out (.q-out: .45 s wait + .3 s)
+function updateQuests() {
+  const el = $('quests'), on = !!s && s.tut >= S.TUT.CLEAR;
+  if (!on) { if (shownUI(el)) showUI(el, false); updateQuests.k = ''; return; }
+  const H = document.documentElement.classList, n = H.contains('mq-land') ? 1 : H.contains('mq-narrow') ? 2 : 3;
+  const list = nextGoals(s, n), nDone = GOALS.filter(g => goalDone(s, g)).length, k = list.map(g => g.id).join() + '|' + nDone + '|' + uiZ();
+  const ql = el.querySelector('.ql');
+  if (updateQuests.k !== k) {
+    const first = !updateQuests.k; updateQuests.k = k;
+    el.querySelector('.qh').innerHTML = `${ico(UI.page, 16, false, '')}<span>${t('ui.quest.title')}</span><span class="rw">${t('ui.log.doneOf', {a: nDone, b: GOALS.length})}</span>`;
+    const calm = TEST || calmNum.matches, ids = new Set(list.map(g => g.id));
+    for (const r of [...ql.children]) if (!ids.has(r.dataset.q) && !r.classList.contains('q-out')) {   // done (or no longer first in line): tick, then slide out
+      const g = GOALS.find(x => x.id === r.dataset.q), got = g && goalDone(s, g);
+      if (calm || !got) { r.remove(); continue; }
+      r.classList.add('got', 'q-out'); r.querySelector('.qb').innerHTML = ico(UI.check, 16, false, '');
+      if (g.need) { r.querySelector('.qp b').textContent = `${fmt(g.need)}/${fmt(g.need)}`; r.querySelector('.gbar i').style.width = '100%'; } setTimeout(() => r.remove(), QOUT_MS);
+    }
+    for (const g of list) {
+      let r = ql.querySelector(`.qrow[data-q="${g.id}"]:not(.q-out)`);
+      if (!r) {
+        r = document.createElement('button'); r.className = 'qrow'; r.dataset.q = g.id;
+        r.innerHTML = `<span class="qb"></span><span class="qt">${g.text.toUpperCase()}</span><span class="rw">${rewardHtml(g.reward)}</span>${g.need ? '<span class="qp"><span class="gbar"><i></i></span><b></b></span>' : ''}`;
+        if (!first && !calm) { r.classList.add('q-in'); setTimeout(() => r.classList.remove('q-in'), 300); }
+      } else if (updateQuests.z !== uiZ()) r.querySelector('.rw').innerHTML = rewardHtml(g.reward);   // a new UI size rebuilds the icons sharp
+      ql.append(r);   // list order (a row that is sliding out stays where it was)
+    }
+    for (const r of [...ql.querySelectorAll('.q-out')]) ql.prepend(r);
+    updateQuests.z = uiZ();
+    if (!shownUI(el)) showUI(el, true);
+  }
+  for (const g of list) if (g.need) {   // the counts tick: patch the bar and the number only
+    const r = ql.querySelector(`.qrow[data-q="${g.id}"]:not(.q-out)`); if (!r) continue;
+    const cur = Math.min(g.need, g.cur(s)), txt = `${fmt(cur)}/${fmt(g.need)}`, b = r.querySelector('.qp b');
+    if (b.textContent !== txt) { b.textContent = txt; r.querySelector('.gbar i').style.width = Math.round(100 * cur / g.need) + '%'; }
+  }
 }
-$('goal').onclick = () => { A.ui('click'); if (menuOpen && tab === 'log') openMenu(false); else openMenu(true, 'log'); };
+const questTab = id => { const g = GOALS.find(x => x.id === id); return g && g.tab && tabOpen(g.tab) ? g.tab : 'log'; };   // the drawer tab a quest row opens
+$('quests').onclick = e => {
+  const h = e.target.closest('.qh'), r = e.target.closest('.qrow'); if (!h && !r) return;
+  A.ui('click');
+  if (h) { if (menuOpen && tab === 'log') openMenu(false); else openMenu(true, 'log'); return; }
+  const g = GOALS.find(x => x.id === r.dataset.q); if (!g) return;
+  const fm = g.id === 'tree1' && s.agents.find(a => a.kind === 'farmer');   // the "spend a tree point" goal opens the tree itself
+  if (fm) { if (menuOpen) openMenu(false); openTree(fm.id); return; }
+  const to = questTab(g.id);
+  if (to === 'farm' && (g.unlock || '').startsWith('tool:')) dtabSet('farm', 'tools');   // a tool goal opens the Build drawer on TOOLS
+  if (menuOpen && tab === to) openMenu(false); else openMenu(true, to);
+};
 
 // the level-up card: one card at a time, never a stack. A skill level that opened something queues one entry (the sim's 'level' event lists the ids);
 // level-ups of the same skill that wait together merge into one entry, and the card shows at most 3 of the things with "+n more".
@@ -2479,18 +2489,22 @@ function updateLevelUp() {
   const where = id => { if (id === 'build:land') return t('ui.lvl.plus'); if (id.startsWith('tab:')) return t('ui.lvl.tab'); const tb = TABS.find(x => x.id === tabOfId(id)); return tb ? t('ui.lvl.in', {name: tb.label.toUpperCase()}) : ''; };   // where the player finds it
   const tile = id => { const u = unlockInfo(id); return `<div class="lu"><span class="ic">${ico(u.art, 36)}</span><span><b>${u.name.toUpperCase()}</b><i>${where(id)}</i></span></div>`; };
   const more = opens.length - LVL_SHOW;
+  const fm = sk === 'farming' && s.agents.find(a => a.kind === 'farmer'), tp = fm ? S.treePoints(s, fm) : 0;   // a Farming level-up gave the farmer a skill tree point: say so and open the tree from here
+  const treeTile = tp > 0 ? `<div class="lu lt"><span class="ic">${ico(UI.star, 36)}</span><span><b>${t('ui.lvl.treeName')}</b><i>${t('ui.tree.points', {n: tp})}</i></span></div>` : '';
   el.innerHTML = `<div class="lk0">${t('ui.lvl.up')}</div><div class="lh">${ico(SKILLS[sk].icon, 32, false, '', 2)}<span>${SKILLS[sk].name.toUpperCase()}<br>${t('ui.lvl.level', {n: fl})}</span></div>` +
-    `<div class="ll">${opens.slice(0, LVL_SHOW).map(tile).join('')}</div>${more > 0 ? `<div class="lmore on">${t('ui.lvl.more', {n: more})}</div>` : ''}<button class="tbtn go" id="lvlOk"><span>${t('ui.ask.ok')}</span></button>`;
+    `<div class="ll">${treeTile}${opens.slice(0, treeTile ? LVL_SHOW - 1 : LVL_SHOW).map(tile).join('')}</div>${more + (treeTile ? 1 : 0) > 0 ? `<div class="lmore on">${t('ui.lvl.more', {n: more + (treeTile ? 1 : 0)})}</div>` : ''}<div class="lbs">${tp > 0 ? `<button class="tbtn" id="lvlTree" data-id="${fm.id}"><span>${ico(UI.star, 18, false)}${t('ui.tree.btn')}</span></button>` : ''}<button class="tbtn go" id="lvlOk"><span>${t('ui.ask.ok')}</span></button></div>`;
   showUI(el, true, !was); if (!was) A.ui('levelup');
 }
-$('lvl').addEventListener('click', e => { if (!e.target.closest('#lvlOk')) return; A.ui('click'); lvlQueue.shift(); lvlShown = 0; showUI($('lvl'), false); });
+$('lvl').addEventListener('click', e => {
+  const tb = e.target.closest('#lvlTree'); if (tb) { A.ui('click'); const id = +tb.dataset.id; lvlQueue.shift(); lvlShown = 0; showUI($('lvl'), false); openTree(id); return; }
+  if (!e.target.closest('#lvlOk')) return; A.ui('click'); lvlQueue.shift(); lvlShown = 0; showUI($('lvl'), false); });
 
 function onResize() {
   if (window.applyUI && window.applyUI() !== onResize.z) {
     const first = onResize.z === undefined; onResize.z = uiZ(); menuKey = '';
-    if (!first && s) { infoKey = ''; updateGoal.k = ''; updateWallet.k = ''; updateWallet.s = ''; buildTabs(); tabsKey = ''; updateTabs(); }   // the UI pixel size changed: every icon is rebuilt at the new size (icoMemo is keyed by uiPxDev)
+    if (!first && s) { infoKey = ''; updateQuests.k = ''; updateWallet.k = ''; updateWallet.s = ''; buildTabs(); tabsKey = ''; updateTabs(); }   // the UI pixel size changed: every icon is rebuilt at the new size (icoMemo is keyed by uiPxDev)
   }
-  snapCentred(); snapGrid(); view.resize();
+  snapCentred(); snapGrid(); LAYO.relayout(); view.resize();
 }
 // browser zoom or another monitor changes devicePixelRatio: redo the UI size (a resolution query fires once per change, then re-arm it)
 (function watchDpr() {
@@ -2643,10 +2657,9 @@ function paintAt(e) {
   }
   if (tool === 'net') {
     if (painted.size > 1) return;
-    const id = critterNear(e);
-    if (!id) { warnOnce(S.crittersOf(s).length ? t('ui.net.reach') : t('ui.net.none')); return; }
-    S.netCritter(s, id); const c = S.crittersOf(s).find(c => c.id === id);
-    toast(t('ui.net.go', {name: CRITTERS[c.k].name.toLowerCase()}), 2000); return;
+    const id = critterNear(e), pk = view.pick(e.clientX, e.clientY), vp = id ? view.critterAt(id) : null, at = vp || pk.pt;   // your own swing, at once: at the critter, or at the spot you clicked
+    if (at) S.swingNet(s, at.x, at.z, id || undefined);
+    return;
   }
   if (!tl) { warnOnce(t('ui.place.landDot')); return; }
   if (tool === 'clear' && tl.n && tl.n.k !== 'flower') {   // trees, rocks and bushes are marked for the farmer or a pet to clear (a flower goes at once, below); a drag keeps the first cell's choice
@@ -2772,7 +2785,7 @@ cv.addEventListener('pointermove', e => {
 function tipText(e) {
   const {tile, agent, building, critter, pt} = view.pick(e.clientX, e.clientY), tl = tile && S.tileAt(s, tile.x, tile.z);
   const cr = critter ? S.crittersOf(s).find(c => c.id === critter) : tool === 'net' || coarse ? S.crittersOf(s).find(c => c.id === critterNear(e)) : null;
-  if (cr) { const C = CRITTERS[cr.k]; return s._net === cr.id ? t('ui.tip.netGo', {name: C.name}) : tool === 'net' ? t('ui.tip.netCan', {name: C.name}) : t('ui.tip.flutter', {name: C.name}); }
+  if (cr) { const C = CRITTERS[cr.k]; return tool === 'net' ? t('ui.tip.netCan', {name: C.name}) : t('ui.tip.flutter', {name: C.name}); }
   if (agent) { const a = s.agents.find(a => a.id === agent); if (a) return a.kind === 'farmer' ? t('ui.pets.youTip') : t('ui.tip.pet', {name: a.name, kind: PETS[a.kind].name.toLowerCase(), status: statusOf(a)}); }
   if (building && idle()) { const b = s.buildings.find(b => b.id === building); if (b) return buildingTip(b); }
   return tileInfo(tile, tl, pt);
@@ -2868,7 +2881,7 @@ function endPointer(e) {
   if (uiHidden) { drag = null; cv.classList.remove('drag'); return; }   // hidden UI: a click only ended a camera drag
   const tap = isTap(drag);
   if (tap && e.button === 0 && idle() && menuOpen) openMenu(false);   // a normal click in the world hides the drawer (Binaya, 2026-11-30: "Normal clicking outside of a menu should hide the menu.")
-  if (tap && e.button === 2 && (moveId(tool) != null || mover())) { putAway(); A.ui('click'); }   // right-click puts a held building back (to the MOVE tool if it came from there), or puts the MOVE tool away
+  if (tap && e.button === 2 && (moveId(tool) != null || mover())) { stow = null; putAway(); A.ui('click'); }   // right-click puts a held building back (to the MOVE tool if it came from there), or puts the MOVE tool away
   else if (drag.wait) {   // touch with a tool, never started painting: it acts where the finger lifts
     if (!drag.hold && (tap || ghostKind(tool))) { if (tap) minimizeSeed(); paintAt(e); }
     view.setCursor(null); view.setGhost(null);
@@ -2911,7 +2924,40 @@ cv.addEventListener('wheel', e => {
 }, {passive: false});
 // the page itself never zooms (Binaya, 2026-11-27): a touchpad pinch or Ctrl+wheel over the HUD and panels, Safari's pinch gesture,
 // and a two-finger pinch outside the play area are stopped; the play area zooms the camera instead (above)
-addEventListener('wheel', e => { if (e.ctrlKey) e.preventDefault(); }, {passive: false});
+// Smooth wheel scrolling in the panels (Binaya, 2026-12-02: "Scrolling is not smooth. It's very jumpy and scrolls in large increments"):
+// a mouse-wheel notch (line or page deltas, or a big whole pixel delta) is caught and the panel glides to its target with 1 - exp(-k*dt);
+// a notch moves about a fifth of the panel (never more than the browser's own step), and fast spins add up. A touchpad (small pixel
+// deltas) keeps the browser's own scrolling. Reduced motion: the glide is just much shorter.
+const sw = {el: null, to: 0, raf: 0, t: 0, last: 0};
+function swScroller(t, dy) {
+  for (let el = t; el && el !== document.body && el !== cv; el = el.parentElement) {
+    if (el.scrollHeight <= el.clientHeight + 1) continue;
+    const oy = getComputedStyle(el).overflowY; if (oy !== 'auto' && oy !== 'scroll') continue;
+    return (dy < 0 ? el.scrollTop > 0 : el.scrollTop < el.scrollHeight - el.clientHeight - 1) ? el : null;
+  }
+  return null;
+}
+function swStep(ts) {
+  const el = sw.el; sw.raf = 0; if (!el || !el.isConnected) { sw.el = null; return; }
+  if (Math.abs(el.scrollTop - sw.last) > 2) { sw.el = null; return; }   // the player dragged the bar or a script moved it: stop gliding
+  const dt = Math.min(0.05, Math.max(0, (ts - (sw.t || ts)) / 1000)); sw.t = ts;
+  const k = calmNum.matches ? 60 : 18, d = sw.to - el.scrollTop, v = Math.abs(d) < 1.5 ? sw.to : el.scrollTop + d * (1 - Math.exp(-k * dt));
+  const before = el.scrollTop; el.scrollTop = v; sw.last = el.scrollTop;
+  if (Math.abs(sw.to - el.scrollTop) >= 0.5 && (el.scrollTop !== before || v === before)) sw.raf = requestAnimationFrame(swStep);   // a frame with dt 0 moves nothing; a step the browser rounds away ends the glide
+  else sw.el = null;
+}
+addEventListener('wheel', e => {
+  if (e.ctrlKey) { e.preventDefault(); return; }
+  if (e.defaultPrevented || TEST || e.target === cv || e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+  const notch = e.deltaMode !== 0 || (Math.abs(e.deltaY) >= 50 && Number.isInteger(e.deltaY)); if (!notch) { sw.el = null; return; }
+  const el = swScroller(e.target, e.deltaY); if (!el) return;
+  e.preventDefault();
+  const raw = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaMode === 2 ? e.deltaY * el.clientHeight : e.deltaY;
+  const step = Math.sign(raw) * Math.min(Math.abs(raw), Math.max(32, el.clientHeight * 0.2)), max = el.scrollHeight - el.clientHeight;
+  if (sw.el !== el) { sw.el = el; sw.to = el.scrollTop; sw.t = 0; }
+  sw.to = Math.max(0, Math.min(max, sw.to + step)); sw.last = el.scrollTop;
+  if (!sw.raf) sw.raf = requestAnimationFrame(swStep);
+}, {passive: false});
 for (const g of ['gesturestart', 'gesturechange', 'gestureend']) addEventListener(g, e => e.preventDefault(), {passive: false});
 addEventListener('touchmove', e => { if (e.touches.length > 1 && e.target !== cv) e.preventDefault(); }, {passive: false});
 const heldKeys = new Map();   // movement keys now down (token -> action); view.keys[w/a/s/d] is on while any key bound to that direction is held
@@ -2930,8 +2976,8 @@ addEventListener('keydown', e => {
   if (uiHidden && !KEY_DIR[act] && act !== 'hideui' && e.key !== 'Escape' && act !== 'rotate' && act !== 'zin' && act !== 'zout' && act !== 'home' && act !== 'turnl' && act !== 'turnr') return;   // hidden UI: only the hide key, Esc and the camera keys answer
   if (KEY_DIR[act]) { heldKeys.set(tok, act); view.keys[KEY_DIR[act]] = true; e.preventDefault(); }
   if (act === 'hideui' || (e.key === 'Escape' && uiHidden)) { e.preventDefault(); hideUI(e.key === 'Escape' ? false : !uiHidden); if (e.key === 'Escape') return; }   // Esc while hidden only brings the UI back
-  if (e.key === 'Escape') { if (tool) putAway(); else if (shownUI($('tasks'))) { tasksPop = false; pref.set('tasks', ''); infoKey = ''; renderInfo(); } else if (selB || selP || (selected && !menuOpen)) { selB = null; selP = null; selected = null; infoKey = ''; renderInfo(); } else if (menuOpen) openMenu(false); else if (view.place === 'gh') ghLeave(); }   // Esc with nothing open steps back out of the greenhouse
-  if (act === 'menu') openMenu(!menuOpen);
+  if (e.key === 'Escape') { if (moreShown()) setMore(false); else if (tool) { stow = null; putAway(); } else if (shownUI($('tasks'))) { tasksPop = false; pref.set('tasks', ''); infoKey = ''; renderInfo(); } else if (selB || selP || (selected && !menuOpen)) { selB = null; selP = null; selected = null; infoKey = ''; renderInfo(); } else if (menuOpen) openMenu(false); else if (view.place === 'gh') ghLeave(); }   // Esc with nothing open steps back out of the greenhouse
+  if (act === 'menu') { if (menuOpen) closeMenu(); else openMenu(true); }
   if (act === 'map' && S.isUnlocked(s, 'build:land')) { if (!LM.on) openMenu(false); LM.toggle(); }
   if (act === 'rotate') { if (ghostKind(tool) && !uiHidden) rotateHeld(); else view.resetAngle(); }
   if (act === 'home') view.home();
@@ -2964,19 +3010,20 @@ const arcEvent = e => { arcUI.event(e); menuKey = ''; infoKey = ''; };
 // budget: it is paid back at once only when it is more than SIM_CATCH ahead (a hitch, or the part of a long frame the clock's 0.1 s cap dropped).
 const SIM_SLACK = 0.03, SIM_CATCH = 0.06;
 let lastSim = Date.now(), owed = 0, lastFrameAt = 0;
-function simTick(maxSteps, frameDt = 0) {
+function simTick(maxSteps, frameDt = 0, fromTimer = false) {
   if (!s || !active || titled) { lastSim = Date.now(); owed = 0; return; }   // the title menu shows the farm frozen: no game time passes and none is owed afterwards
   const now = Date.now(); let gap = (now - lastSim) / 1000; lastSim = now;
   if (!(gap >= 0) || gap > MAX_GAP) gap = 0;
   owed = Math.min(MAX_GAP, owed + gap);
-  const h = document.hidden ? 0.5 : 0.1;
+  const h = document.hidden || fromTimer ? 0.5 : 0.1;
   if (frameDt > 0 && !document.hidden) {
     const d = Math.min(frameDt, Math.max(0, owed + SIM_SLACK));   // never more than 30 ms ahead of the real time
     if (d > 0) { S.step(s, d); owed -= d; }
     if (owed < SIM_CATCH) return;
   }
   for (let n = 0; owed > 1e-4 && n < maxSteps; n++) { const d = Math.min(h, owed); S.step(s, d); owed -= d; }
-  if (document.hidden) { handleEvents(); A.onEvents(s.events); s.events.length = 0; }   // nothing draws them while hidden
+  // Drain events when hidden OR when stepped by the fallback timer (e.g. occluded window where rAF paused while document.hidden is false), so s.events never accumulates into tens of thousands of queued events.
+  if (document.hidden || fromTimer) { handleEvents(); if (!document.hidden && s.events.length <= 24) A.onEvents(s.events); s.events.length = 0; }
 }
 // events the UI cares about (the view draws the rest)
 function handleEvents() {
@@ -2990,7 +3037,8 @@ function handleEvents() {
     else if (e.type === 'level') {
       const news = unlocksOf(e.skill).filter(u => u[0] === e.lv && u[2] !== 'unlock').map(u => u[3]);
       toast(t('ui.ev.level', {name: SKILLS[e.skill].name, n: e.lv}) + (news.length ? ' ' + news.join('. ') + '.' : ''), 6000, 2); menuKey = ''; infoKey = '';
-      if (e.opens && e.opens.length) lvlPush(e.skill, e.lv, e.opens);
+      const fm = e.skill === 'farming' && s.agents.find(a => a.kind === 'farmer');   // each Farming level above 1 gives the farmer one skill tree point: that level-up always gets a card
+      if ((e.opens && e.opens.length) || (fm && S.treeEarned(s, fm) >= e.lv - 1 && e.lv >= 2 && S.treePoints(s, fm) > 0)) lvlPush(e.skill, e.lv, e.opens || []);
     } else if (e.type === 'hatch' || e.type === 'release') { menuKey = ''; infoKey = ''; }
     else if (e.type === 'tool') { toast(t('ui.ev.tool', {name: RECIPES[e.tool + e.tier] ? RECIPES[e.tool + e.tier].name : TIERS[e.tier] + ' ' + e.tool, about: TOOLS[e.tool].about}), 6000, 2); menuKey = ''; infoKey = ''; }
     else if (e.type === 'order') { menuKey = ''; infoKey = ''; if (e.done) toast(t('ui.ev.order', {name: ITEMS[e.done] ? ITEMS[e.done].name.toLowerCase() : t('ui.ev.delivered')}), 3000, 1); }
@@ -3043,29 +3091,26 @@ function tutCloseMenu() {
   const r = el.getBoundingClientRect(), k = (window.rectZ || 1) / uiZ();
   return {el, x: (r.left + r.width / 2) / k, y: (r.top + 2) / k, text: t('ui.tut.closeMenu')};
 }
-// The arrow on a card (Binaya, 2026-11-30: "make sure that the arrow works dynamically"): measured from the card as it is drawn now, not
-// from fixed offsets. It stands in empty space right of the card's icon and text (4 css px clear of them and of the card's edge), centred
-// across that space. Its height: centred on the card over its whole bob (6 to 14 css px up) when that band is clear; else it rises in 2 px
-// steps until the band it covers has room right of the text (a short name line above a long second line), up to standing just above the card.
+// The arrow on a card (Binaya, 2026-12-02: "The tutorial arrow should be pointing from the top of the card"): it stands above the card,
+// centred on it, and points down at its top edge, like the arrow on a hotbar tab. A card scrolled out of the drawer's grid is scrolled
+// into view once per card, so the arrow never points at a hidden card (the player can scroll away again).
 const TUT_W = 24, TUT_H = 28, TUT_BOB = 10;
+let tutSeen = null;
 function cardPoint(el, k, text) {
-  const r = el.getBoundingClientRect(), rz = window.rectZ || 1, pad = 4 * rz, w = TUT_W * rz, boxes = [];
-  const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT), rg = document.createRange();
-  for (let n = tw.nextNode(); n; n = tw.nextNode()) {
-    let b = null;
-    if (n.nodeType === 3) { if (!n.textContent.trim()) continue; rg.selectNodeContents(n); b = rg.getBoundingClientRect(); }
-    else if (/^(IMG|CANVAS|SVG|svg|I)$/.test(n.tagName) || n.classList.contains('ic')) b = n.getBoundingClientRect();
-    if (b && b.width && b.right <= r.right) boxes.push(b);
+  let r = el.getBoundingClientRect();
+  const g = el.closest('#grid'), gr = g && g.getBoundingClientRect();
+  if (gr && (r.top < gr.top || r.bottom > gr.bottom)) {
+    if (tutSeen !== el.dataset.slot) { tutSeen = el.dataset.slot; el.scrollIntoView({block: 'nearest'}); r = el.getBoundingClientRect(); }
+    if (r.top < gr.top || r.bottom > gr.bottom) return null;   // the player scrolled it away: no arrow on a hidden card
   }
-  const rr = r.right - pad, span = y => {   // the clear span right of the content in the band the arrow covers when its point is at y
-    const top = y - (TUT_BOB + 4 + TUT_H) * rz - pad, bot = y - (TUT_BOB - 4) * rz + pad;
-    const l = boxes.reduce((m, b) => b.bottom > top && b.top < bot ? Math.max(m, b.right) : m, r.left + pad) + pad;
-    return rr - l >= w ? (l + rr) / 2 : null;
-  };
-  for (let y = (r.top + r.bottom) / 2 + (TUT_H / 2 + TUT_BOB) * rz; y >= r.top + (TUT_BOB - 4) * rz; y -= 2 * rz) {
-    const x = span(y); if (x !== null) return {el, x: x / k, y: y / k, text};
-  }
-  return {el, x: (rr - w / 2) / k, y: (r.top + (TUT_BOB - 4) * rz) / k, text};   // no clear band: just above the card's right end, pointing down at it
+  return {el, x: (r.left + r.width / 2) / k, y: (r.top + 2) / k, text};
+}
+// A hotbar tab with another drawer open above it (Settings, Storage...): the arrow and its label would stand on the drawer's edge
+// (Binaya, 2026-12-02: "Tutorial arrow can get in a weird state"), so the arrow waits until the drawer closes.
+function tabUnderMenu(r) {
+  if (!menuOpen) return false;
+  const m = $('menu').getBoundingClientRect(), rz = window.rectZ || 1;
+  return m.width > 0 && m.bottom > r.top - (TUT_H + TUT_BOB + 8) * rz && m.top < r.bottom && m.left < r.right && m.right > r.left;
 }
 function tutTarget() {
   if (!s || s.tut >= S.TUT.DONE || titled || shownUI($('help'))) return null;   // wait until the welcome card is closed
@@ -3100,8 +3145,9 @@ function tutTarget() {
     const r = el.getBoundingClientRect(), k = (window.rectZ || 1) / uiZ();
     const tc = $('toolchip'), tr = tc.classList.contains('on') && !tc.classList.contains('a-out') && tc.getBoundingClientRect();
     if (tr && !menuOpen && r.left < tr.right + 4 && r.right > tr.left - 4) return null;   // a tool pill sits right over this tab: the arrow would land on it
-    const card = menuOpen && tab === 'farm', cx = r.left + r.width / 2;   // a card: the arrow sits in its empty top-right corner, clear of the name and price
+    const card = menuOpen && tab === 'farm', cx = r.left + r.width / 2;   // a card: the arrow stands above it, pointing down at its top edge
     if (card) return cardPoint(el, k, t(hoe ? 'ui.tut.hoePick' : 'ui.tut.clearPick'));
+    if (tabUnderMenu(r)) return null;
     return {el, x: cx / k, y: (r.top + 2) / k, text: !menuOpen || tab !== 'farm' ? t(hoe ? 'ui.tut.hoe' : 'ui.tut.clear') : t(hoe ? 'ui.tut.hoePick' : 'ui.tut.clearPick')};
   }
   if (S.cropById[tool]) {
@@ -3114,7 +3160,8 @@ function tutTarget() {
     : [document.querySelector('[data-slot="crop:turnip"]'), t('ui.tut.redcap')];
   if (!el) return null;
   const r = el.getBoundingClientRect(), k = (window.rectZ || 1) / uiZ();   // updateTutorial divides by uiZ
-  if (el.dataset.slot) return cardPoint(el, k, text);   // the seed card is packed in a grid with its chips above it: the arrow sits in its empty top-right corner (clear of the name); the label then goes wherever updateTutorial finds it free, or is left out (the card says REDCAP, FREE itself)
+  if (el.dataset.slot) return cardPoint(el, k, text);
+  if (tabUnderMenu(r)) return null;   // the seed card: the arrow stands above it (cardPoint); the label goes wherever updateTutorial finds it free, or is left out (the card says REDCAP, FREE itself)
   return {el, x: (r.left + r.width / 2) / k, y: (r.top + 2) / k, text};
 }
 function updateTutorial() {
@@ -3128,10 +3175,9 @@ function updateTutorial() {
   const lab = $('tutText'), text = say(t.text); if (lab.textContent !== text) lab.textContent = text;
   lab.style.display = text ? '' : 'none';
   const inn = el.firstElementChild, rz = window.rectZ || 1, gap = 4 * rz, wob = 8 * rz, tel = t.el, sw = scrW() * rz;
-  const els = [...document.querySelectorAll('#mhead, #menu button, #menu .card, #menu .dtabs, #detail, #bottom button, #wallet, #goal, #toolchip, #clock, #ver, #info, #toast, #lvl, #help, #banner')]
+  const els = [...document.querySelectorAll('#menu, #mhead, #menu button, #menu .card, #menu .dtabs, #detail, #bottom button, #wallet, #goal, #toolchip, #clock, #ver, #info, #toast, #lvl, #help, #banner')]
     .filter(e => e.offsetWidth && !e.classList.contains('a-out') && getComputedStyle(e).visibility !== 'hidden' && !(tel && (e === tel || e.contains(tel) || tel.contains(e))));
   const hit = els.map(e => e.getBoundingClientRect());
-  // an arrow on a card: cardPoint already put it in the card's own clear space (no slide; sliding left pushed it onto the card's name)
   // the arrow + label column is centred on the point by a measured, snapped left (no translateX(-50%))
   inn.style.left = -g2(inn.offsetWidth / 2) + 'px';
   // The label never lands on any UI (drawer header, X, chips, cards, HUD, tool pill, bar buttons; the target itself is allowed): try above the arrow, then right, left and below it, each
@@ -3160,7 +3206,7 @@ function updateClock() {
 function tick(dt, draw = true, frameDt = 0) {
   if (dt === undefined) { lastFrameAt = performance.now(); simTick(40, frameDt); }   // frame-pacing-ok: only says when the last frame ran. Up to 4 s of game per frame, so a catch-up never freezes the page
   else { vclock += dt; if (s && active && !titled) S.step(s, dt); testTimers(dt, draw); }
-  updateTutorial(); updateWallet(); updateGoal(); updateClock(); updateLevelUp(); updateTabs();
+  updateTutorial(); updateWallet(); updateQuests(); updateClock(); updateLevelUp(); updateTabs();
   handleEvents(); A.onEvents(s.events);
   if (arcUI.on && draw) arcUI.frame(dt === undefined ? frameDt : dt);   // the cabinet runs on the game loop's snapped frame dt (one clock)
   const vdt = dt === undefined ? frameDt : Math.min(0.1, dt), bt = window.__pp && window.__pp.bt;
@@ -3191,15 +3237,20 @@ const gfxMon = {   // Auto: when the median gap between drawn frames is over 1.5
 document.addEventListener('visibilitychange', () => gfxMon.reset());
 let bootShown = false;
 function frame(t) {
+  requestAnimationFrame(frame);
   const dt = frameClock.tick(t), cap = view.gfxCap, rf = frameClock.refresh, n = cap ? Math.max(1, Math.round(1 / (rf * cap))) : 1;
   capAcc += dt;
   if (capAcc >= (n - 0.5) * rf && !document.hidden) {
     const d = capAcc; capAcc = 0;
     const live = active || t - pausedDrawT >= 1000; if (!active && live) pausedDrawT = t;
-    tick(undefined, live, d); gfxMon.drew(t, n, rf);
+    try {
+      tick(undefined, live, d); gfxMon.drew(t, n, rf);
+    } catch (err) {
+      console.error('frame error:', err);
+      if (s && s.events) s.events.length = 0;
+    }
     if (!bootShown) { bootShown = true; if (window.bootDone) bootDone(); }   // the first frame is drawn: the loading screen goes
   }
-  requestAnimationFrame(frame);
 }
 // test mode: the timers the real game runs with setInterval, on the virtual clock
 let goalT = 0, uiT = 0;
@@ -3241,9 +3292,10 @@ Promise.all([loadSheets(BOOT_SHEETS, () => { if (window.bootP) bootP(0.5 + 0.4 *
   buildTabs(); setTool(null); openMenu(false);
   // sound starts on the first click, tap or key (browsers block it before); ?mute never starts it, so tests stay silent
   if (!new URLSearchParams(location.search).has('mute')) { const go = () => { removeEventListener('pointerdown', go, true); removeEventListener('keydown', go, true); A.init(); }; addEventListener('pointerdown', go, true); addEventListener('keydown', go, true); }
-  window.__pp = {get s() { return s; }, view, ghEnter, ghLeave, rt: RUI, lm: () => LM, tree: () => TUI, guideOpen, get guide() { return GUI; }, guideFor, V, openMenu, dtab(d, v) { dtabSet(d, v); renderMenu(); }, setTool, get tool() { return tool; }, save, autosave, S, selB(id) { selB = id; infoKey = ''; renderInfo(); }, selA(id) { selected = id; selB = null; selP = null; infoKey = ''; renderInfo(); },
+  window.__pp = {get s() { return s; }, view, questTab, ghEnter, ghLeave, rt: RUI, lm: () => LM, tree: () => TUI, guideOpen, get guide() { return GUI; }, guideFor, V, openMenu, dtab(d, v) { dtabSet(d, v); renderMenu(); }, setTool, get tool() { return tool; }, save, autosave, S, selB(id) { selB = id; infoKey = ''; renderInfo(); }, selA(id) { selected = id; selB = null; selP = null; infoKey = ''; renderInfo(); },
     cine(on) { cineForce = !!on; cinePref = !!on; return {title: titled, pref: cinePref}; },   // dev: switch the cinematic orbit on (also lets it run in a ?test page)
     get titled() { return titled; }, beginPlay,
+    get devUi() { return {titled, uiHidden, menuOpen, tab, dtab: {...dtabSel}, gridScroll: $('grid').scrollTop, tool, selected, selB, selP, selCard, hover}; },   // dev: read-only UI state for js/devreport.js
     replace(txt) { saveBlocked = true; ls.set(KEY, txt); location.reload(); }};   // dev: load another save
   // agent dev API (js/dev.js, no UI): only with ?dev in the address, never for players
   if (new URLSearchParams(location.search).has('dev')) import('./dev.js').then(m => m.startDev(window.__pp)).catch(e => console.warn('dev tools:', e));
@@ -3253,7 +3305,7 @@ Promise.all([loadSheets(BOOT_SHEETS, () => { if (window.bootP) bootP(0.5 + 0.4 *
     window.__pp.test = true; tick(0); if (window.bootDone) bootDone(true);
     return;
   }
-  setInterval(() => { if (document.hidden || performance.now() - lastFrameAt > 300) simTick(document.hidden ? 1e4 : 40); }, 100);   // frame-pacing-ok: a visible page steps the sim in its frames (even steps); this only covers a hidden page or stalled frames
+  setInterval(() => { if (document.hidden || performance.now() - lastFrameAt > 300) simTick(document.hidden ? 80 : 40, 0, true); }, 100);   // frame-pacing-ok: a visible page steps the sim in its frames (even steps); this only covers a hidden page or stalled frames (capped at 80 steps so a single wake-up tick never freezes the tab)
   setInterval(payGoals, 1000);
   setInterval(autosave, 60000); setInterval(backup, 5 * 60000); setInterval(refreshUI, 200);
   requestAnimationFrame(frame);

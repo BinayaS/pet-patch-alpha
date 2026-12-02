@@ -60,11 +60,12 @@ export function startDev(pp) {
       const c = S.spawnCritter(st, k, o.x !== undefined ? {x: o.x, z: o.z} : undefined, true); need(c, 'no fitting cell for ' + k);
       return {id: c.id, kind: k, x: +c.x.toFixed(2), z: +c.z.toFixed(2), leavesSoon: (CRITTERS[k].when === 'night') !== isNight(st.time)};
     }, 'critter'],
-    net: ['{ok = true, kind?}: the farmer nets the first critter (one is spawned if none) and catches it, or misses it (ok: false). Needs the net tool and a reachable critter', (o, st) => {
+    net: ['{ok = true, kind?}: you swing the net at the first critter (one is spawned if none) and catch it, or miss it (ok: false). Needs the net tool (dev.unlockAll())', (o, st) => {
       if (!S.crittersOf(st).length) dev.force('critter', {kind: o.kind});
-      const c = S.crittersOf(st)[0]; need(S.netCritter(st, c.id), 'the bug net is not unlocked (dev.unlockAll())');
-      using(['agents'], {net: [o.ok !== false]}, () => { const log = evlog(), from = log.length; for (let t = 0; t < 90 && !log.slice(from).some(e => e.type === 'critter' && e.caught); t += 0.1) S.step(st, 0.1); });
-      return {id: c.id};
+      const c = S.crittersOf(st)[0]; st._swingCd = 0;
+      let r; using([], {net: [o.ok !== false]}, () => { r = S.swingNet(st, c.x, c.z, c.id); });
+      need(r, 'the bug net is not unlocked (dev.unlockAll())');
+      return {id: c.id, result: r};
     }, 'critter'],
     hatch: ['{kind?}: a free egg of that pet kind is laid in a nest and hatches now', (o, st) => {
       const k = o.kind || Object.keys(PETS)[0]; need(PETS[k], 'pet kinds: ' + Object.keys(PETS).join(', '));
@@ -340,7 +341,7 @@ export function startDev(pp) {
     'camSet({x,z,yaw,pitch,dist})': 'set the camera exactly (pitch 25-85, dist 6 up to maxDist: 36-100, grows with owned land)',
     'focus(x,z)': 'move the camera to a cell', 'cine(on)': 'slow cinematic orbit on/off (title menu and in play; test pages orbit only after cine(true), on stepped time)', 'ui(on)': 'show/hide the HUD (for clean screenshots)', 'grid(on)': 'grid lines',
     'pxgrid()': 'list the visible UI and cabinet art (img, canvas, svg) that is off the device-pixel grid; [] when all is on it',
-    'menu(tab)': 'open the menu on a tab (crops, storage, skills, pets, farm, ledger, log, settings); no tab closes it',
+    'menu(tab)': 'open the menu on a tab (crops, storage, skills, pets, farm, log, settings); no tab closes it',
     'time(part)': 'jump forward to ' + Object.keys(TIMES).join(', '), 'run(seconds)': 'run the sim that many seconds now',
     'speed(n)': 'keep the game running n times as fast (1 = normal)',
     'music(name?)': 'promise of the farm music now {name, loop, passes, left, gain}; with a track name ("~seed-song" = a loop track) it ends the current one and plays that now',
@@ -360,12 +361,17 @@ export function startDev(pp) {
     'route': 'force("route", {id, party}) starts a Sky Route run and opens the map; __pp.rt (the screens), __pp.V (voyage.js)',
     'battle()': 'the live battle state (force("battle", {foes, level, keeper}) opens one; await __pp.btReady first; __pp.bt.info() / setSpeed(n) / close())',
     'grade(on?)': 'the cozy colour grade and vignette on/off (never saved; grade() reads it); tune live in __pp.view.GRADE / SKY / CLOUDC',
+    'report(note?, {canvasOnly}) (F8)': 'save a screenshot + data snapshot to reports/<folder>/ (needs tools/claude_dev_server.mjs, else a file in Downloads); returns the path. F8 or the REPORT button does it for a person; canvasOnly skips the tab capture',
     'fx(type,x,z,extra?) clock(sec|null)': 'draw one visual effect at a cell (float, hatch, hit...) / freeze the wind and cloud clocks at sec for repeatable shots',
   };
   pp.dev = dev;
   if (!pp.test) setInterval(() => { if (speed > 1 && s()) for (let i = 0; i < speed - 1; i++) S.step(s(), 0.1); }, 100);
 
   if (typeof document === 'undefined') return dev;   // the node tests run this file without a page
+  // report(note, {canvasOnly}): screenshot + data snapshot to reports/<folder>/ (dev server) or Downloads; F8 / the REPORT button do it for a person (js/devreport.js)
+  const reporter = import('./devreport.js').then(m => m.startReport(pp, dev));
+  reporter.catch(e => console.warn('dev report:', e));
+  dev.report = async (note, o) => (await reporter).report(note, o);
   const css = document.createElement('style');   // ui(false): hide every HUD element
   css.textContent = ['#ui', '#menu', '#menuBtn', '#wallet', '#goal', '#clock', '#ver', '#toast', '#tip', '#toolchip', '#info', '#banner', '#tut', '#help', '#bottom']
     .map(id => 'body.dev-noui ' + id).join(',') + '{visibility:hidden!important}';

@@ -1,17 +1,73 @@
-// The skill tree screen (SKILL TREE button in the pet and farmer panels): a screen of its own, like the arcade. The look follows the idea of a
-// passive tree (Path of Exile 2): a night sky, the start node in the middle with the agent's portrait, branches growing outward, small round
-// nodes, bigger notables, one big key node; learned nodes and the links between them lit gold, the nodes you can learn next outlined, the rest dim.
-// Rule 1 (separate-screen game): the tree is drawn on ONE canvas at a low art resolution (TREE_SIZE art pixels square) and shown at one whole-number
-// factor with nearest scaling, so every art pixel is square and the same size. The glow under it is a second, smooth canvas (effects may be smooth).
-// The text is in the UI around the canvas. Hover (mouse) or tap (touch) a node to see it; the LEARN button spends the point. Drag pans a tree that is
-// bigger than the screen. It draws only while open.
-import {TREES, TREE_SIZE, TREE_NODE_R, WORK_LABELS} from './data.js';
+// Unified PoE 2-style Farm Passive Skill Tree screen (103 nodes, 6 radial sectors, outer highway, 12 notable wheels, 6 keystones).
+// 100% crisp pixel-art canvas (TREE_SIZE art pixels square, image-rendering: pixelated) matching Pet Patch's cozy pixel-art menus.
+import {FARM_TREE, TREE_SECTORS, TREE_SIZE, TREE_NODE_R, WORK_LABELS} from './data.js';
 import {t} from './text.js';
 
 const W = TREE_SIZE, C = W / 2;
-// learned = solid gold (lit), ready to learn = a pale blue-white ring, out of reach = dim blue (Binaya, 2026-11-30: "learned nodes should have a different color")
-const COL = {sky: '#0b0d24', star: ['#3a3f78', '#5a60a0', '#8f95d0'], dim: '#5d64a8', dimFill: '#1a1e46', gold: '#ffd166', goldHi: '#fff3b8', goldLo: '#a8741a', ready: '#bcd2ff', readyFill: '#2a3270', locked: '#a84a62', lockedFill: '#3b1c2a', sel: '#ffffff'};
-// every effect line of a node, as text (static keys, so the text scan sees them)
+const COL = {
+  out: '#160e1c',
+  star: ['#4b3d6b', '#74629c', '#c8b8eb'],
+  dimLine: '#4a3d66', dimHov: '#8878b0',
+  readyLine: '#c9daf8', readyHov: '#eef5ff',
+  pathLine: '#a8e4ff',
+  goldOut: '#54310c', goldMid: '#e8b030', goldHi: '#fff4c2', goldLo: '#8c5310', goldFill: '#331d07',
+  ironHi: '#8a7ca8', ironMid: '#594d75', ironLo: '#2f2642', ironFill: '#1a1329',
+  silvHi: '#f0f6ff', silvMid: '#a9c2eb', silvLo: '#5a72a0', silvFill: '#24305c',
+};
+const SEC_BY_ID = Object.fromEntries(TREE_SECTORS.map(s => [s.id, s]));
+
+// Crisp hand-pixeled 7x7 / 7x6 sector emblems (exact same pixel density as Pet Patch's 8x8 UI icons)
+const GLYPHS = {
+  farming: [
+    '.##.##.',
+    '#######',
+    '.##.##.',
+    '...#...',
+    '..###..',
+  ],
+  pets: [
+    '.##.##.',
+    '#######',
+    '#######',
+    '.#####.',
+    '..###..',
+    '...#...',
+  ],
+  wild: [
+    '...#...',
+    '..###..',
+    '.#####.',
+    '#######',
+    '.#####.',
+    '..###..',
+    '...#...',
+  ],
+  water: [
+    '...#...',
+    '..###..',
+    '.#####.',
+    '.#####.',
+    '.#####.',
+    '..###..',
+  ],
+  craft: [
+    '#######',
+    '.#####.',
+    '..###..',
+    '.#####.',
+    '#######',
+  ],
+  economy: [
+    '...#...',
+    '...#...',
+    '..###..',
+    '#######',
+    '..###..',
+    '...#...',
+    '...#...',
+  ],
+};
+
 export function fxLines(fx) {
   const out = [], pct = v => Math.round(v * 100), work = WORK_LABELS[fx.work] ? WORK_LABELS[fx.work].toUpperCase() : '';
   if (fx.carry) out.push(fx.carry > 0 ? t('ui.tree.fx.carry', {n: fx.carry}) : t('ui.tree.fx.carryNeg', {n: fx.carry}));
@@ -21,6 +77,12 @@ export function fxLines(fx) {
   if (fx.fast) out.push(fx.work ? t('ui.tree.fx.fast', {work, n: pct(fx.fast)}) : t('ui.tree.fx.fastAll', {n: pct(fx.fast)}));
   if (fx.yield) out.push(t('ui.tree.fx.yield', {work, n: fx.yield}));
   if (fx.xp) out.push(t('ui.tree.fx.xp', {n: pct(fx.xp)}));
+  if (fx.grow) out.push(t('ui.tree.fx.grow', {n: pct(fx.grow)}));
+  if (fx.coin) out.push(t('ui.tree.fx.coin', {n: pct(fx.coin)}));
+  if (fx.luck) out.push(t('ui.tree.fx.luck', {n: fx.luck.toFixed(2)}));
+  if (fx.station) out.push(t('ui.tree.fx.station', {n: pct(fx.station)}));
+  if (fx.petxp) out.push(t('ui.tree.fx.petxp', {n: pct(fx.petxp)}));
+  if (fx.bondxp) out.push(t('ui.tree.fx.bondxp', {n: pct(fx.bondxp)}));
   if (fx.key === 'sprinter') out.push(t('ui.tree.fx.sprinter'));
   if (fx.luckypaw) out.push(t('ui.tree.fx.luckypaw', {n: pct(fx.luckypaw)}));
   if (fx.forager) out.push(t('ui.tree.fx.forager', {n: pct(fx.forager)}));
@@ -30,270 +92,614 @@ export function fxLines(fx) {
 
 export function initTreeUI({$, S, A, ico, art, show, get, onChange, onOpen, onClose}) {
   const el = $('tree'), view = $('trView'), wrap = $('trWrap'), cv = $('trCv'), gl = $('trGlow'), g = cv.getContext('2d'), gg = gl.getContext('2d'), por = $('trPortrait');
-  let on = false, id = 0, sel = null, k = 1, ox = 0, oy = 0, drag = null, stars = null;
+  cv.width = W; cv.height = W;
+  const baseCv = document.createElement('canvas'); baseCv.width = W; baseCv.height = W;
+  const bg = baseCv.getContext('2d');
+  let on = false, sel = null, k = 1, glK = 1, ox = 0, oy = 0, drag = null, stars = null;
+  let baseDirty = true, plaqueDirty = true, hadFloats = false, porK = 0;
 
-  const agent = () => { const s = get.s(); return s && s.agents.find(a => a.id === id); };
-  const px = (x, y, w = 1, h = 1) => g.fillRect(x, y, w, h);
-  function line(x0, y0, x1, y1, w) {   // a pixel line (Bresenham; links run straight or at exactly 2:1, so the steps are even); w = 1 or 3 pixels thick, centred
-    const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, steep = -dy > dx, h = (w - 1) / 2; let e = dx + dy;
-    for (let n = 0; n < 2000; n++) { if (steep) px(x0 - h, y0, w, 1); else px(x0, y0 - h, 1, w); if (x0 === x1 && y0 === y1) break; const e2 = 2 * e; if (e2 >= dy) { e += dy; x0 += sx; } if (e2 <= dx) { e += dx; y0 += sy; } }
-  }
-  // a round node: a clean pixel circle (x*x + y*y <= r*r + r); its rim = the pixels with a side neighbour outside (t rims deep), so every rim is even
-  const inD = (x, y, r) => x * x + y * y <= r * r + r;
-  function disc(cx, cy, r, fill, edge, t = 1) {
-    for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) {
-      if (!inD(x, y, r)) continue;
-      let rim = false; for (let q = 1; q <= t && !rim; q++) rim = !inD(x + q, y, r) || !inD(x - q, y, r) || !inD(x, y + q, r) || !inD(x, y - q, r);
-      g.fillStyle = rim ? edge : fill; px(cx + x, cy + y);
-    }
-  }
+  const treeList = s => (s && s.tree) || ['start'];
+  const farmerOf = s => s && s.agents && s.agents[0];
   const at = n => [C + n.x, C + n.y];
-
-  function state(n, a) {   // 'learned' | 'locked' (blocked by exclusive keystone) | 'ready' (touches a learned node) | 'far'
-    if (a.tree.includes(n.id)) return 'learned';
-    if (S.treeLockedBy(a, n.id)) return 'locked';
-    return n.links.some(l => a.tree.includes(l)) ? 'ready' : 'far';
-  }
-  const litState = (n, lit, a) => lit.has(n.id) ? 'learned' : (a && S.treeLockedBy(a, n.id)) ? 'locked' : n.links.some(l => lit.has(l)) ? 'ready' : 'far';   // the same, for what is drawn
-
-  function draw() {
-    const s = get.s(), a = agent(); if (!s || !a) return;
-    const T = TREES[a.kind];
-    g.clearRect(0, 0, W, W);
-    if (!stars) { stars = []; let r = 12345; for (let i = 0; i < 110; i++) { r = (r * 1103515245 + 12345) & 0x7fffffff; const x = r % W; r = (r * 1103515245 + 12345) & 0x7fffffff; stars.push([x, r % W, i % 3]); } }
-    for (const [x, y, c] of stars) { g.fillStyle = COL.star[c]; px(x, y); }
-    const lit = new Set([...a.tree, ...keep.keys()]);   // + the nodes a reset has not reached yet
-    // links: both ends learned = lit gold (2 pixels wide), one end learned = a dim gold, else dim
-    for (const n of T.nodes) for (const l of n.links) {
-      if (l < n.id) continue; const m = T.by[l], both = lit.has(n.id) && lit.has(l), one = lit.has(n.id) || lit.has(l), [x0, y0] = at(n), [x1, y1] = at(m);
-      g.fillStyle = both ? COL.gold : one ? COL.ready : COL.dim; line(x0, y0, x1, y1, both ? 3 : 1);
+  const cKey = (a, b) => a < b ? a + '|' + b : b + '|' + a;
+  const qPt = (x0, y0, cx, cy, x1, y1, u) => {
+    const m = 1 - u;
+    return [m * m * x0 + 2 * m * u * cx + u * u * x1, m * m * y0 + 2 * m * u * cy + u * u * y1];
+  };
+  function edgeCtrl(n0, n1) {
+    const [x0, y0] = at(n0), [x1, y1] = at(n1);
+    const mx = (x0 + x1) * 0.5, my = (y0 + y1) * 0.5;
+    const dx = x1 - x0, dy = y1 - y0, d = Math.hypot(dx, dy) || 1;
+    const bend = (FARM_TREE.curves && FARM_TREE.curves[cKey(n0.id, n1.id)]) || 0;
+    if (!bend) return [mx, my];
+    const isArc = (n0.id[0] === 'r' && n1.id[0] === 'r') || n0.id[0] === 'h' || n1.id[0] === 'h';
+    let nx = -dy / d, ny = dx / d;
+    if (isArc) {
+      const ox2 = mx - C, oy2 = my - C;
+      if (nx * ox2 + ny * oy2 < 0) { nx = -nx; ny = -ny; }
+      return [mx + nx * Math.abs(bend) * d, my + ny * Math.abs(bend) * d];
     }
-    for (const n of T.nodes) {
-      // the hovered or selected node grows by whole art pixels (1, the big ones 2) instead of getting a ring (Binaya, 2026-11-30: "get rid of this
-      // outline, make the node grow a bit when hovered"); the selected one stays grown so LEARN's target is clear
-      const t2 = n.size === 'start' || n.size === 'key' ? 2 : 1, up = sel === n.id || hovId === n.id;
-      const [x, y] = at(n), r = TREE_NODE_R[n.size] + (up ? t2 : 0), st = litState(n, lit, a);
-      if (n.size === 'start') disc(x, y, r, COL.sky, COL.gold, 2);
-      else if (st === 'learned') disc(x, y, r, COL.gold, COL.goldHi, t2);
-      else if (st === 'locked') disc(x, y, r, COL.lockedFill, COL.locked, t2);
-      else if (st === 'ready') disc(x, y, r, COL.readyFill, COL.ready, t2);
-      else disc(x, y, r, COL.dimFill, COL.dim, t2);
-      if (n.size !== 'start') {   // the mark inside: a dot for a small node, a plus for a notable, a star for the key (or X when locked)
-        g.fillStyle = st === 'learned' ? COL.goldLo : st === 'locked' ? COL.locked : st === 'ready' ? COL.ready : COL.dim;
-        if (st === 'locked') { for (let q = -3; q <= 3; q++) { px(x + q, y + q, 1, 1); px(x + q, y - q, 1, 1); } }
-        else if (n.size === 'small') px(x, y, 1, 1);
-        else if (n.size === 'notable') { px(x - 2, y, 5, 1); px(x, y - 2, 1, 5); px(x - 1, y - 1, 3, 3); }
-        else { px(x - 5, y, 11, 1); px(x, y - 5, 1, 11); px(x - 3, y - 3, 7, 7); g.fillStyle = st === 'learned' ? COL.goldHi : st === 'ready' ? COL.ready : COL.dim; px(x - 1, y - 1, 3, 3); }
+    const sign = n0.id < n1.id ? 1 : -1;
+    return [mx + nx * bend * sign * d, my + ny * bend * sign * d];
+  }
+
+  // ---- Pure pixel-art drawing primitives (target defaults to live g, or offscreen bg when baking) ----
+  let ctx = g;
+  const px = (x, y, w = 1, h = 1) => ctx.fillRect(x, y, w, h);
+  const inD = (x, y, r) => x * x + y * y <= r * r + r * 0.7;
+
+  // Bresenham pixel line (1px or crisp 3px cross-brush for outlines)
+  function pxLine(x0, y0, x1, y1, thick) {
+    x0 = Math.round(x0); y0 = Math.round(y0); x1 = Math.round(x1); y1 = Math.round(y1);
+    const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+    let e = dx + dy;
+    for (let n = 0; n < 1200; n++) {
+      if (thick) { px(x0 - 1, y0, 3, 1); px(x0, y0 - 1, 1, 3); }
+      else px(x0, y0, 1, 1);
+      if (x0 === x1 && y0 === y1) break;
+      const e2 = 2 * e;
+      if (e2 >= dy) { e += dy; x0 += sx; }
+      if (e2 <= dx) { e += dx; y0 += sy; }
+    }
+  }
+  function pxCurve(x0, y0, cx, cy, x1, y1, col, thick = false, t0 = 0, t1 = 1) {
+    ctx.fillStyle = col;
+    const len = Math.hypot(x1 - x0, y1 - y0);
+    const steps = Math.max(8, Math.ceil(len / 4));
+    let [ax, ay] = qPt(x0, y0, cx, cy, x1, y1, t0);
+    for (let i = 1; i <= steps; i++) {
+      const u = t0 + (t1 - t0) * (i / steps);
+      const [bx, by] = qPt(x0, y0, cx, cy, x1, y1, u);
+      pxLine(ax, ay, bx, by, thick);
+      ax = bx; ay = by;
+    }
+  }
+  // Crisp 1px dotted celestial circle
+  function pxDottedRing(cx, cy, r, stepDeg, col) {
+    ctx.fillStyle = col;
+    for (let a = 0; a < 360; a += stepDeg) {
+      const rad = a * Math.PI / 180;
+      px(Math.round(cx + Math.cos(rad) * r), Math.round(cy + Math.sin(rad) * r), 1, 1);
+    }
+  }
+  // Crisp 1px pixel circle outline (for shockwaves & selection rings)
+  function pxRing(cx, cy, r, col) {
+    ctx.fillStyle = col;
+    const steps = Math.max(24, Math.ceil(r * 6.5));
+    for (let i = 0; i < steps; i++) {
+      const a = (i / steps) * Math.PI * 2;
+      px(Math.round(cx + Math.cos(a) * r), Math.round(cy + Math.sin(a) * r), 1, 1);
+    }
+  }
+  // Proper 3-tone directional beveled pixel socket (1px dark outline + lit top-left + shaded bottom-right + recessed interior)
+  function pxSocket(cx, cy, r, rimHi, rimMid, rimLo, fillIn, rimThick = 1) {
+    cx = Math.round(cx); cy = Math.round(cy);
+    const ro = r + 1;
+    for (let y = -ro; y <= ro; y++) for (let x = -ro; x <= ro; x++) {
+      if (!inD(x, y, ro)) continue;
+      if (!inD(x, y, r)) { ctx.fillStyle = COL.out; px(cx + x, cy + y); continue; }
+      const inner = inD(x, y, r - rimThick);
+      if (inner) {
+        ctx.fillStyle = fillIn;
+      } else {
+        const d = x + y;
+        ctx.fillStyle = d < -1 ? rimHi : d > 1 ? rimLo : rimMid;
       }
+      px(cx + x, cy + y);
     }
-    // the start node's portrait
-    por.innerHTML = ico(art(a), 10 * k, true); const pi = por.firstChild;
-    por.style.cssText = `position:absolute;left:${C * k - 5 * k}px;top:${C * k - 5 * k}px;width:${10 * k}px;height:${10 * k}px;pointer-events:none`;
-    if (pi) pi.style.cssText = `width:${10 * k}px;height:${10 * k}px;image-rendering:pixelated`;
-    info(a);
-    $('trName').textContent = a.name.toUpperCase();
-    const left = S.treePoints(s, a); $('trPts').textContent = t('ui.tree.points', {n: left});
-    if (a.tree.length <= 1) armReset(false);
-    rbtn.disabled = a.tree.length <= 1;
+  }
+  function pxGlyph(secId, cx, cy, col, hiCol) {
+    const bmp = GLYPHS[secId] || GLYPHS.economy;
+    const h = bmp.length, w = bmp[0].length;
+    const x0 = Math.round(cx - Math.floor(w / 2)), y0 = Math.round(cy - Math.floor(h / 2));
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (bmp[y][x] !== '#') continue;
+      const isHi = (y === 0 || bmp[y - 1][x] !== '#') && (x === 0 || bmp[y][x - 1] !== '#');
+      ctx.fillStyle = isHi && hiCol ? hiCol : col;
+      px(x0 + x, y0 + y);
+    }
   }
 
-  // ---- the glow canvas: everything smooth lives here (halos, hover, pulse, learn and reset effects), drawn by one rAF loop that runs only while the screen is open ----
+  const state = (n, list) => list.includes(n.id) ? 'learned' : n.links.some(l => list.includes(l)) ? 'ready' : 'far';
+  const litState = (n, lit) => lit.has(n.id) ? 'learned' : n.links.some(l => lit.has(l)) ? 'ready' : 'far';
+
   const rbtn = $('trReset');
   let raf = 0, last = 0, now = 0, hovAmt = {}, hovId = null, anims = [], ghosts = [], resetT = 0;
-  const keep = new Map(); let unwindT0 = -1;   // reset: node id -> {d: delay ms, i, n}; each goes dark at its turn, the furthest first
+  let sparks = [], floats = [], denyAt = {}, shakeT = 0, shakeMag = 0, velX = 0, velY = 0;
+  const keep = new Map(); let unwindT0 = -1;
   const E = (x, k2) => 1 - Math.exp(-k2 * x);
-  const rgba = (c, al) => `rgba(${c},${Math.max(0, Math.min(1, al)).toFixed(3)})`;
-  function halo(x, y, r0, r1, c, al) {   // a soft round light at a node (art px coordinates)
-    if (al <= 0.003) return;
-    const X = (x + 0.5) * k, Y = (y + 0.5) * k, gr = gg.createRadialGradient(X, Y, r0 * k, X, Y, r1 * k);
-    gr.addColorStop(0, rgba(c, al)); gr.addColorStop(1, rgba(c, 0)); gg.fillStyle = gr; gg.beginPath(); gg.arc(X, Y, r1 * k, 0, 7); gg.fill();
+
+  function spawnSparks(x, y, count, secCol, speedMul = 1) {
+    for (let i = 0; i < count; i++) {
+      const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.45;
+      const spd = (24 + Math.random() * 50) * speedMul;
+      sparks.push({
+        x, y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd,
+        life: 0.45 + Math.random() * 0.4, age: 0,
+        big: i % 3 === 0,
+        col: i % 3 === 0 ? secCol : (i % 2 === 0 ? COL.goldHi : COL.goldMid),
+      });
+    }
   }
-  function seg(x0, y0, x1, y1, w, col) { gg.strokeStyle = col; gg.lineWidth = w * k; gg.lineCap = 'round'; gg.beginPath(); gg.moveTo((x0 + 0.5) * k, (y0 + 0.5) * k); gg.lineTo((x1 + 0.5) * k, (y1 + 0.5) * k); gg.stroke(); }
-  function drawGlow(ts) {
-    const s = get.s(), a = agent(); gg.clearRect(0, 0, gl.width, gl.height); if (!s || !a) return;
-    const T = TREES[a.kind], lit = new Set([...a.tree, ...keep.keys()]), sec = ts / 1000, pulse = 0.5 + 0.5 * Math.sin(sec * 2.2);
-    const run = id => anims.find(m => m.id === id);   // a node whose learn light is still running along its link
-    for (const n of T.nodes) for (const l of n.links) {   // lit links: a gold glow; a freshly learned one fills in as the light runs
+
+  function drawNodePx(n, st, isHov, popAdd = 0, shakeX = 0) {
+    const [bx, by] = at(n), x = Math.round(bx + shakeX), y = Math.round(by);
+    const r = TREE_NODE_R[n.size] + popAdd + (isHov ? 1 : 0);
+    const secCol = (n.sec && SEC_BY_ID[n.sec] && SEC_BY_ID[n.sec].col) || COL.goldMid;
+    const isL = st === 'learned', isR = st === 'ready';
+
+    if (n.size === 'start') {
+      for (let i = 0; i < 6; i++) {
+        const ang = -Math.PI / 2 + i * Math.PI / 3;
+        const px1 = Math.round(x + Math.cos(ang) * (r + 3)), py1 = Math.round(y + Math.sin(ang) * (r + 3));
+        ctx.fillStyle = COL.out; px(px1 - 1, py1 - 1, 3, 3);
+        ctx.fillStyle = COL.goldHi; px(px1, py1, 1, 1);
+      }
+      pxSocket(x, y, r, COL.goldHi, COL.goldMid, COL.goldLo, '#140e22', 2);
+      return;
+    }
+
+    if (n.size === 'key') {
+      for (let i = 0; i < 8; i++) {
+        const ang = i * Math.PI / 4, maj = i % 2 === 0;
+        const dist = r + (maj ? 4 : 3);
+        const px1 = Math.round(x + Math.cos(ang) * dist), py1 = Math.round(y + Math.sin(ang) * dist);
+        ctx.fillStyle = COL.out; px(px1 - 1, py1 - 1, 3, 3);
+        ctx.fillStyle = isL ? COL.goldHi : isR ? COL.silvHi : secCol;
+        px(px1, py1, 1, 1);
+      }
+      if (isL) pxSocket(x, y, r, COL.goldHi, COL.goldMid, COL.goldLo, COL.goldFill, 2);
+      else if (isR) pxSocket(x, y, r, COL.silvHi, COL.silvMid, COL.silvLo, COL.silvFill, 2);
+      else pxSocket(x, y, r, secCol, COL.ironMid, COL.ironLo, COL.ironFill, 2);
+      pxGlyph(n.sec, x, y, isL ? COL.goldMid : isR ? COL.silvHi : secCol, isL ? COL.goldHi : '#ffffff');
+    } else if (n.size === 'notable') {
+      const studCol = isL ? COL.goldHi : isR ? COL.silvHi : secCol;
+      for (const [dx, dy] of [[0, -(r + 2)], [0, r + 2], [-(r + 2), 0], [r + 2, 0]]) {
+        ctx.fillStyle = COL.out; px(x + dx - 1, y + dy - 1, 3, 3);
+        ctx.fillStyle = studCol; px(x + dx, y + dy, 1, 1);
+      }
+      if (isL) pxSocket(x, y, r, COL.goldHi, COL.goldMid, COL.goldLo, COL.goldFill, 2);
+      else if (isR) pxSocket(x, y, r, COL.silvHi, COL.silvMid, COL.silvLo, COL.silvFill, 2);
+      else pxSocket(x, y, r, secCol, COL.ironMid, COL.ironLo, COL.ironFill, 1);
+      pxGlyph(n.sec, x, y, isL ? COL.goldMid : isR ? COL.silvHi : secCol, isL ? COL.goldHi : '#ffffff');
+    } else {
+      if (isL) {
+        pxSocket(x, y, r, COL.goldHi, COL.goldMid, COL.goldLo, COL.goldFill, 1);
+        ctx.fillStyle = COL.goldMid; px(x - 1, y - 1, 3, 3);
+        ctx.fillStyle = COL.goldHi; px(x - 1, y - 1, 1, 1); px(x, y, 1, 1);
+      } else if (isR) {
+        pxSocket(x, y, r, COL.silvHi, COL.silvMid, COL.silvLo, COL.silvFill, 1);
+        ctx.fillStyle = COL.silvHi; px(x, y, 1, 1);
+      } else {
+        pxSocket(x, y, r, COL.ironHi, COL.ironMid, COL.ironLo, COL.ironFill, 1);
+        ctx.fillStyle = secCol; px(x, y, 1, 1);
+      }
+    }
+  }
+
+  // Bake the static constellation (dotted rings, all edges, all 103 beveled sockets) to offscreen baseCv ONLY when tree state or hover changes.
+  function bakeBase(lit) {
+    baseDirty = false;
+    ctx = bg;
+    bg.clearRect(0, 0, W, W);
+    pxDottedRing(C, C, 39, 6, '#362a4d');
+    pxDottedRing(C, C, 138, 3, '#33274a');
+    pxDottedRing(C, C, 248, 2, '#3a2d54');
+    for (const n of FARM_TREE.nodes) for (const l of n.links) {
+      if (l < n.id) continue;
+      if (lit.has(n.id) && lit.has(l)) continue;
+      const nb = FARM_TREE.by[l]; if (!nb) continue;
+      const one = lit.has(n.id) || lit.has(l), isHov = n.id === hovId || l === hovId;
+      const [x0, y0] = at(n), [x1, y1] = at(nb), [cx, cy] = edgeCtrl(n, nb);
+      if (one) pxCurve(x0, y0, cx, cy, x1, y1, isHov ? COL.readyHov : COL.readyLine, false);
+      else pxCurve(x0, y0, cx, cy, x1, y1, isHov ? COL.dimHov : COL.dimLine, false);
+    }
+    for (const n of FARM_TREE.nodes) for (const l of n.links) {
       if (l < n.id || !lit.has(n.id) || !lit.has(l)) continue;
-      const [x0, y0] = at(n), [x1, y1] = at(T.by[l]); let p = 1;
-      const m = run(n.id) && run(n.id).from === l ? run(n.id) : run(l) && run(l).from === n.id ? run(l) : null;
-      if (m) { p = Math.min(1, (now - m.t0) / 300); if (m.id === l) { seg(x1, y1, x1 + (x0 - x1) * p, y1 + (y0 - y1) * p, 7, 'rgba(255,209,102,.5)'); continue; } }
-      seg(x0, y0, x0 + (x1 - x0) * p, y0 + (y1 - y0) * p, 7, 'rgba(255,209,102,.5)');
+      const nb = FARM_TREE.by[l]; if (!nb) continue;
+      const [x0, y0] = at(n), [x1, y1] = at(nb), [cx, cy] = edgeCtrl(n, nb);
+      pxCurve(x0, y0, cx, cy, x1, y1, COL.goldOut, true);
+      pxCurve(x0, y0, cx, cy, x1, y1, COL.goldMid, false);
     }
-    for (const gh of ghosts) {   // what a reset switched off: its light fades out
-      const f = 1 - (now - gh.t0) / 500; if (f <= 0) continue;
-      for (const id of gh.ids) {   // its gold light fades and a gold ring closes in on it
-        const n = T.by[id]; if (!n) continue; const [x, y] = at(n), r = TREE_NODE_R[n.size];
-        halo(x, y, r * 0.5, r + 12, '255,209,102', 0.75 * f);
-        gg.strokeStyle = rgba('255,230,140', 0.85 * f); gg.lineWidth = 2 * k; gg.beginPath(); gg.arc((x + 0.5) * k, (y + 0.5) * k, (r + 1 + 9 * f) * k, 0, 7); gg.stroke();
+    for (const n of FARM_TREE.nodes) drawNodePx(n, litState(n, lit), n.id === hovId, 0, 0);
+    ctx = g;
+  }
+
+  function renderFrame(ts) {
+    const s = get.s(); if (!s) return;
+    const list = treeList(s), lit = new Set([...list, ...keep.keys()]), sec = ts / 1000;
+    if (baseDirty) bakeBase(lit);
+    ctx = g;
+    g.clearRect(0, 0, W, W);
+
+    // 1. Lightweight pixel-art twinkling starfield
+    if (!stars) {
+      stars = []; let r = 12345;
+      for (let i = 0; i < 160; i++) {
+        r = (r * 1103515245 + 12345) & 0x7fffffff; const sx = r % W;
+        r = (r * 1103515245 + 12345) & 0x7fffffff; const sy = r % W;
+        r = (r * 1103515245 + 12345) & 0x7fffffff; const ph = (r % 628) / 100;
+        stars.push([sx, sy, i % 3, ph, i % 23 === 0]);
       }
     }
-    for (const n of T.nodes) {
-      const [x, y] = at(n), r = TREE_NODE_R[n.size], st = litState(n, lit, a), h = hovAmt[n.id] || 0;
-      if (st === 'learned') halo(x, y, r * 0.5, r + 12, '255,209,102', 0.75 + 0.2 * h);
-      else if (st === 'ready') halo(x, y, r * 0.6, r + 7, '188,210,255', 0.1 + 0.12 * pulse + 0.5 * h);   // ready: a slow pulse, and brighter under the mouse
-      else if (h > 0.01) halo(x, y, r * 0.6, r + 6, st === 'locked' ? '168,74,98' : '143,149,208', 0.3 * h);
+    for (const [sx, sy, ci, ph, big] of stars) {
+      const tw = Math.sin(sec * (1.2 + ci * 0.4) + ph);
+      if (tw < -0.55) continue;
+      g.fillStyle = COL.star[tw > 0.5 ? Math.min(2, ci + 1) : ci];
+      if (big && tw > 0.1) { px(sx - 1, sy, 3, 1); px(sx, sy - 1, 1, 3); }
+      else px(sx, sy, 1, 1);
     }
-    for (const m of anims) {   // learn: a light along the link, then a flash, a ring and sparks at the node
-      const n = T.by[m.id]; if (!n) continue; const [x, y] = at(n), r = TREE_NODE_R[n.size], u = (now - m.t0) / 1000;   // frame-pacing-ok: effect timing on a UI glow, not motion
-      if (m.from) {
-        const [fx, fy] = at(T.by[m.from]), p = Math.min(1, u / 0.3), q = Math.max(0, p - 0.25);
-        if (u < 0.32) seg(fx + (x - fx) * q, fy + (y - fy) * q, fx + (x - fx) * p, fy + (y - fy) * p, 4, 'rgba(255,243,184,.95)');
+
+    // 2. Single fast blit of the pre-baked static constellation (replaces ~35,000 fillRects/frame!)
+    g.drawImage(baseCv, 0, 0);
+
+    // 3. Gliding 1px ivory glints along learned gold cords
+    let edgeIdx = 0;
+    g.fillStyle = COL.goldHi;
+    for (const n of FARM_TREE.nodes) for (const l of n.links) {
+      if (l < n.id || !lit.has(n.id) || !lit.has(l)) continue;
+      edgeIdx++;
+      const nb = FARM_TREE.by[l]; if (!nb) continue;
+      const [x0, y0] = at(n), [x1, y1] = at(nb), [cx, cy] = edgeCtrl(n, nb), ph = (edgeIdx * 0.37) % 1;
+      const [mx, my] = qPt(x0, y0, cx, cy, x1, y1, (sec * 0.28 + ph) % 1);
+      px(Math.round(mx), Math.round(my), 1, 1);
+    }
+
+    // 4. Crisp pixel corner brackets around selected node
+    if (sel && FARM_TREE.by[sel]) {
+      const sn = FARM_TREE.by[sel], [sx, sy] = at(sn), b = TREE_NODE_R[sn.size] + 3 + (Math.floor(sec * 3) % 2);
+      g.fillStyle = COL.goldHi;
+      px(sx - b, sy - b, 3, 1); px(sx - b, sy - b, 1, 3);
+      px(sx + b - 2, sy - b, 3, 1); px(sx + b, sy - b, 1, 3);
+      px(sx - b, sy + b, 3, 1); px(sx - b, sy + b - 2, 1, 3);
+      px(sx + b - 2, sy + b, 3, 1); px(sx + b, sy + b - 2, 1, 3);
+    }
+
+    // 5. Reset unwind rings
+    for (const gh of ghosts) {
+      const f = 1 - (now - gh.t0) / 450; if (f <= 0) continue;
+      for (const nid of gh.ids) {
+        const n = FARM_TREE.by[nid]; if (!n) continue; const [x, y] = at(n), r = TREE_NODE_R[n.size];
+        pxRing(x, y, r + Math.round(10 * (1 - f)), f > 0.5 ? COL.goldHi : COL.goldMid);
       }
-      const v = u - (m.from ? 0.3 : 0);
-      if (v > 0 && v < 0.4) {
-        halo(x, y, 0, r + 10, '255,243,184', 0.9 * (1 - v / 0.2 > 0 ? 1 - v / 0.2 : 0));   // the flash (0.2 s)
-        const rr = r + 14 * (1 - Math.pow(1 - v / 0.4, 2));   // the ring: widens and fades (0.4 s)
-        gg.strokeStyle = rgba('255,230,140', 0.9 * (1 - v / 0.4)); gg.lineWidth = 2 * k; gg.beginPath(); gg.arc((x + 0.5) * k, (y + 0.5) * k, rr * k, 0, 7); gg.stroke();
-        for (let i = 0; i < 7; i++) {   // sparks
-          const an = i * 0.9 + m.seed, d = (r + 4 + (10 + 7 * ((i * 5) % 3)) * (1 - Math.pow(1 - v / 0.4, 2)));
-          halo(x + Math.cos(an) * d, y + Math.sin(an) * d, 0, 2.5, '255,243,184', 0.9 * (1 - v / 0.4));
+    }
+
+    // 6. Active node bounce / deny-shake / comet surge / shockwaves (only for currently animating nodes)
+    for (const nid in denyAt) {
+      const n = FARM_TREE.by[nid], dv = (now - denyAt[nid]) / 1000;
+      if (!n || dv >= 0.32) { delete denyAt[nid]; continue; }
+      drawNodePx(n, litState(n, lit), nid === hovId, 0, Math.round(Math.sin(dv * 52) * 3 * (1 - dv / 0.32)));
+    }
+    for (const m of anims) {
+      const n = FARM_TREE.by[m.id]; if (!n) continue; const [x, y] = at(n), r = TREE_NODE_R[n.size], u = (now - m.t0) / 1000;
+      const secCol = (n.sec && SEC_BY_ID[n.sec] && SEC_BY_ID[n.sec].col) || COL.goldMid;
+      if (m.from && FARM_TREE.by[m.from]) {
+        const fn = FARM_TREE.by[m.from], [fx, fy] = at(fn), [cx, cy] = edgeCtrl(fn, n), p = Math.min(1, u / 0.26), q = Math.max(0, p - 0.3);
+        if (u < 0.28) {
+          pxCurve(fx, fy, cx, cy, x, y, COL.goldHi, false, q, p);
+          const [hx, hy] = qPt(fx, fy, cx, cy, x, y, p);
+          g.fillStyle = COL.goldHi; px(Math.round(hx) - 1, Math.round(hy) - 1, 3, 3);
+        }
+      }
+      const v = u - (m.from ? 0.26 : 0);
+      if (v >= 0 && !m.burst) {
+        m.burst = true;
+        const cnt = n.size === 'key' ? 24 : n.size === 'notable' ? 16 : 10;
+        spawnSparks(x, y, cnt, secCol, n.size === 'key' ? 1.35 : n.size === 'notable' ? 1.15 : 0.9);
+        shakeMag = Math.max(shakeMag, n.size === 'key' ? 4 : n.size === 'notable' ? 2.5 : 1.5);
+        shakeT = 0.2;
+      }
+      if (v > 0 && v < 0.45) {
+        const amp = n.size === 'key' ? 3 : n.size === 'notable' ? 2.5 : 2;
+        const popAdd = Math.max(0, Math.round(amp * Math.exp(-v * 6) * Math.cos(v * 18)));
+        if (popAdd > 0) drawNodePx(n, litState(n, lit), n.id === hovId, popAdd, 0);
+      }
+      if (v > 0 && v < 0.48) {
+        const rr1 = r + Math.round((n.size === 'key' ? 24 : n.size === 'notable' ? 18 : 13) * (1 - Math.pow(1 - v / 0.48, 2)));
+        pxRing(x, y, rr1, v < 0.2 ? COL.goldHi : COL.goldMid);
+        if (v > 0.06 && v < 0.42) {
+          const rr2 = r + Math.round((n.size === 'key' ? 16 : 10) * (1 - Math.pow(1 - (v - 0.06) / 0.36, 2)));
+          pxRing(x, y, rr2, n.size === 'small' ? COL.goldHi : secCol);
         }
       }
     }
+
+    // 7. Crisp square pixel sparks
+    for (const sp of sparks) {
+      const f = Math.max(0, 1 - sp.age / sp.life);
+      if (f <= 0) continue;
+      g.fillStyle = sp.col;
+      const sx = Math.round(sp.x), sy = Math.round(sp.y);
+      if (sp.big && f > 0.4) px(sx, sy, 2, 2);
+      else px(sx, sy, 1, 1);
+    }
+
+    // 8. Sector plaques & floating +STAT text on trGlow (only redrawn when zoom changes or floats are active!)
+    if (plaqueDirty || floats.length > 0 || hadFloats) {
+      plaqueDirty = false;
+      hadFloats = floats.length > 0;
+      gg.clearRect(0, 0, gl.width, gl.height);
+      gg.imageSmoothingEnabled = false;
+      gg.save();
+      const fsz = Math.max(10, Math.round(8 * glK));
+      gg.font = `${fsz}px "Bramble Small", monospace`;
+      gg.textAlign = 'center'; gg.textBaseline = 'middle';
+      TREE_SECTORS.forEach((sc, i) => {
+        const kn = FARM_TREE.by[`k${i}_key`];
+        const ca = Math.cos(sc.angle), sa = Math.sin(sc.angle);
+        const isDiag = Math.abs(ca) > 0.2;
+        const kx = kn ? C + kn.x : C + ca * 236, ky = kn ? C + kn.y : C + sa * 236;
+        const lx = Math.round((isDiag ? kx + (ca > 0 ? 14 : -14) : kx) * glK);
+        const ly = Math.round((isDiag ? ky + (sa < 0 ? -30 : 30) : ky + (sa < 0 ? -28 : 28)) * glK);
+        const label = t(`ui.tree.sec.${sc.id}`);
+        const tw = Math.ceil(gg.measureText(label).width), padX = Math.round(7 * glK), padY = Math.round(4 * glK), bh = fsz + padY * 2;
+        const bx = Math.round(lx - tw / 2 - padX), by = Math.round(ly - bh / 2), bw = tw + padX * 2;
+        gg.fillStyle = '#2b1a10'; gg.fillRect(bx - 2, by - 2, bw + 4, bh + 4);
+        gg.fillStyle = '#8a5a3b'; gg.fillRect(bx, by, bw, bh);
+        gg.fillStyle = '#362319'; gg.fillRect(bx + 2, by + 2, bw - 4, bh - 4);
+        gg.fillStyle = sc.col; gg.fillRect(bx + 2, by + 2, bw - 4, 2);
+        gg.fillStyle = '#f3e9d2';
+        gg.fillText(label, lx, ly + 1);
+      });
+      if (floats.length) {
+        for (const fl of floats) {
+          const f = Math.max(0, 1 - fl.age / fl.life);
+          const fx = Math.round((fl.x + 0.5) * glK), fy = Math.round((fl.y - fl.age * 22) * glK);
+          gg.globalAlpha = f < 0.3 ? f / 0.3 : 1;
+          gg.fillStyle = '#160e1c'; gg.fillText(fl.text, fx + 2, fy + 2);
+          gg.fillStyle = fl.col; gg.fillText(fl.text, fx, fy);
+        }
+        gg.globalAlpha = 1;
+      }
+      gg.restore();
+    }
   }
+
+  function draw() {
+    const s = get.s(); if (!s) return;
+    const list = treeList(s);
+    baseDirty = true;
+    const fm = farmerOf(s);
+    if (fm) {
+      const sz = Math.max(12, Math.round(12 * k));
+      if (porK !== sz || !por.firstChild) {
+        porK = sz;
+        por.innerHTML = ico(art(fm), sz, true);
+      }
+      const pi = por.firstChild;
+      por.style.cssText = `position:absolute;left:${Math.round((C + 0.5) * k - sz / 2)}px;top:${Math.round((C + 0.5) * k - sz / 2)}px;width:${sz}px;height:${sz}px;pointer-events:none;z-index:2`;
+      if (pi) pi.style.cssText = `width:${sz}px;height:${sz}px;image-rendering:pixelated`;
+    }
+    info(s);
+    $('trName').textContent = t('ui.tree.farmTitle');
+    const left = S.treePoints(s), gap = S.treeNextGap(s);
+    const ptsEl = $('trPts');
+    ptsEl.textContent = t('ui.tree.pointsNext', {n: left, g: gap});
+    ptsEl.classList.toggle('has', left > 0);
+    const cntEl = $('trCount');
+    if (cntEl) cntEl.textContent = `${list.length - 1}/${FARM_TREE.nodes.length - 1}`;
+    if (list.length <= 1) armReset(false);
+    rbtn.disabled = list.length <= 1;
+    renderFrame(now || performance.now());
+  }
+
   function frame(ts) {
     raf = 0; if (!on) return;
-    const dt = last ? Math.min(0.1, (ts - last) / 1000) : 0; last = ts; now = ts;   // frame-pacing-ok: a UI glow, not game motion
+    const dt = last ? Math.min(0.1, (ts - last) / 1000) : 0; last = ts; now = ts;
     for (const m of anims) if (m.t0 < 0) m.t0 = ts;
     for (const gh of ghosts) if (gh.t0 < 0) gh.t0 = ts;
-    if (keep.size) {   // the reset unwind: each node goes dark at its turn, with a soft note that falls toward the centre; the reset chord ends it
+    if (keep.size) {
       if (unwindT0 < 0) unwindT0 = ts; let changed = false;
       for (const [nid, q] of keep) if (ts - unwindT0 >= q.d) {
         keep.delete(nid); changed = true; ghosts.push({ids: [nid], t0: ts});
+        const nd = FARM_TREE.by[nid];
+        if (nd) { const [nx, ny] = at(nd); spawnSparks(nx, ny, 6, (nd.sec && SEC_BY_ID[nd.sec] && SEC_BY_ID[nd.sec].col) || COL.goldMid, 0.65); }
         A.ui('unlearn', 1.5 - 0.6 * (q.n > 1 ? q.i / (q.n - 1) : 1)); if (!keep.size) A.ui('reset');
       }
       if (changed) draw();
     }
-    const a = agent();
-    if (a) for (const n of TREES[a.kind].nodes) { const tgt = n.id === hovId ? 1 : 0, c = hovAmt[n.id] || 0; hovAmt[n.id] = Math.abs(tgt - c) < 0.003 ? tgt : c + (tgt - c) * E(dt, 16); }   // ~0.15 s
-    anims = anims.filter(m => now - m.t0 < 1100); ghosts = ghosts.filter(gh => now - gh.t0 < 520);
-    drawGlow(ts); raf = requestAnimationFrame(frame);
+    if (!drag && (Math.abs(velX) > 0.2 || Math.abs(velY) > 0.2)) {
+      ox += velX * dt; oy += velY * dt;
+      const damp = Math.exp(-dt * 9); velX *= damp; velY *= damp;
+      place();
+    }
+    if (shakeT > 0) {
+      shakeT = Math.max(0, shakeT - dt);
+      const sm = shakeMag * (shakeT / 0.2);
+      wrap.style.transform = shakeT > 0 ? `translate(${Math.round((Math.random() - 0.5) * 2 * sm)}px,${Math.round((Math.random() - 0.5) * 2 * sm)}px)` : '';
+    }
+    const dragF = Math.exp(-dt * 3.8);
+    for (const sp of sparks) { sp.age += dt; sp.x += sp.vx * dt; sp.y += sp.vy * dt; sp.vx *= dragF; sp.vy *= dragF; }
+    sparks = sparks.filter(sp => sp.age < sp.life);
+    for (const fl of floats) fl.age += dt;
+    floats = floats.filter(fl => fl.age < fl.life);
+    for (const n of FARM_TREE.nodes) { const tgt = n.id === hovId ? 1 : 0, c = hovAmt[n.id] || 0; hovAmt[n.id] = Math.abs(tgt - c) < 0.003 ? tgt : c + (tgt - c) * E(dt, 18); }
+    anims = anims.filter(m => now - m.t0 < 1000); ghosts = ghosts.filter(gh => now - gh.t0 < 480);
+    renderFrame(ts); raf = requestAnimationFrame(frame);
   }
   function startLoop() { if (!raf && on) { last = 0; raf = requestAnimationFrame(frame); } }
   function armReset(v) { clearTimeout(resetT); rbtn.classList.toggle('sure', v); rbtn.textContent = t(v ? 'ui.tree.resetSure' : 'ui.tree.reset'); if (v) resetT = setTimeout(() => armReset(false), 3000); }
   rbtn.addEventListener('click', () => {
-    const s = get.s(), a = agent(); if (!a || a.tree.length <= 1) return;
+    const s = get.s(); if (!s || treeList(s).length <= 1) return;
     if (!rbtn.classList.contains('sure')) { armReset(true); A.ui('click'); return; }
-    // the reset plays out: the learned nodes go dark one by one, the furthest from the centre first (Binaya, 2026-11-30: "resetting nodes should have
-    // a nice animation of the nodes getting reset in order from furthest away from center"); the save is reset at once, only the look waits
-    armReset(false); const T = TREES[a.kind], far = id => Math.hypot(T.by[id].x, T.by[id].y);
-    const ids = a.tree.filter(i => i !== 'start').sort((p, q) => far(q) - far(p) || (p < q ? -1 : 1));
-    if (S.resetTree(s, a)) {
-      const step = Math.min(110, 900 / ids.length); keep.clear(); unwindT0 = -1;
+    armReset(false); const far = nid => { const nd = FARM_TREE.by[nid]; return nd ? Math.hypot(nd.x, nd.y) : 0; };
+    const ids = treeList(s).filter(i => i !== 'start' && FARM_TREE.by[i]).sort((p, q) => far(q) - far(p) || (p < q ? -1 : 1));
+    if (S.resetTree(s)) {
+      const step = ids.length ? Math.min(90, 900 / ids.length) : 0; keep.clear(); unwindT0 = -1;
       ids.forEach((nid, i) => keep.set(nid, {d: i * step, i, n: ids.length}));
       A.ui('click'); onChange(); draw(); startLoop(); if (hov) tipFor(hov);
     }
   });
 
-  // the info box: patched in place (the LEARN button is never replaced while the screen is open)
-  function nodeSub(n, a, fx) {
+  function nodeSub(n, fx) {
     const parts = n.name ? fx.slice() : fx.slice(1);
-    const blk = S.treeLockedBy(a, n.id);
-    if (blk) parts.push(t('ui.tree.lockedBy', {name: (blk.name || blk.id).toUpperCase()}));
-    else if (n.excl === 'keystone' && !a.tree.includes(n.id)) parts.push(t('ui.tree.keyNote'));
+    if (n.sec) parts.push(t(`ui.tree.sec.${n.sec}`));
     return parts.join(' · ');
   }
-  function info(a) {
-    const s = get.s(), T = TREES[a.kind], n = sel && T.by[sel], btn = $('trLearn');
-    if (!n) { $('trTitle').textContent = a.name.toUpperCase(); $('trFx').textContent = ''; btn.disabled = true; btn.style.visibility = 'hidden'; return; }
+  function info(s) {
+    const n = sel && FARM_TREE.by[sel], btn = $('trLearn'), tag = $('trTag');
+    if (!n) {
+      if (tag) tag.hidden = true;
+      $('trTitle').textContent = t('ui.tree.farmTitle');
+      $('trFx').textContent = t('ui.tree.hint');
+      btn.disabled = true; btn.style.visibility = 'hidden'; return;
+    }
     btn.style.visibility = 'visible';
-    const fx = n.size === 'start' ? [] : fxLines(n.fx), st = n.size === 'start' ? 'learned' : state(n, a), pts = S.treePoints(s, a);
+    const fx = n.size === 'start' ? [] : fxLines(n.fx), st = n.size === 'start' ? 'learned' : state(n, treeList(s)), pts = S.treePoints(s);
+    const secCol = n.sec && SEC_BY_ID[n.sec] ? SEC_BY_ID[n.sec].col : '#e8b53a';
+    if (tag) {
+      tag.hidden = false;
+      tag.textContent = t(`ui.tree.tier.${n.size}`);
+      tag.style.borderLeft = `4px solid ${secCol}`;
+    }
     $('trTitle').textContent = (n.name || (fx[0] || t('ui.tree.start'))).toUpperCase();
-    $('trFx').textContent = nodeSub(n, a, fx);
-    // no status line here either: LEARN lit or greyed and POINTS already say it (Binaya, 2026-11-30: "Don't put in extra text ... stating the obvious")
+    $('trFx').textContent = nodeSub(n, fx);
     btn.disabled = !(st === 'ready' && pts >= 1);
   }
 
-  function bounds(a) {   // the tree's own outline in art px round the start (nodes + 4 px), so a wide flat tree is not fitted as a square
-    let x0 = 0, x1 = 0, y0 = 0, y1 = 0;
-    for (const n of TREES[a.kind].nodes) { const r = TREE_NODE_R[n.size] + 4; x0 = Math.min(x0, n.x - r); x1 = Math.max(x1, n.x + r); y0 = Math.min(y0, n.y - r); y1 = Math.max(y1, n.y + r); }
-    return [x0, x1, y0, y1];
-  }
-  function layout() {   // the whole-number factor: as big as lets this tree's outline fit the view, 2 to 5 (a small screen pans), centred on the outline
-    const vw = view.clientWidth, vh = view.clientHeight, a = agent(), [x0, x1, y0, y1] = a ? bounds(a) : [-C, C, -C, C];
-    k = Math.max(2, Math.min(5, Math.floor(Math.min(vw / (x1 - x0), vh / (y1 - y0)))));
+  function applyScale(newK, cx, cy) {
+    const vw = view.clientWidth, vh = view.clientHeight;
+    const clamped = Math.max(1, Math.min(4, newK));
+    const ax = cx != null ? (cx - ox) / k : C, ay = cy != null ? (cy - oy) / k : C;
+    k = clamped;
+    const nextGlK = Math.min(2, k);
     for (const c of [cv, gl]) { c.style.width = W * k + 'px'; c.style.height = W * k + 'px'; }
-    cv.width = W; cv.height = W; gl.width = W * k; gl.height = W * k;
+    if (glK !== nextGlK || gl.width !== Math.round(W * nextGlK)) {
+      glK = nextGlK;
+      gl.width = Math.round(W * glK); gl.height = Math.round(W * glK);
+      plaqueDirty = true;
+    }
+    cv.style.zIndex = '0'; gl.style.zIndex = '1';
     wrap.style.width = W * k + 'px'; wrap.style.height = W * k + 'px';
-    ox = vw / 2 - (C + (x0 + x1) / 2) * k; oy = vh / 2 - (C + (y0 + y1) / 2) * k;
+    ox = (cx != null ? cx : vw / 2) - ax * k;
+    oy = (cy != null ? cy : vh / 2) - ay * k;
+    const zl = $('trZLbl'); if (zl) zl.textContent = Math.round(k * 100) + '%';
     place();
   }
-  function place() {   // keep the canvas covering the view (or inside it, when it is smaller)
+  function layout() {
+    const vw = view.clientWidth, vh = view.clientHeight;
+    const fitK = Math.max(1, Math.min(3, Math.floor(Math.min(vw, vh) / (W * 0.96) * 2) / 2));
+    applyScale(fitK);
+  }
+  function place() {
     const vw = view.clientWidth, vh = view.clientHeight, wpx = W * k;
-    ox = Math.min(Math.max(0, vw - wpx), Math.max(Math.min(0, vw - wpx), ox));
-    oy = Math.min(Math.max(0, vh - wpx), Math.max(Math.min(0, vh - wpx), oy));
+    ox = wpx <= vw ? (vw - wpx) / 2 : Math.min(40, Math.max(vw - wpx - 40, ox));
+    oy = wpx <= vh ? (vh - wpx) / 2 : Math.min(40, Math.max(vh - wpx - 40, oy));
     wrap.style.left = Math.round(ox) + 'px'; wrap.style.top = Math.round(oy) + 'px';
   }
-  function nodeAt(cx, cy) {   // the nearest node under a screen point (the hit radius is a little wider than the node, for a finger)
-    const a = agent(); if (!a) return null; const r = wrap.getBoundingClientRect();
-    const ax = (cx - r.left) / k, ay = (cy - r.top) / k; let best = null, bd = 1e9;
-    for (const n of TREES[a.kind].nodes) { const d = Math.hypot(C + n.x - ax, C + n.y - ay); if (d <= TREE_NODE_R[n.size] + 5 && d < bd) { bd = d; best = n; } }
+  function nodeAt(cx, cy) {
+    const r = wrap.getBoundingClientRect(), sc = r.width / W || k * (window.rectZ || 1);
+    const ax = (cx - r.left) / sc, ay = (cy - r.top) / sc; let best = null, bd = 1e9;
+    for (const n of FARM_TREE.nodes) { const d = Math.hypot(C + n.x - ax, C + n.y - ay); if (d <= TREE_NODE_R[n.size] + 6 && d < bd) { bd = d; best = n; } }
     return best;
   }
-  let touchy = false;   // the last pointer was a finger: the selected node takes the hover light
+
+  let touchy = false;
   function pick(n, quiet) { if (!n || sel === n.id) return; sel = n.id; if (!quiet) A.ui('select'); if (touchy) hovId = sel; draw(); }
-  // the hover tooltip (mouse): the node's name, what it gives and whether it can be learned, pinned above the node (Binaya, 2026-11-30)
   const tipEl = $('trTip');
-  let tipAt = null;   // the last cursor point (client px) over a node
+  let tipAt = null;
   function tipFor(n, cx, cy) {
-    const a = agent(); if (!n || !a) { tipEl.classList.remove('on'); return; }
-    const fx = n.size === 'start' ? [] : fxLines(n.fx), st = n.size === 'start' ? 'learned' : state(n, a);
+    const s = get.s(); if (!n || !s) { tipEl.classList.remove('on'); return; }
+    const fx = n.size === 'start' ? [] : fxLines(n.fx), st = n.size === 'start' ? 'learned' : state(n, treeList(s));
     tipEl.children[0].textContent = (n.name || fx[0] || t('ui.tree.start')).toUpperCase();
-    tipEl.children[1].textContent = nodeSub(n, a, fx);
+    tipEl.children[1].textContent = nodeSub(n, fx);
     tipEl.children[1].style.display = tipEl.children[1].textContent ? '' : 'none';
-    // no status line ("READY TO LEARN", "learn a node next to it"): the node's look and the frame colour already say it, the tip only adds detail
-    // (Binaya, 2026-11-30: "Only add in sub-text for more details on the node")
+    const secCol = n.sec && SEC_BY_ID[n.sec] ? SEC_BY_ID[n.sec].col : '#e8b53a';
+    tipEl.style.setProperty('--tip-col', secCol);
     tipEl.dataset.st = st; tipEl.classList.add('on');
     if (cx != null) tipAt = [cx, cy]; tipPos();
   }
-  // the tooltip sits by the cursor (Binaya, 2026-11-30: "Make the tooltip be positioned from the cursor's position"): below right of it, flipped
-  // to the other side near the view's edge, on whole UI pixels
   function tipPos() {
     if (!tipAt || !tipEl.classList.contains('on')) return;
-    const vr = view.getBoundingClientRect(), tw = tipEl.offsetWidth, th = tipEl.offsetHeight, mx = tipAt[0] - vr.left, my = tipAt[1] - vr.top;
+    const z = window.rectZ || 1, vr = view.getBoundingClientRect(), tw = tipEl.offsetWidth, th = tipEl.offsetHeight;
+    const mx = (tipAt[0] - vr.left) / z, my = (tipAt[1] - vr.top) / z, vw = view.clientWidth, vh = view.clientHeight;
     let lx = mx + 16, ty = my + 20;
-    if (lx + tw > vr.width - 4) lx = mx - tw - 12;
-    if (ty + th > vr.height - 4) ty = my - th - 12;
+    if (lx + tw > vw - 4) lx = mx - tw - 12;
+    if (ty + th > vh - 4) ty = my - th - 12;
     tipEl.style.left = Math.round(Math.max(4, lx) / 2) * 2 + 'px'; tipEl.style.top = Math.round(Math.max(4, ty) / 2) * 2 + 'px';
   }
   let hov = null;
   function learn() {
-    const s = get.s(), a = agent(); if (!a || !sel) return;
-    const prev = a.tree.slice(), id0 = sel;
-    if (S.learnNode(s, a, sel)) {
-      const from = TREES[a.kind].by[id0].links.find(l => prev.includes(l)) || null;
-      keep.delete(id0); anims.push({id: id0, from, t0: -1, seed: Math.random() * 6.28}); startLoop();
+    const s = get.s(); if (!s || !sel) return;
+    const prev = treeList(s).slice(), id0 = sel, nd = FARM_TREE.by[id0];
+    if (!nd) return;
+    if (S.learnNode(s, sel)) {
+      const from = nd.links.find(l => prev.includes(l)) || null;
+      keep.delete(id0); anims.push({id: id0, from, t0: -1, burst: false}); startLoop();
+      const [nx, ny] = at(nd), fx = fxLines(nd.fx);
+      const label = nd.name ? nd.name.toUpperCase() + '!' : (fx[0] || '+1');
+      floats.push({x: nx, y: ny - TREE_NODE_R[nd.size] - 6, text: label, col: nd.size === 'small' ? COL.goldHi : ((nd.sec && SEC_BY_ID[nd.sec] && SEC_BY_ID[nd.sec].col) || COL.goldMid), age: 0, life: 1.15});
+      const ptsEl = $('trPts');
+      if (ptsEl) { ptsEl.classList.remove('a-hop'); void ptsEl.offsetWidth; ptsEl.classList.add('a-hop'); }
       A.ui('learn'); onChange(); draw(); if (hov) tipFor(hov);
-    } else A.ui('deny');
+    } else {
+      denyAt[id0] = now || performance.now();
+      startLoop();
+      A.ui('deny');
+    }
   }
 
-  view.addEventListener('pointerdown', e => { drag = {x: e.clientX, y: e.clientY, ox, oy, moved: false, touch: e.pointerType !== 'mouse'}; touchy = drag.touch; view.setPointerCapture(e.pointerId); });
+  view.addEventListener('wheel', e => {
+    e.preventDefault();
+    velX = 0; velY = 0;
+    const vr = view.getBoundingClientRect();
+    const step = e.deltaY < 0 ? 0.5 : -0.5;
+    applyScale(Math.round((k + step) * 2) / 2, e.clientX - vr.left, e.clientY - vr.top);
+    draw();
+  }, {passive: false});
+  view.addEventListener('pointerdown', e => { if (e.target.closest('#trZoom')) return; velX = 0; velY = 0; drag = {x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, lt: performance.now(), ox, oy, moved: false, touch: e.pointerType !== 'mouse'}; touchy = drag.touch; view.setPointerCapture(e.pointerId); });
   view.addEventListener('pointermove', e => {
-    if (drag) { const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.abs(dx) + Math.abs(dy) > 8) drag.moved = true; if (drag.moved) { ox = drag.ox + dx; oy = drag.oy + dy; place(); } return; }
-    if (e.pointerType === 'mouse') { const n = nodeAt(e.clientX, e.clientY); touchy = false; pick(n, true); if (n !== hov) { hov = n; hovId = n ? n.id : null; if (n) A.ui('hover'); tipFor(n, e.clientX, e.clientY); } else if (n) { tipAt = [e.clientX, e.clientY]; tipPos(); } }   // hover shows a node and its tooltip
+    if (drag) {
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (Math.abs(dx) + Math.abs(dy) > 8) drag.moved = true;
+      if (drag.moved) {
+        const t1 = performance.now(), dt = Math.max(8, t1 - drag.lt) / 1000;
+        velX = Math.max(-2000, Math.min(2000, (e.clientX - drag.lx) / dt));
+        velY = Math.max(-2000, Math.min(2000, (e.clientY - drag.ly) / dt));
+        drag.lx = e.clientX; drag.ly = e.clientY; drag.lt = t1;
+        ox = drag.ox + dx; oy = drag.oy + dy; place();
+      }
+      return;
+    }
+    if (e.pointerType === 'mouse') { const n = nodeAt(e.clientX, e.clientY); touchy = false; pick(n, true); if (n !== hov) { hov = n; hovId = n ? n.id : null; baseDirty = true; if (n) A.ui('hover'); tipFor(n, e.clientX, e.clientY); } else if (n) { tipAt = [e.clientX, e.clientY]; tipPos(); } }
   });
-  view.addEventListener('pointerleave', () => { hov = null; if (!touchy) hovId = null; tipFor(null); });
-  // a double click (or double tap) on a node learns it (Binaya, 2026-11-30: "Let double clicking on a node also learn it.")
+  view.addEventListener('pointerleave', () => { hov = null; if (!touchy && hovId) { hovId = null; baseDirty = true; } tipFor(null); });
   let lastUp = {t: 0, id: null};
   view.addEventListener('pointerup', e => {
-    const d = drag; drag = null; if (!d || d.moved) return;
+    const d = drag; drag = null;
+    if (!d) return;
+    if (d.moved) {
+      if (performance.now() - d.lt > 80) { velX = 0; velY = 0; }
+      return;
+    }
+    velX = 0; velY = 0;
     const n = nodeAt(e.clientX, e.clientY); pick(n);
-    const now = performance.now();
-    if (n && lastUp.id === n.id && now - lastUp.t < 400) { lastUp = {t: 0, id: null}; learn(); } else lastUp = {t: now, id: n ? n.id : null};
+    const tNow = performance.now();
+    if (n && lastUp.id === n.id && tNow - lastUp.t < 400) { lastUp = {t: 0, id: null}; learn(); } else lastUp = {t: tNow, id: n ? n.id : null};
   });
   view.addEventListener('pointercancel', () => { drag = null; });
   $('trLearn').addEventListener('click', learn);
+  $('trZIn')?.addEventListener('click', () => { A.ui('click'); applyScale(Math.round((k + 0.5) * 2) / 2); draw(); });
+  $('trZOut')?.addEventListener('click', () => { A.ui('click'); applyScale(Math.round((k - 0.5) * 2) / 2); draw(); });
+  $('trZFit')?.addEventListener('click', () => { A.ui('click'); layout(); draw(); });
   $('treeX').onclick = () => close();
 
-  function open(aid) {
-    const s = get.s(); if (on || !s || !s.agents.some(a => a.id === aid)) return;
-    on = true; id = aid; sel = null; hov = null; hovId = null; hovAmt = {}; anims = []; ghosts = []; keep.clear(); unwindT0 = -1; tipAt = null; tipFor(null); armReset(false); A.ui('open'); onOpen(); show(el, true); layout(); draw(); startLoop();
+  function open() {
+    const s = get.s(); if (!s) return;
+    if (!on) { on = true; show(el, true, 'fd'); if (onOpen) onOpen(); }
+    sel = null; hov = null; hovId = null; hovAmt = {}; anims = []; ghosts = []; sparks = []; floats = []; denyAt = {};
+    velX = 0; velY = 0; shakeT = 0; wrap.style.transform = '';
+    baseDirty = true; plaqueDirty = true; hadFloats = false;
+    keep.clear(); armReset(false); tipFor(null);
+    layout(); draw(); startLoop();
   }
-  function close(quiet) { if (!on) return; on = false; cancelAnimationFrame(raf); raf = 0; armReset(false); show(el, false); if (!quiet) A.ui('close'); onClose(); }
-  window.addEventListener('resize', () => { if (on) { layout(); draw(); } });
-
-  // where a node is on the screen (css px), for tests
-  const pt = nid => { const a = agent(), n = a && TREES[a.kind].by[nid]; if (!n) return null; const r = wrap.getBoundingClientRect(); return {x: r.left + (C + n.x + 0.5) * k, y: r.top + (C + n.y + 0.5) * k}; };
-  return {open, close, draw, pt, get on() { return on; }, get sel() { return sel; }};
+  function close(quiet) {
+    if (!on) return; on = false; cancelAnimationFrame(raf); raf = 0; hov = null; hovId = null; keep.clear(); armReset(false); tipFor(null);
+    show(el, false, 'fd'); if (!quiet) A.ui('close'); if (onClose) onClose();
+  }
+  addEventListener('resize', () => { if (on) { layout(); draw(); } });
+  return {
+    open, close, draw, get on() { return on; }, get sel() { return sel; },
+    pt(id) { const n = FARM_TREE.by[id], r = wrap.getBoundingClientRect(), sc = r.width / W || k * (window.rectZ || 1); return n ? {x: r.left + (C + n.x + 0.5) * sc, y: r.top + (C + n.y + 0.5) * sc} : null; },
+  };
 }

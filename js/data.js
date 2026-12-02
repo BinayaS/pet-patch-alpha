@@ -213,7 +213,7 @@ export const buildCat = k => BUILD_CAT[k] || BUILD_TABS[0][0];
 // (claude_SKILL_UNLOCKS_PLAN.md has the table). Land (LANDS), expeditions (EXPEDITIONS) and grades (GRADES) keep their own level.
 export const UNLOCKS = {
   // farming
-  'skill:catching': ['farming', 2], 'build:land': ['farming', 2], 'skill:building': ['farming', 3], 'skill:petcare': ['farming', 3], 'tab:ledger': ['farming', 5], 'build:well': ['farming', 5], 'sys:grades': ['farming', 5],
+  'skill:catching': ['farming', 2], 'build:land': ['farming', 2], 'skill:building': ['farming', 3], 'skill:petcare': ['farming', 3], 'build:well': ['farming', 5], 'sys:grades': ['farming', 5],
   'skill:foraging': ['farming', 5], 'skill:cooking': ['farming', 3],   // cooking (and its pot) opens with the pets, who eat its food (Binaya, 2026-12-01)
   'sys:soil': ['farming', 13], 'sys:mutations': ['farming', 15],
   'build:shed': ['farming', 16], 'skill:fishing': ['farming', 19], 'build:greenhouse': ['farming', 21],
@@ -397,7 +397,7 @@ export const LEGACY = {
   unlocks: {
     'tab:skills': 2, 'tool:clear': 1,
     'tab:farm': 1, 'build:crate': 3, 'tool:path': 3,
-    'build:well': 4, 'tab:ledger': 4, 'sys:grades': 4,
+    'build:well': 4, 'sys:grades': 4,
     'tab:pets': 5, 'build:nest': 5, 'egg:frog': 5, 'build:pot': 5, 'skill:cooking': 5,   // pets and their food open together
     'build:land': 6, 'build:fpot': 6,
     'build:kennel': 7, 'sys:mood': 7, 'egg:raccoon': 7,
@@ -810,7 +810,7 @@ export const GRADES = [
   {id: 'special',  col: '#ffc94a', p: 0.01, coin: 4,   xp: 2,    fl: 0},
 ];
 fillList(GRADES, 'data.grade', ['name']);
-// Farm-wide soil tiers (Build -> Tools & Ledger, Farming Lv 13): level n -> n+1 costs base x mul^n coins; upgrades EVERY plot on the farm at once.
+// Farm-wide soil tiers (Build -> Tools, Farming Lv 13): level n -> n+1 costs base x mul^n coins; upgrades EVERY plot on the farm at once.
 export const SOIL = {
   max: 20, base: 400, mul: 2.35, luck: 0.1, coin: 0.08,
   tiers: [
@@ -879,11 +879,11 @@ export const ICON = {coin: ['items8', 8, 0, 2], food: ['items8', 8, 1, 2], drop:
 export const PET_AFFINITY = 1.3;
 export const WORKS = Object.fromEntries(['farming', 'foraging', 'fishing', 'mining', 'hauling', 'training'].map(k => [k, t(`data.work.${k}`)]));
 // the farmer's own works (default order), and every work's label
-export const FARMER_WORKS = ['catching', 'farming', 'hauling', 'foraging', 'mining', 'fishing'];
-export const WORK_LABELS = {...WORKS, catching: t('data.work.catching')};
+export const FARMER_WORKS = ['farming', 'hauling', 'foraging', 'mining', 'fishing'];   // (catching is the player's own swing since v1.40)
+export const WORK_LABELS = {...WORKS};
 // each work's sub-tasks (job ids) in their default order, and their names in the work cards
-export const WORK_SUBS = {farming: ['harvest', 'plant', 'water'], foraging: ['chop', 'honey', 'forage'], hauling: ['haul', 'collect'], catching: ['net'], mining: ['mine', 'quarry'], fishing: ['fish'], training: ['train']};
-export const SUB_LABELS = Object.fromEntries(['harvest', 'plant', 'water', 'chop', 'honey', 'forage', 'haul', 'collect', 'net', 'mine', 'quarry', 'fish', 'train'].map(k => [k, t(`data.sub.${k}`)]));
+export const WORK_SUBS = {farming: ['harvest', 'plant', 'water'], foraging: ['chop', 'honey', 'forage'], hauling: ['haul', 'collect'], mining: ['mine', 'quarry'], fishing: ['fish'], training: ['train']};
+export const SUB_LABELS = Object.fromEntries(['harvest', 'plant', 'water', 'chop', 'honey', 'forage', 'haul', 'collect', 'mine', 'quarry', 'fish', 'train'].map(k => [k, t(`data.sub.${k}`)]));
 export const PETS = {
   frog:     {role: 'water', fav: 'fishing',   cycles: 5, speed: 1.1, cap: 1, water: 4, art: ['pets8', 8, 0, 0],
              egg: {coins: 40, food: 10}},
@@ -930,8 +930,24 @@ export const FARMER = {speed: 1.7, water: 4, carry: 1, art: ['farmer8', 8, 0, 0]
 // level above 1, the farmer 1 per Farming level above 1. Saved as a.tree = the learned ids (['start', ...]); ids are content ids, never rename them.
 // fx keys: carry (+items), speed (+fraction of walk speed), trips (+trips before rest), water (+can), fast (+fraction of work speed; work = one
 // work, none = every work), yield (+items from a chopped tree or broken rock; work = 'foraging' | 'mining'), xp (+fraction of Farming XP, farmer).
-export const TREE_SIZE = 264, TREE_NODE_R = {start: 13, key: 11, notable: 8, small: 5};
-export const TREE_MAX_PTS = 10;   // hard cap so every pet and the farmer must choose a specialization instead of unlocking every node
+// ---------- Unified PoE 2-style Farm Passive Skill Tree (103 nodes, 6 thematic sectors, outer highway, 12 notable wheels, 6 keystones) ----------
+// Option A leveling: points come from total skill levels gained across all 11 skills on a stepped curve
+// (1 pt / 2 levels for 1..20, 1 pt / 4 levels for 21..100, 1 pt / 8 levels for 101+) plus bonus Point Books from Battle Ring badges (+2 each) and Plant Mastery marks (+1 each).
+export const TREE_SIZE = 640, TREE_NODE_R = {start: 13, key: 11, notable: 8, small: 5};
+export const TREE_MAX_PTS = 90;
+export const TREE_MASTERY_MARKS = [25, 50, 100, 150];
+export function treePointsFromLevels(gained) {
+  const g = Math.max(0, Math.floor(gained));
+  if (g <= 20) return Math.floor(g / 2);
+  if (g <= 100) return 10 + Math.floor((g - 20) / 4);
+  return 30 + Math.floor((g - 100) / 8);
+}
+export function treeNextLevelGap(gained) {
+  const g = Math.max(0, Math.floor(gained));
+  if (g < 20) return 2 - (g % 2);
+  if (g < 100) return 4 - ((g - 20) % 4);
+  return 8 - ((g - 100) % 8);
+}
 // Bond ranks, petting, hand-feeding, pet wants, fetch toy and unlockable pixel hats
 export const PET_FAV_SNACK = {frog: 'berry', raccoon: 'plum', hedgehog: 'turnip', snail: 'fern', mole: 'herb', beetle: 'mushroom', sparrow: 'sunbell', salamander: 'honey'};
 export const BOND = {
@@ -951,88 +967,208 @@ export const BOND = {
     {id: 'crown', rank: 5},
   ],
 };
-const RING = [{carry: 1}, {speed: 0.25}, {trips: 1}, {carry: 1}, {speed: 0.25}, {fast: 0.25}];   // the shared core ring, clockwise from the top
-const F_RING = [{carry: 1}, {speed: 0.1}, {trips: 1}, {carry: 1}, {speed: 0.1}, {fast: 0.15}];   // the farmer's ring: gentler speeds (it starts quicker than a pet)
 const wk = (work, fast) => ({work, fast}), yd = (work, n) => ({work, yield: n});
-// Keystones: mutually exclusive branch endings (excl: 'keystone') that change how a pet works, not just flat numbers.
-const KS = {
-  sprinter: {key: 'sprinter', speed: 0.45, carry: -1},
-  mule:     {key: 'mule', carry: 3, speed: -0.15, trips: 2},
-  luckypaw: {key: 'luckypaw', luckypaw: 0.25},
-  forager:  {key: 'forager', forager: 0.2},
-  cheer:    {key: 'cheer', cheer: 0.2},
-};
-// branch: at = the ring node it grows from (0-5), fx = its nodes outward; the last one is a mutually exclusive Keystone (excl: 'keystone'), named data.tree.<kind>.b<i>
-const SPECS = {
-  farmer:     {ring: F_RING, br: [
-    {at: 0, key: true, fx: [{carry: 1}, {carry: 1}, {key: 'mule', carry: 3, speed: -0.1, trips: 2}]},
-    {at: 2, key: true, fx: [{water: 2}, {water: 2}, {key: 'luckypaw', water: 4, luckypaw: 0.25}]},
-    {at: 4, key: true, fx: [{speed: 0.1}, {xp: 0.1}, {speed: 0.1}, {key: 'sprinter', speed: 0.3, xp: 0.15}]},
-  ]},
-  frog:       {br: [
-    {at: 0, key: true, fx: [{water: 2}, {water: 2}, {water: 2}, KS.luckypaw]},
-    {at: 2, key: true, fx: [wk('fishing', 0.25), wk('fishing', 0.25), {speed: 0.2}, KS.sprinter]},
-    {at: 4, key: true, fx: [{carry: 1}, {trips: 1}, {fast: 0.2}, KS.cheer]},
-  ]},
-  raccoon:    {br: [
-    {at: 0, key: true, fx: [{carry: 1}, wk('hauling', 0.25), {carry: 1}, KS.mule]},
-    {at: 2, key: true, fx: [wk('farming', 0.2), wk('farming', 0.2), {speed: 0.2}, KS.forager]},
-    {at: 4, key: true, fx: [{speed: 0.2}, wk('hauling', 0.25), {trips: 1}, KS.sprinter]},
-  ]},
-  hedgehog:   {br: [
-    {at: 0, key: true, fx: [wk('farming', 0.25), wk('farming', 0.25), {carry: 1}, KS.luckypaw]},
-    {at: 2, key: true, fx: [wk('hauling', 0.2), {carry: 1}, {carry: 1}, KS.mule]},
-    {at: 4, key: true, fx: [{speed: 0.2}, {water: 2}, {trips: 1}, KS.cheer]},
-  ]},
-  snail:      {br: [
-    {at: 0, key: true, fx: [wk('farming', 0.25), wk('farming', 0.25), {trips: 1}, KS.luckypaw]},
-    {at: 2, key: true, fx: [{carry: 1}, {water: 1}, {trips: 1}, KS.mule]},
-    {at: 4, key: true, fx: [wk('farming', 0.25), {carry: 1}, {fast: 0.2}, KS.cheer]},
-  ]},
-  mole:       {br: [
-    {at: 0, key: true, fx: [wk('mining', 0.25), wk('mining', 0.25), yd('mining', 1), KS.forager]},
-    {at: 2, key: true, fx: [{carry: 1}, wk('mining', 0.2), {trips: 1}, KS.mule]},
-    {at: 4, key: true, fx: [{speed: 0.2}, wk('mining', 0.25), {speed: 0.2}, KS.sprinter]},
-  ]},
-  beetle:     {br: [
-    {at: 0, key: true, fx: [wk('foraging', 0.25), wk('foraging', 0.25), yd('foraging', 1), KS.forager]},
-    {at: 2, key: true, fx: [{carry: 1}, {carry: 1}, {trips: 1}, KS.mule]},
-    {at: 4, key: true, fx: [wk('foraging', 0.25), {speed: 0.2}, {trips: 1}, KS.cheer]},
-  ]},
-  sparrow:    {br: [
-    {at: 0, key: true, fx: [{carry: 1}, wk('hauling', 0.25), {speed: 0.15}, KS.sprinter]},
-    {at: 2, key: true, fx: [{speed: 0.15}, {speed: 0.15}, {trips: 1}, KS.forager]},
-    {at: 4, key: true, fx: [{carry: 1}, {trips: 1}, {fast: 0.2}, KS.cheer]},
-  ]},
-  salamander: {br: [
-    {at: 0, key: true, fx: [wk('mining', 0.25), wk('mining', 0.25), yd('mining', 1), KS.forager]},
-    {at: 2, key: true, fx: [{carry: 1}, {speed: 0.15}, {fast: 0.2}, KS.sprinter]},
-    {at: 4, key: true, fx: [{carry: 1}, wk('mining', 0.25), {trips: 1}, KS.mule]},
-  ]},
-};
-function makeTree(kind, spec) {
-  // clean pixel lines (Binaya, 2026-11-30: "These circles, lines, and the pixel art in general is not clean"): every link runs straight up/down
-  // or at exactly 2:1 (2 pixels across per pixel down), so its pixel steps are even. Ring node i sits in direction DIRS[i]; a branch keeps going that way.
-  const DIRS = [[0, -1], [2, -1], [2, 1], [0, 1], [-2, 1], [-2, -1]];
-  // spaced out (Binaya, 2026-11-30: "space the nodes further a way from each other"): ring 36 art px out, branch steps 22 (were 31 and 18)
-  const ringAt = i => { const [dx, dy] = DIRS[i]; return dx ? [16 * dx, 16 * dy] : [0, 32 * dy]; };
-  const stepOf = i => { const [dx, dy] = DIRS[i]; return dx ? [10 * dx, 10 * dy] : [0, 22 * dy]; };
-  const nodes = [{id: 'start', x: 0, y: 0, size: 'start', fx: {}, links: []}], by = {start: nodes[0]};
-  const add = (id, x, y, size, fx, name, excl) => { const n = {id, x, y, size, fx, links: [], name, excl: excl || null}; nodes.push(n); by[id] = n; return n; };
-  const link = (p, q) => { by[p].links.push(q); by[q].links.push(p); };
-  const ring = spec.ring || RING;
-  ring.forEach((fx, i) => { const [x, y] = ringAt(i); add('r' + i, x, y, 'small', fx); link('start', 'r' + i); });
-  for (let i = 0; i < 6; i++) link('r' + i, 'r' + (i + 1) % 6);
-  spec.br.forEach((b, bi) => {
-    let prev = 'r' + b.at;
-    b.fx.forEach((fx, j) => {
-      const last = j === b.fx.length - 1, id = 'b' + bi + '_' + j, [rx, ry] = ringAt(b.at), [sx, sy] = stepOf(b.at), x = rx + sx * (j + 1), y = ry + sy * (j + 1);
-      add(id, x, y, last ? (b.key ? 'key' : 'notable') : 'small', fx, last ? t(`data.tree.${kind}.b${bi}`) : null, last && b.key ? 'keystone' : null); link(prev, id); prev = id;
+export const TREE_SECTORS = [
+  {id: 'farming',  col: '#7ed957', angle: -Math.PI / 2,
+    ringFx: {grow: 0.06},
+    spoke: [{grow: 0.06}, {water: 2}, {coin: 0.05}],
+    w0: {name: 'Deep Roots',     s: [{grow: 0.08}, {water: 2}, {grow: 0.08}], n: {grow: 0.18, water: 3}},
+    w1: {name: 'Golden Harvest', s: [{coin: 0.06}, {luck: 0.1}, {coin: 0.06}], n: {coin: 0.15, luck: 0.25}},
+    k:  {name: 'Bountiful Earth', s: [{grow: 0.08}, {luck: 0.12}], key: {key: 'luckypaw', luckypaw: 0.25, water: 2}},
+    bridge: [{grow: 0.05}, {speed: 0.06}],
+  },
+  {id: 'pets',     col: '#ff99cc', angle: -Math.PI / 6,
+    ringFx: {speed: 0.08},
+    spoke: [{speed: 0.08}, {carry: 1}, {trips: 1}],
+    w0: {name: 'Pack Leader',    s: [{carry: 1}, {trips: 1}, {speed: 0.08}], n: {carry: 2, trips: 1}},
+    w1: {name: 'Best Friends',   s: [{bondxp: 0.15}, {petxp: 0.1}, {bondxp: 0.15}], n: {bondxp: 0.35, fast: 0.15}},
+    k:  {name: 'Pack Unity',     s: [{petxp: 0.15}, {trips: 1}], key: {key: 'cheer', cheer: 0.2}},
+    bridge: [{speed: 0.06}, {fast: 0.06}],
+  },
+  {id: 'wild',     col: '#f4a261', angle: Math.PI / 6,
+    ringFx: {fast: 0.08},
+    spoke: [wk('foraging', 0.15), wk('mining', 0.15), {fast: 0.08}],
+    w0: {name: 'Timber Hand',    s: [wk('foraging', 0.15), wk('foraging', 0.15), {speed: 0.08}], n: {work: 'foraging', fast: 0.3, yield: 1}},
+    w1: {name: 'Deep Vein',      s: [wk('mining', 0.15), wk('mining', 0.15), {carry: 1}], n: {work: 'mining', fast: 0.3, yield: 1}},
+    k:  {name: 'Treasure Hunter', s: [{fast: 0.1}, {coin: 0.06}], key: {key: 'forager', forager: 0.2}},
+    bridge: [{fast: 0.06}, {trips: 1}],
+  },
+  {id: 'water',    col: '#78c4ff', angle: Math.PI / 2,
+    ringFx: {trips: 1},
+    spoke: [wk('fishing', 0.15), {speed: 0.08}, {xp: 0.06}],
+    w0: {name: 'Master Angler',  s: [wk('fishing', 0.15), wk('fishing', 0.2), {coin: 0.06}], n: {work: 'fishing', fast: 0.35, coin: 0.12}},
+    w1: {name: 'Swift Net',      s: [{speed: 0.08}, {xp: 0.08}, {speed: 0.08}], n: {speed: 0.18, xp: 0.2}},
+    k:  {name: 'Fleetfoot',      s: [{speed: 0.1}, {trips: 1}], key: {key: 'sprinter', speed: 0.35}},
+    bridge: [{xp: 0.05}, {carry: 1}],
+  },
+  {id: 'craft',    col: '#ffbe55', angle: 5 * Math.PI / 6,
+    ringFx: {carry: 1},
+    spoke: [wk('hauling', 0.15), {station: 0.1}, {carry: 1}],
+    w0: {name: 'Master Chef',    s: [{station: 0.1}, {station: 0.12}, wk('hauling', 0.15)], n: {station: 0.3, fast: 0.12}},
+    w1: {name: 'Heavy Hauler',   s: [{carry: 1}, {trips: 1}, wk('hauling', 0.15)], n: {carry: 2, trips: 2}},
+    k:  {name: 'Iron Back',      s: [{carry: 1}, {station: 0.12}], key: {key: 'mule', carry: 3, trips: 2, speed: -0.1}},
+    bridge: [{station: 0.08}, {coin: 0.05}],
+  },
+  {id: 'economy',  col: '#ffd166', angle: -5 * Math.PI / 6,
+    ringFx: {coin: 0.05},
+    spoke: [{coin: 0.06}, {xp: 0.06}, {luck: 0.08}],
+    w0: {name: 'Merchant Eye',   s: [{coin: 0.08}, {xp: 0.08}, {coin: 0.08}], n: {coin: 0.2, xp: 0.15}},
+    w1: {name: 'Glasshouse Eye', s: [{luck: 0.1}, {grow: 0.08}, {luck: 0.1}], n: {luck: 0.3, grow: 0.15}},
+    k:  {name: 'Gilded Touch',   s: [{coin: 0.08}, {xp: 0.08}], key: {key: 'gilded', coin: 0.3, fast: 0.2}},
+    bridge: [{coin: 0.05}, {grow: 0.05}],
+  },
+];
+function buildFarmTree() {
+  const nodes = [{id: 'start', x: 0, y: 0, size: 'start', fx: {}, links: [], sec: null, name: null}], by = {start: nodes[0]};
+  const curves = {};
+  const cKey = (p, q) => p < q ? p + '|' + q : q + '|' + p;
+  const add = (id, x, y, size, fx, sec, name) => {
+    const n = {id, x, y, size, fx, links: [], sec, name: name || null};
+    nodes.push(n); by[id] = n; return n;
+  };
+  const link = (p, q, bend = 0) => {
+    if (!by[p].links.includes(q)) by[p].links.push(q);
+    if (!by[q].links.includes(p)) by[q].links.push(p);
+    if (bend) curves[cKey(p, q)] = bend;
+  };
+  const deg = Math.PI / 180;
+  const polar = (r, a) => [Math.cos(a) * r, Math.sin(a) * r];
+
+  // Organic per-sector geometry: each sector has its own asymmetrical constellation silhouette while staying circular overall.
+  // [ringR, ringDeg], spoke: [[r, dDeg], ...], w0/w1: [[r,dDeg] x4], k: [[r,dDeg] x3], bridge: [[r, dDegFrac], [r, dDegFrac]]
+  const SHAPE = [
+    // 0: Farming & Soil (top) — sweeping sickle crescent on left, compact bloom loop on right, gentle S-vine to keystone
+    {ring: [37, -3], spoke: [[70, -7], [104, 3], [136, -2]],
+      w0: [[124, -18], [156, -27], [164, -13], [198, -22]],
+      w1: [[134, 14], [168, 22], [162, 8], [190, 14]],
+      k:  [[172, 5], [205, -5], [236, -2]],
+      br: [[148, 0.34], [130, 0.66]]},
+    // 1: Pets & Bond (top-right) — high playful arc on upper side, snug paw-cluster below, curving upward to keystone
+    {ring: [41, 4], spoke: [[74, 8], [106, -3], [140, 4]],
+      w0: [[130, -15], [166, -24], [160, -9], [194, -15]],
+      w1: [[126, 17], [154, 26], [168, 13], [196, 21]],
+      k:  [[174, -4], [206, 6], [234, 4]],
+      br: [[126, 0.32], [146, 0.68]]},
+    // 2: Foraging & Mining (bottom-right) — jagged crystal shard above, deep broad vein below, angled spur to keystone
+    {ring: [36, -5], spoke: [[68, -9], [102, -1], [134, 5]],
+      w0: [[136, -13], [172, -21], [162, -7], [202, -14]],
+      w1: [[122, 18], [152, 27], [166, 14], [192, 23]],
+      k:  [[170, 9], [202, -3], [236, -5]],
+      br: [[150, 0.35], [134, 0.65]]},
+    // 3: Fishing & Catching (bottom) — flowing fishhook sweep on left, wide tidal fan on right, wave stem to keystone
+    {ring: [40, 3], spoke: [[73, 7], [108, -4], [138, 2]],
+      w0: [[126, -17], [158, -26], [166, -11], [196, -20]],
+      w1: [[134, 16], [168, 25], [160, 10], [194, 17]],
+      k:  [[172, -6], [204, 5], [235, 3]],
+      br: [[128, 0.33], [148, 0.67]]},
+    // 4: Cooking & Crafting (bottom-left) — broad cauldron bowl below, sturdy stepped wheel above, stout bend to keystone
+    {ring: [35, -4], spoke: [[69, -6], [103, 5], [135, -3]],
+      w0: [[132, -16], [168, -25], [162, -10], [198, -18]],
+      w1: [[124, 16], [154, 24], [164, 11], [190, 19]],
+      k:  [[170, 6], [203, -5], [233, -4]],
+      br: [[146, 0.34], [128, 0.66]]},
+    // 5: Economy & Land (top-left) — wide coin-ring arc below, tall crown-kite above, sweeping curve to keystone
+    {ring: [42, 5], spoke: [[75, 6], [107, -5], [141, 3]],
+      w0: [[128, -16], [160, -25], [166, -11], [194, -19]],
+      w1: [[136, 15], [170, 23], [162, 9], [200, 16]],
+      k:  [[174, -5], [206, 6], [236, 4]],
+      br: [[130, 0.33], [150, 0.67]]},
+  ];
+
+  // 1. Organic inner ring (r0..r5) + curved radial spokes (s<i>_0..2)
+  TREE_SECTORS.forEach((sec, i) => {
+    const sh = SHAPE[i], a = sec.angle;
+    const [rx, ry] = polar(sh.ring[0], a + sh.ring[1] * deg);
+    add('r' + i, rx, ry, 'small', sec.ringFx, sec.id);
+    link('start', 'r' + i, (i % 2 ? 0.14 : -0.14));
+    let prev = 'r' + i;
+    sec.spoke.forEach((fx, j) => {
+      const [sr, sd] = sh.spoke[j];
+      const [sx, sy] = polar(sr, a + sd * deg), id = `s${i}_${j}`;
+      add(id, sx, sy, 'small', fx, sec.id);
+      link(prev, id, (j % 2 === 0 ? 0.16 : -0.16) * (i % 2 ? 1 : -1));
+      prev = id;
     });
   });
-  return {nodes, by};
+  for (let i = 0; i < 6; i++) link('r' + i, 'r' + ((i + 1) % 6), 0.24);
+
+  // 2. Sweeping circular highway bridges connecting adjacent sector hubs (s<i>_2 <-> s<i+1>_2)
+  TREE_SECTORS.forEach((sec, i) => {
+    const nxt = (i + 1) % 6, sh = SHAPE[i], a0 = sec.angle, span = 60 * deg;
+    const [r0, f0] = sh.br[0], [r1, f1] = sh.br[1];
+    const [x0, y0] = polar(r0, a0 + span * f0), [x1, y1] = polar(r1, a0 + span * f1);
+    const id0 = `h${i}_0`, id1 = `h${i}_1`;
+    add(id0, x0, y0, 'small', sec.bridge[0], sec.id);
+    add(id1, x1, y1, 'small', sec.bridge[1], TREE_SECTORS[nxt].id);
+    link(`s${i}_2`, id0, 0.22); link(id0, id1, 0.26); link(id1, `s${nxt}_2`, 0.22);
+  });
+
+  // 3. 12 Asymmetric Notable curved wheels (2 per sector) + 6 outer-rim Keystones
+  TREE_SECTORS.forEach((sec, i) => {
+    const sh = SHAPE[i], a = sec.angle;
+    [[sec.w0, sh.w0], [sec.w1, sh.w1]].forEach(([w, pts], side) => {
+      const pfx = `w${i}_${side}`, bow = side === 0 ? -0.24 : 0.24;
+      const [[r0, d0], [r1, d1], [r2, d2], [rn, dn]] = pts;
+      const [x0, y0] = polar(r0, a + d0 * deg);
+      const [x1, y1] = polar(r1, a + d1 * deg);
+      const [x2, y2] = polar(r2, a + d2 * deg);
+      const [xn, yn] = polar(rn, a + dn * deg);
+      add(`${pfx}_0`, x0, y0, 'small', w.s[0], sec.id);
+      add(`${pfx}_1`, x1, y1, 'small', w.s[1], sec.id);
+      add(`${pfx}_2`, x2, y2, 'small', w.s[2], sec.id);
+      add(`${pfx}_n`, xn, yn, 'notable', w.n, sec.id, w.name);
+      link(`s${i}_1`, `${pfx}_0`, bow * 0.8);
+      link(`${pfx}_0`, `${pfx}_1`, bow);
+      link(`${pfx}_1`, `${pfx}_n`, bow);
+      link(`s${i}_2`, `${pfx}_2`, -bow * 0.7);
+      link(`${pfx}_2`, `${pfx}_n`, -bow * 0.9);
+    });
+    let prev = `s${i}_2`;
+    sec.k.s.forEach((fx, j) => {
+      const [kr, kd] = sh.k[j];
+      const [kx, ky] = polar(kr, a + kd * deg), id = `k${i}_${j}`;
+      add(id, kx, ky, 'small', fx, sec.id);
+      link(prev, id, (j === 0 ? 0.18 : -0.18) * (i % 2 ? 1 : -1));
+      prev = id;
+    });
+    const [kr, kd] = sh.k[2];
+    const [kx, ky] = polar(kr, a + kd * deg), kid = `k${i}_key`;
+    add(kid, kx, ky, 'key', sec.k.key, sec.id, sec.k.name);
+    link(prev, kid, 0.16 * (i % 2 ? 1 : -1));
+  });
+
+  // 4. Deterministic minimum-distance relaxation pass: guarantees clean breathing room between every pair of nodes while keeping a circular rim.
+  const GAP = 12, MAX_R = 242;
+  for (let pass = 0; pass < 40; pass++) {
+    let moved = false;
+    for (let i = 0; i < nodes.length; i++) {
+      const A = nodes[i];
+      for (let j = i + 1; j < nodes.length; j++) {
+        const B = nodes[j];
+        const dx = B.x - A.x, dy = B.y - A.y;
+        const d = Math.hypot(dx, dy) || 0.001;
+        const minD = TREE_NODE_R[A.size] + TREE_NODE_R[B.size] + GAP;
+        if (d < minD) {
+          const push = (minD - d) * 0.55, ux = dx / d, uy = dy / d;
+          if (A.id !== 'start') { A.x -= ux * push; A.y -= uy * push; }
+          if (B.id !== 'start') { B.x += ux * push; B.y += uy * push; }
+          moved = true;
+        }
+      }
+    }
+    for (const n of nodes) {
+      if (n.id === 'start') continue;
+      const r = Math.hypot(n.x, n.y);
+      if (r > MAX_R) { n.x *= MAX_R / r; n.y *= MAX_R / r; }
+    }
+    if (!moved) break;
+  }
+  for (const n of nodes) { n.x = Math.round(n.x); n.y = Math.round(n.y); }
+  return {nodes, by, curves};
 }
-export const TREES = Object.fromEntries(Object.entries(SPECS).map(([k, sp]) => [k, makeTree(k, sp)]));
+export const FARM_TREE = buildFarmTree();
+// Compatibility map: every agent kind shares the unified Farm Passive Tree
+export const TREES = Object.fromEntries(['farmer', 'frog', 'raccoon', 'hedgehog', 'snail', 'mole', 'beetle', 'sparrow', 'salamander'].map(k => [k, FARM_TREE]));
 export const HIT_TIME = 0.55;      // seconds per axe or pick hit
 
 
@@ -1155,6 +1291,6 @@ export const CRITTERS = {
 fillText(CRITTERS, 'data.critter', ['name']);
 export const CRITTER_ORDER = Object.keys(CRITTERS);
 // max = critters flying at once; every = seconds between new ones; life and hop (seconds between moves) ranges.
-export const CATCH = {max: 4, every: 12, life: [50, 90], hop: [4, 9], swing: 0.6, chance: lv => Math.min(0.95, 0.55 + 0.03 * (lv - 1))};
+export const CATCH = {max: 4, every: 12, life: [50, 90], hop: [4, 9], swing: 0.6, reach: 1.1, startle: [1.5, 2.5], chance: lv => Math.min(0.95, 0.55 + 0.03 * (lv - 1))};
 export const FLOWER_COST = 6;
 export const NET_ART = G(5, 3), FLOWER_ART = G(7, 2);   // Build TOOLS tab icons   // coins to plant a clump of wild flowers on grass (Build tab, TOOLS)

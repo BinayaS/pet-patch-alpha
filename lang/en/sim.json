@@ -32,7 +32,7 @@
   "sim.float.dew": "Rain dew!",
   "sim.float.food_cost": "-{n} food",
   "sim.hatched": "{name} hatched!",
-  "sim.luck.farming": "Farming {n}",
+  "sim.luck.farming": "Farming Lv {n}",
   "sim.luck.fertilizer": "Fertilizer",
   "sim.luck.greenhouse": "Greenhouse",
   "sim.luck.soil": "Soil {n}",

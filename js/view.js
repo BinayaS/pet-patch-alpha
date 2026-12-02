@@ -346,6 +346,9 @@ export function createView(canvas) {
   // its life, so it is decided once from the Auto guess: Low (software renderers) has none, Medium and High have it. Dev: ?msaa / ?nomsaa force it.
   const msaa = /[?&]msaa/.test(location.search) || !/[?&]nomsaa/.test(location.search) && (() => { try { const g = document.createElement('canvas').getContext('webgl2'); const t = g ? detectTier(g) : 'low'; if (g) g.getExtension('WEBGL_lose_context')?.loseContext(); return t !== 'low'; } catch (e) { return false; } })();
   const renderer = new THREE.WebGLRenderer({canvas, antialias: msaa, alpha: true});   // see-through: the page's CSS gradient is the sky
+  let ctxLost = false;
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); ctxLost = true; }, false);
+  canvas.addEventListener('webglcontextrestored', () => { ctxLost = false; }, false);
   renderer.setClearColor(0x000000, 0); renderer.localClippingEnabled = true;   // sites rise out of the ground
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));   // resize() sets the tier's ratio
   let veg = 2, gfxPref = 'auto', gfxTier = 'high', gfxCeil = 'high'; const gfxDetected = detectTier(renderer.getContext());
@@ -1022,7 +1025,10 @@ export function createView(canvas) {
           // Grass, ferns, flowers and ivy (sway above 1) bend much more: the base stays put (h to the power 1.5), a gust rolls across the field as a wave
           // (the phase follows the position along the wind), each tuft a little out of phase; all smooth, in view space (the texels stay crisp).
           float h = cr.y + vc.w * gy, amp = windAmp(position.xz, uWindT), g = clamp(sway - 1.0, 0.0, 1.5);
-          float ph = fract(sin(dot(position.xz, vec2(12.9898, 78.233))) * 43758.5453) * 6.2832;
+          // the phase: one per plant (its foot, grow.xy; a mesh without feet uses the vertex), from a small-argument hash, so the CPU pick
+          // (swayPos) works out the very same bend and a click lands where the swaying plant is drawn (Binaya, 2026-12-02)
+          vec2 fp = (grow.z > 0.5 || grow.x != 0.0 || grow.y != 0.0) ? grow.xy : position.xz;
+          float ph = fract(sin(dot(fp, vec2(0.1291, 0.7833))) * 4.0) * 6.2832;
           float wave = 0.5 + 0.5 * sin(dot(position.xz, WDIR) * 0.9 - uGT * 2.3 + ph * 0.3);
           // Upright at rest (Binaya, 2026-11-30: "grass looks permanently tilted and never goes back up straight"): only the wind above its calm
           // floor (windAmp 0.3) bends a plant downwind, strongest as the wave passes; between waves it stands up and rocks a little either side of upright.
@@ -1063,12 +1069,27 @@ export function createView(canvas) {
       }
       idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
     }
-    for (const f of solids || []) { const n0 = vb.n; f(vb); if (f.at) anchor(vb, n0, f.at[0], f.at[1]); }
-    vb.anch = true; return vegMesh(vb, 'feat16');
+    const hitR = [];
+    for (const f of solids || []) { const n0 = vb.n, t0 = vb.idx.length; f(vb); if (f.at) anchor(vb, n0, f.at[0], f.at[1]); if (f.hit) hitR.push([f.hit, t0, vb.idx.length]); }
+    vb.anch = true; const m = vegMesh(vb, 'feat16');
+    if (m) for (const [h, t0, t1] of hitR) geoHit(h, m.geometry, t0, t1);
+    return m;
+  }
+  // A 3D plant or rock is picked by the very triangles it is drawn with (Binaya, 2026-12-02: "Make sure that future 3d models don't have
+  // this issue"): any new solid added through cardMesh with a hit gets an exact hitbox for free. h.pos / h.idx are the chunk mesh's own
+  // arrays (no copy); [h.t0, h.t1) is its index range; h.lo / h.hi its box (a quick reject before the triangles).
+  function geoHit(h, g, t0, t1) {
+    const A = g.attributes, pos = A.position.array, idx = g.index.array, uv = A.uv.array, sw = A.sway.array, vc = A.vc.array, gr = A.grow.array;
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; let v0 = Infinity, v1 = 0, swMax = 0, hMax = 0;
+    for (let i = t0; i < t1; i++) {
+      const n = idx[i]; if (n < v0) v0 = n; if (n + 1 > v1) v1 = n + 1; if (sw[n] > swMax) swMax = sw[n]; if (vc[n * 4 + 3] > hMax) hMax = vc[n * 4 + 3];
+      for (let k = 0, j = n * 3; k < 3; k++) { const c = pos[j + k]; if (c < lo[k]) lo[k] = c; if (c > hi[k]) hi[k] = c; }
+    }
+    Object.assign(h, {pos, idx, uv, sw, vc, gr, t0, t1, lo, hi, v0, v1, swMax, hMax});
   }
   // which vertices of a merged vegetation mesh stand on one foot point (x, z): a solid's vertices are spread around it, and the pop-in grows them about it
   const anchor = (vb, n0, x, z) => (vb.ancR || (vb.ancR = [])).push([n0, vb.n, x, z]);
-  const atFoot = (x, z, f) => (f.at = [x, z], f);   // a solid builder that remembers its foot point (see cardMesh)
+  const atFoot = (x, z, f, hit) => (f.at = [x, z], f.hit = hit, f);   // a solid builder that remembers its foot point and its pick entry (see cardMesh)
   function vegMesh(vb, sheet) {
     if (!vb.idx.length) return null;
     const g = new THREE.BufferGeometry();
@@ -1135,7 +1156,7 @@ export function createView(canvas) {
     }));
     m.frustumCulled = false; m.renderOrder = 1; return m;
   })();
-  root.add(trailMesh);
+  trailMesh.name = 'fx:trails'; root.add(trailMesh);
   function stepWind(now) {   // the shared wind clock, and the trails' area and night dimming; reduced motion: no sway, no trails
     const calm = calmMQ.matches; WIND.time.value = now / 1000; GRASS.k.value = calm ? 0.3 : 1; GRASS.t.value = calm ? now / 2800 : now / 1000;   // reduced motion: the grass still moves, slower and smaller
      WIND.k.value = calm ? 0 : 1; LANTERN.k.value = calm ? 0.25 : 1; trailMesh.visible = !calm && GQ().trails > 0;
@@ -1286,13 +1307,12 @@ export function createView(canvas) {
             const a = featArt(t.n); if (!a) continue;
             if (t.n.k === 'tree' || t.n.k === 'rock') {
               const [jx, jz] = featJit(t.x, t.z), st = featStage(t.n), tree = t.n.k === 'tree', m = tree ? 1 : 0.5, x = t.x + m + jx, z = t.z + m + 0.05 + jz;   // a tree stands on the middle of its 2x2 window
-              if (!tree) { const kind = t.n.v, seed = hash(t.x, t.z) % 997; solids.push(atFoot(x, z, vb => vegRock(vb, kind, st, x, z, seed))); }   // rocks are low-poly stones
-              else if (tree && st > 1) { const kind = (t.n.v | 0) % 3, seed = hash(t.x, t.z) % 997; solids.push(atFoot(x, z, vb => vegTree(vb, kind, st, x, z, seed, q))); }   // young and mature trees are low-poly shapes
-              else cards.push({art: a, x, z, sway: tree ? [0, 0.3, 0.45, 0.55][st] : 0, h: tree ? 0 : 16});
-              v.hits.push({x, z, tx: t.x, tz: t.z, w: (tree && st > 1 ? 10 : 8) * PX, h: featPx(t.n) * PX});
-            } else if (t.n.k === 'bush' && (t.n.v === 'berry' || t.n.v === 'herb')) { const x = t.x + 0.5, z = t.z + 0.55, herb = t.n.v === 'herb', ripe = t.n.g >= 1, seed = hash(t.x, t.z) % 997; solids.push(atFoot(x, z, vb => vegBush(vb, herb, ripe, x, z, seed, q))); }
-            else if (t.n.k === 'flower') { const x = t.x + 0.5, z = t.z + 0.55, seed = Math.max(0, FLOWERS.indexOf(t.n.v)) + 6 * (hash(t.x, t.z) % 40); solids.push(atFoot(x, z, vb => { vegCrossed(vb, 'flower', x - 0.17, z + 0.05, seed, 1.4); vegCrossed(vb, 'flower', x + 0.2, z - 0.06, seed + 6, 1.4); })); }   // two flower clumps from the vegetation atlas
-            else if (t.n.k === 'bush' && t.n.v === 'mushroom') { const x = t.x + 0.5, z = t.z + 0.55, glow = !!(t.n.o && BUSHES.mushroom.rare && t.n.o === BUSHES.mushroom.rare.item), bud = t.n.g < 1, seed = hash(t.x, t.z) % 997; solids.push(atFoot(x, z, vb => vegSmall(vb, bud ? 12 : glow ? 9 : 8, x, z, seed, 0.4))); }
+              if (!tree) { const kind = t.n.v, seed = hash(t.x, t.z) % 997; solids.push(atFoot(x, z, vb => vegRock(vb, kind, st, x, z, seed), solidHitOf(v, t))); }   // rocks are low-poly stones
+              else if (tree && st > 1) { const kind = (t.n.v | 0) % 3, seed = hash(t.x, t.z) % 997; solids.push(atFoot(x, z, vb => vegTree(vb, kind, st, x, z, seed, q), solidHitOf(v, t))); }   // young and mature trees are low-poly shapes
+              else { cards.push({art: a, x, z, sway: tree ? [0, 0.3, 0.45, 0.55][st] : 0, h: tree ? 0 : 16}); v.hits.push({x, z, tx: t.x, tz: t.z, w: 8 * PX, h: featPx(t.n) * PX}); }   // a card: its upright box on the screen
+            } else if (t.n.k === 'bush' && (t.n.v === 'berry' || t.n.v === 'herb')) { const x = t.x + 0.5, z = t.z + 0.55, herb = t.n.v === 'herb', ripe = t.n.g >= 1, seed = hash(t.x, t.z) % 997; solids.push(atFoot(x, z, vb => vegBush(vb, herb, ripe, x, z, seed, q), solidHitOf(v, t))); }
+            else if (t.n.k === 'flower') { const x = t.x + 0.5, z = t.z + 0.55, seed = Math.max(0, FLOWERS.indexOf(t.n.v)) + 6 * (hash(t.x, t.z) % 40); solids.push(atFoot(x, z, vb => { vegCrossed(vb, 'flower', x - 0.17, z + 0.05, seed, 1.4); vegCrossed(vb, 'flower', x + 0.2, z - 0.06, seed + 6, 1.4); }, solidHitOf(v, t))); }   // two flower clumps from the vegetation atlas
+            else if (t.n.k === 'bush' && t.n.v === 'mushroom') { const x = t.x + 0.5, z = t.z + 0.55, glow = !!(t.n.o && BUSHES.mushroom.rare && t.n.o === BUSHES.mushroom.rare.item), bud = t.n.g < 1, seed = hash(t.x, t.z) % 997; solids.push(atFoot(x, z, vb => vegSmall(vb, bud ? 12 : glow ? 9 : 8, x, z, seed, 0.4), solidHitOf(v, t))); }
             else cards.push({art: a, x: t.x + 0.5, z: t.z + 0.55, sway: t.n.k === 'flower' ? 1.4 : t.n.k === 'bush' ? 0.7 : 0, flip: hash(t.x, t.z) & 1});
           }
           v.cards = cardMesh(cards, solids); if (v.cards) { root.add(v.cards); stampGrow(v.cards.geometry, cx, cz); }
@@ -1314,6 +1334,7 @@ export function createView(canvas) {
     for (const o of done) dropFeatObj(o);
     flushFeatShadows();
   }
+  const solidHitOf = (v, t) => { const h = {tx: t.x, tz: t.z, solid: true}; v.hits.push(h); return h; };   // a 3D shape's pick entry: filled with its triangles by cardMesh
   function dropFeat(v) {
     if (v.sh) { root.remove(v.sh); v.sh.geometry.dispose(); }
     if (v.shCtr && v.shCtr.length) featShDirty = true;
@@ -2246,7 +2267,7 @@ export function createView(canvas) {
       }`,
     fragmentShader: AA_GLSL + `uniform sampler2D uMap; varying vec2 vUv;
       void main() { vec4 c = aaTex(uMap, vUv); if (c.a < 0.02) discard; gl_FragColor = c; }`}));
-  beeMesh.frustumCulled = false; beeMesh.visible = false; beeMesh.renderOrder = 4; root.add(beeMesh);
+  beeMesh.frustumCulled = false; beeMesh.visible = false; beeMesh.name = 'fx:bees'; beeMesh.renderOrder = 4; root.add(beeMesh);
   const rnd = (a, b) => a + Math.random() * (b - a);
   // where a hive's bees can go: its mature orchard plants in reach (the same rule as the honey), plus wild trees and flowers (cached 5 s of view time)
   function beeTargets(v, b, now) {
@@ -2600,7 +2621,7 @@ export function createView(canvas) {
       const sb = b.build || (b.rb ? {t: b.rb.total - b.rb.t, need: b.rb.total} : null);   // a rebuilding building looks like a site: scaffold and progress bar
       if (sb && !v.site) {
         v.site = true; v.clip = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0); setClip(v.model, v.clip);
-        v.scaf = buildScaffold(b.fw, b.fd, b.kind); v.grp.add(v.scaf);
+        v.scaf = buildScaffold(b.fw, b.fd, b.kind); v.grp.add(v.scaf); v.scaf.traverse(o => { if (o.isMesh) o.userData.bld = b.id; });   // the scaffold is what a site shows: it takes the clicks
       }
       if (sb) {
         const k = Math.min(1, sb.t / sb.need);
@@ -2759,6 +2780,7 @@ export function createView(canvas) {
   const lightMat = {halo: mkHalo(0.9, true), spill: mkHalo(0, false)};
   const mkLightMesh = (mat, layer, order) => { const m = new THREE.Mesh(new THREE.BufferGeometry(), mat); m.layers.set(layer); m.frustumCulled = false; m.visible = false; m.renderOrder = order; root.add(m); return m; };
   const emitM = mkLightMesh(EMIT_MAT, 2, 1), haloM = mkLightMesh(lightMat.halo, 2, 2), spillM = mkLightMesh(lightMat.spill, 3, 0), smokeM = mkLightMesh(SMOKE_MAT, 0, 4);
+  for (const [m, n] of [[emitM, 'emit'], [haloM, 'halo'], [spillM, 'spill'], [smokeM, 'smoke']]) m.name = 'fx:' + n;   // 'fx:' = an effect, not a thing (tools/claude_hitbox_check.cjs leaves these out)
   const lanM = {grp: null, emits: [], lamps: [], cnt: -1, last: '', n: 0};   // the lantern scenery
   const LQ = [[-1, -1], [1, -1], [1, 1], [-1, 1]], SMK = {day: [0.95, 0.95, 0.97], gold: [1, 0.8, 0.58], night: [0.8, 0.84, 0.92]};
   function setGeo(m, attrs, count) {   // attrs: [[name, floats per vertex, array]]; every quad is 4 vertices and 6 indices
@@ -3998,7 +4020,8 @@ vec4 cropFx() {
     } else if (e.type === 'tool') {
       addFloat({x: e.x, z: e.z, text: txt('view.float.new_tool')}, '#ffd166', 1.6, 2.4);
       burst(e.x, 0.8, e.z, ['#ffd166', '#fff3b0', '#e08a44'], 20, {up: 2.6, spread: 1.2, life: 0.9, grav: 4});
-    } else if (e.type === 'critter' && e.caught) {
+    } else if (e.type === 'swing') swingFx(e.x, e.z);   // your net swing: a quick sweep at the spot
+    else if (e.type === 'critter' && e.caught) {
       const v = critV.get(e.id); if (v) v.caught = e.ok;
       if (!e.ok) addFloat({x: e.x, z: e.z, text: txt('view.float.missed')}, '#c9c2d6', 1.1, 1.4);
     } else if (e.type === 'catch') {
@@ -4035,6 +4058,31 @@ vec4 cropFx() {
       const op = Math.min(1, 2.5 * (1 - p.t / p.life));
       if (op < 1 && p.t < p.life) { if (!p.fm) { p.fm = fadePool.pop() || new THREE.SpriteMaterial({transparent: true, depthWrite: false}); p.fm.color.copy(p.solid.color); p.sp.material = p.fm; } p.fm.opacity = op; }
       if (p.t >= p.life) { if (p.fm) fadePool.push(p.fm); root.remove(p.sp); partPool.push(p.sp); parts.splice(i, 1); }
+    }
+  }
+  // The net swing (about 0.25 s): a bright arc of small squares sweeps across the spot in the camera plane, the head first and a fading tail
+  // behind it. Smooth motion (an effect, not art); reduced motion: the whole arc fades in place for a moment.
+  const swings = [], SW_N = 9, SW_LIFE = 0.25, SW_CALM = 0.18;
+  function swingFx(x, z) {
+    const sp = [];
+    for (let i = 0; i < SW_N; i++) {
+      const m = fadePool.pop() || new THREE.SpriteMaterial({transparent: true, depthWrite: false}); m.color.set(i % 3 ? '#ffffff' : '#fff3b0'); m.opacity = 0;
+      const o = new THREE.Sprite(m); o.scale.set(PX, PX, 1); o.visible = false; root.add(o); sp.push(o);
+    }
+    swings.push({x, z, sp, t: 0});
+  }
+  function stepSwings(dt) {
+    const calm = calmMQ.matches;
+    for (let i = swings.length - 1; i >= 0; i--) {
+      const w = swings[i]; w.t += dt; const life = calm ? SW_CALM : SW_LIFE, k = w.t / life, done = k >= 1;
+      for (let j = 0; j < SW_N; j++) {
+        const o = w.sp[j], tail = j / SW_N;   // j = 0 is the head
+        const head = calm ? 0.5 : easeOut(Math.min(1, k)), p = calm ? tail * 0.6 : head - tail * 0.45;   // arc position 0..1 (the tail lags behind the head)
+        const ang = (2.6 - 2.1 * p) , r = 0.5;   // from the upper left over the top to the lower right
+        o.position.set(w.x + (camRight.x * Math.cos(ang)) * r, 0.5 + Math.sin(ang) * r * 0.9, w.z + (camRight.z * Math.cos(ang)) * r);
+        o.visible = !done && p >= 0; o.material.opacity = done ? 0 : (calm ? 1 - k : Math.min(1, (1 - tail) * 1.1) * (k > 0.7 ? (1 - k) / 0.3 : 1));
+      }
+      if (done) { for (const o of w.sp) { root.remove(o); fadePool.push(o.material); } swings.splice(i, 1); }
     }
   }
   function stepFloats(dt) {
@@ -4374,23 +4422,105 @@ vec4 cropFx() {
   function featHit(nx, ny) {   // the nearest tree or rock sprite under the pointer (NDC), or null
     camera.updateMatrixWorld(); let best = null;
     for (const v of featV.values()) for (const h of v.hits) {
+      if (h.solid) continue;   // a 3D shape: tested on its own triangles (solidHit)
       fpV.set(h.x, 0, h.z).applyMatrix4(camera.matrixWorldInverse); const d = -fpV.z; if (d < 0.2 || (best && d >= best.d)) continue;
       const k = 1 / (d * sTan), fy = fpV.y * k;   // k: NDC height of one world unit at this depth; fy: the feet
       if (Math.abs(nx - fpV.x * k / camera.aspect) <= h.w / 2 * k / camera.aspect && ny >= fy - 0.01 && ny <= fy + h.h * k) best = {d, tx: h.tx, tz: h.tz};
     }
     return best;
   }
+  // the ray distance to the nearest triangle of a 3D plant or rock (both sides), or Infinity
+  // The wind bend of decoMaterial's vertex shader, worked out on the CPU with the same formula and the same uniforms, so a swaying tree or
+  // flower is picked where it is drawn this frame, not where it stands at rest. Keep it in step with the shader (the hitbox check proves it).
+  const WX = 0.894, WZ = 0.447, fract = x => x - Math.floor(x);
+  function windAmpJS(x, z, t) {   // windAmp in models.js WIND_GLSL
+    const ph = x * WX + z * WZ, w = 0.5 + 0.5 * Math.sin(ph * 0.35 - t * 0.9 + Math.sin(x * 0.11 - z * 0.07) * 1.2);
+    let g = Math.max(0, Math.sin(ph * 0.13 - t * 0.5)); g = g * g * g;
+    const f = 0.5 + 0.5 * Math.sin(t * 2.3 + x * 0.8 + z * 0.6);
+    return WIND.k.value * (0.3 + 0.55 * w + 0.15 * f * w + 1.2 * g * (0.4 + 0.6 * w));
+  }
+  function bendOf(s, hh, push, wave, rock) { const K = GRASS.k.value, g = Math.min(Math.max(s - 1, 0), 1.5); return Math.min(s, 1) * hh * 0.16 * K * (push * (0.6 + 0.4 * wave) + 0.3 * rock) + g * Math.pow(Math.max(hh, 0), 1.5) * K * (0.5 * push * (0.3 + 0.7 * wave) + 0.07 * rock); }
+  const swayMargin = h => h.swMax > 0 ? Math.abs(bendOf(h.swMax, h.hMax, Math.max(WIND.k.value * 2.2 - 0.3, 0), 1, 1.4)) + 0.01 : 0;   // the most a vertex can move
+  function swayPos(h, fw) {   // the drawn (bent) positions of the hit's vertices [v0, v1) into h.sp; fw: the camera's forward (the bend is in view space)
+    const P = h.pos, S = h.sw, C = h.vc, G = h.gr, out = h.sp || (h.sp = new Float32Array((h.v1 - h.v0) * 3));
+    const dw = WX * fw.x + WZ * fw.z, ox = WX - fw.x * dw, oy = -fw.y * dw, oz = WZ - fw.z * dw;   // the wind direction in the view plane, in world units
+    const T = WIND.time.value, gt = GRASS.t.value;
+    for (let i = h.v0, j = 0; i < h.v1; i++, j += 3) {
+      const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2], s = S[i]; let b = 0;
+      if (s > 0) {
+        const fx = G[i * 3], fz = G[i * 3 + 1], ft = G[i * 3 + 2] > 0.5 || fx !== 0 || fz !== 0;
+        const ph = fract(Math.sin((ft ? fx : x) * 0.1291 + (ft ? fz : z) * 0.7833) * 4) * 6.2832;
+        const wave = 0.5 + 0.5 * Math.sin((x * WX + z * WZ) * 0.9 - gt * 2.3 + ph * 0.3), push = Math.max(windAmpJS(x, z, T) - 0.3, 0);
+        b = bendOf(s, C[i * 4 + 3], push, wave, Math.sin(gt * 1.9 + ph) + 0.4 * Math.sin(gt * 3.1 + ph * 1.7));
+      }
+      out[j] = x + b * ox; out[j + 1] = y + b * oy; out[j + 2] = z + b * oz;
+    }
+    return out;
+  }
+  function rayTris(o, d, h, fw) {
+    let tmin = 0, tmax = Infinity; const m = swayMargin(h);   // the box first (slabs), grown by the most the wind can bend it
+    for (const [k, ok, dk] of [[0, o.x, d.x], [1, o.y, d.y], [2, o.z, d.z]]) {
+      const lo = h.lo[k] - m, hi = h.hi[k] + m;
+      if (Math.abs(dk) < 1e-12) { if (ok < lo || ok > hi) return Infinity; continue; }
+      let a = (lo - ok) / dk, b = (hi - ok) / dk; if (a > b) [a, b] = [b, a];
+      if (a > tmin) tmin = a; if (b < tmax) tmax = b; if (tmin > tmax) return Infinity;
+    }
+    const P = m ? swayPos(h, fw) : h.pos, base = m ? h.v0 : 0, I = h.idx; let best = Infinity;
+    for (let i = h.t0; i < h.t1; i += 3) {   // Moller-Trumbore
+      const a = (I[i] - base) * 3, b = (I[i + 1] - base) * 3, c = (I[i + 2] - base) * 3;
+      const e1x = P[b] - P[a], e1y = P[b + 1] - P[a + 1], e1z = P[b + 2] - P[a + 2], e2x = P[c] - P[a], e2y = P[c + 1] - P[a + 1], e2z = P[c + 2] - P[a + 2];
+      const px = d.y * e2z - d.z * e2y, py = d.z * e2x - d.x * e2z, pz = d.x * e2y - d.y * e2x, det = e1x * px + e1y * py + e1z * pz;
+      if (Math.abs(det) < 1e-12) continue; const inv = 1 / det, sx = o.x - P[a], sy = o.y - P[a + 1], sz = o.z - P[a + 2];
+      const u = (sx * px + sy * py + sz * pz) * inv; if (u < 0 || u > 1) continue;
+      const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x, w = (d.x * qx + d.y * qy + d.z * qz) * inv; if (w < 0 || u + w > 1) continue;
+      const t = (e2x * qx + e2y * qy + e2z * qz) * inv; if (!(t > 0 && t < best)) continue;
+      // only where the texel is drawn: leaf cards, flowers and mushrooms are cut out of their art by alpha (as the shader's discard, alpha < 0.5)
+      const U = h.uv, k0 = I[i] * 2, k1 = I[i + 1] * 2, k2 = I[i + 2] * 2, r = 1 - u - w;
+      if (opaqueAt(U[k0] * r + U[k1] * u + U[k2] * w, U[k0 + 1] * r + U[k1 + 1] * u + U[k2 + 1] * w)) best = t;
+    }
+    return best;
+  }
+  let featA = null;   // the alpha of the feat16 sheet, read once (the sheet never changes after it is made)
+  function opaqueAt(u, v) {
+    if (!featA) { const c = featSheet(), d = c.getContext('2d', {willReadFrequently: true}).getImageData(0, 0, c.width, c.height); featA = {w: c.width, h: c.height, d: d.data}; }
+    const x = Math.min(featA.w - 1, Math.max(0, Math.floor(u * featA.w))), y = Math.min(featA.h - 1, Math.max(0, Math.floor((1 - v) * featA.h)));
+    return featA.d[(y * featA.w + x) * 4 + 3] >= 128;
+  }
+  const swFw = new THREE.Vector3();
+  function solidHit(r) {   // the nearest 3D plant or rock the ray really touches: {t (ray distance), tx, tz}, or null
+    const o = r.origin, d = r.direction, fw = camera.getWorldDirection(swFw); let best = null;
+    for (const v of featV.values()) for (const h of v.hits) {
+      if (!h.pos) continue;
+      const t = rayTris(o, d, h, fw); if (t < Infinity && (!best || t < best.t)) best = {t, tx: h.tx, tz: h.tz};
+    }
+    return best;
+  }
+  // a building hit counts only where the model is drawn: not a hidden part (a flame frame that is off), not a faded one, and not the
+  // clipped top of a construction site (any material clipping plane); the site's scaffold is picked instead (Binaya, 2026-12-02)
+  function drawnHit(hits) {
+    for (const h of hits) {
+      let o = h.object, on = true; for (; o; o = o.parent) if (!o.visible) { on = false; break; }
+      if (!on) continue;
+      const m = h.object.material, cp = m && m.clippingPlanes;
+      if (m && m.opacity <= 0.01) continue;
+      if (cp && cp.some(pl => pl.distanceToPoint(h.point) < 0)) continue;
+      return h;
+    }
+    return undefined;
+  }
   function pick(clientX, clientY) {
     const r = canvas.getBoundingClientRect();
     mv.set((clientX - r.left) / r.width * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(mv, camera);
     const ah = ray.intersectObjects([...agV.values()].filter(v => v.sp.visible).map(v => v.sp))[0];
     const ch = ray.intersectObjects([...critV.values()].map(v => v.sp))[0];
-    const bh = ray.intersectObjects([...bldV.values()].map(v => v.model), true)[0];
+    const bh = drawnHit(ray.intersectObjects([...bldV.values()].flatMap(v => v.scaf ? [v.model, v.scaf] : [v.model]), true));
     const onGround = ray.ray.intersectPlane(plane, hit), pt = onGround ? {x: hit.x, z: hit.z} : null;
     let tile = onGround ? {x: Math.floor(hit.x), z: Math.floor(hit.z)} : null;
-    // a tree or rock in front of the ground: its own cell. The sprite stands up in view space, so its box is tested on the screen.
-    const fh = featHit(mv.x, mv.y);
-    if (fh && (!bh || fh.d < bh.distance)) tile = {x: fh.tx, z: fh.tz};
+    // a tree, rock or plant in front of the ground: its own cell. A card (stump, sapling) stands up in view space, so its box is tested on
+    // the screen; a 3D shape is tested on its own triangles, so a click past its crown reaches the ground behind it.
+    const fh = featHit(mv.x, mv.y), sh = solidHit(ray.ray);
+    if (sh && (!bh || sh.t < bh.distance) && (!fh || sh.t < fh.d)) tile = {x: sh.tx, z: sh.tz};
+    else if (fh && (!bh || fh.d < bh.distance)) tile = {x: fh.tx, z: fh.tz};
     // the nearer of a pet and a building wins; a roof in front of the ground hides the cell behind it
     const agent = ah && (!bh || ah.distance <= bh.distance + 0.3) ? ah.object.userData.agent : null;
     return {agent, building: !agent && bh ? bh.object.userData.bld : null, tile, pt, critter: ch ? ch.object.userData.critter : null};
@@ -4544,8 +4674,9 @@ vec4 cropFx() {
           scene.fog.color.setRGB(Math.min(1, f[0]), Math.min(1, f[1]), Math.min(1, f[2]));
         }
       }
-      syncTiles(s, now); syncBuildings(s, now, dt); stepLights(s, now); syncEggs(s, now); syncAgents(s, now, selected); syncCritters(s, now, dt); stepBees(s, now, dt); stepWild(s, now, dt); stepMarks(now); declutter(); stepFloats(dt); stepParts(dt); stepFlies(dt); stepAnims(now); stepLand(dt); stepCursor(dt); stepHome(dt); stepGhost(dt); stepPlaceFade(dt); warm = true;
+      syncTiles(s, now); syncBuildings(s, now, dt); stepLights(s, now); syncEggs(s, now); syncAgents(s, now, selected); syncCritters(s, now, dt); stepBees(s, now, dt); stepWild(s, now, dt); stepMarks(now); declutter(); stepFloats(dt); stepParts(dt); stepSwings(dt); stepFlies(dt); stepAnims(now); stepLand(dt); stepCursor(dt); stepHome(dt); stepGhost(dt); stepPlaceFade(dt); warm = true;
       if (!draw) return;   // test mode steps many frames and draws only the last
+      if (ctxLost) return;
       renderer.autoClear = false;
       renderer.clear();
       camera.layers.set(0); renderer.render(scene, camera);
