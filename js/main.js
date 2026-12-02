@@ -4,7 +4,7 @@
 import {SHEETS, CROPS, ORCHARD, FISH, PETS, ICON, produceArt, EGG_COL, BUILDINGS, BUILD_ORDER, UPGRADES, FOOD_PRICE, WET_FOR,
   MAX_GAP, ITEMS, SKILLS, SKILL_ORDER, PERKS, RECIPES, WORKS, WORK_LABELS, SUB_LABELS, FARMER,LANDS, NEEDS, QUARRY, SAPLING_COST, BUSH_PLANT, TOOLS, TOOL_ORDER, TIERS, toolArt, USES, ITEM_DESC, EXPEDITIONS,
   EXPEDITION_ORDER, MAX_CREW, PET_LV, recipesFor, ORES, BUSHES, FEATURES, CRITTERS, CRITTER_ORDER, DECOR_ORDER, BUILD_TABS, buildCat, ITEM_TABS, itemTab, CHARM, HIVE, FLOWER_COST,
-  NET_ART, FLOWER_ART, DAY, nightness, isNight, ROAD, PLOT_YIELD, CHUNK, UNLOCKS, GRADES, MUTATIONS, MUTATION_ORDER, GREENHOUSE, GH_GRID, SOIL, soilTier, MOOD, STATS, STAT_ORDER, TRAITS, REGROW_G, pickN, traitWord, traitText,
+  NET_ART, FLOWER_ART, DAY, nightness, isNight, ROAD, PLOT_YIELD, CHUNK, UNLOCKS, GRADES, MUTATIONS, MUTATION_ORDER, GREENHOUSE, GH_GRID, SOIL, soilTier, MOOD, STATS, STAT_ORDER, TRAITS, REGROW_G, pickN, traitWord, traitText, BOND,
   MASTERY, MASTERY_MARKS, STAR_ART, WS_MADE, WS_MAX, wsSlots, wsSpeed, WAGON, TRADE, TRADE_BY_ID, MAX_LEVEL} from './data.js';
 import {GOALS, LOG_PAGES, logEntry, checkGoals, goalDone, pageDone, nextGoals} from './goals.js';
 import * as S from './sim.js';
@@ -32,7 +32,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.36.0';
+const VERSION = 'v1.37.0';
 const VER_LABEL = t('ui.ver', {v: VERSION});   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -1353,7 +1353,7 @@ function infoFor(id, split = false) {
   }
   if (kind === 'up' && v === 'soil') {
     const sl = S.soilLevel(s), st = soilTier(sl), max = sl >= SOIL.max, step = Math.floor(V.mods(s).soilMul), next = Math.min(SOIL.max, sl + step), nst = soilTier(next), c = S.soilCost(sl);
-    return [id, sl, s.coins >= c, step].join() + `|<div class="itext"><b>${ico(['farmenv8', 8, 4, 0], 24)}${st.name.toUpperCase()} (LV ${sl}/${SOIL.max})</b>Enriches every plot on your farm at once. Each level adds +${Math.round(SOIL.luck * 100)}% grade luck and +${Math.round(SOIL.coin * 100)}% harvest coins.${max ? '' : ` Next: ${nst.name} (LV ${next}).`}</div>
+    return [id, sl, s.coins >= c, step].join() + `|<div class="itext"><b>${ico(['farmenv8', 8, 4, 0], 24)}${st.name.toUpperCase()} (LV ${sl}/${SOIL.max})</b>Upgrades every plot on your farm at once. Each level adds +${Math.round(SOIL.luck * 100)}% grade luck and +${Math.round(SOIL.coin * 100)}% harvest coins.${max ? '' : ` Next: ${nst.name} (LV ${next}).`}</div>
       <div class="cells"><span class="w">${max ? t('ui.max') : costHtml({coins: c}, true)}</span><span class="w">+${Math.round(SOIL.luck * sl * 100)}% LUCK · +${Math.round(SOIL.coin * sl * 100)}% COINS</span></div>`;
   }
   if (kind === 'up') { const u = UPGRADES[v]; return [id, s.upgrades[v], payK(u.cost)].join() + `|<div class="itext"><b>${ico(u.art, 24)}${u.label.toUpperCase()}</b>${u.blurb}</div>
@@ -1383,13 +1383,35 @@ function infoFor(id, split = false) {
       ${jobs}
       ${isec(t('ui.pet.sec.skills'), '', `${treeBtn}<div class="cells"><span class="w">${t('ui.pet.carry', {n: S.carryCap(a)})}</span></div>`)}`;
     const [pl, pxp, pneed] = S.petLevelInfo(a);
+    const [br, bxp, bneed] = S.bondInfo(a), favId = S.favSnackOf(a), favIt = ITEMS[favId], favN = s.items[favId] || 0, trN = s.items.treat || 0;
+    const pcd = Math.ceil(a.petCd || 0), tcd = Math.ceil(s._toyCd || 0), zt = Math.ceil(a.zoomT || 0), rt = Math.ceil(a.rushT || 0);
+    const unlockedHats = BOND.hats.filter(h => br >= h.rank);
+    const hatName = t(`ui.pet.hat.${a.hat || 'none'}`);
+    const wantHtml = a.want ? (() => {
+      if (a.want.kind === 'pet') return `<div class="pb tr"><b>${t('ui.pet.wantPet')}</b><button class="tbtn" data-petact="want" data-id="${a.id}">${t('ui.pet.petBtn')}</button></div>`;
+      if (a.want.kind === 'gift') return `<div class="pb tr"><b>${t('ui.pet.wantGift')}</b><button class="tbtn" data-petact="want" data-id="${a.id}">${t('ui.pet.claim')}</button></div>`;
+      const wi = ITEMS[a.want.item], have = (s.items[a.want.item] || 0) > 0;
+      return `<div class="pb tr"><b>${t('ui.pet.wantItem', {name: (wi ? wi.name : a.want.item).toUpperCase()})}</b><button class="tbtn${have ? '' : ' dim'}" data-petact="want" data-id="${a.id}"${have ? '' : ' disabled'}>${t('ui.pet.give')}</button></div>`;
+    })() : '';
+    const careHtml = !away ? isec(t('ui.pet.sec.care'), bneed ? `${t('ui.pet.bond', {n: br})} · ${Math.floor(bxp)}/${bneed}` : `${t('ui.pet.bond', {n: br})} · ${t('ui.pet.bondMax')}`,
+      `<div class="irow"><span>${ico(ICON.heart, 18)}</span>${bar(bneed ? bxp / bneed : 1)}</div>
+      ${wantHtml}
+      <div class="tsrow" style="flex-wrap:wrap;gap:4px">
+        <button class="tbtn${pcd > 0 && !(a.want && a.want.kind === 'pet') ? ' dim' : ''}" data-petact="pet" data-id="${a.id}">${pcd > 0 && !(a.want && a.want.kind === 'pet') ? t('ui.pet.petCd', {n: pcd}) : t('ui.pet.petBtn')}</button>
+        <button class="tbtn${trN > 0 ? '' : ' dim'}" data-petact="treat" data-id="${a.id}"${trN > 0 ? '' : ' disabled'}>${t('ui.pet.treatBtn', {n: trN})}</button>
+        <button class="tbtn${favN > 0 ? '' : ' dim'}" data-petact="snack" data-id="${a.id}"${favN > 0 ? '' : ' disabled'}>${t('ui.pet.snackBtn', {name: (favIt ? favIt.name : favId).toUpperCase(), n: favN})}</button>
+        <button class="tbtn${tcd > 0 ? ' dim' : ''}" data-petact="toy" data-id="${a.id}">${tcd > 0 ? t('ui.pet.toyCd', {n: tcd}) : t('ui.pet.toyBtn')}</button>
+        ${unlockedHats.length > 1 ? `<button class="tbtn" data-petact="hat" data-id="${a.id}">${t('ui.pet.hat', {name: hatName})}</button>` : ''}
+      </div>
+      ${zt > 0 || rt > 0 ? `<div class="cells">${zt > 0 ? `<span class="w">${t('ui.pet.zoomies', {n: zt})}</span>` : ''}${rt > 0 ? `<span class="w">${t('ui.pet.rush', {n: rt})}</span>` : ''}</div>` : ''}`) : '';
     const moodOn = S.isUnlocked(s, 'sys:mood'), funOn = S.isUnlocked(s, 'sys:fun'), trOn = S.isUnlocked(s, 'sys:traits');
     const mv = moodOn ? (a._mv ?? S.moodValue(s, a)) : null, tier = mv == null ? '' : S.moodTier(mv), shown = (a.traits || []).filter(t => TRAITS[t] && !TRAITS[t].later);
     const bonus = moodOn ? S.petBonuses(s, a) : [];
     const pk = RUI.pet(s, a), nestB = a.nest != null ? s.buildings.find(b => b.id === a.nest && b.kind === 'nest') : null;
-    return [pk.key, id, a.name, relAsk === a.id, away, statusOf(a), moodOn ? 'm' : a.energy, a.tree.length, a.baby, worksKey(a), pts, S.carryCap(a), pl, Math.floor(pxp), tier, funOn, trOn, shown.join('+'), S.arcadeXpBonus(s), split && tasksPop, split && nestB ? nestSec(nestB).key : ''].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}<button class="rnb" data-rename="${a.id}" aria-label="${t('ui.pet.rename')}"><span>${a.name.toUpperCase()}</span>${ico(UI.pencil, 16, false, '')}</button></b>
+    return [pk.key, id, a.name, relAsk === a.id, away, statusOf(a), moodOn ? 'm' : a.energy, a.tree.length, a.baby, worksKey(a), pts, S.carryCap(a), pl, Math.floor(pxp), tier, funOn, trOn, shown.join('+'), S.arcadeXpBonus(s), split && tasksPop, split && nestB ? nestSec(nestB).key : '', br, Math.floor(bxp), pcd, tcd, zt, rt, trN, favN, a.hat || '', a.want ? a.want.kind + ':' + (a.want.item || '') : ''].join() + `|<div class="itext"><b>${ico(petArt(a), 24)}<button class="rnb" data-rename="${a.id}" aria-label="${t('ui.pet.rename')}"><span>${a.name.toUpperCase()}</span>${ico(UI.pencil, 16, false, '')}</button></b>
       <div class="psub"><span>${a.baby ? t('ui.pet.baby', {name: d.name.toUpperCase()}) : d.name.toUpperCase()}</span><span>${statusOf(a).toUpperCase()}</span></div></div>
       ${jobs}
+      ${careHtml}
       <div class="isec"><div class="hd sh"><span>${t('ui.pet.sec.cond')}</span></div>
       ${moodOn ? petStatsHtml(a, funOn) : `<div class="irow"><span>${ico(ICON.heart, 18)}</span>${bar(Math.max(0, a.energy) / S.cyclesOf(a, s))}</div>`}
       ${bonus.map(b => `<div class="pb"><span>${b.text}</span><i>${b.src}</i></div>`).join('')}
@@ -2071,6 +2093,21 @@ function panelClick(e) {
   else if (d.soil) { if (S.buySoil(s)) { const sl = S.soilLevel(s); toast(`${soilTier(sl).name} · ${t('ui.toast.soilLevel', {n: sl})}`); A.ui('buy'); } else { toast(t('ui.toast.noCoinsShort')); A.ui('deny'); } }
   else if (d.do) { pickSlot(d.do, true); }
   else if (d.tree) { if (a) TUI.open(a.id); }
+  else if (d.petact && a) {
+    let ok = false;
+    if (d.petact === 'pet') ok = S.petAgent(s, a);
+    else if (d.petact === 'treat') ok = S.feedPet(s, a, 'treat');
+    else if (d.petact === 'snack') ok = S.feedPet(s, a, S.favSnackOf(a));
+    else if (d.petact === 'want') ok = S.claimPetWant(s, a);
+    else if (d.petact === 'toy') ok = S.tossToy(s, a.x, a.z);
+    else if (d.petact === 'hat') {
+      const unlocked = BOND.hats.filter(h => S.bondRank(a) >= h.rank);
+      const idx = unlocked.findIndex(h => h.id === (a.hat || 'none'));
+      ok = S.setPetHat(s, a, unlocked[(idx + 1) % unlocked.length].id);
+    }
+    A.ui(ok ? 'buy' : 'deny');
+    if (ok) { infoKey = ''; renderInfo(); save(); }
+  }
   else if (d.rename) { const pa = s.agents.find(q => q.id === +d.rename); if (pa && pa.kind !== 'farmer') { A.ui('click'); renameStart(b, pa); } }
   else if (d.tog) { if (a && S.toggleWork(s, a.id, d.tog)) toast(t(a.works.find(e => e.w === d.tog).on ? 'ui.toast.workOn' : 'ui.toast.workOff', {name: a.name, work: WORK_LABELS[d.tog].toLowerCase()})); A.ui('click'); }
   else if (d.stog) { if (a) S.toggleSub(s, a.id, d.w, d.stog); A.ui('click'); }
@@ -2760,13 +2797,20 @@ function endPointer(e) {
     if (tap && e.button === 0 && drag.mode === 'pan') { const pk = view.pick(e.clientX, e.clientY), tb = pk.tile && S.tileAt(s, pk.tile.x, pk.tile.z); pickMove(drag.building || (tb && tb.b)); }
   } else if (tap && drag.agent) {
     const a = s.agents.find(a => a.id === drag.agent);
-    if (a) { selected = a.id; selB = null; selP = null; A.ui('select'); infoKey = ''; renderInfo(); }
+    if (a) {
+      if (a.kind !== 'farmer' && a.mode !== 'away') {
+        if (a.want && (a.want.kind === 'pet' || a.want.kind === 'gift')) S.claimPetWant(s, a);
+        else S.petAgent(s, a);
+      }
+      selected = a.id; selB = null; selP = null; A.ui('select'); infoKey = ''; renderInfo();
+    }
     else if (drag.touch && look()) tapTip(e);
   } else if (tap && drag.building && idle() && e.button === 0) {
     if (menuOpen) openMenu(false);
     // a nest with a pet in it selects that pet: its ring, its panel and its work area show (Binaya, 2026-11-30: "Clicking on a nest that has a pet assigned
     // to it should also highlight the pet, show it's information, and show the pet's work range."); an empty nest shows the nest panel as before
     const bd = s.buildings.find(b => b.id === drag.building), owner = bd && bd.kind === 'nest' && s.agents.find(a => a.nest === bd.id);
+    if (bd && bd.kind === 'playmat' && !bd.build) S.tossToy(s, bd.x + bd.fw / 2, bd.z + bd.fd / 2);
     if (owner) { selected = owner.id; selB = null; selP = null; } else { selB = drag.building; selected = null; }
     A.ui('select'); infoKey = ''; renderInfo();
   } else if (tap && idle() && e.button === 0 && !drag.agent && plotTap(e)) {

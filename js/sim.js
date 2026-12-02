@@ -3,7 +3,7 @@
 // Buildings stand on cells and build themselves over time; workers walk the grid around them.
 // Saves are versioned (SAVE_VERSION): old saves walk up through MIGRATIONS, then normalize() repairs anything odd.
 import {CHUNK, PET_ZONE, HOE_COST, HOE_GROW, HOE_OFF, BUILDINGS, CROPS, ORCHARD, FISH, ITEMS, RECIPES, SKILLS, SKILL_ORDER, PERKS, MAX_LEVEL, xpToNext, PET_XP, WET_FOR,
-  TREES, PETS, PET_AFFINITY, WORKS, WORK_SUBS, FARMER_WORKS, EGG_GROWTH, HATCH_TIME, BABY_TRIPS, BABY_SPEED, REST_TIME, TRAIN, FARMER, START, PET_NAMES,
+  TREES, TREE_MAX_PTS, PET_FAV_SNACK, BOND, PETS, PET_AFFINITY, WORKS, WORK_SUBS, FARMER_WORKS, EGG_GROWTH, HATCH_TIME, BABY_TRIPS, BABY_SPEED, REST_TIME, TRAIN, FARMER, START, PET_NAMES,
   FOOD_PRICE, UPGRADES, FISHING, SELL_RATE, LANDS, SCATTER, NEEDS, QUARRY, BUSH_PLANT, SAPLING_COST, FEATURES, TREE_STAGE, TREE_YIELD, BUSHES, ORES,
   ROCK_STONE, TOOL_ORDER, TIERS, STATIONS, recipesFor, USES, ORDERS, EXPEDITIONS, MAX_CREW, PET_LV, HIT_TIME, CHARM, HIVE,
   CRITTERS, CRITTER_ORDER, CATCH, FLOWER_COST, ROAD, isNight, PLOT_YIELD, UNLOCKS, LEGACY, unlockReq, skillUnlocks, BUILDING_XP, buildingXP, PETCARE_XP, petcareMealXP, lvEq, totalEq, gatherXpMul,
@@ -18,7 +18,7 @@ import {t} from './text.js';
 import {FONT} from './font.js';
 import {mods as badgeMods, newBattleSave, normalizeBattleSave, validMoves} from './voyage.js';   // voyage.js also imports sim.js: only functions, used after both have loaded
 
-export const SAVE_VERSION = 42;
+export const SAVE_VERSION = 43;
 export {unlockReq, skillUnlocks};
 // The tutorial steps (s.tut, saved): hoe the first plot (0), pick and plant the first seed (1), mark a wild thing to clear (3), buy the first new land (4), done (5). 2 is unused (the old hoe step).
 export const TUT = {HOE: 0, SEED: 1, CLEAR: 3, LAND: 4, DONE: 5};
@@ -901,7 +901,13 @@ export function makeAgent(s, kind, opts = {}) {   // exported for the name test
   };
   if (!pet) a.works = makeFarmerWorks();
   if (pet) { a.moves = PET_BATTLE[kind] ? movesAt(kind, 1) : []; a.hold = null; a.sore = 0; }   // battle (v21)
-  if (pet) { a.works = makeWorks(kind, opts.work || 'farming'); a.st = {belly: MOOD.start, comfort: MOOD.start, fun: MOOD.start, social: MOOD.start}; a.traits = [rollTrait(s, [])]; }
+  if (pet) {
+    a.works = makeWorks(kind, opts.work || 'farming');
+    a.st = {belly: MOOD.start, comfort: MOOD.start, fun: MOOD.start, social: MOOD.start};
+    a.traits = [rollTrait(s, [])];
+    a.bond = 0; a.hat = 'none'; a.petCd = 0; a.zoomT = 0; a.rushT = 0; a.hopT = 0;
+    a.want = null; a.wantCd = BOND.wantMin + Math.floor(rand(s) * (BOND.wantMax - BOND.wantMin));
+  }
   return a;
 }
 // ---------- pet stats, mood and traits (v1.7) ----------
@@ -1003,7 +1009,7 @@ export const combatLevel = a => a.kind === 'farmer' ? 1 : combatLevelInfo(a)[0];
 const petPerk = (a, i) => petLevel(a) >= PET_LV.perks[i][0];
 function petXP(s, a, n) {
   if (a.kind === 'farmer') return;
-  const before = petLevel(a); a.xp = (a.xp || 0) + n * (1 + (a._mt ? MOOD.tiers[a._mt].xp : 0) + arcadeXpBonus(s));
+  const before = petLevel(a); a.xp = (a.xp || 0) + n * (1 + (a._mt ? MOOD.tiers[a._mt].xp : 0) + arcadeXpBonus(s) + (bondRank(a) >= 4 ? BOND.rank4Xp : 0));
   if (petLevel(a) > before) { ev(s, {type: 'float', x: a.x, z: a.z, text: t('sim.float.level', {n: petLevel(a)}), color: '#9be564'}); addXP(s, 'petcare', PETCARE_XP.level, null); }
   if (petLevel(a) >= 10 && a.traits && a.traits.length < 2) a.traits.push(rollTrait(s, a.traits));   // a second trait at pet level 10
 }
@@ -1014,14 +1020,15 @@ export function combatXP(s, a, n) {
   return combatLevel(a);
 }
 export function speedOf(a) {
-  if (a.kind === 'farmer') return FARMER.speed * (1 + fxOf(a).speed);
+  if (a.kind === 'farmer') return FARMER.speed * Math.max(0.5, 1 + fxOf(a).speed);
   const p = PETS[a.kind], L = petLevel(a);
-  return p.speed * (1 + fxOf(a).speed) * (a.baby ? BABY_SPEED : 1) * (a._doing === p.fav ? PET_AFFINITY : 1) *
-    (1 + PET_LV.speed * (L - 1)) * (petPerk(a, 3) ? 1.1 : 1) * (1 + (a._mt ? MOOD.tiers[a._mt].speed : 0));
+  return p.speed * Math.max(0.5, 1 + fxOf(a).speed) * (a.baby ? BABY_SPEED : 1) * (a._doing === p.fav ? PET_AFFINITY : 1) *
+    (1 + PET_LV.speed * (L - 1)) * (petPerk(a, 3) ? 1.1 : 1) * (1 + (a._mt ? MOOD.tiers[a._mt].speed : 0)) *
+    ((a.zoomT || 0) > 0 ? 1 + BOND.zoomiesSpeed : 1) * (1 + (a._cheer || 0));
 }
 export function capOf(a) {
   if (a.kind === 'farmer') return null;
-  const p = PETS[a.kind]; return p.cap + fxOf(a).carry + (petPerk(a, 0) ? 1 : 0);
+  const p = PETS[a.kind]; return Math.max(1, p.cap + fxOf(a).carry + (petPerk(a, 0) ? 1 : 0));
 }
 // trips before a pet must rest: its kind, its Tireless perk, and the farm's charm (decor)
 export const cyclesOf = (a, s) => {
@@ -1041,27 +1048,35 @@ export const charmOf = s => s.buildings.reduce((n, b) => n + (built(b) && BUILDI
 export const charmBonus = s => Math.min(CHARM.max, Math.floor(charmOf(s) / CHARM.per));
 // ---------- skill trees (data.js TREES) ----------
 // The summed effects of the learned nodes of one agent, worked out again only when its learned list changes (a._fx is a cache, never saved).
-const NOFX = {carry: 0, speed: 0, trips: 0, water: 0, xp: 0, fast: {}, all: 0, yield: {}};
+const NOFX = {carry: 0, speed: 0, trips: 0, water: 0, xp: 0, fast: {}, all: 0, yield: {}, key: null, luckypaw: 0, forager: 0, cheer: 0};
 export function fxOf(a) {
   const tr = TREES[a.kind]; if (!tr || !a.tree) return NOFX;
   if (a._fx && a._fxN === a.tree.length) return a._fx;
-  const o = {carry: 0, speed: 0, trips: 0, water: 0, xp: 0, fast: {}, all: 0, yield: {}};
+  const o = {carry: 0, speed: 0, trips: 0, water: 0, xp: 0, fast: {}, all: 0, yield: {}, key: null, luckypaw: 0, forager: 0, cheer: 0};
   for (const id of a.tree) {
     const n = tr.by[id]; if (!n) continue; const f = n.fx;
-    for (const k of ['carry', 'speed', 'trips', 'water', 'xp']) if (f[k]) o[k] += f[k];
+    for (const k of ['carry', 'speed', 'trips', 'water', 'xp', 'luckypaw', 'forager', 'cheer']) if (f[k]) o[k] += f[k];
+    if (f.key) o.key = f.key;
     if (f.fast) { if (f.work) o.fast[f.work] = (o.fast[f.work] || 0) + f.fast; else o.all += f.fast; }
     if (f.yield) o.yield[f.work] = (o.yield[f.work] || 0) + f.yield;
   }
-  for (const k of ['speed', 'xp', 'all']) o[k] = Math.round(o[k] * 100) / 100;
+  for (const k of ['speed', 'xp', 'all', 'luckypaw', 'forager', 'cheer']) o[k] = Math.round(o[k] * 100) / 100;
   a._fx = o; a._fxN = a.tree.length; return o;
 }
-const workFast = a => { const f = fxOf(a); return f.all + (a._doing && f.fast[a._doing] || 0); };   // the current work's speed bonus (a fraction)
+const workFast = a => { const f = fxOf(a); return f.all + (a._doing && f.fast[a._doing] || 0) + ((a.rushT || 0) > 0 ? BOND.treatFast : 0) + (a.kind !== 'farmer' && bondRank(a) >= 2 ? BOND.rank2Fast : 0); };   // the current work's speed bonus (a fraction)
 const yieldOf = (a, work) => fxOf(a).yield[work] || 0;
-// points: a pet earns 1 per pet level above 1, the farmer 1 per Farming level above 1; each learned node (not the start) costs 1
-export const treeEarned = (s, a) => a.kind === 'farmer' ? levelOf(s, 'farming') - 1 : petLevel(a) - 1;
+// points: pets earn 1 per 2 pet levels (up to TREE_MAX_PTS = 10 at Lv 20), farmer 1 per Farming level above 1 (up to 10); each learned node costs 1
+export const treeEarned = (s, a) => a.kind === 'farmer' ? Math.min(TREE_MAX_PTS, Math.max(0, levelOf(s, 'farming') - 1)) : Math.min(TREE_MAX_PTS, Math.floor(petLevel(a) / 2));
 export const treePoints = (s, a) => Math.max(0, treeEarned(s, a) - (a.tree.length - 1));
-// a node can be learned when it is not learned yet and touches a learned one
-export const treeReach = (a, id) => { const n = TREES[a.kind] && TREES[a.kind].by[id]; return !!n && !a.tree.includes(id) && n.links.some(l => a.tree.includes(l)); };
+// exclusive groups (Keystones): learning one locks every other node in the same group until reset
+export function treeLockedBy(a, id) {
+  const tr = TREES[a.kind], n = tr && tr.by[id];
+  if (!n || !n.excl || a.tree.includes(id)) return null;
+  for (const lid of a.tree) { const o = tr.by[lid]; if (o && o.id !== id && o.excl === n.excl) return o; }
+  return null;
+}
+// a node can be learned when it is not learned yet, not locked by an exclusive node, and touches a learned one
+export const treeReach = (a, id) => { const n = TREES[a.kind] && TREES[a.kind].by[id]; return !!n && !a.tree.includes(id) && !treeLockedBy(a, id) && n.links.some(l => a.tree.includes(l)); };
 export function learnNode(s, a, id) {
   if (!a || !TREES[a.kind] || !treeReach(a, id) || treePoints(s, a) < 1) return false;
   a.tree.push(id); a._fx = null;
@@ -1074,8 +1089,103 @@ export function resetTree(s, a) {
   a.tree = ['start']; a._fx = null; return true;
 }
 export const waterCap = (s, a) => (a.kind === 'farmer' ? FARMER.water : PETS[a.kind].water) + fxOf(a).water + 2 * s.tools.can;
-export const carryCap = a => a.kind === 'farmer' ? FARMER.carry + fxOf(a).carry : capOf(a);
+export const carryCap = a => a.kind === 'farmer' ? Math.max(1, FARMER.carry + fxOf(a).carry) : capOf(a);
 export const upkeepOf = a => Math.max(1, 1 + Math.floor((a.tree.length - 1) / 5) - (petPerk(a, 1) ? 1 : 0));   // a big tree costs food like training did (14 nodes: 3 a rest, 2 with Light eater)
+
+// ---------- pet bond, direct petting, hand-feeding, wants, cosmetics & fetch toy ----------
+export function bondRank(a) {
+  if (!a || a.kind === 'farmer') return 0;
+  const b = a.bond || 0;
+  let r = 0; for (let i = 1; i < BOND.ranks.length; i++) if (b >= BOND.ranks[i]) r = i;
+  return r;
+}
+export function bondInfo(a) {
+  const r = bondRank(a), b = a.bond || 0;
+  if (r >= BOND.ranks.length - 1) return [r, 0, 0];
+  return [r, b - BOND.ranks[r], BOND.ranks[r + 1] - BOND.ranks[r]];
+}
+export function addBond(s, a, n) {
+  if (!a || a.kind === 'farmer' || n <= 0) return;
+  const before = bondRank(a);
+  a.bond = (a.bond || 0) + n;
+  const after = bondRank(a);
+  if (after > before) {
+    ev(s, {type: 'float', x: a.x, z: a.z - 0.3, text: t('sim.float.bond', {n: after}), color: '#ff99cc'});
+    addXP(s, 'petcare', PETCARE_XP.level, null);
+  }
+}
+export const favSnackOf = a => (a && PET_FAV_SNACK[a.kind]) || 'turnip';
+export function setPetHat(s, a, hatId) {
+  if (!a || a.kind === 'farmer') return false;
+  const h = BOND.hats.find(x => x.id === hatId);
+  if (!h || bondRank(a) < h.rank) return false;
+  a.hat = h.id; return true;
+}
+export function petAgent(s, a) {
+  if (!a || a.kind === 'farmer' || a.mode === 'away') return false;
+  const wantPet = a.want && a.want.kind === 'pet';
+  if ((a.petCd || 0) > 0 && !wantPet) return false;
+  a.petCd = BOND.petCd; a.zoomT = BOND.zoomiesDur; a.hopT = 0.55;
+  if (a.st) { a.st.fun = clamp100(a.st.fun + BOND.petFun); a.st.social = clamp100(a.st.social + 6); }
+  let bGain = BOND.petBond;
+  if (wantPet) { a.want = null; bGain += 25; addXP(s, 'petcare', 10, null); }
+  addBond(s, a, bGain); addXP(s, 'petcare', 3, null);
+  ev(s, {type: 'pet', id: a.id, x: a.x, z: a.z});
+  ev(s, {type: 'float', x: a.x, z: a.z, text: t(wantPet ? 'sim.float.loved' : 'sim.float.zoomies'), color: '#ff99cc'});
+  return true;
+}
+export function feedPet(s, a, itemId) {
+  if (!a || a.kind === 'farmer' || a.mode === 'away' || !itemId || (s.items[itemId] || 0) < 1) return false;
+  takeItem(s, itemId);
+  const isTreat = itemId === 'treat', wantMatch = a.want && a.want.kind === 'item' && a.want.item === itemId;
+  if (a.st) {
+    a.st.belly = clamp100(a.st.belly + (isTreat ? BOND.treatBelly : BOND.snackBelly));
+    a.st.fun = clamp100(a.st.fun + (isTreat ? BOND.treatFun : BOND.snackFun) + (wantMatch ? 10 : 0));
+  }
+  if (isTreat) a.energy = Math.min(cyclesOf(a, s), a.energy + 1);
+  a.rushT = Math.max(a.rushT || 0, isTreat ? BOND.treatDur : BOND.snackDur);
+  a.hopT = 0.55;
+  let bGain = isTreat ? BOND.treatBond : BOND.snackBond;
+  if (wantMatch) { a.want = null; bGain += 20; addXP(s, 'petcare', 10, null); }
+  addBond(s, a, bGain); addXP(s, 'petcare', isTreat ? 6 : 5, null);
+  ev(s, {type: 'pet', id: a.id, x: a.x, z: a.z});
+  ev(s, {type: 'float', x: a.x, z: a.z, text: t(wantMatch ? 'sim.float.loved' : (isTreat ? 'sim.float.treat' : 'sim.float.yum')), color: '#ffd166'});
+  return true;
+}
+export function claimPetWant(s, a) {
+  if (!a || a.kind === 'farmer' || !a.want) return false;
+  if (a.want.kind === 'pet') return petAgent(s, a);
+  if (a.want.kind === 'item') return feedPet(s, a, a.want.item);
+  if (a.want.kind === 'gift') {
+    const coins = 8 + petLevel(a) * 3;
+    a.want = null; a.hopT = 0.55;
+    if (rand(s) < 0.25) { putItem(s, 'treat'); ev(s, {type: 'float', x: a.x, z: a.z, text: t('sim.float.item_one', {item: ITEMS.treat.name}), color: '#ffd166'}); }
+    else { s.coins += coins; s.stats.earned += coins; ev(s, {type: 'float', x: a.x, z: a.z, text: t('sim.float.forage', {n: coins}), color: '#ffd166'}); }
+    addBond(s, a, 15); addXP(s, 'petcare', 6, null);
+    ev(s, {type: 'pet', id: a.id, x: a.x, z: a.z});
+    return true;
+  }
+  return false;
+}
+export function tossToy(s, x, z) {
+  if ((s._toyCd || 0) > 0) return false;
+  let tx = x, tz = z;
+  for (let i = 0; i < 8; i++) {
+    const ang = rand(s) * 6.28, d = 1.2 + rand(s) * 1.8, cx = x + Math.cos(ang) * d, cz = z + Math.sin(ang) * d;
+    const tl = tileAt(s, Math.floor(cx), Math.floor(cz));
+    if (tl && !blocked(tl)) { tx = cx; tz = cz; break; }
+  }
+  s.toy = {x, z, tx, tz, y: 0.75, vy: 2.0, t: 0, dur: 6, hit: []};
+  s._toyCd = BOND.toyCd;
+  let chasers = 0;
+  for (const a of s.agents) {
+    if (a.kind === 'farmer' || a.mode === 'away' || a.mode === 'rest' || a.mode === 'hungry') continue;
+    if (Math.hypot(a.x - tx, a.z - tz) > BOND.toyReach) continue;
+    if (a.mode === 'idle' && chasers < 3) { a.steps = []; go(a, tx, tz); chasers++; }
+  }
+  ev(s, {type: 'toy', x: tx, z: tz});
+  return true;
+}
 export function eggLocked(s, kind) {
   if (!isUnlocked(s, 'egg:' + kind)) return true;
   const bd = PETS[kind].badge;   // the Sky and Fire eggs are sold once the badge is owned
@@ -2031,6 +2141,13 @@ function pickPlot(s, t, a) {
   if (tr) logItem(s, 'treat', tr);
   const al = almanacOf(s, c.id); al.n += n; al.q = Math.max(al.q, cr.q | 0); s.stats.bestGrade = Math.max(s.stats.bestGrade || 0, cr.q | 0);
   if (c.trait === 'pet' && pet && a.st) { a.st.belly = Math.min(100, a.st.belly + PET_BITE); ev(s, {type: 'float', x: a.x, z: a.z - 0.4, text: yumText(), color: '#ffd166'}); }   // Pet snack: the picker eats a bite
+  // Lucky Paw keystone: chance on harvest to water a nearby dry plot for free or add a bonus crop
+  if (a && fxOf(a).luckypaw > 0 && rand(s) < fxOf(a).luckypaw) {
+    const dry = plots(s).find(p => p !== t && p.crop && p.crop.g < 1 && p.crop.wet <= 0 && !cropById[p.crop.id].orchard && Math.hypot(p.x - t.x, p.z - t.z) <= 5);
+    if (dry) { dry.crop.wet = wetFor(dry.crop, s); ev(s, {type: 'tile', x: dry.x, z: dry.z, what: 'water'}); }
+    else { storeItems(s, [c.id], null, true); s.coins += c.sell; s.stats.earned += c.sell; }
+    ev(s, {type: 'float', x: t.x + 1, z: t.z + 0.6, text: t('sim.float.lucky'), color: '#9ef0b0'});
+  }
   addXP(s, 'farming', Math.round(v.xp * part * streakMul(s, c)), a); masteryCheck(s, false, c.id);
   ev(s, {type: 'tile', x: t.x, z: t.z, what: 'pick'}); ev(s, {type: 'float', x: t.x + 1, z: t.z + 1, text: '+' + coins, color: '#ffd166'});
 }
@@ -2483,8 +2600,16 @@ function finishTrip(s, a) {
     const v = ITEMS[a._last].value; storeItems(s, [a._last], a, true); s.coins += v; s.stats.earned += v;
     ev(s, {type: 'float', x: a.x, z: a.z, text: t('sim.float.item_one', {item: ITEMS[a._last].name}), color: '#ffd166'});
   }
+  // Treasure Paw keystone: chance on any finished work trip to dig up bonus coins or a treat
+  const fx = fxOf(a);
+  if (fx.forager > 0 && rand(s) < fx.forager) {
+    if (rand(s) < 0.25) { putItem(s, 'treat'); ev(s, {type: 'float', x: a.x, z: a.z - 0.3, text: t('sim.float.item_one', {item: ITEMS.treat.name}), color: '#ffd166'}); }
+    else { const bonus = 3 + Math.floor(rand(s) * 6); s.coins += bonus; s.stats.earned += bonus; ev(s, {type: 'float', x: a.x, z: a.z - 0.3, text: t('sim.float.forage', {n: bonus}), color: '#ffd166'}); }
+  }
   if (a._mt === 'glum') a.energy = Math.min(a.energy, cyclesOf(a, s));   // Glum: the meal comes 1 trip sooner
-  a.energy--;
+  // Sprinter keystone: short trips (<= 4.5 tiles from start) cost 0 energy
+  const shortTrip = fx.key === 'sprinter' && a._sx != null && Math.hypot(a.x - a._sx, a.z - a._sz) <= 4.5;
+  if (!shortTrip) a.energy--;
   if (a.energy <= 0) { a.mode = 'tohome'; const h = homeOf(s, a); if (h) go(a, ...restSpot(s, a, h)); }
 }
 // Where a tired pet waits by its home: on the side nearest to it, at a spot along that side clear of pets already
@@ -2737,7 +2862,7 @@ function stepAgent(s, a, dt) {
       if (a.job) { finishTrip(s, a); continue; }
       // nothing to do: look for work again in a moment (not every tick, so an idle farm stays cheap)
       if (a.mode === 'idle' && a.lookT > 0) { a.lookT -= budget; a.anim = 'stand'; idleWander(s, a, dt); return; }
-      if (startJob(s, a)) { a.mode = 'work'; a.lookT = 0; continue; }
+      if (startJob(s, a)) { a.mode = 'work'; a.lookT = 0; a._sx = a.x; a._sz = a.z; continue; }
       a.mode = 'idle'; a.anim = 'stand'; a.lookT = 0.25; idleWander(s, a, dt); return;
     }
     if (st.go) {
@@ -2918,9 +3043,65 @@ export function step(s, dt) {
       addXP(s, 'petcare', PETCARE_XP.hatch, null);
     }
   }
-  if (on('agents')) for (const a of s.agents) stepAgent(s, a, dt);
+  if (on('agents')) { stepPetLife(s, dt); for (const a of s.agents) stepAgent(s, a, dt); }
   if (on('stats')) stepStats(s, dt);
   if (on('arcade')) stepArcade(s, dt);
+}
+
+// Direct pet interactions tick: cooldowns, Cheerleader aura, pet wants/gifts, and bouncing fetch toy
+function stepPetLife(s, dt) {
+  if (s._toyCd > 0) s._toyCd = Math.max(0, s._toyCd - dt);
+  const pets = s.agents.filter(a => a.kind !== 'farmer' && a.mode !== 'away');
+  for (const a of pets) {
+    if (a.petCd > 0) a.petCd = Math.max(0, a.petCd - dt);
+    if (a.zoomT > 0) a.zoomT = Math.max(0, a.zoomT - dt);
+    if (a.rushT > 0) a.rushT = Math.max(0, a.rushT - dt);
+    if (a.hopT > 0) a.hopT = Math.max(0, a.hopT - dt);
+    a._cheer = 0;
+  }
+  // Cheerleader keystone aura: boosts nearby pets' walk speed and mood
+  for (const c of pets) {
+    const ch = fxOf(c).cheer;
+    if (!ch || c.mode === 'rest' || c.mode === 'hungry') continue;
+    for (const o of pets) {
+      if (o === c || Math.hypot(o.x - c.x, o.z - c.z) > 5) continue;
+      if (ch > o._cheer) o._cheer = ch;
+      if (o.st) { o.st.fun = clamp100(o.st.fun + 0.35 * dt); o.st.social = clamp100(o.st.social + 0.35 * dt); }
+    }
+  }
+  // Pet wants & small gifts
+  for (const a of pets) {
+    if (a.want) { a.want.t -= dt; if (a.want.t <= 0) a.want = null; continue; }
+    if (a.baby || a.mode === 'rest' || a.mode === 'hungry') continue;
+    a.wantCd = (a.wantCd ?? BOND.wantMin) - dt;
+    if (a.wantCd <= 0) {
+      a.wantCd = BOND.wantMin + rand(s) * (BOND.wantMax - BOND.wantMin);
+      const r = rand(s);
+      if (r < 0.4) a.want = {kind: 'pet', t: BOND.wantDur};
+      else if (r < 0.72) {
+        const fav = favSnackOf(a), item = (s.items[fav] || 0) > 0 ? fav : (s.crops && s.crops[0]) || 'turnip';
+        a.want = {kind: 'item', item, t: BOND.wantDur};
+      } else a.want = {kind: 'gift', t: BOND.wantDur};
+    }
+  }
+  // Bouncing fetch toy
+  if (s.toy) {
+    const ty = s.toy; ty.t += dt;
+    const p = Math.min(1, ty.t / 0.65);
+    ty.x = ty.x + (ty.tx - ty.x) * Math.min(1, dt * 6);
+    ty.z = ty.z + (ty.tz - ty.z) * Math.min(1, dt * 6);
+    ty.vy -= 9.5 * dt; ty.y += ty.vy * dt;
+    if (ty.y < 0) { ty.y = 0; ty.vy = Math.abs(ty.vy) > 0.5 ? -ty.vy * 0.48 : 0; }
+    for (const a of pets) {
+      if (ty.hit.includes(a.id) || Math.hypot(a.x - ty.x, a.z - ty.z) > 1.35) continue;
+      ty.hit.push(a.id); a.hopT = 0.55;
+      if (a.st) a.st.fun = clamp100(a.st.fun + BOND.toyFun);
+      petXP(s, a, BOND.toyXp); addBond(s, a, BOND.toyBond);
+      ev(s, {type: 'pet', id: a.id, x: a.x, z: a.z});
+      ev(s, {type: 'float', x: a.x, z: a.z, text: t('sim.float.fetch'), color: '#9be564'});
+    }
+    if (ty.t >= ty.dur) delete s.toy;
+  }
 }
 
 // ---------- arcade cabinets (arcade.js is the roguelike run engine; this is the coins, the save and the bonuses) ----------
@@ -3009,6 +3190,18 @@ function legacyFarmLevel(s) {
   return L;
 }
 export const MIGRATIONS = {
+  42(s) {
+    // v43 (pet interactions + exclusive keystones + 10-point skill tree cap): add bond/hat fields and reset any tree over the new cap or with multiple keystones
+    for (const a of s.agents || []) {
+      if (a.kind !== 'farmer') { a.bond = a.bond || 0; a.hat = a.hat || 'none'; }
+      const T = TREES[a.kind];
+      if (T && Array.isArray(a.tree)) {
+        const keys = a.tree.filter(id => T.by[id] && T.by[id].excl === 'keystone');
+        if (keys.length > 1 || a.tree.length - 1 > TREE_MAX_PTS) a.tree = ['start'];
+      }
+    }
+    s.v = 43;
+  },
   41(s) {
     // v42 (the Mastery signs are gone): every msign and msign_gold building is removed (they were free, so no refund) and its tiles are freed.
     const gone = new Set(arr(s.buildings).filter(b => b && (b.kind === 'msign' || b.kind === 'msign_gold')).map(b => b.id));
@@ -3616,10 +3809,24 @@ export function normalize(s) {
       a.traits = tr.length ? tr : [TRAIT_POOL[Math.abs(a.id) % TRAIT_POOL.length]];
       a.moves = PET_BATTLE[a.kind] ? (validMoves(a.kind, a.moves) ? a.moves.slice() : movesAt(a.kind, combatLevel(a))) : [];   // battle (v21)
       a.hold = typeof a.hold === 'string' && HELD[a.hold] ? a.hold : null; a.sore = num(a.sore, 0, 0);
-    } else { delete a.st; delete a.traits; delete a.moves; delete a.hold; delete a.sore; }
-    {   // the skill tree: only known ids, each one touching the start through learned nodes (a stranger in the list is dropped)
-      const T = TREES[a.kind], want = new Set(arr(a.tree)), got = ['start'];
-      if (T) for (let grew = true; grew;) { grew = false; for (const id of want) if (!got.includes(id) && T.by[id] && T.by[id].links.some(l => got.includes(l))) { got.push(id); grew = true; } }
+      a.bond = num(a.bond, 0, 0);
+      const validHat = BOND.hats.find(h => h.id === a.hat && bondRank(a) >= h.rank);
+      a.hat = validHat ? validHat.id : 'none';
+      a.petCd = num(a.petCd, 0, 0); a.zoomT = num(a.zoomT, 0, 0); a.rushT = num(a.rushT, 0, 0); a.hopT = 0;
+      a.want = a.want && typeof a.want === 'object' && ['pet', 'item', 'gift'].includes(a.want.kind) ? {kind: a.want.kind, item: a.want.item || null, t: num(a.want.t, BOND.wantDur, 1)} : null;
+      a.wantCd = num(a.wantCd, BOND.wantMin, 0);
+    } else { delete a.st; delete a.traits; delete a.moves; delete a.hold; delete a.sore; delete a.bond; delete a.hat; delete a.petCd; delete a.zoomT; delete a.rushT; delete a.want; delete a.wantCd; delete a.hopT; }
+    {   // the skill tree: only known ids, each one touching the start through learned nodes, and at most one node per exclusive group
+      const T = TREES[a.kind], want = new Set(arr(a.tree)), got = ['start'], excl = new Set();
+      if (T) for (let grew = true; grew;) {
+        grew = false;
+        for (const id of want) {
+          const n = T.by[id];
+          if (!got.includes(id) && n && (!n.excl || !excl.has(n.excl)) && n.links.some(l => got.includes(l))) {
+            got.push(id); if (n.excl) excl.add(n.excl); grew = true;
+          }
+        }
+      }
       a.tree = got; delete a._fx;
     }
     a.carry = itemList(a.carry); a.steps = []; a.job = null; a.held = null; a.idleT = 0; a.lookT = 0;

@@ -10,17 +10,21 @@ import {t} from './text.js';
 
 const W = TREE_SIZE, C = W / 2;
 // learned = solid gold (lit), ready to learn = a pale blue-white ring, out of reach = dim blue (Binaya, 2026-11-30: "learned nodes should have a different color")
-const COL = {sky: '#0b0d24', star: ['#3a3f78', '#5a60a0', '#8f95d0'], dim: '#5d64a8', dimFill: '#1a1e46', gold: '#ffd166', goldHi: '#fff3b8', goldLo: '#a8741a', ready: '#bcd2ff', readyFill: '#2a3270', sel: '#ffffff'};
+const COL = {sky: '#0b0d24', star: ['#3a3f78', '#5a60a0', '#8f95d0'], dim: '#5d64a8', dimFill: '#1a1e46', gold: '#ffd166', goldHi: '#fff3b8', goldLo: '#a8741a', ready: '#bcd2ff', readyFill: '#2a3270', locked: '#a84a62', lockedFill: '#3b1c2a', sel: '#ffffff'};
 // every effect line of a node, as text (static keys, so the text scan sees them)
 export function fxLines(fx) {
   const out = [], pct = v => Math.round(v * 100), work = WORK_LABELS[fx.work] ? WORK_LABELS[fx.work].toUpperCase() : '';
-  if (fx.carry) out.push(t('ui.tree.fx.carry', {n: fx.carry}));
-  if (fx.speed) out.push(t('ui.tree.fx.speed', {n: pct(fx.speed)}));
+  if (fx.carry) out.push(fx.carry > 0 ? t('ui.tree.fx.carry', {n: fx.carry}) : t('ui.tree.fx.carryNeg', {n: fx.carry}));
+  if (fx.speed) out.push(fx.speed > 0 ? t('ui.tree.fx.speed', {n: pct(fx.speed)}) : t('ui.tree.fx.speedNeg', {n: pct(fx.speed)}));
   if (fx.trips) out.push(t('ui.tree.fx.trips', {n: fx.trips}));
   if (fx.water) out.push(t('ui.tree.fx.water', {n: fx.water}));
   if (fx.fast) out.push(fx.work ? t('ui.tree.fx.fast', {work, n: pct(fx.fast)}) : t('ui.tree.fx.fastAll', {n: pct(fx.fast)}));
   if (fx.yield) out.push(t('ui.tree.fx.yield', {work, n: fx.yield}));
   if (fx.xp) out.push(t('ui.tree.fx.xp', {n: pct(fx.xp)}));
+  if (fx.key === 'sprinter') out.push(t('ui.tree.fx.sprinter'));
+  if (fx.luckypaw) out.push(t('ui.tree.fx.luckypaw', {n: pct(fx.luckypaw)}));
+  if (fx.forager) out.push(t('ui.tree.fx.forager', {n: pct(fx.forager)}));
+  if (fx.cheer) out.push(t('ui.tree.fx.cheer', {n: pct(fx.cheer)}));
   return out;
 }
 
@@ -45,11 +49,12 @@ export function initTreeUI({$, S, A, ico, art, show, get, onChange, onOpen, onCl
   }
   const at = n => [C + n.x, C + n.y];
 
-  function state(n, a) {   // 'learned' | 'ready' (touches a learned node) | 'far'
+  function state(n, a) {   // 'learned' | 'locked' (blocked by exclusive keystone) | 'ready' (touches a learned node) | 'far'
     if (a.tree.includes(n.id)) return 'learned';
+    if (S.treeLockedBy(a, n.id)) return 'locked';
     return n.links.some(l => a.tree.includes(l)) ? 'ready' : 'far';
   }
-  const litState = (n, lit) => lit.has(n.id) ? 'learned' : n.links.some(l => lit.has(l)) ? 'ready' : 'far';   // the same, for what is drawn
+  const litState = (n, lit, a) => lit.has(n.id) ? 'learned' : (a && S.treeLockedBy(a, n.id)) ? 'locked' : n.links.some(l => lit.has(l)) ? 'ready' : 'far';   // the same, for what is drawn
 
   function draw() {
     const s = get.s(), a = agent(); if (!s || !a) return;
@@ -67,14 +72,16 @@ export function initTreeUI({$, S, A, ico, art, show, get, onChange, onOpen, onCl
       // the hovered or selected node grows by whole art pixels (1, the big ones 2) instead of getting a ring (Binaya, 2026-11-30: "get rid of this
       // outline, make the node grow a bit when hovered"); the selected one stays grown so LEARN's target is clear
       const t2 = n.size === 'start' || n.size === 'key' ? 2 : 1, up = sel === n.id || hovId === n.id;
-      const [x, y] = at(n), r = TREE_NODE_R[n.size] + (up ? t2 : 0), st = litState(n, lit);
+      const [x, y] = at(n), r = TREE_NODE_R[n.size] + (up ? t2 : 0), st = litState(n, lit, a);
       if (n.size === 'start') disc(x, y, r, COL.sky, COL.gold, 2);
       else if (st === 'learned') disc(x, y, r, COL.gold, COL.goldHi, t2);
+      else if (st === 'locked') disc(x, y, r, COL.lockedFill, COL.locked, t2);
       else if (st === 'ready') disc(x, y, r, COL.readyFill, COL.ready, t2);
       else disc(x, y, r, COL.dimFill, COL.dim, t2);
-      if (n.size !== 'start') {   // the mark inside: a dot for a small node, a plus for a notable, a star for the key
-        g.fillStyle = st === 'learned' ? COL.goldLo : st === 'ready' ? COL.ready : COL.dim;
-        if (n.size === 'small') px(x, y, 1, 1);
+      if (n.size !== 'start') {   // the mark inside: a dot for a small node, a plus for a notable, a star for the key (or X when locked)
+        g.fillStyle = st === 'learned' ? COL.goldLo : st === 'locked' ? COL.locked : st === 'ready' ? COL.ready : COL.dim;
+        if (st === 'locked') { for (let q = -3; q <= 3; q++) { px(x + q, y + q, 1, 1); px(x + q, y - q, 1, 1); } }
+        else if (n.size === 'small') px(x, y, 1, 1);
         else if (n.size === 'notable') { px(x - 2, y, 5, 1); px(x, y - 2, 1, 5); px(x - 1, y - 1, 3, 3); }
         else { px(x - 5, y, 11, 1); px(x, y - 5, 1, 11); px(x - 3, y - 3, 7, 7); g.fillStyle = st === 'learned' ? COL.goldHi : st === 'ready' ? COL.ready : COL.dim; px(x - 1, y - 1, 3, 3); }
       }
@@ -122,10 +129,10 @@ export function initTreeUI({$, S, A, ico, art, show, get, onChange, onOpen, onCl
       }
     }
     for (const n of T.nodes) {
-      const [x, y] = at(n), r = TREE_NODE_R[n.size], st = litState(n, lit), h = hovAmt[n.id] || 0;
+      const [x, y] = at(n), r = TREE_NODE_R[n.size], st = litState(n, lit, a), h = hovAmt[n.id] || 0;
       if (st === 'learned') halo(x, y, r * 0.5, r + 12, '255,209,102', 0.75 + 0.2 * h);
       else if (st === 'ready') halo(x, y, r * 0.6, r + 7, '188,210,255', 0.1 + 0.12 * pulse + 0.5 * h);   // ready: a slow pulse, and brighter under the mouse
-      else if (h > 0.01) halo(x, y, r * 0.6, r + 6, '143,149,208', 0.3 * h);
+      else if (h > 0.01) halo(x, y, r * 0.6, r + 6, st === 'locked' ? '168,74,98' : '143,149,208', 0.3 * h);
     }
     for (const m of anims) {   // learn: a light along the link, then a flash, a ring and sparks at the node
       const n = T.by[m.id]; if (!n) continue; const [x, y] = at(n), r = TREE_NODE_R[n.size], u = (now - m.t0) / 1000;   // frame-pacing-ok: effect timing on a UI glow, not motion
@@ -180,13 +187,20 @@ export function initTreeUI({$, S, A, ico, art, show, get, onChange, onOpen, onCl
   });
 
   // the info box: patched in place (the LEARN button is never replaced while the screen is open)
+  function nodeSub(n, a, fx) {
+    const parts = n.name ? fx.slice() : fx.slice(1);
+    const blk = S.treeLockedBy(a, n.id);
+    if (blk) parts.push(t('ui.tree.lockedBy', {name: (blk.name || blk.id).toUpperCase()}));
+    else if (n.excl === 'keystone' && !a.tree.includes(n.id)) parts.push(t('ui.tree.keyNote'));
+    return parts.join(' · ');
+  }
   function info(a) {
     const s = get.s(), T = TREES[a.kind], n = sel && T.by[sel], btn = $('trLearn');
     if (!n) { $('trTitle').textContent = a.name.toUpperCase(); $('trFx').textContent = ''; btn.disabled = true; btn.style.visibility = 'hidden'; return; }
     btn.style.visibility = 'visible';
     const fx = n.size === 'start' ? [] : fxLines(n.fx), st = n.size === 'start' ? 'learned' : state(n, a), pts = S.treePoints(s, a);
     $('trTitle').textContent = (n.name || (fx[0] || t('ui.tree.start'))).toUpperCase();
-    $('trFx').textContent = n.name ? fx.join(' · ') : fx.slice(1).join(' · ');
+    $('trFx').textContent = nodeSub(n, a, fx);
     // no status line here either: LEARN lit or greyed and POINTS already say it (Binaya, 2026-11-30: "Don't put in extra text ... stating the obvious")
     btn.disabled = !(st === 'ready' && pts >= 1);
   }
@@ -226,7 +240,7 @@ export function initTreeUI({$, S, A, ico, art, show, get, onChange, onOpen, onCl
     const a = agent(); if (!n || !a) { tipEl.classList.remove('on'); return; }
     const fx = n.size === 'start' ? [] : fxLines(n.fx), st = n.size === 'start' ? 'learned' : state(n, a);
     tipEl.children[0].textContent = (n.name || fx[0] || t('ui.tree.start')).toUpperCase();
-    tipEl.children[1].textContent = n.name ? fx.join(' · ') : fx.slice(1).join(' · ');
+    tipEl.children[1].textContent = nodeSub(n, a, fx);
     tipEl.children[1].style.display = tipEl.children[1].textContent ? '' : 'none';
     // no status line ("READY TO LEARN", "learn a node next to it"): the node's look and the frame colour already say it, the tip only adds detail
     // (Binaya, 2026-11-30: "Only add in sub-text for more details on the node")

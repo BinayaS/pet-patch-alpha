@@ -82,6 +82,27 @@ for (const rows of NEED_ICONS) for (let y = 0; y < 8; y++) STATUS_ROWS[y] += row
 const CLEAR_ICON = ['..oooo..', '.orrrro.', 'orwrrwro', 'orrwwrro', 'orrwwrro', 'orwrrwro', '.orrrro.', '..oooo..'];
 for (let y = 0; y < 8; y++) STATUS_ROWS[y] += CLEAR_ICON[y];
 Object.assign(STATUS_PAL, {e: '#9be36f', E: '#3fa34d', k: '#8a5a2b', p: '#f06aa0', P: '#ffa3c6', y: '#ffd23f', Y: '#c27a14', f: '#fff2b0'});
+// Pet hats, gift icon & fetch ball (petacc8: 7 cells of 8x8 pixel art)
+const PET_ACC_CELLS = [
+  // 0: ribbon
+  ['........', '.oo..oo.', 'oRroorRo', 'orrRRrro', '.oo..oo.', '........', '........', '........'],
+  // 1: straw hat
+  ['........', '..oooo..', '.osssso.', '.orrrro.', 'osssssso', '.oooooo.', '........', '........'],
+  // 2: cozy scarf
+  ['........', '........', '.oooooo.', 'orwrrwro', '.ooooro.', '....oro.', '....ooo.', '........'],
+  // 3: flower crown
+  ['........', '.oo..oo.', 'opYooeYo', 'oEEopEEo', '.oooooo.', '........', '........', '........'],
+  // 4: golden crown
+  ['........', '.o.oo.o.', 'oyoyyoyo', 'oyyryyyo', 'oyYYYYyo', '.oooooo.', '........', '........'],
+  // 5: gift box
+  ['...oo...', '..oyyo..', '.oooooo.', 'oroyyoro', 'oroyyoro', 'oroyyoro', '.oooooo.', '........'],
+  // 6: fetch ball
+  ['..oooo..', '.orwwro.', 'orrwwrro', 'owwrrwwo', 'owwrrwwo', '.orwwro.', '..oooo..', '........'],
+];
+const PET_ACC_ROWS = Array.from({length: 8}, (_, y) => PET_ACC_CELLS.map(c => c[y]).join(''));
+const PET_ACC_PAL = {'.': 'rgba(0,0,0,0)', o: '#1b2440', r: '#e8456a', R: '#ff8fa8', w: '#fff8ec', s: '#f0cc74', y: '#ffd23f', Y: '#c27a14', p: '#f06aa0', e: '#9be36f', E: '#3fa34d'};
+const PET_HAT_ART = {ribbon: ['petacc8', 8, 0, 0], straw: ['petacc8', 8, 1, 0], scarf: ['petacc8', 8, 2, 0], flower: ['petacc8', 8, 3, 0], crown: ['petacc8', 8, 4, 0]};
+const PET_GIFT_ART = ['petacc8', 8, 5, 0], PET_BALL_ART = ['petacc8', 8, 6, 0];
 const imgs = {};
 const ASSET_V = new URL(import.meta.url).search;   // the ?v= tag index.html gave this file, so sprites refresh with each release
 const OPTIONAL_SHEETS = ['trade8', 'fauna8'];   // the Mastery & Workshops art (trade8.png) and the wild critters (fauna8.png): the game still starts without them
@@ -319,6 +340,7 @@ function gfxRatio(cap, dpr) {
 
 export function createView(canvas) {
   if (!imgs.status8) imgs.status8 = pixCanvas(STATUS_ROWS, STATUS_PAL);
+  if (!imgs.petacc8) imgs.petacc8 = pixCanvas(PET_ACC_ROWS, PET_ACC_PAL);
   if (!imgs.plus10) imgs.plus10 = pixCanvas(PLUS_ROWS, STATUS_PAL);
   // MSAA smooths the polygon edges of trees, rocks, bushes and models, which crawl as the camera moves. A canvas keeps its sample count for
   // its life, so it is decided once from the Auto guess: Low (software renderers) has none, Medium and High have it. Dev: ?msaa / ?nomsaa force it.
@@ -3207,13 +3229,15 @@ vec4 cropFx() {
         const ring = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.42, 32), new THREE.MeshBasicMaterial({color: 0xffd166, transparent: true, opacity: 0.95, depthWrite: false}));
         ring.rotation.x = -Math.PI / 2; ring.renderOrder = 2;
         const heart = makeSprite(STATUS.heart, undefined, true, UI), cloud = makeSprite(STATUS.cloud, undefined, true, UI);   // mood: Joyful / Glum
-        root.add(sh, carry, drop, zz, hungry, ring, heart, cloud);
+        const hat = makeSprite(PET_HAT_ART.ribbon, undefined, true), want = makeSprite(PET_GIFT_ART, undefined, true, UI);
+        hat.renderOrder = 9; want.renderOrder = 14;
+        root.add(sh, carry, drop, zz, hungry, ring, heart, cloud, hat, want);
         const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]),
           new THREE.LineBasicMaterial({color: 0xf4f0e8, transparent: true, opacity: 0.8}));
         line.frustumCulled = false; const bob = makeSprite(['fish8', 8, 6, 0]);
         root.add(line, bob);
-        for (const o of [carry, drop, zz, hungry, ring, line, bob, heart, cloud]) o.visible = false;   // markers pop in when needed
-        v = {bk: a.baby, gt: 0, sp, sh, carry, drop, zz, hungry, ring, line, bob, heart, cloud}; agV.set(a.id, v); appear(sp); appear(sh);   // a pet hatching pops in
+        for (const o of [carry, drop, zz, hungry, ring, line, bob, heart, cloud, hat, want]) o.visible = false;   // markers pop in when needed
+        v = {bk: a.baby, gt: 0, sp, sh, carry, drop, zz, hungry, ring, line, bob, heart, cloud, hat, want}; agV.set(a.id, v); appear(sp); appear(sh);   // a pet hatching pops in
       }
       // which way the sprite faces on screen: while walking, the way it moves as seen from the camera (at any turn);
       // otherwise the sim's facing (east or west). Nearly straight up or down the screen keeps the last look.
@@ -3246,8 +3270,13 @@ vec4 cropFx() {
       v.lastAnim = a.anim;
       // standing on a fishing pond's jetty: up on its planks (3 px high), climbing on over the first half cell
       const under = buildingAt(s, Math.floor(a.x), Math.floor(a.z)), onPond = under && under.kind === 'fishpond' && !under.build,
-        y0 = onPond ? 0.375 * Math.max(0, Math.min(1, (a.x - under.x) / 0.4)) : 0;
-      v.sp.position.set(a.x, y0, a.z); v.sh.position.set(a.x, 0.01 + y0, a.z);
+        hopY = (a.hopT || 0) > 0 ? Math.sin(Math.min(1, a.hopT / 0.55) * Math.PI) * 0.28 : 0,
+        y0 = (onPond ? 0.375 * Math.max(0, Math.min(1, (a.x - under.x) / 0.4)) : 0) + hopY;
+      v.sp.position.set(a.x, y0, a.z); v.sh.position.set(a.x, 0.01 + (y0 - hopY), a.z);
+      // zoomies sparkle trail
+      if (a.anim === 'walk' && (a.zoomT || 0) > 0 && now - (v.zoomDustT || 0) > 150) {
+        v.zoomDustT = now; burst(a.x, 0.14, a.z, ['#ff99cc', '#ffd166', '#ffffff'], 2, {up: 0.8, spread: 0.3, life: 0.35, grav: 1.2});
+      }
       // fishing: a line from the rod tip out over the pond (east of the jetty), with a bobbing float
       const fishing = (a.anim === 'fish' || a.anim === 'cast') && onPond;
       const lineOn = !!fishing && (a.anim === 'fish' || now - (v.castT || 0) > 220); show(v.line, lineOn); show(v.bob, lineOn);
@@ -3285,9 +3314,38 @@ vec4 cropFx() {
       show(v.hungry, a.mode === 'hungry'); at(v.hungry, headY + 0.1);
       show(v.heart, a._mt === 'joyful'); at(v.heart, headY + 0.08 + Math.sin(now / 500 + a.id) * 0.03, -10);   // only the two extremes get a marker
       show(v.cloud, a._mt === 'glum'); at(v.cloud, headY + 0.08, -10);
+      // equipped pixel hat / accessory anchored to pet head
+      const hatArt = a.hat && PET_HAT_ART[a.hat];
+      show(v.hat, !!hatArt && a.kind !== 'farmer');
+      if (hatArt) {
+        v.hat.userData.k = bf * 0.78; setArt(v.hat, hatArt, hatArt[2], v.flip);
+        const hy = a.hat === 'scarf' ? headY * 0.34 : headY - 3.5 * PX * bf;
+        v.hat.position.set(a.x, y0, a.z).addScaledVector(camUp, hy);
+      }
+      // pet want / gift bubble bobbing above head
+      const wantArt = a.want ? (a.want.kind === 'pet' ? STATUS.heart : a.want.kind === 'gift' ? PET_GIFT_ART : (a.want.item && ITEMS[a.want.item] ? ITEMS[a.want.item].art : PET_GIFT_ART)) : null;
+      show(v.want, !!wantArt);
+      if (wantArt) {
+        swapArt(v.want, wantArt);
+        at(v.want, headY + 0.24 + Math.sin(now / 320 + a.id) * 0.05, 11);
+      }
       show(v.ring, selected === a.id); v.ring.position.set(a.x, 0.015, a.z);
     }
     for (const [id, v] of agV) if (!seen.has(id)) { for (const o of Object.values(v)) if (o && o.isObject3D) vanish(o, () => root.remove(o)); agV.delete(id); }
+    // bouncing fetch ball
+    if (s.toy) {
+      if (!syncAgents._toy) {
+        const sp = makeSprite(PET_BALL_ART, undefined, true), sh = makeShadow(PET_BALL_ART);
+        sp.userData.k = 0.55; setArt(sp, PET_BALL_ART, PET_BALL_ART[2]); sh.scale.multiplyScalar(0.55);
+        sp.renderOrder = 11; root.add(sp, sh); syncAgents._toy = {sp, sh};
+      }
+      const {sp, sh} = syncAgents._toy;
+      show(sp, true); show(sh, true);
+      sp.position.set(s.toy.x, 0.04 + Math.max(0, s.toy.y), s.toy.z);
+      sh.position.set(s.toy.x, 0.012, s.toy.z);
+    } else if (syncAgents._toy) {
+      show(syncAgents._toy.sp, false); show(syncAgents._toy.sh, false);
+    }
   }
   // ---------- declutter of the readable layer (screen space, every frame) ----------
   // Markers of things that stand close together can overlap on screen. In order of importance (HUNGRY and needs water, the crop's
@@ -3775,6 +3833,10 @@ vec4 cropFx() {
       if (!e.ok) addFloat({x: e.x, z: e.z, text: txt('view.float.missed')}, '#c9c2d6', 1.1, 1.4);
     } else if (e.type === 'catch') {
       const v = agV.get(e.id); if (v && v.bobAt) burst(v.bobAt[0], v.bobAt[1] + 0.1, v.bobAt[2], ['#ffffff', '#cfe8ff', '#9fd0ff'], 10, {up: 1.8, spread: 0.7, life: 0.6});
+    } else if (e.type === 'pet') {
+      burst(e.x, 0.45, e.z, ['#ff6b9d', '#ff99cc', '#ffd166', '#ffffff'], 10, {up: 1.8, spread: 0.7, life: 0.55});
+    } else if (e.type === 'toy') {
+      burst(e.x, 0.25, e.z, ['#ff595e', '#ffca3a', '#ffffff'], 8, {up: 1.4, spread: 0.6, life: 0.45});
     }
   }
 

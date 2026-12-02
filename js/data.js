@@ -915,20 +915,84 @@ export const FARMER = {speed: 1.7, water: 4, carry: 1, art: ['farmer8', 8, 0, 0]
 // fx keys: carry (+items), speed (+fraction of walk speed), trips (+trips before rest), water (+can), fast (+fraction of work speed; work = one
 // work, none = every work), yield (+items from a chopped tree or broken rock; work = 'foraging' | 'mining'), xp (+fraction of Farming XP, farmer).
 export const TREE_SIZE = 264, TREE_NODE_R = {start: 13, key: 11, notable: 8, small: 5};
+export const TREE_MAX_PTS = 10;   // hard cap so every pet and the farmer must choose a specialization instead of unlocking every node
+// Bond ranks, petting, hand-feeding, pet wants, fetch toy and unlockable pixel hats
+export const PET_FAV_SNACK = {frog: 'berry', raccoon: 'plum', hedgehog: 'turnip', snail: 'fern', mole: 'herb', beetle: 'mushroom', sparrow: 'sunbell', salamander: 'honey'};
+export const BOND = {
+  ranks: [0, 30, 80, 160, 280, 450],
+  petCd: 12, zoomiesDur: 15, zoomiesSpeed: 0.35, petFun: 12, petBond: 10,
+  treatBelly: 35, treatFun: 15, treatBond: 20, treatDur: 60, treatFast: 0.25,
+  snackBelly: 25, snackFun: 12, snackBond: 18, snackDur: 45, snackFast: 0.20,
+  toyCd: 10, toyFun: 18, toyXp: 2, toyBond: 10, toyReach: 7,
+  wantMin: 45, wantMax: 85, wantDur: 75,
+  rank2Fast: 0.05, rank4Xp: 0.10,
+  hats: [
+    {id: 'none', rank: 0},
+    {id: 'ribbon', rank: 1},
+    {id: 'straw', rank: 2},
+    {id: 'scarf', rank: 3},
+    {id: 'flower', rank: 4},
+    {id: 'crown', rank: 5},
+  ],
+};
 const RING = [{carry: 1}, {speed: 0.25}, {trips: 1}, {carry: 1}, {speed: 0.25}, {fast: 0.25}];   // the shared core ring, clockwise from the top
 const F_RING = [{carry: 1}, {speed: 0.1}, {trips: 1}, {carry: 1}, {speed: 0.1}, {fast: 0.15}];   // the farmer's ring: gentler speeds (it starts quicker than a pet)
 const wk = (work, fast) => ({work, fast}), yd = (work, n) => ({work, yield: n});
-// branch: at = the ring node it grows from (0-5), fx = its nodes outward; the last one is the notable (or the key when key: true), named data.tree.<kind>.b<i>
+// Keystones: mutually exclusive branch endings (excl: 'keystone') that change how a pet works, not just flat numbers.
+const KS = {
+  sprinter: {key: 'sprinter', speed: 0.45, carry: -1},
+  mule:     {key: 'mule', carry: 3, speed: -0.15, trips: 2},
+  luckypaw: {key: 'luckypaw', luckypaw: 0.25},
+  forager:  {key: 'forager', forager: 0.2},
+  cheer:    {key: 'cheer', cheer: 0.2},
+};
+// branch: at = the ring node it grows from (0-5), fx = its nodes outward; the last one is a mutually exclusive Keystone (excl: 'keystone'), named data.tree.<kind>.b<i>
 const SPECS = {
-  farmer:     {ring: F_RING, br: [{at: 0, key: true, fx: [{carry: 1}, {carry: 1}, {carry: 2}]}, {at: 2, fx: [{water: 2}, {water: 2}, {water: 4}]}, {at: 4, fx: [{speed: 0.1}, {xp: 0.1}, {speed: 0.1}, {speed: 0.15}]}]},
-  frog:       {br: [{at: 1, key: true, fx: [{water: 2}, {water: 2}, {water: 2}, {water: 4}]}, {at: 4, fx: [wk('fishing', 0.25), wk('fishing', 0.25), {speed: 0.2}]}]},
-  raccoon:    {br: [{at: 1, key: true, fx: [{carry: 1}, wk('hauling', 0.25), {carry: 1}, {carry: 1}]}, {at: 4, fx: [wk('farming', 0.2), wk('farming', 0.2), {speed: 0.2}]}]},
-  hedgehog:   {br: [{at: 1, fx: [wk('farming', 0.25), wk('farming', 0.25), {carry: 1}]}, {at: 4, key: true, fx: [wk('hauling', 0.2), {carry: 1}, {carry: 1}, {speed: 0.2}]}]},
-  snail:      {br: [{at: 1, key: true, fx: [wk('farming', 0.25), wk('farming', 0.25), {trips: 1}, wk('farming', 0.3)]}, {at: 4, fx: [{carry: 1}, {water: 1}, {trips: 1}]}]},
-  mole:       {br: [{at: 1, fx: [wk('mining', 0.25), wk('mining', 0.25), yd('mining', 1)]}, {at: 4, key: true, fx: [{carry: 1}, wk('mining', 0.2), {trips: 1}, {speed: 0.2}]}]},
-  beetle:     {br: [{at: 1, key: true, fx: [wk('foraging', 0.25), wk('foraging', 0.25), yd('foraging', 1), yd('foraging', 1)]}, {at: 4, fx: [{carry: 1}, {carry: 1}, {trips: 1}]}]},
-  sparrow:    {br: [{at: 1, key: true, fx: [{carry: 1}, wk('hauling', 0.25), {speed: 0.15}, {carry: 1}]}, {at: 4, fx: [{speed: 0.15}, {speed: 0.15}, {trips: 1}]}]},
-  salamander: {br: [{at: 1, fx: [wk('mining', 0.25), wk('mining', 0.25), yd('mining', 1)]}, {at: 4, key: true, fx: [{carry: 1}, {speed: 0.15}, {fast: 0.2}, {fast: 0.2}]}]},
+  farmer:     {ring: F_RING, br: [
+    {at: 0, key: true, fx: [{carry: 1}, {carry: 1}, {key: 'mule', carry: 3, speed: -0.1, trips: 2}]},
+    {at: 2, key: true, fx: [{water: 2}, {water: 2}, {key: 'luckypaw', water: 4, luckypaw: 0.25}]},
+    {at: 4, key: true, fx: [{speed: 0.1}, {xp: 0.1}, {speed: 0.1}, {key: 'sprinter', speed: 0.3, xp: 0.15}]},
+  ]},
+  frog:       {br: [
+    {at: 0, key: true, fx: [{water: 2}, {water: 2}, {water: 2}, KS.luckypaw]},
+    {at: 2, key: true, fx: [wk('fishing', 0.25), wk('fishing', 0.25), {speed: 0.2}, KS.sprinter]},
+    {at: 4, key: true, fx: [{carry: 1}, {trips: 1}, {fast: 0.2}, KS.cheer]},
+  ]},
+  raccoon:    {br: [
+    {at: 0, key: true, fx: [{carry: 1}, wk('hauling', 0.25), {carry: 1}, KS.mule]},
+    {at: 2, key: true, fx: [wk('farming', 0.2), wk('farming', 0.2), {speed: 0.2}, KS.forager]},
+    {at: 4, key: true, fx: [{speed: 0.2}, wk('hauling', 0.25), {trips: 1}, KS.sprinter]},
+  ]},
+  hedgehog:   {br: [
+    {at: 0, key: true, fx: [wk('farming', 0.25), wk('farming', 0.25), {carry: 1}, KS.luckypaw]},
+    {at: 2, key: true, fx: [wk('hauling', 0.2), {carry: 1}, {carry: 1}, KS.mule]},
+    {at: 4, key: true, fx: [{speed: 0.2}, {water: 2}, {trips: 1}, KS.cheer]},
+  ]},
+  snail:      {br: [
+    {at: 0, key: true, fx: [wk('farming', 0.25), wk('farming', 0.25), {trips: 1}, KS.luckypaw]},
+    {at: 2, key: true, fx: [{carry: 1}, {water: 1}, {trips: 1}, KS.mule]},
+    {at: 4, key: true, fx: [wk('farming', 0.25), {carry: 1}, {fast: 0.2}, KS.cheer]},
+  ]},
+  mole:       {br: [
+    {at: 0, key: true, fx: [wk('mining', 0.25), wk('mining', 0.25), yd('mining', 1), KS.forager]},
+    {at: 2, key: true, fx: [{carry: 1}, wk('mining', 0.2), {trips: 1}, KS.mule]},
+    {at: 4, key: true, fx: [{speed: 0.2}, wk('mining', 0.25), {speed: 0.2}, KS.sprinter]},
+  ]},
+  beetle:     {br: [
+    {at: 0, key: true, fx: [wk('foraging', 0.25), wk('foraging', 0.25), yd('foraging', 1), KS.forager]},
+    {at: 2, key: true, fx: [{carry: 1}, {carry: 1}, {trips: 1}, KS.mule]},
+    {at: 4, key: true, fx: [wk('foraging', 0.25), {speed: 0.2}, {trips: 1}, KS.cheer]},
+  ]},
+  sparrow:    {br: [
+    {at: 0, key: true, fx: [{carry: 1}, wk('hauling', 0.25), {speed: 0.15}, KS.sprinter]},
+    {at: 2, key: true, fx: [{speed: 0.15}, {speed: 0.15}, {trips: 1}, KS.forager]},
+    {at: 4, key: true, fx: [{carry: 1}, {trips: 1}, {fast: 0.2}, KS.cheer]},
+  ]},
+  salamander: {br: [
+    {at: 0, key: true, fx: [wk('mining', 0.25), wk('mining', 0.25), yd('mining', 1), KS.forager]},
+    {at: 2, key: true, fx: [{carry: 1}, {speed: 0.15}, {fast: 0.2}, KS.sprinter]},
+    {at: 4, key: true, fx: [{carry: 1}, wk('mining', 0.25), {trips: 1}, KS.mule]},
+  ]},
 };
 function makeTree(kind, spec) {
   // clean pixel lines (Binaya, 2026-11-30: "These circles, lines, and the pixel art in general is not clean"): every link runs straight up/down
@@ -938,7 +1002,7 @@ function makeTree(kind, spec) {
   const ringAt = i => { const [dx, dy] = DIRS[i]; return dx ? [16 * dx, 16 * dy] : [0, 32 * dy]; };
   const stepOf = i => { const [dx, dy] = DIRS[i]; return dx ? [10 * dx, 10 * dy] : [0, 22 * dy]; };
   const nodes = [{id: 'start', x: 0, y: 0, size: 'start', fx: {}, links: []}], by = {start: nodes[0]};
-  const add = (id, x, y, size, fx, name) => { const n = {id, x, y, size, fx, links: [], name}; nodes.push(n); by[id] = n; return n; };
+  const add = (id, x, y, size, fx, name, excl) => { const n = {id, x, y, size, fx, links: [], name, excl: excl || null}; nodes.push(n); by[id] = n; return n; };
   const link = (p, q) => { by[p].links.push(q); by[q].links.push(p); };
   const ring = spec.ring || RING;
   ring.forEach((fx, i) => { const [x, y] = ringAt(i); add('r' + i, x, y, 'small', fx); link('start', 'r' + i); });
@@ -947,7 +1011,7 @@ function makeTree(kind, spec) {
     let prev = 'r' + b.at;
     b.fx.forEach((fx, j) => {
       const last = j === b.fx.length - 1, id = 'b' + bi + '_' + j, [rx, ry] = ringAt(b.at), [sx, sy] = stepOf(b.at), x = rx + sx * (j + 1), y = ry + sy * (j + 1);
-      add(id, x, y, last ? (b.key ? 'key' : 'notable') : 'small', fx, last ? t(`data.tree.${kind}.b${bi}`) : null); link(prev, id); prev = id;
+      add(id, x, y, last ? (b.key ? 'key' : 'notable') : 'small', fx, last ? t(`data.tree.${kind}.b${bi}`) : null, last && b.key ? 'keystone' : null); link(prev, id); prev = id;
     });
   });
   return {nodes, by};
