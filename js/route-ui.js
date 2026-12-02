@@ -193,16 +193,27 @@ function build() {
   root.innerHTML = '<div class="rt-sky"></div><div class="rt-bar panel"></div><div class="rt-main"><div class="rt-mapw panel"><div class="rt-map"></div><div class="rt-key"></div></div><div class="rt-side panel"></div></div><div class="rt-modal" hidden><div class="rt-pan panel"></div></div>';
   document.body.appendChild(root);
   root.addEventListener('click', onClick);
+  addEventListener('keydown', e => {   // Esc closes the map back to the farm; while a fight is open the map is hidden and battle-ui's own Esc (clear selection) is the only one
+    if (e.key !== 'Escape' || e.repeat || !U.on || root.hidden || opening || U.end) return;
+    e.preventDefault(); close(); C.A.ui('click');
+  });
+}
+// the map fades and scales in / out (CSS .scr-in / .scr-out in index.html); hidden is set after the out
+let rtT = 0;
+function rtShow(on) {
+  clearTimeout(rtT); root.classList.remove('scr-in', 'scr-out');
+  if (on) { root.hidden = false; void root.offsetWidth; root.classList.add('scr-in'); rtT = setTimeout(() => root.classList.remove('scr-in'), 230); }
+  else if (!root.hidden) { root.classList.add('scr-out'); rtT = setTimeout(() => { root.hidden = true; root.classList.remove('scr-out'); }, 140); }
 }
 function open() {
   if (!root) build();
   const s = sv(); if (!s.battle.run) return;
-  U.on = true; root.hidden = false; document.documentElement.classList.add('rt-on'); C.A.setScene('route');
+  U.on = true; rtShow(true); document.documentElement.classList.add('rt-on'); C.A.setScene('route');
   if (s.battle.run.B) { render(); openFight(); return; }   // a fight was on (reload, or the map was closed mid-fight): it goes on
   afterAction();
 }
 function close() {
-  U.on = false; if (root) root.hidden = true; document.documentElement.classList.remove('rt-on'); C.A.setScene('farm'); chip();
+  U.on = false; if (root) rtShow(false); document.documentElement.classList.remove('rt-on'); C.A.setScene('farm'); chip();
   C.refresh();
 }
 // the way back from the farm: a chip while a run exists and the map is closed
@@ -394,14 +405,14 @@ function onClick(ev) {
 // ============ the fight of the run ============
 async function openFight() {
   if (opening) return; const s = sv(), run = s.battle.run; if (!run || !run.B) return;
-  opening = true; root.hidden = true; document.documentElement.classList.remove('rt-on');
+  opening = true; rtShow(false); document.documentElement.classList.remove('rt-on');
   try {
     const m = await import('./battle-ui.js'), pp = window.__pp;
     const items = () => { const out = {}; for (const b of run.R.bag) { const o = out[b.id] || (out[b.id] = {...RUN_ITEMS[b.id], n: 0}); o.n++; } return out; };
     const c = await m.openBattle(C.view.renderer, {battle: run.B, route: run.R.route, run: {act: a => V.act(s, a), flee: () => V.flee(s), foeTurn: () => V.foeTurn(s), items, finish: () => V.finishBattle(s)},
-      onClose() { if (pp) pp.bt = null; opening = false; if (U.on) { C.A.setScene('route'); root.hidden = false; document.documentElement.classList.add('rt-on'); afterAction(); } C.save(); }});
+      onClose() { if (pp) pp.bt = null; opening = false; if (U.on) { C.A.setScene('route'); rtShow(true); document.documentElement.classList.add('rt-on'); afterAction(); } C.save(); }});
     if (pp) pp.bt = c;
-  } catch (e) { console.error('route battle:', e); opening = false; if (U.on) { root.hidden = false; document.documentElement.classList.add('rt-on'); } }
+  } catch (e) { console.error('route battle:', e); opening = false; if (U.on) { rtShow(true); document.documentElement.classList.add('rt-on'); } }
 }
 
 // ============ Journal pages ============

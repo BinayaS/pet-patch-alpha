@@ -32,7 +32,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.37.0';
+const VERSION = 'v1.38.0';
 const VER_LABEL = t('ui.ver', {v: VERSION});   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -83,30 +83,46 @@ const KEYBINDS = [
   {id: 'net', name: t('ui.key.net'), def: ['n', '']}, {id: 'flower', name: t('ui.key.flower'), def: ['f', '']}, {id: 'road', name: t('ui.key.road'), def: ['t', '']},
   {id: 'look', name: t('ui.key.look'), def: ['l', '']}, {id: 'mover', name: t('ui.key.mover'), def: ['v', '']}, {id: 'map', name: t('ui.key.map'), def: ['k', '']},
   {id: 'hideui', name: t('ui.key.hideui'), def: ['u', 'f1']},
+  {id: 'home', name: t('ui.key.home'), def: ['c', 'home']}, {id: 'turnl', name: t('ui.key.turnl'), def: ['q', '']}, {id: 'turnr', name: t('ui.key.turnr'), def: ['e', '']},
 ];
+// The default W A S D Q E slots match the physical key (KeyboardEvent.code), so they sit in the same place on AZERTY and other layouts. They are stored
+// as the letter like any key (old saved prefs stay valid); a slot still holding its default letter is physical, a slot the player rebound is matched by character.
+const PHYS = {w: 'KeyW', a: 'KeyA', s: 'KeyS', d: 'KeyD', q: 'KeyQ', e: 'KeyE'};
+const isPhys = (a, i, k) => !!PHYS[k] && a.def[i] === k;
 const KEY_DIR = {up: 'w', down: 's', left: 'a', right: 'd'};   // the names view.js reads in view.keys
 const KEY_TOOL = ['hoe', 'axe', 'pick', 'net', 'flower', 'road', 'look', 'mover'];
-let keyMap = new Map();   // key -> action id
+let keyMap = new Map();   // key (character) -> action id
+let codeMap = new Map();   // KeyboardEvent.code -> action id, for the physical default slots
 const kbGet = () => { let p = {}; try { p = JSON.parse(pref.get('keys', '{}')) || {}; } catch (err) {} return Object.fromEntries(KEYBINDS.map(a => [a.id, [0, 1].map(i => typeof p[a.id]?.[i] === 'string' ? p[a.id][i] : a.def[i])])); };
 let kbNow = kbGet();
-const kbRebuild = () => { keyMap = new Map(); for (const a of KEYBINDS) for (const k of kbNow[a.id]) if (k && !keyMap.has(k)) keyMap.set(k, a.id); };
+const kbRebuild = () => {   // a key the player bound by character wins over a default physical slot with the same letter
+  keyMap = new Map(); codeMap = new Map();
+  for (const a of KEYBINDS) kbNow[a.id].forEach((k, i) => { if (k && !isPhys(a, i, k) && !keyMap.has(k)) keyMap.set(k, a.id); });
+  for (const a of KEYBINDS) kbNow[a.id].forEach((k, i) => { if (k && isPhys(a, i, k) && !keyMap.has(k) && !codeMap.has(PHYS[k])) codeMap.set(PHYS[k], a.id); });
+};
+// what the key at this physical place prints on this layout (Chromium only), so CONTROLS shows Z where an AZERTY player presses it
+let layoutMap = null;
+try { navigator.keyboard?.getLayoutMap?.().then(m => { layoutMap = m; if (typeof kbPaint === 'function') kbPaint(); }, () => {}); } catch (err) {}
+const physName = k => { const c = layoutMap && layoutMap.get(PHYS[k]); return c ? c.toUpperCase() : k.toUpperCase(); };
+// the action an event triggers and a token naming the held key (the same for its keydown and keyup)
+const keyAct = e => { const c = codeMap.get(e.code); if (c) return [c, 'c:' + e.code]; const k = (e.key || '').toLowerCase(); return [keyMap.get(k), 'k:' + k]; };
 const kbSave = () => { pref.set('keys', JSON.stringify(kbNow)); kbRebuild(); };
 kbRebuild();
 const KEY_NAMES = {arrowup: t('ui.keyname.up'), arrowdown: t('ui.keyname.down'), arrowleft: t('ui.keyname.left'), arrowright: t('ui.keyname.right'), ' ': t('ui.keyname.space'), enter: t('ui.keyname.enter'), tab: t('ui.keyname.tab'), backspace: t('ui.keyname.backspace'), delete: t('ui.keyname.delete'), pageup: t('ui.keyname.pageup'), pagedown: t('ui.keyname.pagedown'), home: t('ui.keyname.home'), end: t('ui.keyname.end'), insert: t('ui.keyname.insert')};
-const keyName = k => k ? (KEY_NAMES[k] || k.toUpperCase()) : t('ui.key.none');
+const keyName = (k, id, i) => k ? (KEY_NAMES[k] || (id && isPhys(KEYBINDS.find(a => a.id === id), i, k) ? physName(k) : k.toUpperCase())) : t('ui.key.none');
 const KEY_MODS = ['shift', 'control', 'alt', 'meta', 'altgraph', 'capslock', 'os', 'dead', 'unidentified'];
 let keysOpen = false;   // Settings shows the key list instead of the settings
 let kbWait = null;   // {at: 'action:slot', act, slot} while a slot waits for its key
 function kbPaint() {
   for (const b of document.querySelectorAll('#grid [data-kb]')) {
     const [id, i] = b.dataset.kb.split(':'), w = kbWait && kbWait.at === b.dataset.kb;
-    b.textContent = w ? '...' : keyName(kbNow[id][+i]); b.classList.toggle('on', !!w);
+    b.textContent = w ? '...' : keyName(kbNow[id][+i], id, +i); b.classList.toggle('on', !!w);
   }
 }
 const kbStop = () => { if (kbWait) { kbWait = null; kbPaint(); } };
 function kbHtml() {
   return `<div class="set"><button class="sb" data-act="keyback">${t('ui.key.back')}</button><button class="sb" data-act="keyreset">${t('ui.key.reset')}</button></div>
-    <div class="kbp">${KEYBINDS.map(a => `<div class="kr"><span>${a.name}</span>${[0, 1].map(i => `<button class="sb kb" data-kb="${a.id}:${i}" aria-label="${t('ui.key.slot', {name: a.name, n: i + 1})}">${keyName(kbNow[a.id][i])}</button>`).join('')}</div>`).join('')}</div>`;
+    <div class="kbp">${KEYBINDS.map(a => `<div class="kr"><span>${a.name}</span>${[0, 1].map(i => `<button class="sb kb" data-kb="${a.id}:${i}" aria-label="${t('ui.key.slot', {name: a.name, n: i + 1})}">${keyName(kbNow[a.id][i], a.id, i)}</button>`).join('')}</div>`).join('')}</div>`;
 }
 addEventListener('keydown', e => {   // capture phase: while a slot waits, this key is the answer and the game's own hotkeys stay off
   if (!kbWait) return;
@@ -316,10 +332,10 @@ function askBox(text, opts = {}) {
   }
   const n = askNode, pan = n.firstChild, inp = n.querySelector('.am-in'), ok = n.querySelector('.am-ok'), no = n.querySelector('.am-no');
   n.querySelector('.am-t').textContent = text; inp.style.display = opts.input ? '' : 'none'; inp.value = '';
-  n.classList.add('on');
+  clearTimeout(n._aT); n.classList.remove('out'); n.classList.add('on');   // CSS: fade in, the panel pops (index.html #askm)
   pan.style.top = g2(Math.max(8, (innerHeight / uiZ() - pan.offsetHeight) / 2)) + 'px';
   return new Promise(res => {
-    const done = v => { removeEventListener('keydown', key, true); ok.onclick = no.onclick = null; n.classList.remove('on'); res(v); };
+    const done = v => { removeEventListener('keydown', key, true); ok.onclick = no.onclick = null; n.classList.add('out'); n._aT = setTimeout(() => n.classList.remove('on', 'out'), 140); res(v); };
     const key = e => {
       if (e.key === 'Escape') { e.preventDefault(); done(opts.input ? null : false); }
       else if (e.key === 'Enter' && e.target !== no) { e.preventDefault(); done(opts.input ? inp.value : true); }
@@ -372,15 +388,16 @@ const UI_CELLS = [
   ['...w....', '...w....', '.wwwww..', '.wwwww..', '..www...', '..www...', '...w....', '........'],   // 16 arrow pointing down (an open work group; cell 5 points right for a folded one)
   ['.....kk.', '....kyyk', '...kyyk.', '..kyyk..', '.kyyk...', 'kookk...', 'kokk....', 'kkk.....'],   // 17 pencil (rename)
   ['...oo...', '..oooo..', '.o.dd.o.', 'ooddddoo', 'ooddddoo', '.o.dd.o.', '..oooo..', '...oo...'],   // 18 four arrows (the MOVE tool)
+  ['...kk...', '..krrk..', '.krrrrk.', 'kRRRRRRk', '.kcccck.', '.kbcdck.', '.kccdck.', '.kkkkkk.'],   // 19 little house (the Build tab; 8x8 like the other tab icons)
 ];
-const UI_PAL = {e: '#4f9d4a', b: '#8ed0e8', h: '#ffffff', k: '#3b3435', o: '#ec8b2e', d: '#9c4a1c', g: '#6f6861', y: '#f2c14e', w: '#4b4446'};
+const UI_PAL = {e: '#4f9d4a', b: '#8ed0e8', h: '#ffffff', k: '#3b3435', o: '#ec8b2e', d: '#9c4a1c', g: '#6f6861', y: '#f2c14e', w: '#4b4446', r: '#d8483a', R: '#9c3028', c: '#f3e3c3'};
 function uiSheet() {
   const c = document.createElement('canvas'); c.width = UI_CELLS.length * 8; c.height = 8; const x = c.getContext('2d');
   UI_CELLS.forEach((rows, i) => rows.forEach((r, y) => [...r].forEach((ch, xx) => { if (UI_PAL[ch]) { x.fillStyle = UI_PAL[ch]; x.fillRect(i * 8 + xx, y, 1, 1); } })));
   return c;
 }
 const UI = {lock: ['ui8', 8, 0, 0], gear: ['ui8', 8, 1, 0], wrench: ['ui8', 8, 2, 0], clock: ['ui8', 8, 3, 0], menu: ['ui8', 8, 4, 0], arrow: ['ui8', 8, 5, 0],
-  box: ['ui8', 8, 6, 0], star: ['ui8', 8, 7, 0], page: ['ui8', 8, 8, 0], grip: ['ui8', 8, 9, 0], grip2: ['ui8', 8, 10, 0], book: ['ui8', 8, 11, 0], mag: ['ui8', 8, 12, 0], map: ['ui8', 8, 13, 0], check: ['ui8', 8, 14, 0], save: ['ui8', 8, 15, 0], arrowDown: ['ui8', 8, 16, 0], pencil: ['ui8', 8, 17, 0], move: ['ui8', 8, 18, 0]};
+  box: ['ui8', 8, 6, 0], star: ['ui8', 8, 7, 0], page: ['ui8', 8, 8, 0], grip: ['ui8', 8, 9, 0], grip2: ['ui8', 8, 10, 0], book: ['ui8', 8, 11, 0], mag: ['ui8', 8, 12, 0], map: ['ui8', 8, 13, 0], check: ['ui8', 8, 14, 0], save: ['ui8', 8, 15, 0], arrowDown: ['ui8', 8, 16, 0], pencil: ['ui8', 8, 17, 0], move: ['ui8', 8, 18, 0], build: ['ui8', 8, 19, 0]};
 const icoMemo = new Map();
 // icon names for the hover tooltip: art key -> name, filled once from the data tables (the first name set for a key wins, so hand names come first)
 const artNames = new Map();
@@ -545,9 +562,9 @@ chip.addEventListener('click', e => {
 });
 // turns the building in your hand a quarter turn clockwise (the R key and the chip's rotate button)
 let lastHover = null;
-function rotateHeld() {
+function rotateHeld(dir = 1) {   // dir 1 clockwise (R, E), -1 counter-clockwise (Q)
   const bk = buildKind(tool);
-  if (bk) buildRot[bk] = ((buildRot[bk] || 0) + 1) % 4; else if (movingB(tool)) moveR = (moveR + 1) % 4; else return;
+  if (bk) buildRot[bk] = ((buildRot[bk] || 0) + dir + 4) % 4; else if (movingB(tool)) moveR = (moveR + dir + 4) % 4; else return;
   A.ui('click'); if (lastHover) hoverCell(lastHover.tile, lastHover.building, lastHover.pt); else view.setGhost(null);
 }
 
@@ -557,7 +574,7 @@ function rotateHeld() {
 // ids are kept from v1.0 ('crops' is the Plant tab) so old links in the code and tutorial still work
 const TABS = [
   {id: 'crops', label: t('ui.tab.crops.label'), bar: t('ui.tab.crops.bar'), icon: () => SKILLS.farming.icon},
-  {id: 'farm', label: t('ui.tab.farm.label'), bar: t('ui.tab.farm.bar'), icon: () => ['farmprops16', 16, 0, 0]},
+  {id: 'farm', label: t('ui.tab.farm.label'), bar: t('ui.tab.farm.bar'), icon: () => UI.build},
   {id: 'pets', label: t('ui.tab.pets.label'), bar: t('ui.tab.pets.bar'), icon: () => ['items8', 8, 0, 0]},
   {id: 'storage', label: t('ui.tab.storage.label'), bar: t('ui.tab.storage.bar'), icon: () => UI.box},
   {id: 'skills', label: t('ui.tab.skills.label'), bar: t('ui.tab.skills.bar'), icon: () => UI.star},
@@ -658,7 +675,8 @@ function updateTabs() {
   const key = TABS.map(t => tabOpen(t.id) + ':' + newSet.has('tab:' + t.id)).join() + menuOpen + tab + tool + logNew();
   if (key === tabsKey) return; tabsKey = key;
   for (const b of $('tabs').querySelectorAll('.tab')) {
-    const id = b.dataset.tab; b.hidden = !tabOpen(id); b.classList.toggle('on', id === 'look' ? tool === 'look' : menuOpen && tab === id);
+    const id = b.dataset.tab, shown = tabOpen(id), was = !b.hidden; b.hidden = !shown; if (shown && !was) replay(b, 'a-tabin');   // a tab that just opened pops in
+    b.classList.toggle('on', id === 'look' ? tool === 'look' : menuOpen && tab === id);
     b.querySelector('.new').hidden = id === 'settings' ? !logNew() : !newSet.has('tab:' + id) || (menuOpen && tab === id);
   }
 }
@@ -1011,6 +1029,32 @@ let showDone = false;   // Log tab: finished milestones folded away
 // the status plate (top left): coins, pet food once pets are open, and the skill you last gained XP in (its level, bar and next unlock)
 let hudSkill = 'farming'; const hudXp = {};
 function hudPick() { for (const k of SKILL_ORDER) { const x = s.skills[k].xp; if (hudXp[k] !== undefined && x > hudXp[k]) hudSkill = k; hudXp[k] = x; } return hudSkill; }
+// a wallet number counts to its new value (about .4 s, ease-out, a bigger jump takes a little longer up to .5 s); only the text node
+// changes, the icon markup is written once, so nothing under the pointer is replaced. Test pages and reduced motion jump at once.
+const wCnt = [], calmNum = matchMedia('(prefers-reduced-motion: reduce)');
+let walletRaf = 0;
+function wCount(el, icon, to) {
+  let c = wCnt.find(x => x.el === el);
+  if (!icon) { el.textContent = ''; if (c) c.n = null; return; }
+  if (!c) wCnt.push(c = {el, icon: '', n: null, cur: to, from: to, to, t0: 0});
+  if (c.icon !== icon || !c.n) { c.icon = icon; el.innerHTML = icon; c.n = document.createTextNode(fmt(to)); el.append(c.n); c.cur = c.from = c.to = to; return; }
+  if (c.to === to) return;
+  if (TEST || calmNum.matches) { c.cur = c.from = c.to = to; c.n.nodeValue = fmt(to); return; }
+  c.from = c.cur; c.to = to; c.t0 = 0; c.dur = Math.min(500, 350 + Math.log10(1 + Math.abs(to - c.cur)) * 30);
+  if (!walletRaf) walletRaf = requestAnimationFrame(walletNumTick);
+}
+function walletNumTick(now) {
+  walletRaf = 0; let more = false;
+  for (const c of wCnt) {
+    if (!c.n || c.cur === c.to) continue;
+    if (!c.t0) c.t0 = now;
+    const p = Math.min(1, (now - c.t0) / c.dur), e = 1 - (1 - p) * (1 - p) * (1 - p);   // ease-out (cubic)
+    c.cur = p >= 1 ? c.to : Math.floor(c.from + (c.to - c.from) * e + (c.to > c.from ? 0 : 0.999));
+    const txt = fmt(c.cur); if (c.n.nodeValue !== txt) c.n.nodeValue = txt;
+    if (p < 1) more = true;
+  }
+  if (more) walletRaf = requestAnimationFrame(walletNumTick);
+}
 function updateWallet() {
   const hk = hudPick(), sk = s.skills && s.skills[hk];
   const fast = s.coins + '|' + s.food + '|' + hk + '|' + (sk ? sk.xp : 0) + '|' + s.tut + '|' + (s.skills ? s.skills.farming.xp : 0);
@@ -1020,7 +1064,7 @@ function updateWallet() {
   const k = f + c + '|' + hk + '|' + fl + '|' + (nu ? nu.fl + nu.ids.join() : 0) + '|' + (fneed ? Math.round(100 * fxp / fneed) : 100);
   if (updateWallet.k !== k) {
     updateWallet.k = k;
-    $('wFood').innerHTML = f; $('wCoins').innerHTML = c;
+    wCount($('wFood'), pf ? foodI() : '', s.food); wCount($('wCoins'), coinI(), s.coins);
     // a number that changed hops
     if (updateWallet.f !== undefined && updateWallet.f !== f) replay($('wFood'), 'a-hop');
     if (updateWallet.c !== undefined && updateWallet.c !== c) replay($('wCoins'), 'a-hop');
@@ -1454,18 +1498,22 @@ function orchardInfo(key, tl) {
     <div class="stl"><span>${itemIco(C.honey, 18)}${t('ui.info.honey')}</span><b>${ITEMS[C.honey].name.toUpperCase()}</b><span>${ico(produceArt(C), 18)}${t('ui.info.pickGives')}</span><b>${t('ui.tool.count', {n: PLOT_YIELD})}</b><span>${coinI()}${t('ui.plot.fruitSells')}</span><b>${t('ui.info.each', {n: C.sell})}</b></div>
     <div class="itext small">${t('ui.plot.orchardNote', {n: HIVE.reach})}</div>`;
 }
-// a tap on a planted plot (no tool in hand) nudges a growing crop & opens its panel; a tap on an empty plot quick-replants its last crop
+// a tap on a planted plot (no tool in hand) hand-picks ripe crops, waters/nudges growing crops & opens its panel; empty plot quick-replants; grass tap collects sparkle spots
 function plotTap(e) {
-  const {tile} = view.pick(e.clientX, e.clientY), p = tile && S.plotAt(s, tile.x, tile.z);
+  const {tile} = view.pick(e.clientX, e.clientY);
+  if (!tile) return false;
+  if (S.tapSpotAt(s, tile.x, tile.z)) { A.ui('buy'); save(); return true; }
+  const p = S.plotAt(s, tile.x, tile.z);
   if (!p) return false;
   if (!p.crop) {
     if (S.replantPlot(s, p)) { A.ui('buy'); save(); return true; }
     return false;
   }
-  if (view.place === 'gh' && S.cropRipe(p.crop) && S.harvestPlot(s, p)) { A.ui('buy'); selP = null; infoKey = ''; renderInfo(); save(); return true; }   // inside, your own tap picks a ripe plant
+  const key = p.x + ',' + p.z;
+  if (S.cropRipe(p.crop) && (view.place === 'gh' ? S.harvestPlot(s, p) : (selP === key && S.handPick(s, p)))) { A.ui('buy'); selP = null; infoKey = ''; renderInfo(); save(); return true; }
   if (menuOpen) openMenu(false);
   if (!S.cropRipe(p.crop) && S.nudgeCrop(s, p)) A.ui('pick');
-  selP = p.x + ',' + p.z; selB = null; selected = null; A.ui('select'); infoKey = ''; renderInfo(); return true;
+  selP = key; selB = null; selected = null; A.ui('select'); infoKey = ''; renderInfo(); return true;
 }
 // ---------- Ledger tab: Fields (every planted plot) and Almanac (every crop), one pixel table each ----------
 // The table is built once per page; every refresh only patches the cells that changed and moves rows, so a click is never lost.
@@ -2229,8 +2277,8 @@ for (const id of ['info', 'tasks', 'detail']) {
 if (coarse) for (const el of $('help').querySelectorAll('p')) el.innerHTML = say(el.innerHTML);
 $('helpX').onclick = $('helpOk').onclick = () => { showUI($('help'), false); pref.set('help', '0'); A.ui('click'); };
 const helpWanted = () => pref.get('help', ls.get('petpatch.v2.help') ?? '1') !== '0';
-if (titled || (!helpWanted() && !newFarmFlag)) $('help').classList.remove('on');   // with the title menu, the WELCOME card waits for the farm pick
-else if (newFarmFlag) $('help').classList.add('on');
+if (titled || (!helpWanted() && !newFarmFlag)) showUI($('help'), false);   // with the title menu, the WELCOME card waits for the farm pick
+else if (newFarmFlag) showUI($('help'), true);
 // WHAT'S NEW: the CHANGELOG list. The NEW marker shows until the panel is opened once after an update (no pop-up on load).
 const verNum = v => String(v).replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
 const verLess = (a, b) => { const x = verNum(a), y = verNum(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); return false; };
@@ -2830,32 +2878,39 @@ cv.addEventListener('wheel', e => {
 addEventListener('wheel', e => { if (e.ctrlKey) e.preventDefault(); }, {passive: false});
 for (const g of ['gesturestart', 'gesturechange', 'gestureend']) addEventListener(g, e => e.preventDefault(), {passive: false});
 addEventListener('touchmove', e => { if (e.touches.length > 1 && e.target !== cv) e.preventDefault(); }, {passive: false});
-const heldKeys = new Set();   // movement keys now down; view.keys[w/a/s/d] is on while any key bound to that direction is held
-const moveOn = id => kbNow[id].some(k => k && heldKeys.has(k));
+const heldKeys = new Map();   // movement keys now down (token -> action); view.keys[w/a/s/d] is on while any key bound to that direction is held
+const moveOn = id => { for (const a of heldKeys.values()) if (a === id) return true; return false; };   // heldKeys: token -> action id
 addEventListener('keydown', e => {
   if (kbWait || !view || e.target.closest('input,textarea') || (RUI && RUI.on) || (GUI && GUI.on)) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;   // browser shortcuts (Ctrl+R, Ctrl+F, Alt+Left...) never act on the farm
+  if (e.key.startsWith('Arrow') && e.target.closest('[data-slide],.wgrip')) return;   // arrows on a focused slider or work-order grip move that, not the camera
+  const [act0, tok] = keyAct(e);
+  if (e.repeat && act0 !== 'zin' && act0 !== 'zout' && !KEY_DIR[act0]) return;   // holding a key repeats only the pan and the zoom; every toggle answers once per press
   if (e.key === 'Escape' && TUI.on) { e.preventDefault(); e.stopPropagation(); TUI.close(); return; }
   if (e.key === 'Escape' && LM.on) { e.preventDefault(); e.stopPropagation(); LM.close(); return; }
   if (e.key === 'Escape' && shownUI($('wnew'))) { e.preventDefault(); e.stopPropagation(); closeLog(); return; }
   if (titled) { if (e.key === 'Escape' && !menuOpen && $('tCard').classList.contains('pick')) setPick(false); if (e.key !== 'Escape') return; }
-  const k = e.key.toLowerCase(), act = keyMap.get(k);
-  if (uiHidden && !KEY_DIR[act] && act !== 'hideui' && e.key !== 'Escape' && act !== 'rotate' && act !== 'zin' && act !== 'zout') return;   // hidden UI: only the hide key, Esc and the camera keys answer
-  if (KEY_DIR[act]) { heldKeys.add(k); view.keys[KEY_DIR[act]] = true; e.preventDefault(); }
+  const act = act0;
+  if (uiHidden && !KEY_DIR[act] && act !== 'hideui' && e.key !== 'Escape' && act !== 'rotate' && act !== 'zin' && act !== 'zout' && act !== 'home' && act !== 'turnl' && act !== 'turnr') return;   // hidden UI: only the hide key, Esc and the camera keys answer
+  if (KEY_DIR[act]) { heldKeys.set(tok, act); view.keys[KEY_DIR[act]] = true; e.preventDefault(); }
   if (act === 'hideui' || (e.key === 'Escape' && uiHidden)) { e.preventDefault(); hideUI(e.key === 'Escape' ? false : !uiHidden); if (e.key === 'Escape') return; }   // Esc while hidden only brings the UI back
   if (e.key === 'Escape') { if (tool) putAway(); else if (shownUI($('tasks'))) { tasksPop = false; pref.set('tasks', ''); infoKey = ''; renderInfo(); } else if (selB || selP || (selected && !menuOpen)) { selB = null; selP = null; selected = null; infoKey = ''; renderInfo(); } else if (menuOpen) openMenu(false); else if (view.place === 'gh') ghLeave(); }   // Esc with nothing open steps back out of the greenhouse
   if (act === 'menu') openMenu(!menuOpen);
   if (act === 'map' && S.isUnlocked(s, 'build:land')) { if (!LM.on) openMenu(false); LM.toggle(); }
   if (act === 'rotate') { if (ghostKind(tool) && !uiHidden) rotateHeld(); else view.resetAngle(); }
+  if (act === 'home') view.home();
+  if (act === 'turnl' || act === 'turnr') { const dir = act === 'turnr' ? 1 : -1; if (ghostKind(tool) && !uiHidden) rotateHeld(dir); else view.turn(-45 * dir); }   // a held building turns by a quarter; otherwise the camera swings 45 degrees (E clockwise seen from above)
   if (act === 'zin') view.zoomBy(0.85);
   if (act === 'zout') view.zoomBy(1 / 0.85);
   if (KEY_TOOL.includes(act) && (act === 'hoe' || act === 'look' || act === 'mover' || S.toolUnlocked(s, act))) setTool(tool === act ? null : act);
-  const n = +e.key; if (n >= 1 && n <= 9) { const ids = [...CROPS.filter(c => s.crops.includes(c.id)).map(c => c.id), ...(S.toolUnlocked(s, 'clear') ? ['clear'] : [])]; if (n - 1 < ids.length) setTool(ids[n - 1]); }
+  // seed slots by physical key, so the number row works on AZERTY (where it prints symbols); e.key is the fallback
+  const dg = /^(?:Digit|Numpad)([1-9])$/.exec(e.code), n = dg ? +dg[1] : +e.key; if (n >= 1 && n <= 9) { const ids = [...CROPS.filter(c => s.crops.includes(c.id)).map(c => c.id), ...(S.toolUnlocked(s, 'clear') ? ['clear'] : [])]; if (n - 1 < ids.length) setTool(ids[n - 1]); }
 });
 // The hide-UI key (for clean shots of the farm): the whole HUD and the readable layer go away until the key or Escape again.
 // While hidden (Binaya, 2026-11-30: "make sure the player can't accidentally click on UI"): the CSS hides every overlay (visibility:hidden also stops clicks),
 // the land pluses are not drawn or hit, and the pointer and key handlers only move the camera (one guard each: uiHidden).
 const hideUI = on => { uiHidden = on; document.body.classList.toggle('noui', on); if (view) { view.showMarks(!on); view.showPlus(!on); if (on) { view.setCursor(null); view.setGhost(null); landClear(); hideTip(); } } };
-addEventListener('keyup', e => { const k = e.key.toLowerCase(); heldKeys.delete(k); if (view) for (const d in KEY_DIR) view.keys[KEY_DIR[d]] = moveOn(d); });
+addEventListener('keyup', e => { heldKeys.delete(keyAct(e)[1]); if (view) for (const d in KEY_DIR) view.keys[KEY_DIR[d]] = moveOn(d); });
 addEventListener('blur', () => { heldKeys.clear(); kbStop(); if (view) for (const k in view.keys) view.keys[k] = false; });
 
 // ---------- arcade cabinet (the run engine and games live in arcade*.js and run inside S.step; arcade-ui.js is the overlay) ----------
@@ -3112,7 +3167,13 @@ function frame(t) {
 }
 // test mode: the timers the real game runs with setInterval, on the virtual clock
 let goalT = 0, uiT = 0;
-function refreshUI() { if (RUI) RUI.chip(); renderMenu(); renderInfo(); updateChip(); syncSell(); syncPetStats(); syncPetTable(); syncPetTasks(); syncSkills(); gridMore(); }
+function refreshUI() {
+  if (document.hidden) return;
+  if (RUI) RUI.chip();
+  renderInfo(); updateChip(); syncPetStats();
+  if (menuOpen) { renderMenu(); syncSell(); syncPetTable(); syncSkills(); gridMore(); }
+  if (menuOpen || tasksPop) syncPetTasks();
+}
 function testTimers(dt, last) {
   if ((goalT += dt) >= 1) { goalT = 0; payGoals(); }
   if ((uiT += dt) >= 0.2 || last) { uiT = 0; refreshUI(); }

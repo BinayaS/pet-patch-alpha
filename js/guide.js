@@ -189,15 +189,16 @@ export function initGuide(ctx) {
     }
     const css = document.getElementById('guideCss');   // the pages are measured, so the style sheet must be in first
     if (!on && css && !css.sheet && !cssDead) { const again = () => open(id); css.addEventListener('load', again, {once: true}); css.addEventListener('error', () => { cssDead = true; again(); }, {once: true}); return true; }
-    const first = !on; on = true; root.classList.add('on');
+    const first = !on; on = true; clearTimeout(root._sT); root.classList.remove('scr-out'); root.classList.add('on');
     if (first) { const G0 = g(); CHAPTERS.forEach(c => { c.open = ENTRIES.some(e => e.ch === c.id && open_(G0, e)); }); tabs(); build(); hist = [];   // tabs first: their rows set the page height that build() measures
       addEventListener('keydown', key, true); addEventListener('resize', onResize); }
     const p = id ? entryPage(id) : null;
     if (first) { cur = p ? align(p.n) : span() === 1 ? 1 : 0; paint(g()); } else if (p) show(p.n, 0, true);
+    if (first) { void root.offsetWidth; root.classList.add('scr-in'); root._sT = setTimeout(() => root.classList.remove('scr-in'), 230); }   // fades in after the pages are measured (index.html .scr-in; its scale would change the measuring)
     return !id || !!p;
   }
   function close() {
-    if (!on) return; on = false; root.classList.remove('on'); removeEventListener('keydown', key, true); removeEventListener('resize', onResize);
+    if (!on) return; on = false; clearTimeout(root._sT); root.classList.remove('scr-in'); root.classList.add('scr-out'); root._sT = setTimeout(() => root.classList.remove('on', 'scr-out'), 140); removeEventListener('keydown', key, true); removeEventListener('resize', onResize);
     spread.querySelectorAll('.gleaf').forEach(x => x.remove()); if (ctx.onClose) ctx.onClose();
   }
   return {open, close, get on() { return on; }, get page() { return pages[cur] ? pages[cur].n : 0; }, get pages() { return pages.length; }};

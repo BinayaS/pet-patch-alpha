@@ -110,7 +110,7 @@ export async function openBattle(renderer, cfg) {
 }
 export function closeBattle() {
   if (!B) return;
-  removeEventListener('keydown', keyH); arena.close(); if (root) root.remove();
+  removeEventListener('keydown', keyH); arena.close(); if (root) { const old = root; old.classList.add('fd-out'); setTimeout(() => old.remove(), 140); }   // fades out, then goes
   document.documentElement.classList.remove('bt-on'); A.setScene('farm');   // the route map (onClose) asks for its own scene again
   B = null; run = null; arena = null; root = null; D = new Map(); P = new Map(); Hit = new Map(); Tag = new Map(); q = []; beat = null;
   const f = onClose; onClose = null; if (f) f();
@@ -134,7 +134,7 @@ function build() {
       </div>
     </div>
     <div class="bt-res panel" hidden></div>`;
-  document.body.appendChild(root);
+  document.body.appendChild(root); root.classList.add('fd-in'); const born = root; setTimeout(() => born.classList.remove('fd-in'), 230);
   const foes = $('.bt-foes'), allies = $('.bt-allies'), field = $('.bt-field');
   for (const a of B.actors) {
     const ally = a.side === 'ally', pl = document.createElement('button');

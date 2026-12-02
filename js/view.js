@@ -98,11 +98,20 @@ const PET_ACC_CELLS = [
   ['...oo...', '..oyyo..', '.oooooo.', 'oroyyoro', 'oroyyoro', 'oroyyoro', '.oooooo.', '........'],
   // 6: fetch ball
   ['..oooo..', '.orwwro.', 'orrwwrro', 'owwrrwwo', 'owwrrwwo', '.orwwro.', '..oooo..', '........'],
+  // 7: coin sparkle
+  ['...oo...', '..oyyo..', '.oywwyo.', 'oywwwwyo', '.oywwyo.', '..oyyo..', '...oo...', '........'],
+  // 8: wild berry
+  ['..oooo..', '.oeEEeo.', '..orro..', '.orRrrro', '.orrrrro', '..orro..', '...oo...', '........'],
+  // 9: rain dew
+  ['...oo...', '..obbo..', '.obwbbo.', 'obbwbbbo', 'obbbbbbo', '.obbbbo.', '..oooo..', '........'],
+  // 10: wild sprout
+  ['.oo..oo.', 'oeeooeeo', 'oeEooEeo', '.ooEEoo.', '...EE...', '..oEEo..', '..oooo..', '........'],
 ];
 const PET_ACC_ROWS = Array.from({length: 8}, (_, y) => PET_ACC_CELLS.map(c => c[y]).join(''));
-const PET_ACC_PAL = {'.': 'rgba(0,0,0,0)', o: '#1b2440', r: '#e8456a', R: '#ff8fa8', w: '#fff8ec', s: '#f0cc74', y: '#ffd23f', Y: '#c27a14', p: '#f06aa0', e: '#9be36f', E: '#3fa34d'};
+const PET_ACC_PAL = {'.': 'rgba(0,0,0,0)', o: '#1b2440', r: '#e8456a', R: '#ff8fa8', w: '#fff8ec', s: '#f0cc74', y: '#ffd23f', Y: '#c27a14', p: '#f06aa0', e: '#9be36f', E: '#3fa34d', b: '#52a8ff'};
 const PET_HAT_ART = {ribbon: ['petacc8', 8, 0, 0], straw: ['petacc8', 8, 1, 0], scarf: ['petacc8', 8, 2, 0], flower: ['petacc8', 8, 3, 0], crown: ['petacc8', 8, 4, 0]};
 const PET_GIFT_ART = ['petacc8', 8, 5, 0], PET_BALL_ART = ['petacc8', 8, 6, 0];
+const SPOT_ART = {coin: ['petacc8', 8, 7, 0], berry: ['petacc8', 8, 8, 0], dew: ['petacc8', 8, 9, 0], xp: ['petacc8', 8, 10, 0]};
 const imgs = {};
 const ASSET_V = new URL(import.meta.url).search;   // the ?v= tag index.html gave this file, so sprites refresh with each release
 const OPTIONAL_SHEETS = ['trade8', 'fauna8'];   // the Mastery & Workshops art (trade8.png) and the wild critters (fauna8.png): the game still starts without them
@@ -1877,6 +1886,69 @@ export function createView(canvas) {
   homeMark.rotation.x = -Math.PI / 2; homeMark.visible = false; homeMark.renderOrder = 12; homeMark.layers.set(1); root.add(homeMark);
   // a see-through building under the pointer while you place one
   let ghost = null, ghostKey = '';
+  // ---------- hover cursor and build ghost glide (Binaya, 2026-12-01: "make them all smooth and juice") ----------
+  // setCursor / setGhost only set targets; these two steps move the drawn thing toward them every drawn frame with 1 - exp(-k dt), settle
+  // exactly on the target (never a free in-between scale), and snap at once with reduced motion or when no time passes (dt 0).
+  const curT = {on: false, x: 0, z: 0, w: 1, d: 1, y: 0.02, bad: 0, cx: 0, cz: 0, cw: 1, cd: 1, cy: 0.02, cb: 0};
+  const CUR_OK = new THREE.Color(0xffffff), CUR_BAD = new THREE.Color(0xff1010);
+  function curApply() {
+    cursor.position.set(curT.cx, curT.cy, curT.cz); cursor.scale.set(curT.cw, curT.cd, 1);
+    cursor.material.color.lerpColors(CUR_OK, CUR_BAD, curT.cb); cursor.material.opacity = 0.25 + 0.3 * curT.cb;   // clearly red (0xff1010) where the click would do nothing
+  }
+  function curSnap() { curT.cx = curT.x; curT.cz = curT.z; curT.cw = curT.w; curT.cd = curT.d; curT.cy = curT.y; curT.cb = curT.bad; curApply(); }
+  function stepCursor(dt) {
+    if (!cursor.visible || !curT.on) return;
+    if (dt <= 0 || calmMQ.matches) { curSnap(); return; }
+    const a = damp(30, dt), b = damp(16, dt), g = (v, to) => Math.abs(to - v) < 0.002 ? to : v + (to - v) * a;
+    curT.cx = g(curT.cx, curT.x); curT.cz = g(curT.cz, curT.z); curT.cw = g(curT.cw, curT.w); curT.cd = g(curT.cd, curT.d); curT.cy = g(curT.cy, curT.y);
+    curT.cb = Math.abs(curT.bad - curT.cb) < 0.004 ? curT.bad : curT.cb + (curT.bad - curT.cb) * b;
+    curApply();
+  }
+  const homeT = {x: 0, z: 0, w: 1, d: 1, cx: 0, cz: 0, cw: 1, cd: 1};   // the pink home outline: target and drawn size / place
+  function homeApply() { homeU.uSize.value.set(homeT.cw, homeT.cd); homeMark.scale.set(homeT.cw, homeT.cd, 1); homeMark.position.set(homeT.cx, 0.04, homeT.cz); }
+  function stepHome(dt) {
+    if (!homeMark.visible) return;
+    const a = dt <= 0 || calmMQ.matches ? 1 : damp(26, dt), g = (v, to) => Math.abs(to - v) < 0.002 ? to : v + (to - v) * a;
+    homeT.cx = g(homeT.cx, homeT.x); homeT.cz = g(homeT.cz, homeT.z); homeT.cw = g(homeT.cw, homeT.w); homeT.cd = g(homeT.cd, homeT.d); homeApply();
+  }
+  const KICK_T = 0.24, kick = {t: KICK_T, amp: 0};   // camera kick: 0.24 s
+  const kickCam = amp => { if (!still()) { kick.t = 0; kick.amp = amp; } };
+  // greenhouse in / out (0.28 s): the places swap in one frame (the camera jumps, the other place's views are dropped), so a warm iris opens from the
+  // middle over the swapped picture and fades out. A screen overlay (pointer-events none), driven by the frame dt; nothing with reduced motion.
+  const PLACE_T = 0.28; let placeT = -1, placeEl = null;
+  function startPlaceFade() {
+    if (still()) return;
+    if (!placeEl) { placeEl = document.createElement('div'); placeEl.style.cssText = 'position:fixed;inset:0;z-index:10;pointer-events:none;display:none'; document.body.appendChild(placeEl); }
+    placeT = 0; placeEl.style.display = 'block'; stepPlaceFade(0);
+  }
+  function stepPlaceFade(dt) {
+    if (placeT < 0) return;
+    placeT += dt; const u = Math.min(1, placeT / PLACE_T);
+    if (u >= 1) { placeT = -1; placeEl.style.display = 'none'; return; }
+    const e = easeOut(u), r = 12 + e * 100;   // the iris radius in % of the way to the corner
+    placeEl.style.opacity = String(1 - smooth01(Math.max(0, (u - 0.55) / 0.45)));
+    placeEl.style.background = 'radial-gradient(circle at 50% 50%, rgba(255,236,196,0) ' + (r * 0.55).toFixed(1) + '%, rgba(255,228,176,1) ' + r.toFixed(1) + '%)';
+  }
+  const ghs = {x: 0, z: 0, tx: 0, tz: 0, ang: 0, tAng: 0, tint: 0, tTint: 0, pop: -1, popA: 1, r: 0};
+  const GH_OK = new THREE.Color(0xffffff), GH_BAD = new THREE.Color(0xff7070);
+  function stepGhost(dt) {
+    if (!ghost) return;
+    const snap = dt <= 0 || calmMQ.matches, a = snap ? 1 : damp(26, dt), b = snap ? 1 : damp(22, dt), c = snap ? 1 : damp(14, dt);
+    ghs.x = Math.abs(ghs.tx - ghs.x) < 0.002 ? ghs.tx : ghs.x + (ghs.tx - ghs.x) * a; ghs.z = Math.abs(ghs.tz - ghs.z) < 0.002 ? ghs.tz : ghs.z + (ghs.tz - ghs.z) * a;
+    ghs.ang = Math.abs(ghs.tAng - ghs.ang) < 0.002 ? ghs.tAng : ghs.ang + (ghs.tAng - ghs.ang) * b;
+    ghost.position.set(ghs.x, 0, ghs.z); ghost.rotation.y = ghs.ang;
+    if (ghs.tint !== ghs.tTint) {   // a soft red where the spot is not allowed, faded in and out
+      ghs.tint = Math.abs(ghs.tTint - ghs.tint) < 0.004 ? ghs.tTint : ghs.tint + (ghs.tTint - ghs.tint) * c;
+      for (const m of ghost.userData.mats) m.color.lerpColors(GH_OK, GH_BAD, ghs.tint);
+    }
+    let sc = 1;
+    if (ghs.pop >= 0) {   // a short pop when the kind or the turn changes: 0.2 s, ends at exactly scale 1
+      ghs.pop += dt; const u = ghs.pop / 0.2;
+      if (u >= 1) ghs.pop = -1;
+      else { const g = u < 0.6 ? -0.1 + 0.14 * easeOut(u / 0.6) : 0.04 * (1 - smooth01((u - 0.6) / 0.4)); sc = 1 + ghs.popA * g; }
+    }
+    ghost.scale.set(sc, sc, sc);
+  }
 
   // ---------- the greenhouse shell (v34): a stone sill, a wooden frame, glass walls and a pitched glass roof round the bays you own, standing on a lawn in a garden ----------
   // Four things, every one a merged mesh with a shared material that is made once and compiled at load (see the warm-up near the end):
@@ -2006,7 +2078,7 @@ export function createView(canvas) {
   let homeFarm = null, farmCam = null;
   const ghHome = s => { const b = ghBounds(s), n = Math.max(b[2] - b[0], b[3] - b[1]) / CS; Object.assign(HOME, {x: (b[0] + b[2]) / 2, z: (b[1] + b[3]) / 2, yaw: 0, pitch: 55, dist: Math.min(maxDist(), (26 + 12 * n) * narrowK)}); };   // the home view frames every bay you own and some garden round it
   function setPlace(s, p) {
-    if (p === place) return; place = p; const gh = p === 'gh';
+    if (p === place) return; place = p; const gh = p === 'gh'; startPlaceFade();
     for (const [k, c] of [...chunkV]) dropChunk(k, c);
     nOwned = nOwnN = -1; saleKey = saleQ = ''; areaKey = '#'; wantPending = true; camChanged = true; ghShellKey = ''; ghLampSig = (ghLampSig + 1) | 0;
     islandRoot.visible = !gh; for (const c of clouds) c.visible = !gh; for (const g of islets) g.visible = !gh; ghShell.visible = gh;
@@ -2546,7 +2618,7 @@ export function createView(canvas) {
         v.barBg.position.set(cx, v.barY, cz); v.bar.position.set(cx, v.barY, cz);
         if (now - (v.dustT || 0) > 700) { v.dustT = now; burst(cx + (Math.random() - 0.5) * b.fw * 0.6, Math.min(h, k * h) + 0.05, cz + b.fd * 0.3, ['#d8cfae', '#bfb48e', '#a87547'], 3, {up: 1, spread: 0.5, life: 0.5}); }
       } else if (v.site) {   // just finished: drop the scaffold, pop
-        const sc = v.scaf; v.site = false; setClip(v.model, null); v.scaf = null; v.popT = now;
+        const sc = v.scaf; v.site = false; setClip(v.model, null); v.scaf = null; v.popT = now; kickCam(3);
         vanish(sc, () => { v.grp.remove(sc); disposeModel(sc); });   // the scaffold folds down
         show(v.bar, false); show(v.barBg, false);
         burst(cx, 0.1, cz, ['#d8cfae', '#bfb48e', '#fff3b0', '#ffd166'], 22, {up: 2.6, spread: 1.6, life: 0.8});
@@ -3126,7 +3198,7 @@ vec4 cropFx() {
           const fxSig = q + ':' + mLen + (mLen ? ':' + ms[0] + (mLen > 1 ? ms[mLen - 1] : '') : '');
           if (u.fxSig !== fxSig) { u.fxSig = fxSig; cropFxApply(sp, c, i, cx, cz); }
           if (!sp.visible || u.amFade) show(sp, true, false);
-          if (camMoved || u.px !== cx || u.pz !== cz) { u.px = cx; u.pz = cz; sp.position.set(cx, 0, cz); }
+          if (camMoved || u.wx !== cx || u.wz !== cz) { u.wx = cx; u.wz = cz; sp.position.set(cx, 0, cz); }   // wx/wz, never px: userData.px is the sprite's pixel size (setArt), and a stage swap scaled the crop by its x position
           if (popping) {
             const k = Math.min(1, (now - pt) / 280), f = 0.3 + 0.7 * k + 0.3 * Math.sin(k * Math.PI);
             sp.scale.set(u.w * f, u.h * f, 1); u.popDone = false;
@@ -3137,7 +3209,7 @@ vec4 cropFx() {
         if (!sg) { sg = makeSprite(produceArt(cropById[t.sign])); sg.material.opacity = 0.4; sg.material.depthWrite = false; sg.visible = false; root.add(sg); signSp.set(i, sg); }
         if (sg.userData.sSig !== t.sign) { sg.userData.sSig = t.sign; swapArt(sg, produceArt(cropById[t.sign])); }
         show(sg, true);
-        if (camMoved || sg.userData.px !== cx || sg.userData.pz !== cz) { sg.userData.px = cx; sg.userData.pz = cz; sg.position.set(cx, 0, cz); }
+        if (camMoved || sg.userData.wx !== cx || sg.userData.wz !== cz) { sg.userData.wx = cx; sg.userData.wz = cz; sg.position.set(cx, 0, cz); }
       } else if (sg) show(sg, false);
       let dp = dropSp.get(i);
       const dry = c && c.g < 1 && c.wet <= 0 && !cropById[c.id].orchard && t.x < GH_X;   // an orchard plant never needs water
@@ -3212,12 +3284,12 @@ vec4 cropFx() {
   // walk frames step with the distance walked, not the clock, so feet keep pace at any speed (paths, trained pets):
   // one frame per this many cells, the 170 ms step at the walker's base speed
   const strideOf = a => (a.kind === 'farmer' ? FARMER.speed : PETS[a.kind].speed) * 0.17;
-  const CARRY_SHOW = 6;   // the carried stack: at most 6 shown
+  const CARRY_SHOW = 6, seenAgents = new Set(), carryBuf = [];   // the carried stack: at most 6 shown; reusable scratch containers avoid per-frame GC
   function syncAgents(s, now, selected) {
-    const seen = new Set(); camUp.setFromMatrixColumn(camera.matrixWorld, 1); camRight.setFromMatrixColumn(camera.matrixWorld, 0);
+    seenAgents.clear(); camUp.setFromMatrixColumn(camera.matrixWorld, 1); camRight.setFromMatrixColumn(camera.matrixWorld, 0);
     const rx = camRight.x, rz = camRight.z, rl = Math.hypot(rx, rz) || 1;
     for (const a of s.agents) {
-      seen.add(a.id);
+      seenAgents.add(a.id);
       let v = agV.get(a.id);
       if (a.mode === 'away') { if (v) for (const o of Object.values(v)) if (o && o.isObject3D) show(o, false); continue; }   // off on an expedition: boards the balloon
       if (v) { show(v.sp, true); show(v.sh, true); }   // back from a trip
@@ -3265,6 +3337,14 @@ vec4 cropFx() {
       const bf = a.baby ? BABY_K : v.gt && now - v.gt < 280 ? BABY_K + (1 - BABY_K) * backOut((now - v.gt) / 280) : 1;
       if (v.gt && bf === 1) v.gt = 0;
       v.sp.userData.k = bf; setArt(v.sp, art, col, v.flip);   // sprites face right
+      // turning round: the flip is a swap of the drawn picture, so it gets a short squash (width to 0.6 and back, 0.12 s, ends at exactly 1)
+      if (v.wasFlip !== undefined && v.wasFlip !== v.flip && !still() && !anims.has(v.sp)) v.turnT = now;
+      v.wasFlip = v.flip;
+      if (v.turnT !== undefined) {
+        const k = (now - v.turnT) / 120;
+        if (k >= 1 || anims.has(v.sp)) { delete v.turnT; v.sp.scale.x = v.sp.userData.w; }
+        else v.sp.scale.x = v.sp.userData.w * (1 - 0.4 * Math.sin(k * Math.PI));
+      }
       if (v.sh.userData.k !== bf && !anims.has(v.sh)) { v.sh.userData.k = bf; const s0 = 0.95 * art[1] * PX * 0.8 * bf; v.sh.scale.set(s0, s0, 1); }
       if (a.anim === 'cast' && v.lastAnim !== 'cast') v.castT = now;
       v.lastAnim = a.anim;
@@ -3297,7 +3377,10 @@ vec4 cropFx() {
       // Several things carried show as a stack (Binaya, 2026-11-30: "if someone is carrying multiple items, they show stacked on top"): the first one picked
       // up at the bottom, each next one a little over half the one below higher (whole world pixels, so they overlap like a pile), at most CARRY_SHOW. A thing held up
       // for a moment (a.held, a fresh catch) sits on top. Each item is its own sprite (v.carry, v.carry1, ...), so one added pops in on top.
-      const items = a.carry.filter(id => ITEMS[id]).slice(-CARRY_SHOW); if (a.held && ITEMS[a.held] && items[items.length - 1] !== a.held) { items.push(a.held); if (items.length > CARRY_SHOW) items.shift(); }
+      carryBuf.length = 0;
+      for (let i = Math.max(0, a.carry.length - CARRY_SHOW); i < a.carry.length; i++) { const id = a.carry[i]; if (ITEMS[id]) carryBuf.push(id); }
+      if (a.held && ITEMS[a.held] && carryBuf[carryBuf.length - 1] !== a.held) { carryBuf.push(a.held); if (carryBuf.length > CARRY_SHOW) carryBuf.shift(); }
+      const items = carryBuf;
       let up = overhead ? (spriteTop(art) - PX) * bf : headY;
       const flying = Math.min(v.hideN | 0, items.length);   // the newest ones are still flying out of a building: shown when each lands
       for (let i = 0; i < CARRY_SHOW; i++) {
@@ -3331,7 +3414,7 @@ vec4 cropFx() {
       }
       show(v.ring, selected === a.id); v.ring.position.set(a.x, 0.015, a.z);
     }
-    for (const [id, v] of agV) if (!seen.has(id)) { for (const o of Object.values(v)) if (o && o.isObject3D) vanish(o, () => root.remove(o)); agV.delete(id); }
+    for (const [id, v] of agV) if (!seenAgents.has(id)) { for (const o of Object.values(v)) if (o && o.isObject3D) vanish(o, () => root.remove(o)); agV.delete(id); }
     // bouncing fetch ball
     if (s.toy) {
       if (!syncAgents._toy) {
@@ -3398,10 +3481,38 @@ vec4 cropFx() {
     v.glow.position.copy(v.sp.position).addScaledVector(camUp, FLY_TAIL[1]).addScaledVector(camRight, v.face < 0 ? -FLY_TAIL[0] : FLY_TAIL[0]);
     v.glow.material.opacity = op; v.light.position.copy(v.glow.position); v.light.material.opacity = op * 0.8;
   }
+  const critSeen = new Set(), spotV = new Map(), spotSeen = new Set();
+  function syncSpots(s, now) {
+    spotSeen.clear();
+    const list = s.spots || [];
+    for (let i = 0; i < list.length; i++) {
+      const q = list[i]; spotSeen.add(q.id);
+      let v = spotV.get(q.id);
+      const art = SPOT_ART[q.kind] || SPOT_ART.coin;
+      if (!v) {
+        const sp = makeSprite(art, undefined, true), sh = makeShadow(art);
+        sp.userData.k = 0.85; setArt(sp, art, art[2]); sh.scale.multiplyScalar(0.7);
+        sp.renderOrder = 10; root.add(sp, sh); appear(sp); appear(sh);
+        v = {sp, sh, dustT: 0}; spotV.set(q.id, v);
+      }
+      const bob = 0.08 + Math.sin(now / 300 + q.id) * 0.05;
+      v.sp.position.set(q.x, bob, q.z);
+      v.sh.position.set(q.x, 0.012, q.z);
+      if (now - v.dustT > 950) {
+        v.dustT = now;
+        const col = q.kind === 'dew' ? '#78c4ff' : q.kind === 'berry' ? '#ff8fa8' : q.kind === 'xp' ? '#9be36f' : '#ffd23f';
+        burst(q.x, 0.14, q.z, [col, '#fff8ec'], 2, {up: 0.7, spread: 0.25, life: 0.4, grav: 0.8});
+      }
+    }
+    for (const [id, v] of spotV) if (!spotSeen.has(id)) {
+      spotV.delete(id); vanish(v.sp, () => root.remove(v.sp)); vanish(v.sh, () => root.remove(v.sh));
+    }
+  }
   function syncCritters(s, now, dt) {
-    const list = crittersOf(s), seen = new Set(); camRight.setFromMatrixColumn(camera.matrixWorld, 0); camUp.setFromMatrixColumn(camera.matrixWorld, 1);
+    syncSpots(s, now);
+    const list = crittersOf(s); critSeen.clear(); camRight.setFromMatrixColumn(camera.matrixWorld, 0); camUp.setFromMatrixColumn(camera.matrixWorld, 1);
     for (const c of list) {
-      seen.add(c.id); const C = CRITTERS[c.k]; let v = critV.get(c.id);
+      critSeen.add(c.id); const C = CRITTERS[c.k]; let v = critV.get(c.id);
       if (!v) {
         const sp = makeSprite(C.art[0]); sp.userData.critter = c.id; root.add(sp);
         const sh = makeShadow(C.art[0]); sh.scale.set(0.3, 0.3, 1); root.add(sh);
@@ -3424,7 +3535,7 @@ vec4 cropFx() {
       v.sh.visible = !C.walk; v.sh.position.set(v.x, 0.012, v.z); v.sh.material.opacity = b;
       if (v.glow) placeFly(v, nightK * b * flyBlink(now, v.ph));
     }
-    for (const [id, v] of critV) if (!seen.has(id)) {   // gone: caught ones sparkle, the rest fly off and fade
+    for (const [id, v] of critV) if (!critSeen.has(id)) {   // gone: caught ones sparkle, the rest fly off and fade
       critV.delete(id);
       if (v.caught) { burst(v.x, v.y + 0.2, v.z, ['#fff3b0', '#ffd166', '#ffffff'], 14, {up: 2, spread: 1, life: 0.7}); vanish(v.sp, () => dropCritter(v)); show(v.sh, false); if (v.glow) { show(v.glow, false); show(v.light, false); } }
       else { v.out = now; critOut.push(v); }
@@ -3815,6 +3926,8 @@ vec4 cropFx() {
     if (e.type === 'float') addFloat(e, e.color || '#fff3c8');
     else if (e.type === 'store') storeFly(s, e);
     else if (e.type === 'take') takeFly(s, e);
+    else if (e.type === 'tile' && e.what === 'till') burst(e.x + 1, 0.05, e.z + 1, DIRT, 10, {up: 1.4, spread: 1.3});   // the hoe: a puff of earth over the 2x2 plot
+    else if (e.type === 'tile' && (e.what === 'path' || e.what === 'clear')) burst(e.x + 0.5, 0.04, e.z + 0.5, DUST, 4, {up: 0.9, spread: 0.5, life: 0.4, grav: 3});   // a path laid or a spot cleared
     else if (e.type === 'hatch') { addFloat(e, '#fff3c8'); burst(e.x, NEST_Y + 0.25, e.z, ['#f4efe2', '#e0d6bf', '#ffffff'], 10, {up: 1.8, spread: 0.8, life: 0.5}); }   // eggshell
     else if (e.type === 'release') burst(e.x, 0.4, e.z, ['#f4efe2', '#e0d6bf', '#ffffff'], 8, {up: 1.2, spread: 0.7, life: 0.45});   // a small puff; the sprite then pops out (agent sweep below)
     else if (e.type === 'level' && e.skill) {   // (a pet's level from a Sky Route run has no skill and no place)
@@ -3837,6 +3950,9 @@ vec4 cropFx() {
       burst(e.x, 0.45, e.z, ['#ff6b9d', '#ff99cc', '#ffd166', '#ffffff'], 10, {up: 1.8, spread: 0.7, life: 0.55});
     } else if (e.type === 'toy') {
       burst(e.x, 0.25, e.z, ['#ff595e', '#ffca3a', '#ffffff'], 8, {up: 1.4, spread: 0.6, life: 0.45});
+    } else if (e.type === 'spot') {
+      const cols = e.kind === 'dew' ? ['#78c4ff', '#cfe8ff', '#ffffff'] : e.kind === 'berry' ? ['#e8456a', '#ff8fa8', '#9be36f'] : e.kind === 'xp' ? ['#9be36f', '#3fa34d', '#fff8ec'] : ['#ffd23f', '#fff2b0', '#ffffff'];
+      burst(e.x, 0.28, e.z, cols, 12, {up: 1.9, spread: 0.75, life: 0.55});
     }
   }
 
@@ -3871,7 +3987,9 @@ vec4 cropFx() {
         let need = 0; for (const list of [pinBoxes, dcPlaced]) for (const b of list) if (b && b.x0 < ax + hw && ax - hw < b.x1 && b.y1 > ay && b.y0 < ay + 40) need = Math.max(need, b.y1 + 2 - ay);
         f.base = Math.max(f.base0 || (f.base0 = f.base), Math.round(need));
       }
-      f.t += dt; f.rise += dt * 24 * Math.max(0.15, 1 - f.t / f.life); f.sp.material.userData.off.value.y = f.base + f.rise; f.sp.visible = !(f.minor && farCam); f.sp.material.opacity = f.t < f.life - 0.4 ? 1 : Math.max(0, (f.life - f.t) / 0.4);
+      // rises with an ease-out (quick up, a slow end) to 12 art px per second of life (about what the old speed ramp gave), fades in over 0.08 s and out smoothly over the last 0.4 s
+      f.t += dt; f.rise = 12 * f.life * easeOut(Math.min(1, f.t / f.life)); f.sp.material.userData.off.value.y = f.base + f.rise; f.sp.visible = !(f.minor && farCam);
+      f.sp.material.opacity = Math.min(smooth01(Math.min(1, f.t / 0.08)), f.t < f.life - 0.4 ? 1 : smooth01(Math.max(0, (f.life - f.t) / 0.4)));
       if (f.t > f.life) { root.remove(f.sp); f.sp.material.map.dispose(); f.sp.material.dispose(); floats.splice(i, 1); }
     }
     pinBoxes.length = 0;
@@ -4080,7 +4198,7 @@ vec4 cropFx() {
         an.cues.push({t: del[tx * CS + tz] + P.dur * 0.75, f: () => { burst(x0 + tx + 0.5, 0.05, z0 + tz + 0.5, DUST, 3, {up: 0.9, spread: 0.5, life: 0.4, grav: 3}); if (sound) sound('plant', 0.5, 0.8 + d * 0.06); }});
       }
       an.cues.sort((a, b) => a.t - b.t);
-      an.cues.push({t: P.spark, f: () => { burst(x0 + CS / 2, 0.3, z0 + CS / 2, SPARK, 14, {up: 2.4, spread: 2.2, life: 0.8, grav: 4}); if (sound) { sound('place', 0.9, 0.7); sound('coin', 0.8, 1.3); } }});
+      an.cues.push({t: P.spark, f: () => { kickCam(4); burst(x0 + CS / 2, 0.3, z0 + CS / 2, SPARK, 14, {up: 2.4, spread: 2.2, life: 0.8, grav: 4}); if (sound) { sound('place', 0.9, 0.7); sound('coin', 0.8, 1.3); } }});
     }
     landAnims.push(an); liftChunk(an, 0);
   }
@@ -4187,7 +4305,9 @@ vec4 cropFx() {
     const calm = calmMQ.matches, sw = calm ? 0 : cine.ko;   // the filmed sway: pitch and zoom drift on slow, unequal periods
     const dPitch = sw * 3 * Math.sin(cine.t * 2 * Math.PI / 37), dDist = Math.exp(sw * 0.05 * Math.sin(cine.t * 2 * Math.PI / 53 + 1));
     const y = view.yaw * Math.PI / 180, p = (view.pitch + dPitch) * Math.PI / 180, dd = view.dist * dDist;
-    camera.position.set(view.x + Math.sin(y) * Math.cos(p) * dd, Math.sin(p) * dd, view.z + Math.cos(y) * Math.cos(p) * dd);
+    let kk = 0;   // a very light camera kick (a building finished, new land landed): a few px down and back, smooth at both ends (off with reduced motion)
+    if (kick.t < KICK_T) { kick.t += dt; kk = calm ? 0 : kick.amp * Math.sin(Math.PI * Math.min(1, kick.t / KICK_T)) * (1 - Math.min(1, kick.t / KICK_T)) * 2 * perPx(); }
+    camera.position.set(view.x + Math.sin(y) * Math.cos(p) * dd, Math.sin(p) * dd - kk, view.z + Math.cos(y) * Math.cos(p) * dd);
     camera.lookAt(view.x, 0, view.z); camera.updateMatrixWorld();   // so camUp / camRight (read by the sprite syncs) are this frame's, not last frame's
   }
   let dragging = false, lastPan = [0, 0, 0];
@@ -4254,28 +4374,38 @@ vec4 cropFx() {
   let vt = performance.now(), groundT = 0, clockLock = null, marksOn = true;   // view time (ms): advances by the frame dt the loop gives, never by the wall clock
   return {
     cam, camera, scene, renderer, resize, pick, clampCam, keys, maxDist,
-    setCursor(t, ok, w = 1, d = 1) {
-      cursor.visible = !!t; if (!t) return;
-      cursor.scale.set(w, d, 1); cursor.position.set(t.x + w / 2, curS && isSoil(t.x, t.z) ? LIP + 0.01 : 0.02, t.z + d / 2);   // over a bed: above its raised edge
-      cursor.material.color.set(ok ? 0xffffff : 0xff1010); cursor.material.opacity = ok ? 0.25 : 0.55;   // clearly red where the click would do nothing
+    setCursor(t, ok, w = 1, d = 1) {   // sets the target; stepCursor glides to it every drawn frame (it snaps when it first appears)
+      const was = cursor.visible; cursor.visible = !!t; if (!t) { curT.on = false; return; }
+      curT.x = t.x + w / 2; curT.z = t.z + d / 2; curT.w = w; curT.d = d; curT.y = curS && isSoil(t.x, t.z) ? LIP + 0.01 : 0.02; curT.bad = ok ? 0 : 1;   // over a bed: above its raised edge
+      if (!was || !curT.on) curSnap();
+      curT.on = true;
     },
     setHomeMark(b) {   // b: a building or null
-      homeMark.visible = !!b; if (!b) return;
-      const W = b.fw + 0.8, D = b.fd + 0.8; homeU.uSize.value.set(W, D); homeMark.scale.set(W, D, 1); homeMark.position.set(b.x + b.fw / 2, 0.04, b.z + b.fd / 2);
+      const was = homeMark.visible; homeMark.visible = !!b; if (!b) return;
+      homeT.w = b.fw + 0.8; homeT.d = b.fd + 0.8; homeT.x = b.x + b.fw / 2; homeT.z = b.z + b.fd / 2;
+      if (!was) { homeT.cw = homeT.w; homeT.cd = homeT.d; homeT.cx = homeT.x; homeT.cz = homeT.z; homeApply(); }   // glides from one building to the next; first shown in place
     },
     // a building in your hand: show it see-through on the cell it would go on
+    // The model is made again only when the kind changes. Where it stands, how it is turned and how red it is are targets: stepGhost glides
+    // to them every drawn frame (position, turn, a soft red where the spot is not allowed) and pops it a little when the kind or the turn changes.
     setGhost(kind, t, ok, r = 0) {
       const on = !!(kind && t);
       areaGhost = on && (kind === 'kennel' || kind === 'nest') ? zoneRect(t) : null;   // the work area this spot would give
-      const k = on ? kind + ok : '';
-      if (k !== ghostKey) {
-        ghostKey = k; if (ghost) { root.remove(ghost); disposeModel(ghost); ghost = null; }
-        if (on) {
-          const m = buildModel(kind); if (!m.children.length) m.add(fallbackSprite(kind)); setOpacity(m, 0.6, ok ? 0xffffff : 0xff7070); m.renderOrder = 3;
-          ghost = new THREE.Group(); ghost.userData.m = m; ghost.add(m); root.add(ghost);
-        }
-      }
-      if (ghost) { turnPivot(ghost, ghost.userData.m, kind, r); ghost.position.set(t.x + ghost.position.x, 0, t.z + ghost.position.z); }
+      if (!on) { if (ghost) { root.remove(ghost); disposeModel(ghost); ghost = null; } ghostKey = ''; return; }
+      const [fw, fd] = footprint(kind, r), base = -(r || 0) * Math.PI / 2;
+      let fresh = false;
+      if (kind !== ghostKey) {
+        ghostKey = kind; fresh = true; if (ghost) { root.remove(ghost); disposeModel(ghost); ghost = null; }
+        const m = buildModel(kind); if (!m.children.length) m.add(fallbackSprite(kind)); setOpacity(m, 0.6, ok ? 0xffffff : 0xff7070); m.renderOrder = 3;
+        const d = BUILDINGS[kind]; m.position.set(-d.fw / 2, 0, -d.fd / 2);
+        ghost = new THREE.Group(); ghost.userData.m = m; ghost.add(m); root.add(ghost);
+        ghost.userData.mats = []; m.traverse(o => { if (o.isMesh && !o.userData.sh) ghost.userData.mats.push(o.material); });
+        ghs.tint = ghs.tTint = ok ? 0 : 1; ghs.ang = base; ghs.x = t.x + fw / 2; ghs.z = t.z + fd / 2;   // it appears on the cell (no glide from far away)
+        ghs.pop = still() ? -1 : 0; ghs.popA = 1; ghs.r = r;
+      } else if (r !== ghs.r) { ghs.r = r; if (!still()) { ghs.pop = 0; ghs.popA = 0.5; } }
+      ghs.tx = t.x + fw / 2; ghs.tz = t.z + fd / 2; ghs.tTint = ok ? 0 : 1;
+      ghs.tAng = base + Math.round((ghs.ang - base) / (2 * Math.PI)) * 2 * Math.PI;   // the shortest way round to the exact new angle
+      if (fresh) { ghost.position.set(ghs.x, 0, ghs.z); ghost.rotation.y = ghs.ang; }
     },
     get areaMeshes() { return (areaTint ? 1 : 0) + (areaLine ? 1 : 0); },
     setAreas(rects, all) { areaIn = {rects, all: !!all}; },   // rects: zone squares in chunks [cx0, cz0, cx1, cz1]; all: also mark the owned land outside every area
@@ -4303,6 +4433,8 @@ vec4 cropFx() {
     // the player's camera reset (R, the camera button): only the angle goes home; where the camera looks and how far it is stay (Binaya, 2026-11-30:
     // "Pressing R to reset the camera should only reset the camera angle and not the camera's position"). The yaw goes to the nearest whole turn.
     resetAngle() { cine.idle = 0; cam.yaw = Math.round(view.yaw / 360) * 360 + HOME.yaw; cam.pitch = HOME.pitch; },
+    home() { cine.idle = 0; vel.x = vel.z = 0; Object.assign(cam, HOME, {yaw: Math.round(view.yaw / 360) * 360 + HOME.yaw}); clampCam(); },   // the Home key: the whole home view (spot, angle, distance), eased by the camera's own damping; the yaw takes the nearest whole turn
+    turn(deg) { cine.idle = 0; cam.yaw += deg; },   // the Q / E keys: swing the yaw target by deg, the camera follows with its own easing
     showMarks(on) { marksOn = on; },   // the hide-UI key: the readable layer (status markers, bars, world text) on or off
     setClock(sec) { clockLock = sec == null ? null : sec * 1000; if (clockLock !== null) vt = clockLock; },   // dev: freeze the view clock (wind, clouds, sway) at sec; null = run again
     focus(x, z) { cine.idle = 0; cam.x = x; cam.z = z; clampCam(); },
@@ -4354,7 +4486,7 @@ vec4 cropFx() {
           scene.fog.color.setRGB(Math.min(1, f[0]), Math.min(1, f[1]), Math.min(1, f[2]));
         }
       }
-      syncTiles(s, now); syncBuildings(s, now, dt); stepLights(s, now); syncEggs(s, now); syncAgents(s, now, selected); syncCritters(s, now, dt); stepBees(s, now, dt); stepWild(s, now, dt); stepMarks(now); declutter(); stepFloats(dt); stepParts(dt); stepFlies(dt); stepAnims(now); stepLand(dt); warm = true;
+      syncTiles(s, now); syncBuildings(s, now, dt); stepLights(s, now); syncEggs(s, now); syncAgents(s, now, selected); syncCritters(s, now, dt); stepBees(s, now, dt); stepWild(s, now, dt); stepMarks(now); declutter(); stepFloats(dt); stepParts(dt); stepFlies(dt); stepAnims(now); stepLand(dt); stepCursor(dt); stepHome(dt); stepGhost(dt); stepPlaceFade(dt); warm = true;
       if (!draw) return;   // test mode steps many frames and draws only the last
       renderer.autoClear = false;
       renderer.clear();

@@ -1,4 +1,11 @@
 {
+  "changelog.1_38_0.title": "Smoother motion, camera keys and a faster start",
+  "changelog.1_38_0.1": "Everything moves more smoothly: screens and pop-ups fade and pop in, coin and food numbers count up, and the build preview glides, turns and goes red where you can't build.",
+  "changelog.1_38_0.2": "New camera keys: Q and E turn the view, and C or Home brings the camera back. Movement and number keys work on any keyboard layout, and Esc closes the Sky Route map.",
+  "changelog.1_38_0.3": "A faster start: the first new seed needs only 30 Redcaps, your first land is cheaper and opens sooner, and Catching, Pet Care and Foraging open earlier.",
+  "changelog.1_38_0.4": "Tap a growing crop to water it and give it a little growth, and look for sparkling spots on the grass for coins, berries, XP or Rain Dew.",
+  "changelog.1_38_0.5": "A new music track, Sunbeam Garden.",
+  "changelog.1_38_0.6": "Fixed: graded and mutated crops could grow huge and fill the screen. The Build tab icon now matches the other tabs.",
   "changelog.1_37_0.title": "Pet bonding, fetch and skill tree choices",
   "changelog.1_37_0.1": "Tap any pet on your farm to pet it for hearts, Fun, Bond XP and 15 seconds of Zoomies. Hand-feed treats or a pet's favourite snack from its panel for a Sugar Rush work buff.",
   "changelog.1_37_0.2": "Pets now show want bubbles (pets, snacks or small gifts) and chase a bouncing fetch ball when you toss one from a pet panel or a Play Mat.",

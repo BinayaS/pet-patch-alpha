@@ -22,7 +22,7 @@ const GB = id => G(...BATTLE_CELL[id]);
 // 234 at n = 1 (150 x 100/64, so a cell costs what it did with 8x8 chunks), then +9.61% a chunk up to 49 chunks owned, so the
 // 48 chunks of the old 7x7 map still cost about 197,000 coins in all (196,770; it was 197,072). After that it rises in a straight
 // line (the price of the 48th chunk x n / 48, about +365 coins a chunk): 100 chunks cost 1.57 million in all, 300 chunks 16 million.
-export const CHUNK = {size: 10, price: n => { n = Math.max(1, Math.floor(n)); return Math.round(234 * Math.pow(1.0961, Math.min(n, 48) - 1) * Math.max(1, n / 48)); }};
+export const CHUNK = {size: 10, price: n => { n = Math.max(1, Math.floor(n)); if (n === 1) return 60; if (n === 2) return 120; return Math.round(234 * Math.pow(1.0961, Math.min(n, 48) - 1) * Math.max(1, n / 48)); }};
 // A pet or the farmer looks for work only in its zone: the chunks within PET_ZONE chunks (each way) of its home building (the
 // farmer's is the house). A farm that fits inside the zone (a small farm) plays as if there were no zones.
 export const PET_ZONE = 3;
@@ -42,7 +42,7 @@ export const ROAD = {cost: 3, speed: 2};   // 2 (was 1.5 until v1.29.1): a path 
 // into meadow (migration 26) and keeps its trees, rocks, bushes and flowers. LANDS.meadow stays as the one entry the
 // old code paths read (fl = the Farming level needed to buy land, the same as UNLOCKS['build:land']). Ids are saved.
 export const LANDS = {
-  meadow:  {fl: 10, soil: true},
+  meadow:  {fl: 2, soil: true},
 };
 fillText(LANDS, 'data.land', ['name', 'label']);
 // What a new chunk holds (seeded: a hash of the chunk key and the farm seed, so a chunk always looks the same): how many of
@@ -213,9 +213,9 @@ export const buildCat = k => BUILD_CAT[k] || BUILD_TABS[0][0];
 // (claude_SKILL_UNLOCKS_PLAN.md has the table). Land (LANDS), expeditions (EXPEDITIONS) and grades (GRADES) keep their own level.
 export const UNLOCKS = {
   // farming
-  'skill:building': ['farming', 3], 'skill:catching': ['farming', 4], 'tab:ledger': ['farming', 5], 'build:well': ['farming', 5], 'sys:grades': ['farming', 5],
-  'skill:cooking': ['farming', 7], 'skill:petcare': ['farming', 7], 'build:land': ['farming', 10], 'sys:soil': ['farming', 13], 'sys:mutations': ['farming', 15],
-  'skill:foraging': ['farming', 15], 'build:shed': ['farming', 16], 'skill:fishing': ['farming', 19], 'build:greenhouse': ['farming', 21],
+  'skill:catching': ['farming', 2], 'build:land': ['farming', 2], 'skill:building': ['farming', 3], 'skill:petcare': ['farming', 3], 'tab:ledger': ['farming', 5], 'build:well': ['farming', 5], 'sys:grades': ['farming', 5],
+  'skill:foraging': ['farming', 5], 'skill:cooking': ['farming', 7], 'sys:soil': ['farming', 13], 'sys:mutations': ['farming', 15],
+  'build:shed': ['farming', 16], 'skill:fishing': ['farming', 19], 'build:greenhouse': ['farming', 21],
   'sys:mastery': ['farming', 21], 'build:sprinkler': ['farming', 31],
   'build:wagon': ['farming', 48], 'sys:prizes': ['farming', 50, 'petcare', 34], 'sys:gold': ['farming', 50, 'petcare', 37],
   // building

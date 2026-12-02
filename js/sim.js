@@ -1375,7 +1375,8 @@ for (const c of SEED_ALL) (SEED_CHAIN[seedLine(c)] ||= []).push(c);
 for (const g of Object.values(SEED_CHAIN)) g.forEach((c, i) => { SEED_IDX[c.id] = i; if (i) SEED_PREV[c.id] = g[i - 1]; });
 for (const g of SEED_CHAIN.glass || []) if (!SEED_PREV[g.id]) SEED_PREV[g.id] = SEED_CHAIN.main.filter(c => SEED_ALL.indexOf(c) < SEED_ALL.indexOf(g)).at(-1);
 // Counts x4 (Binaya, 2026-11-30: "The amount of plants you need to pick in order to unlock a new plant is waaaaaay to low"): 40 at the start (20 plot harvests), +6 a level, 300 at most, in steps of 5
-export const seedPicks = prev => Math.min(600, Math.max(80, 5 * Math.round((60 + 12 * prev.lvl) / 5)));   // x2 (Binaya, 2026-11-30: "unlocking stuff just happens so quickly")
+// The first unlock needs only 30 picks of the first crop (Binaya, 2026-12-01: "The first unlock crop should require less amount of the redcap. Like around 30").
+export const seedPicks = prev => prev === SEED_CHAIN.main[0] ? 30 : Math.min(600, Math.max(80, 5 * Math.round((60 + 12 * prev.lvl) / 5)));   // x2 (Binaya, 2026-11-30: "unlocking stuff just happens so quickly")
 // the chain step of a crop: {id, n} (the previous seed and the picks it needs), or null (first of its group, orchard, rare, or a later seed of its group is owned)
 export function seedStep(s, c) {
   const p = SEED_PREV[c.id]; if (!p) return null;
@@ -2157,15 +2158,77 @@ export function harvestPlot(s, t) {
   if (!p || !inGh(p.x) || !p.crop || !cropRipe(p.crop)) return false;
   pickPlot(s, p, null); return true;
 }
-// Early active verb: tapping a growing crop nudges its growth (+8%, 0.5 s per-plot cooldown).
-export function nudgeCrop(s, t) {
-  const p = t && t.soil ? plotAt(s, t.x, t.z) : null;
+// Early active verb: tapping a growing crop waters it if dry and nudges its growth (+8%, 0.5 s per-plot cooldown).
+export function nudgeCrop(s, tl) {
+  const p = tl && tl.soil ? plotAt(s, tl.x, tl.z) : null;
   if (!p || !p.crop || cropRipe(p.crop) || cropById[p.crop.id].orchard) return false;
   if (p._nt !== undefined && s.time - p._nt < 0.5) return false;
-  p._nt = s.time; p.crop.g = Math.min(1, p.crop.g + 0.08);
+  p._nt = s.time;
+  const C = cropById[p.crop.id], dry = !inGh(p.x) && !C.dry && p.crop.wet <= 0;
+  if (dry) p.crop.wet = wetFor(p.crop, s);
+  p.crop.g = Math.min(1, p.crop.g + 0.08);
   ev(s, {type: 'tile', x: p.x, z: p.z, what: 'water'});
-  ev(s, {type: 'float', x: p.x + 1, z: p.z + 1, text: '+8%', color: '#9ef0b0'});
+  ev(s, {type: 'float', x: p.x + 1, z: p.z + 1, text: t(dry ? 'sim.float.waterGrow' : 'sim.float.grow', {n: 8}), color: dry ? '#78c4ff' : '#9ef0b0'});
   return true;
+}
+// Direct 1-tap hand-harvest on any ripe farm plot (keeps harvestPlot's greenhouse-only contract intact).
+export function handPick(s, t) {
+  const p = t && t.soil ? plotAt(s, t.x, t.z) : null;
+  if (!p || !p.crop || !cropRipe(p.crop)) return false;
+  pickPlot(s, p, null); return true;
+}
+// Sparkling forage spots on open grass: gives active players coins, berries, XP or Rain Dew while crops grow.
+export function tapSpot(s, id) {
+  if (!s.spots || !s.spots.length) return false;
+  const idx = s.spots.findIndex(sp => sp.id === id);
+  if (idx < 0) return false;
+  const sp = s.spots.splice(idx, 1)[0];
+  if (sp.kind === 'coin') {
+    const c = 6 + Math.floor(rand(s) * 7);
+    s.coins += c; s.stats.earned += c;
+    ev(s, {type: 'float', x: sp.x, z: sp.z, text: '+' + c, color: '#ffd166'});
+  } else if (sp.kind === 'berry') {
+    putItem(s, 'berry'); addXP(s, 'farming', 4, null);
+    ev(s, {type: 'float', x: sp.x, z: sp.z, text: t('sim.float.item_one', {item: ITEMS.berry.name}), color: '#ff8fa8'});
+  } else if (sp.kind === 'dew') {
+    for (const p of plots(s)) if (p.crop && p.crop.g < 1 && !inGh(p.x) && !cropById[p.crop.id].orchard && !cropById[p.crop.id].dry && p.crop.wet <= 0) {
+      p.crop.wet = wetFor(p.crop, s); ev(s, {type: 'tile', x: p.x, z: p.z, what: 'water'});
+    }
+    addXP(s, 'farming', 5, null);
+    ev(s, {type: 'float', x: sp.x, z: sp.z, text: t('sim.float.dew'), color: '#78c4ff'});
+  } else {
+    addXP(s, 'farming', 8, null);
+    ev(s, {type: 'float', x: sp.x, z: sp.z, text: t('sim.float.sprout', {n: 8}), color: '#9ef0b0'});
+  }
+  ev(s, {type: 'spot', kind: sp.kind, x: sp.x, z: sp.z});
+  return true;
+}
+export function tapSpotAt(s, tx, tz) {
+  if (!s.spots || !s.spots.length) return false;
+  const sp = s.spots.find(q => Math.hypot(q.x - (tx + 0.5), q.z - (tz + 0.5)) <= 1.25);
+  return sp ? tapSpot(s, sp.id) : false;
+}
+function stepSpots(s, dt) {
+  if (!s.spots) s.spots = [];
+  for (let i = s.spots.length - 1; i >= 0; i--) {
+    s.spots[i].t -= dt;
+    if (s.spots[i].t <= 0) s.spots.splice(i, 1);
+  }
+  if (s.spots.length >= 3) return;
+  s._spotCd = (s._spotCd ?? 4) - dt;
+  if (s._spotCd > 0) return;
+  s._spotCd = 10 + rand(s) * 6;
+  // pick an open grass tile (not soil, not building, not blocked)
+  for (let tries = 0; tries < 14; tries++) {
+    const tl = s.tiles[Math.floor(rand(s) * s.tiles.length)];
+    if (!tl || tl.soil || tl.b || tl.n || tl.road || inGh(tl.x)) continue;
+    const x = tl.x + 0.5, z = tl.z + 0.5;
+    if (s.spots.some(q => Math.hypot(q.x - x, q.z - z) < 2)) continue;
+    const r = rand(s), hasDry = plots(s).some(p => p.crop && p.crop.g < 1 && !inGh(p.x) && !cropById[p.crop.id].orchard && !cropById[p.crop.id].dry && p.crop.wet <= 0);
+    const kind = r < 0.45 ? 'coin' : r < 0.70 ? 'berry' : (r < 0.85 && hasDry) ? 'dew' : 'xp';
+    s.spots.push({id: s.nextId++, x, z, kind, t: 45});
+    break;
+  }
 }
 // 1-tap quick replant on an empty tilled plot that remembers its last harvested crop.
 export function replantPlot(s, t) {
@@ -3024,9 +3087,9 @@ export function step(s, dt) {
   if (on('builds')) for (const b of s.buildings) if (b.rb) { b.rb.t -= dt; if (b.rb.t <= 0) { delete b.rb; ev(s, {type: 'build', id: b.id}); } }
   if (on('stations')) for (const b of stationsOf(s)) stepStation(s, b, dt);
   if (on('hives')) stepHives(s, dt);
-  if (on('critters')) stepCritters(s, dt);
+  if (on('critters')) { stepCritters(s, dt); stepSpots(s, dt); }
   // a sprinkler takes the room of one plot (2x2) and waters the plots around it whenever a crop dries
-  if (on('sprinklers')) for (const b of readyOf(s, 'sprinkler')) for (const t of sprinklerPlots(s, b.x, b.z)) {
+  if (on('sprinklers')) for (const b of s.buildings) if (b.kind === 'sprinkler' && !b.build) for (const t of sprinklerPlots(s, b.x, b.z)) {
     if (t.crop && t.crop.g < 1 && t.crop.wet <= 0 && !cropById[t.crop.id].orchard) { t.crop.wet = wetFor(t.crop, s); ev(s, {type: 'tile', x: t.x, z: t.z, what: 'sprinkle'}); ev(s, {type: 'spray', id: b.id}); }
   }
   if (on('orders')) stepOrders(s, dt);
@@ -3049,18 +3112,25 @@ export function step(s, dt) {
 }
 
 // Direct pet interactions tick: cooldowns, Cheerleader aura, pet wants/gifts, and bouncing fetch toy
+const _petsBuf = [];
 function stepPetLife(s, dt) {
   if (s._toyCd > 0) s._toyCd = Math.max(0, s._toyCd - dt);
-  const pets = s.agents.filter(a => a.kind !== 'farmer' && a.mode !== 'away');
-  for (const a of pets) {
+  _petsBuf.length = 0;
+  let hasCheer = false;
+  for (let i = 0; i < s.agents.length; i++) {
+    const a = s.agents[i];
+    if (a.kind === 'farmer' || a.mode === 'away') continue;
+    _petsBuf.push(a);
     if (a.petCd > 0) a.petCd = Math.max(0, a.petCd - dt);
     if (a.zoomT > 0) a.zoomT = Math.max(0, a.zoomT - dt);
     if (a.rushT > 0) a.rushT = Math.max(0, a.rushT - dt);
     if (a.hopT > 0) a.hopT = Math.max(0, a.hopT - dt);
     a._cheer = 0;
+    if (!hasCheer && fxOf(a).cheer > 0) hasCheer = true;
   }
-  // Cheerleader keystone aura: boosts nearby pets' walk speed and mood
-  for (const c of pets) {
+  const pets = _petsBuf;
+  // Cheerleader keystone aura: boosts nearby pets' walk speed and mood (skipped when no pet has Cheerleader)
+  if (hasCheer) for (const c of pets) {
     const ch = fxOf(c).cheer;
     if (!ch || c.mode === 'rest' || c.mode === 'hungry') continue;
     for (const o of pets) {

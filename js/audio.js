@@ -30,7 +30,7 @@ const SFX = {
 // that plays 2-4 times (random), with a short fade-in and a fade-out at the end of the last pass.
 const TRACKS = {
   day: ['sunny-rows', 'morning-patch', 'sky-daydream', 'lazy-afternoon', 'meadow-stroll', 'honey-hour', 'pebble-path', 'orchard-breeze',
-    '~seed-song', '~clover-waltz', '~tea-for-two'],
+    '~seed-song', '~clover-waltz', '~tea-for-two', '~sunbeam-garden'],
   night: ['night-lullaby', 'firefly-field', '~moonlit-pond', '~starry-nest'],
 };   // '~' = a loop track
 const TRACK_SEC = 150;   // full tracks are at most 150 s long (used when the browser cannot tell the length)

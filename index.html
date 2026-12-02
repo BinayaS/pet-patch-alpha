@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title data-t="ui.page.title">Pet Patch</title>
-<link rel="preload" href="fonts/bramble.woff2?v=1.37.0-202612020030" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/bramble-small.woff2?v=1.37.0-202612020030" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/bramble.woff2?v=1.38.0-202612020109" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/bramble-small.woff2?v=1.38.0-202612020109" as="font" type="font/woff2" crossorigin>
 <style>
 /* loading screen (Binaya, 2026-11-30: "a loading screen while stuff is loading in the background"): plain HTML + CSS, on the
    first paint, over everything. The title menu's logo, a sprout that grows in 3 drawn frames (4 CSS px per art px, a hero
@@ -25,12 +25,12 @@ html.mq-land #bName{font-size:32px;line-height:36px}html.mq-land #bName span{dis
 @media (prefers-reduced-motion:reduce){#bSprout .f1,#bSprout .f2{animation:none;visibility:hidden}#bSprout .f3{animation:none}}
 #bLow{display:flex;flex-direction:column;align-items:center;gap:12px}
 #bBar{width:240px;height:20px;background:#2a2133;box-shadow:0 0 0 2px var(--wood),0 0 0 4px #0f0a12}
-#bFill{width:0;height:100%;background:var(--leaf);box-shadow:inset 0 -4px 0 var(--leaf2),inset 0 2px 0 #ffffff40;transition:width .25s linear}
+#bFill{width:0;height:100%;background:var(--leaf);box-shadow:inset 0 -4px 0 var(--leaf2),inset 0 2px 0 #ffffff40;transition:width .25s cubic-bezier(.2,.8,.2,1)}
 #bTxt{font:16px/16px var(--f-small);color:var(--paper);text-shadow:2px 0 #000,-2px 0 #000,0 2px #000,0 -2px #000}
 /* THE PIXEL RULE (UI): one UI pixel = 2 CSS px. Icons draw at 2 CSS px per art pixel, our Bramble fonts (art/font) at 16px
    (one font pixel = 2 CSS px), borders and outlines in 2px steps. Bramble = mixed-case text, Bramble Small = caps labels. */
-@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.37.0-202612020030) format('woff2');font-display:block}
-@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.37.0-202612020030) format('woff2');font-display:block}
+@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.38.0-202612020109) format('woff2');font-display:block}
+@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.38.0-202612020109) format('woff2');font-display:block}
 /* UI look (v1.4): the farm's own palette and shape language (Hades: UI drawn in the world's art) as a Stardew-style
    hotbar. Cream paper, wood edges, a dark brown outline, leaf green = can afford / done, soft red = can't. */
 :root{--u:2px;--hb:110px;
@@ -67,7 +67,7 @@ img.px,canvas.px{image-rendering:pixelated;display:block;flex:none}
 /* title menu (shown on page load; never with ?dev or ?test): the live farm stays behind, dimmed with a vignette (no extra render cost) */
 #title{position:absolute;inset:0;z-index:5;display:none;align-items:center;justify-content:center;flex-direction:column;gap:14px;padding:16px;
   background:radial-gradient(ellipse at 50% 55%,#10091a55 0,#10091aaa 70%,#07040dee 100%)}
-html.titled #title{display:flex}
+html.titled #title{display:flex;animation:aFade .25s ease-out}
 html.titled #menu{z-index:6}
 html.titled #wallet,html.titled #bottom,html.titled #goal,html.titled #toolchip,html.titled #info,html.titled #ver,html.titled #clock,html.titled #help,html.titled #tut,html.titled #toast{visibility:hidden}
 /* the hide-UI key (main.js hideUI): everything on top of the world goes away */
@@ -82,9 +82,9 @@ html.titled:has(#menu.open) #tCard{visibility:hidden}
 #tVer{font:16px/16px var(--f-small);color:#fff;text-shadow:2px 0 #000,-2px 0 #000,0 2px #000,0 -2px #000;text-align:center;margin-top:6px}
 html.mq-land #tName{font-size:32px;line-height:36px;margin:0}html.mq-land #tName span{display:inline}html.mq-land #tCard{gap:8px}html.mq-land #tCard .tbtn{min-height:44px}
 /* the hanging sign: two ropes from the top edge, a wood plank with nails, a slow swing from the rope top */
-#tSign{position:absolute;top:0;right:48px;width:236px;display:flex;flex-direction:column;align-items:center;animation:tswing 5s step-end infinite;pointer-events:none}
-/* a sway in whole UI pixels (2 CSS px): the plank never rotates or scales, so its pixels stay square */
-@keyframes tswing{0%,100%{transform:translateX(-4px)}12.5%{transform:translateX(-2px)}25%{transform:translateX(0)}37.5%{transform:translateX(2px)}50%{transform:translateX(4px)}62.5%{transform:translateX(2px)}75%{transform:translateX(0)}87.5%{transform:translateX(-2px)}}
+#tSign{position:absolute;top:0;right:48px;width:236px;display:flex;flex-direction:column;align-items:center;animation:tswing 6s ease-in-out infinite;pointer-events:none}
+/* a smooth slow sway sideways: the plank never rotates or scales, so its pixels stay square */
+@keyframes tswing{0%,100%{transform:translateX(-4px)}50%{transform:translateX(4px)}}
 @media (prefers-reduced-motion:reduce){#tSign{animation:none}}
 #tSign .ropes{display:flex;justify-content:space-between;width:164px;height:44px}
 #tSign .ropes i{width:6px;height:100%;background:repeating-linear-gradient(#c9a86a 0 4px,#8a6a38 4px 8px);box-shadow:0 0 0 2px #2b1a10}
@@ -162,7 +162,7 @@ html.mq-land #title{padding:8px}
 #trReset:hover:not(:disabled){background:#1d2150}#trReset:active:not(:disabled){transform:translateY(2px)}
 #trReset:disabled{opacity:.4;cursor:default}
 #trReset.sure{background:var(--berry);color:#fff;box-shadow:inset 0 0 0 2px #fff5}
-#tree.on #trWrap{animation:trIn .3s ease-out}
+#tree.on #trWrap{animation:trIn .22s cubic-bezier(.2,.8,.2,1)}
 @keyframes trIn{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
 #trView{flex:1 1 auto;min-height:0;position:relative;overflow:hidden;touch-action:none;user-select:none;cursor:grab}
 #trWrap{position:absolute;left:0;top:0}
@@ -183,7 +183,7 @@ html.mq-land #title{padding:8px}
 #lmap .x{position:absolute;right:6px;top:6px}
 #lmView{flex:1 1 auto;min-height:0;height:320px;display:flex;overflow:auto;background:var(--cream3);box-shadow:inset 0 0 0 2px var(--wood);overscroll-behavior:contain;cursor:pointer;user-select:none}
 #lmCv{flex:none;margin:auto;image-rendering:pixelated;display:block}
-#saveic{position:fixed;z-index:3;right:14px;bottom:calc(var(--hb) + 16px);opacity:0;transition:opacity .3s linear;pointer-events:none;line-height:0}#saveic.on{opacity:1}   /* the autosave mark: opacity only, no label */
+#saveic{position:fixed;z-index:3;right:14px;bottom:calc(var(--hb) + 16px);opacity:0;transition:opacity .3s ease;pointer-events:none;line-height:0}#saveic.on{opacity:1}   /* the autosave mark: opacity only, no label */
 html.titled #saveic{visibility:hidden}
 #clock{position:fixed;z-index:3;right:12px;top:32px;font:16px/16px var(--f-small);color:#fff;text-shadow:2px 0 #000,-2px 0 #000,0 2px #000,0 -2px #000;pointer-events:none}
 #ver{position:fixed;z-index:3;right:12px;top:10px;font:16px/16px var(--f-small);color:#fff;text-shadow:2px 0 #000,-2px 0 #000,0 2px #000,0 -2px #000;pointer-events:none}
@@ -212,7 +212,7 @@ html,body,button,#menu,#info,#help,#bottom,#lvl{touch-action:pan-x pan-y}
 #fl .ft .on1{min-width:0;overflow:hidden;text-overflow:ellipsis}
 #fl .ft .at{flex:none}
 #fl .ft>span:first-child{flex:none;display:flex;align-items:center;gap:6px}   /* the skill's icon, then "FARMING LV 12" */
-#fl .gbar i{transition:width .3s linear}   /* the bar glides when XP comes in and when another skill takes the plate */
+#fl .gbar i{transition:width .3s cubic-bezier(.2,.8,.2,1)}   /* the bar glides when XP comes in and when another skill takes the plate */
 #fl .ft .mo{font-style:normal}
 html.mq-narrow #fl .ft .mo,html.mq-land #fl .ft .mo{display:none}
 /* a stat list: icon and label at the left, the number at the right */
@@ -221,9 +221,9 @@ html.mq-narrow #fl .ft .mo,html.mq-land #fl .ft .mo{display:none}
 html.mq-narrow .sumb,html.mq-land .sumb{display:none}
 #fl .nx{display:flex;gap:4px;align-items:center}
 .gbar{height:10px;box-sizing:border-box;background:var(--cream3);border:2px solid var(--wood2)}   /* the fill sits inside the outline, so the outline always shows (Binaya, 2026-11-29) */
-.gbar i{display:block;height:100%;background:var(--leaf);box-shadow:inset 0 2px 0 #fff4;transition:width .3s linear}   /* every bar glides between refreshes */
+.gbar i{display:block;height:100%;background:var(--leaf);box-shadow:inset 0 2px 0 #fff4;transition:width .3s cubic-bezier(.2,.8,.2,1)}   /* every bar glides between refreshes */
 .gbar.red i{background:var(--berry)}
-.ps .gbar i{transition:width .3s linear}   /* pet stat bars glide between the 4-a-second stat steps */
+.ps .gbar i{transition:width .3s cubic-bezier(.2,.8,.2,1)}   /* pet stat bars glide between the 4-a-second stat steps */
 /* the held-tool panel: one slim row at bottom centre, just above the hotbar (Binaya, 2026-11-27: small and minimal, not in
    the way). Hidden while the drawer is open (it shows the pick itself). */
 #toolchip{position:absolute;left:50%;bottom:calc(var(--hb) + 14px);width:max-content;display:none;align-items:center;padding:4px;font:16px/16px var(--f-small);max-width:calc(100% - 28px);z-index:2;--ay:10px}
@@ -342,8 +342,8 @@ html.mq-narrow .lg-arcade .c-bonus{display:none}
 #arc{--u:2px;--su:4px}   /* --u: one UI pixel (the chrome); --su: one art pixel of the screen (js/arcade-ui.js layout(): k device px, or the UI pixel when k < 2). Panes inside the screen use --su as their --u. */
 #arc.on{display:flex}
 .arc-cab{box-sizing:border-box;width:max-content;max-width:calc(100% - 8px);padding:calc(var(--u)*3) calc(var(--u)*4) calc(var(--u)*4);background:#4b2a63;box-shadow:inset 0 0 0 var(--u) #6d4388,inset 0 calc(var(--u)*-3) 0 #35194a,0 0 0 var(--u) var(--line),0 0 0 calc(var(--u)*2) var(--gold),0 calc(var(--u)*4) 0 calc(var(--u)*2) #0005}
-.arc-cab.flash{animation:arcflash .9s steps(6) 1}
-@keyframes arcflash{0%,40%{filter:brightness(1.7) saturate(1.4)}100%{filter:none}}
+.arc-cab.flash{animation:arcflash .3s ease-out 1}
+@keyframes arcflash{0%{filter:brightness(1.7) saturate(1.4)}100%{filter:none}}
 .arc-top{display:flex;align-items:center;justify-content:space-between;gap:calc(var(--u)*3);height:calc(var(--u)*11);margin-bottom:calc(var(--u)*2);padding:0 var(--u) 0 calc(var(--u)*3);background:#241431;box-shadow:inset 0 0 0 var(--u) #0006;color:var(--gold);font:calc(var(--u)*8)/calc(var(--u)*11) var(--f-small)}
 .arc-tr{display:flex;align-items:center;gap:calc(var(--u)*2)}
 .arc-give{height:calc(var(--u)*9);padding:0 calc(var(--u)*3);background:#5a3b8a;color:#e8d9ff;font:calc(var(--u)*8)/calc(var(--u)*9) var(--f-small);box-shadow:inset 0 calc(var(--u)*-1) 0 #3a2460,0 0 0 var(--u) #0006}
@@ -478,7 +478,7 @@ html.mq-narrow .lg-row:not(.lg-head) .c-grow,html.mq-narrow .lg-row:not(.lg-head
 .card>.lvb{grid-column:3;grid-row:2;align-self:center;justify-self:end;font:16px/14px var(--f-small);font-style:normal;background:var(--line);color:var(--paper);padding:0 4px 2px}
 .card .nm{width:100%;line-height:20px;max-height:40px;overflow:hidden;word-break:break-word;font-weight:400}
 .card .cbar{width:80%;height:8px;background:var(--cream3);box-shadow:inset 0 0 0 2px var(--wood2)}
-.card .cbar i{display:block;height:100%;background:var(--leaf);transition:width .3s linear}
+.card .cbar i{display:block;height:100%;background:var(--leaf);transition:width .3s cubic-bezier(.2,.8,.2,1)}
 .card .sub{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:4px;min-height:20px;white-space:nowrap;color:var(--soft)}
 .cp{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.cp+.cp{margin-left:4px}
 .card .gl{grid-column:1/-1;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:4px;text-align:left;font:16px/16px var(--f-small)}.card .gl>span{white-space:normal;padding-top:1px}   /* a plant's harvest goal under its name: that plant's icon, then HARVEST n NAME have/n on as many lines as it needs (icon and text keep 4 px apart) */
@@ -821,14 +821,16 @@ html.mq-narrow .tbtn.tgl{justify-self:start;min-width:152px}
 #lvl .tbtn{width:auto;margin:8px auto 0;padding:6px 32px;justify-content:center}
 /* tutorial: a bobbing yellow pixel arrow; its tip sits on the point (left, top) */
 #tut{position:fixed;z-index:8;pointer-events:none;display:none;width:0;height:0}
-#tut .in{position:absolute;left:0;bottom:0;display:flex;flex-direction:column;align-items:center;animation:bob .9s step-end infinite}   /* main.js updateTutorial sets left = -half its width in whole px */
+#tut .in{position:absolute;left:0;bottom:0;display:flex;flex-direction:column;align-items:center;animation:bob 1.2s ease-in-out infinite}   /* main.js updateTutorial sets left = -half its width in whole px */
 #tut svg{display:block;filter:drop-shadow(2px 2px 0 rgba(0,0,0,.45))}
 #tutText{font:16px/16px var(--f-small);color:#2a2000;background:#ffd23f;padding:2px 8px;margin-bottom:4px;white-space:nowrap;box-shadow:0 0 0 2px #3b2a00}
-@keyframes bob{0%,100%{transform:translateY(-6px)}25%,75%{transform:translateY(-10px)}50%{transform:translateY(-14px)}}
+@keyframes bob{0%,100%{transform:translateY(-6px)}50%{transform:translateY(-14px)}}
 @media (prefers-reduced-motion:reduce){#tut .in{animation:none;transform:translateY(-8px)}}
 /* the in-game ask box (main.js askBox): replaces the browser's confirm() and prompt(), which draw in the system font */
 #askm{position:fixed;inset:0;z-index:20;display:none;background:#0006}
-#askm.on{display:block}
+#askm.on{display:block;animation:aFade .15s ease-out}
+#askm.on .am-p{animation:popIn .22s cubic-bezier(.2,.8,.2,1)}
+#askm.out{animation:aFadeOut .13s ease-in forwards;pointer-events:none}#askm.out .am-p{animation:popOut .13s ease-in forwards}
 #askm .am-p{--aw:min(360px,calc(var(--W) - 24px));position:absolute;left:calc((var(--W) - var(--aw)) / 2);top:0;width:var(--aw);padding:14px 16px 16px;display:flex;flex-direction:column;gap:12px;text-align:left}
 #askm .am-t{margin:0;word-break:break-word}
 #askm .am-b{display:flex;gap:8px}#askm .am-b .tbtn{flex:1;justify-content:center;margin-top:0;min-height:44px}
@@ -903,7 +905,16 @@ html.mq-land #info{width:240px;bottom:calc(var(--hb) + 10px);max-height:calc(var
 @keyframes lIn{from{opacity:0;translate:0 calc(-50% + 14px)}}@keyframes lOut{to{opacity:0;translate:0 calc(-50% + 14px)}}
 #menu.open{animation:menuIn .22s cubic-bezier(.2,.8,.3,1)}#menu.closing{animation:menuOut .16s cubic-bezier(.5,0,.8,.4) forwards;pointer-events:none}
 @keyframes menuIn{from{transform:translateY(40px);opacity:0}}@keyframes menuOut{to{transform:translateY(40px);opacity:0}}
-@media (prefers-reduced-motion:reduce){.a-in,.a-out,#menu.open,#menu.closing{animation-duration:1ms}}
+/* screens (Sky Route, guide): a quick fade and a small scale from .96 that ends at exactly 1; out is shorter */
+.scr-in{animation:scrIn .2s cubic-bezier(.2,.8,.2,1)}.scr-out{animation:scrOut .13s ease-in forwards;pointer-events:none}
+.fd-in{animation:aFade .2s ease-out}.fd-out{animation:aFadeOut .13s ease-in forwards;pointer-events:none}   /* screens whose layout is measured (arcade, battle): fade only, a scale would skew the measuring */
+@keyframes scrIn{from{opacity:0;scale:.96}}@keyframes scrOut{to{opacity:0;scale:.98}}
+@keyframes aFade{from{opacity:0}}@keyframes aFadeOut{to{opacity:0}}
+@keyframes popIn{0%{opacity:0;scale:.9}60%{opacity:1;scale:1.03}100%{opacity:1;scale:1}}@keyframes popOut{to{opacity:0;scale:.95}}
+.bt-res:not([hidden]){animation:popIn .26s cubic-bezier(.2,.8,.2,1)}   /* the result box pops (battle.css places it with transform; this uses scale) */
+.bt-say:not([hidden]){animation:aIn .18s cubic-bezier(.2,.8,.3,1);--ax:0;--ay:-6px}
+.tab.a-tabin{animation:aIn .22s cubic-bezier(.2,.8,.3,1);--ax:0;--ay:6px}   /* a tab that just opened */
+@media (prefers-reduced-motion:reduce){.a-in,.a-out,#menu.open,#menu.closing,.scr-in,.scr-out,.fd-in,.fd-out,#askm.on,#askm.on .am-p,#askm.out,#askm.out .am-p,.bt-res:not([hidden]),.bt-say:not([hidden]),.tab.a-tabin,html.titled #title,#tree.on #trWrap{animation-duration:1ms}.arc-cab.flash{animation-duration:1ms}}
 /* a new tab's cards step in, a picked card's frame snaps in, a changed number hops, a level-up toast gets a gold frame */
 #grid.a-swap{animation:aIn .2s cubic-bezier(.2,.8,.3,1);--ax:0;--ay:6px}
 .card.a-pick{animation:pick .2s ease-out}
@@ -1043,11 +1054,11 @@ bootP(0.06);
 <div id="err" data-t="ui.err.lib">The 3D library did not load. Reload the page to try again.</div>
 <script src="vendor/three.min.js" onload="bootP(0.3)"></script>
 <!-- the version tag on every game file: bump it on each release so browsers fetch fresh copies (sprites follow it too) -->
-<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.37.0-202612020030", "./js/view.js": "./js/view.js?v=1.37.0-202612020030", "./js/sim.js": "./js/sim.js?v=1.37.0-202612020030",
-  "./js/data.js": "./js/data.js?v=1.37.0-202612020030", "./js/veg.js": "./js/veg.js?v=1.37.0-202612020030", "./js/models.js": "./js/models.js?v=1.37.0-202612020030", "./js/goals.js": "./js/goals.js?v=1.37.0-202612020030", "./js/dev.js": "./js/dev.js?v=1.37.0-202612020030", "./js/audio.js": "./js/audio.js?v=1.37.0-202612020030", "./js/font.js": "./js/font.js?v=1.37.0-202612020030",
-  "./js/arcade.js": "./js/arcade.js?v=1.37.0-202612020030", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.37.0-202612020030", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.37.0-202612020030", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.37.0-202612020030", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.37.0-202612020030", "./js/frame_clock.js": "./js/frame_clock.js?v=1.37.0-202612020030",
-  "./js/battle.js": "./js/battle.js?v=1.37.0-202612020030", "./js/battle-data.js": "./js/battle-data.js?v=1.37.0-202612020030", "./js/battle-ui.js": "./js/battle-ui.js?v=1.37.0-202612020030", "./js/arena.js": "./js/arena.js?v=1.37.0-202612020030",
-  "./js/voyage.js": "./js/voyage.js?v=1.37.0-202612020030", "./js/guide.js": "./js/guide.js?v=1.37.0-202612020030", "./js/guide-data.js": "./js/guide-data.js?v=1.37.0-202612020030", "./js/route-ui.js": "./js/route-ui.js?v=1.37.0-202612020030", "./js/route.js": "./js/route.js?v=1.37.0-202612020030", "./js/route-data.js": "./js/route-data.js?v=1.37.0-202612020030", "./js/changelog.js": "./js/changelog.js?v=1.37.0-202612020030", "./js/landmap.js": "./js/landmap.js?v=1.37.0-202612020030", "./js/text.js": "./js/text.js?v=1.37.0-202612020030"}}</script>
+<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.38.0-202612020109", "./js/view.js": "./js/view.js?v=1.38.0-202612020109", "./js/sim.js": "./js/sim.js?v=1.38.0-202612020109",
+  "./js/data.js": "./js/data.js?v=1.38.0-202612020109", "./js/veg.js": "./js/veg.js?v=1.38.0-202612020109", "./js/models.js": "./js/models.js?v=1.38.0-202612020109", "./js/goals.js": "./js/goals.js?v=1.38.0-202612020109", "./js/dev.js": "./js/dev.js?v=1.38.0-202612020109", "./js/audio.js": "./js/audio.js?v=1.38.0-202612020109", "./js/font.js": "./js/font.js?v=1.38.0-202612020109",
+  "./js/arcade.js": "./js/arcade.js?v=1.38.0-202612020109", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.38.0-202612020109", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.38.0-202612020109", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.38.0-202612020109", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.38.0-202612020109", "./js/frame_clock.js": "./js/frame_clock.js?v=1.38.0-202612020109",
+  "./js/battle.js": "./js/battle.js?v=1.38.0-202612020109", "./js/battle-data.js": "./js/battle-data.js?v=1.38.0-202612020109", "./js/battle-ui.js": "./js/battle-ui.js?v=1.38.0-202612020109", "./js/arena.js": "./js/arena.js?v=1.38.0-202612020109",
+  "./js/voyage.js": "./js/voyage.js?v=1.38.0-202612020109", "./js/guide.js": "./js/guide.js?v=1.38.0-202612020109", "./js/guide-data.js": "./js/guide-data.js?v=1.38.0-202612020109", "./js/route-ui.js": "./js/route-ui.js?v=1.38.0-202612020109", "./js/route.js": "./js/route.js?v=1.38.0-202612020109", "./js/route-data.js": "./js/route-data.js?v=1.38.0-202612020109", "./js/changelog.js": "./js/changelog.js?v=1.38.0-202612020109", "./js/landmap.js": "./js/landmap.js?v=1.38.0-202612020109", "./js/text.js": "./js/text.js?v=1.38.0-202612020109"}}</script>
 <script type="module">import './js/main.js';</script>
 </body>
 </html>

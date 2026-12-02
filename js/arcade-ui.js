@@ -313,17 +313,23 @@ export function initArcadeUI(env) {
   const mod = () => CAB[ui.cab];
   const setSize = () => { const z = (mod() && mod().size) || [160, 120]; W = z[0]; H = z[1]; if (cv.width !== W) cv.width = W; if (cv.height !== H) cv.height = H; };
 
+  // the cabinet fades and scales in / out (CSS .fd-in / .fd-out in index.html, ends at scale 1); 'on' leaves after the out
+  function scrShow(el, on) {
+    clearTimeout(el._sT); el.classList.remove('fd-in', 'fd-out');
+    if (on) { el.classList.add('on'); void el.offsetWidth; el.classList.add('fd-in'); el._sT = setTimeout(() => el.classList.remove('fd-in'), 230); }
+    else { el.classList.add('fd-out'); el._sT = setTimeout(() => el.classList.remove('on', 'fd-out'), 140); }
+  }
   function open(kind) {
     const s = st(), why = env.readOnly() ? t('arcade.toast.read_only') : S.arcadeProblem(s, kind);
     if (why) { A.ui('deny'); toast(t('arcade.toast.problem', {why})); return false; }
     ui.on = true; fx.reset(); fx.fast = false; ui.vG = null; ui.ph = ''; ui.endT = -1; ui.auto = false; ui.lay = true; ui.cab = kind; ui.tab = 'play'; ui.heat = Math.min(ui.heat, s.arcade.heat[kind]); ui.held = []; ui.keyPane = ui.keyPad = ui.keyStrip = ui.keyOwn = ''; ui.tip = ''; ui.sure = false;
-    S.arcadeOpen(s, kind); root.classList.add('on'); $('arcTitle').textContent = BUILDINGS[kind].label.toUpperCase(); A.ui('open');
+    S.arcadeOpen(s, kind); scrShow(root, true); $('arcTitle').textContent = BUILDINGS[kind].label.toUpperCase(); A.ui('open');
     setSize(); layout(); if (mod().warm) mod().warm(K); if (env.onOpen) env.onOpen(); frame(); return true;
   }
   function close() {
     if (!ui.on) return;
     const r0 = runOf(); if (r0 && r0.g) r0.g.ts = 1;   // a run left behind resumes at normal speed
-    ui.on = false; showWorld(); S.arcadeOpen(st(), null); root.classList.remove('on'); A.ui('close'); env.save(); if (env.onClose) env.onClose();
+    ui.on = false; showWorld(); S.arcadeOpen(st(), null); scrShow(root, false); A.ui('close'); env.save(); if (env.onClose) env.onClose();
   }
   const act = (what, arg) => S.arcadeAct(st(), what, arg, ui.cab);
 
@@ -585,9 +591,11 @@ export function initArcadeUI(env) {
   addEventListener('resize', () => { ui.lay = true; showWorld(); });   // the farm's canvas must be in the page to be resized: it is drawn again and pictured again
   addEventListener('keydown', e => {   // capture phase: while the cabinet is open the game's own hotkeys are off
     if (!ui.on || e.ctrlKey || e.metaKey || e.altKey) return;
-    e.preventDefault(); e.stopImmediatePropagation();
-    const k = e.key.toLowerCase(); if (k === 'escape') { if (!e.repeat) close(); return; }
-    const spec = ui.spec || [], hold = spec.find(b => b.hold && b.keys && b.keys.includes(k));
+    e.stopImmediatePropagation();   // the farm's own hotkeys stay off; the browser's keys (Tab, F1-F12, Ctrl/Alt/Meta combos) keep working: only the cabinet's keys are prevented
+    const k = e.key.toLowerCase(), spec = ui.spec || [], mk = mod().keys;
+    if (k === 'escape' || k === ' ' || k === 'enter' || spec.some(b => b.keys && b.keys.includes(k)) || (mk && mk[k])) e.preventDefault();
+    if (k === 'escape') { if (!e.repeat) close(); return; }
+    const hold = spec.find(b => b.hold && b.keys && b.keys.includes(k));
     if (hold) { const d = hold.hold; if (!ui.held.includes(d)) ui.held.push(d); return; }
     const pk = mod().keys && mod().keys[k], pr = runOf(); if (pk && pr && pr.phase === 'floor') { if (!e.repeat) act(pk[0], pk[1]); return; }   // Seed Reels: the arrow keys pick a reel
     if (e.repeat) return;
