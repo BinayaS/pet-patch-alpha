@@ -32,7 +32,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.38.0';
+const VERSION = 'v1.39.0';
 const VER_LABEL = t('ui.ver', {v: VERSION});   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -943,6 +943,7 @@ function renderMenu() {
   }
   menuKey = key;
   const g = $('grid'), st = renderMenu.tab === tab ? g.scrollTop : 0, fk = document.activeElement && g.contains(document.activeElement) && document.activeElement.dataset.slide;
+  if (renderMenu.tab === tab && isScrolling(g)) { menuKey = ''; return; }   // never wipe innerHTML mid-scroll (kills momentum); catch up once scroll settles
   g.innerHTML = html; g.scrollTop = st; snapGrid();
   if (fk) { const f = g.querySelector(`[data-slide="${fk}"]`); if (f) f.focus({preventScroll: true}); }   // a slider keeps its focus when the menu redraws
   if (tab === 'settings') { if (keysOpen) kbPaint(); else syncVol(); }
@@ -1627,7 +1628,9 @@ function patchPanel(el, r, pre = '', post = '') {
   if (el.querySelector('.rnin, .sellin:focus')) return;   // a pet's name is being typed: the panel is not redrawn under the text box
   if (!r) { if (el._k !== '') { el._k = ''; if (el.id === 'info') showUI(el, false); else el.innerHTML = ''; } return; }
   const i = r.indexOf('|'), key = r.slice(0, i) + post + pre;   // the whole action bar is in the key: a cost part that turns green or red redraws it
-  if (key === el._k) return; el._k = key;
+  if (key === el._k) return;
+  if (el._k && isScrolling(el)) return;   // defer live-tick innerHTML rebuilds while the user is actively scrolling this panel
+  el._k = key;
   if (el.id === 'info') {   // the text scrolls in .ibody; a building's button bar (.acts, last) sits under it, never over the text
     let html = say(r.slice(i + 1)) + post; const pm = /<div class="prim">[\s\S]*?<\/button><\/div>/.exec(html);   // the main action (PLAY) moves into the fixed bar, above MOVE and ROTATE
     if (pm && html.includes('<div class="acts">')) html = html.replace(pm[0], '').replace('<div class="acts">', '<div class="acts">' + pm[0]);
@@ -1649,6 +1652,7 @@ function patchTasks(a) {
   if (!a || !tasksPop) { if (shownUI(el)) showUI(el, false); el._k = null; return; }
   const key = [a.id, a.name, a.mode === 'away', worksKey(a)].join();
   if (key !== el._k) {
+    if (el._k && isScrolling(el)) { showUI(el, true); return; }
     el._k = key; const st = el.scrollTop;
     el.innerHTML = say(`<div class="thead"><span>${t('ui.pets.tasks')}</span><button class="xbtn" data-tasks="x" aria-label="${t('ui.tasks.close')}">X</button></div><div class="works">${worksHtml(a)}</div>`);
     el.scrollTop = st;
@@ -1787,17 +1791,35 @@ function petTableHtml(s, sort) {
   }).join('') + '</button>').join('');
   return `<div class="ptab" style="--tc:${tc}"><i class="pmore"></i><div class="phr">${head}</div>${rows}</div>`;
 }
+// Active-scroll tracker: defers 200 ms innerHTML rebuilds & hover spam while a UI panel is actively scrolling so native wheel/touch momentum stays silky smooth.
+const scrollUntil = new WeakMap();
+let scrollFlushT = 0;
+const scrollOwner = el => el && el.closest && el.closest('#grid, #detail, #info, #tasks');
+const isScrolling = el => !TEST && (scrollUntil.get(el) || 0) > performance.now();
+function markScroll(e) {
+  const host = scrollOwner(e.target);
+  if (!host) return;
+  scrollUntil.set(host, performance.now() + 260);
+  if (!TEST) { clearTimeout(scrollFlushT); scrollFlushT = setTimeout(() => { if (!document.hidden) refreshUI(); }, 280); }
+}
+document.addEventListener('scroll', markScroll, {capture: true, passive: true});
+document.addEventListener('wheel', markScroll, {capture: true, passive: true});
+let gmRaf = 0;
+function onGridScroll() {
+  if (gmRaf) return;
+  gmRaf = requestAnimationFrame(() => { gmRaf = 0; gridMore(); petMore(); });
+}
 function petMore() {   // a gold arrow at the right edge of the header while more columns wait off screen (phones)
   const t = menuOpen && tab === 'pets' ? $('grid').querySelector('.ptab') : null;
   if (t) t.classList.toggle('more', t.scrollLeft + t.clientWidth < t.scrollWidth - 2);
 }
-$('grid').addEventListener('scroll', petMore, true); addEventListener('resize', petMore);
+$('grid').addEventListener('scroll', onGridScroll, {capture: true, passive: true}); addEventListener('resize', petMore);
 // a fade and arrow show while the card area scrolls and more waits below (patched as a class, never a redraw)
 function gridMore() {
   const g = $('grid'), on = menuOpen && g.scrollHeight - g.scrollTop - g.clientHeight > 8, m = $('menu');
   if (m.classList.contains('more') !== on) m.classList.toggle('more', on);
 }
-$('grid').addEventListener('scroll', gridMore); addEventListener('resize', gridMore);
+addEventListener('resize', gridMore);
 // the card grid's columns in whole UI pixels: auto-fill with 1fr would give fractions (177.5 px), so the art in the cards would sit between device pixels.
 // The number of columns and an even width come from the rule's --gmin (the least card width); any space left over stays at the right.
 function snapGrid() {
@@ -1945,12 +1967,12 @@ $('bottom').addEventListener('click', e => {
 // simple small sound."). Mouse only: a tap on a phone already plays the click sound. Once per entry, not again while the mouse moves inside.
 let hovEl = null;
 document.addEventListener('pointerover', e => {
-  if (e.pointerType !== 'mouse') return;
+  if (e.pointerType !== 'mouse' || isScrolling($('grid'))) return;
   const b = e.target.closest('button, [data-slot], .tab, .sb, [role="button"]');
   if (b === hovEl) return; hovEl = b;
   if (b && !b.disabled) A.ui('hover');
 });
-$('menu').addEventListener('pointerover', e => { const b = e.target.closest('#grid [data-slot]'); const h = b ? b.dataset.slot : null; if (h !== hover) { hover = h; renderInfo(); } });
+$('menu').addEventListener('pointerover', e => { if (isScrolling($('grid'))) return; const b = e.target.closest('#grid [data-slot]'); const h = b ? b.dataset.slot : null; if (h !== hover) { hover = h; renderInfo(); } });
 $('menu').addEventListener('pointerleave', () => { hover = null; renderInfo(); });
 // one card was picked. Spending cards (eggs, upgrades, new seeds) need a second click or the button in the detail pane.
 function pickSlot(id, sure) {

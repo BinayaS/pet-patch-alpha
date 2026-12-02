@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title data-t="ui.page.title">Pet Patch</title>
-<link rel="preload" href="fonts/bramble.woff2?v=1.38.0-202612020109" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/bramble-small.woff2?v=1.38.0-202612020109" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/bramble.woff2?v=1.39.0-202612020134" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/bramble-small.woff2?v=1.39.0-202612020134" as="font" type="font/woff2" crossorigin>
 <style>
 /* loading screen (Binaya, 2026-11-30: "a loading screen while stuff is loading in the background"): plain HTML + CSS, on the
    first paint, over everything. The title menu's logo, a sprout that grows in 3 drawn frames (4 CSS px per art px, a hero
@@ -29,8 +29,8 @@ html.mq-land #bName{font-size:32px;line-height:36px}html.mq-land #bName span{dis
 #bTxt{font:16px/16px var(--f-small);color:var(--paper);text-shadow:2px 0 #000,-2px 0 #000,0 2px #000,0 -2px #000}
 /* THE PIXEL RULE (UI): one UI pixel = 2 CSS px. Icons draw at 2 CSS px per art pixel, our Bramble fonts (art/font) at 16px
    (one font pixel = 2 CSS px), borders and outlines in 2px steps. Bramble = mixed-case text, Bramble Small = caps labels. */
-@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.38.0-202612020109) format('woff2');font-display:block}
-@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.38.0-202612020109) format('woff2');font-display:block}
+@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.39.0-202612020134) format('woff2');font-display:block}
+@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.39.0-202612020134) format('woff2');font-display:block}
 /* UI look (v1.4): the farm's own palette and shape language (Hades: UI drawn in the world's art) as a Stardew-style
    hotbar. Cream paper, wood edges, a dark brown outline, leaf green = can afford / done, soft red = can't. */
 :root{--u:2px;--hb:110px;
@@ -54,6 +54,8 @@ img.px,canvas.px{image-rendering:pixelated;display:block;flex:none}
 /* scrollbars in the game's own colours (never the grey native bar) */
 @supports not selector(::-webkit-scrollbar){*{scrollbar-width:thin;scrollbar-color:var(--wood) var(--cream2)}}   /* Firefox only: Chrome 121+ would ignore the styled webkit bar below if these were set */
 ::-webkit-scrollbar{width:12px;height:12px}::-webkit-scrollbar-track{background:var(--cream2)}::-webkit-scrollbar-thumb{background:var(--wood);box-shadow:inset 0 0 0 2px var(--cream2)}
+#grid,#detail .dbody,#info .ibody,#tasks,#tList,#help .hbody,#lmView{overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+#grid,#detail .dbody,#info .ibody,#tasks{contain:layout style}
 /* every HUD piece is one panel: cream paper, a wood edge, a dark outline (2px steps) */
 .panel,.pf{background:var(--cream);color:var(--ink);box-shadow:inset 0 0 0 2px var(--cream2),0 0 0 2px var(--wood),0 0 0 4px var(--line),0 6px 0 4px #0003}
 /* every button: raised, lighter on hover, pressed in when held */
@@ -1054,11 +1056,11 @@ bootP(0.06);
 <div id="err" data-t="ui.err.lib">The 3D library did not load. Reload the page to try again.</div>
 <script src="vendor/three.min.js" onload="bootP(0.3)"></script>
 <!-- the version tag on every game file: bump it on each release so browsers fetch fresh copies (sprites follow it too) -->
-<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.38.0-202612020109", "./js/view.js": "./js/view.js?v=1.38.0-202612020109", "./js/sim.js": "./js/sim.js?v=1.38.0-202612020109",
-  "./js/data.js": "./js/data.js?v=1.38.0-202612020109", "./js/veg.js": "./js/veg.js?v=1.38.0-202612020109", "./js/models.js": "./js/models.js?v=1.38.0-202612020109", "./js/goals.js": "./js/goals.js?v=1.38.0-202612020109", "./js/dev.js": "./js/dev.js?v=1.38.0-202612020109", "./js/audio.js": "./js/audio.js?v=1.38.0-202612020109", "./js/font.js": "./js/font.js?v=1.38.0-202612020109",
-  "./js/arcade.js": "./js/arcade.js?v=1.38.0-202612020109", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.38.0-202612020109", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.38.0-202612020109", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.38.0-202612020109", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.38.0-202612020109", "./js/frame_clock.js": "./js/frame_clock.js?v=1.38.0-202612020109",
-  "./js/battle.js": "./js/battle.js?v=1.38.0-202612020109", "./js/battle-data.js": "./js/battle-data.js?v=1.38.0-202612020109", "./js/battle-ui.js": "./js/battle-ui.js?v=1.38.0-202612020109", "./js/arena.js": "./js/arena.js?v=1.38.0-202612020109",
-  "./js/voyage.js": "./js/voyage.js?v=1.38.0-202612020109", "./js/guide.js": "./js/guide.js?v=1.38.0-202612020109", "./js/guide-data.js": "./js/guide-data.js?v=1.38.0-202612020109", "./js/route-ui.js": "./js/route-ui.js?v=1.38.0-202612020109", "./js/route.js": "./js/route.js?v=1.38.0-202612020109", "./js/route-data.js": "./js/route-data.js?v=1.38.0-202612020109", "./js/changelog.js": "./js/changelog.js?v=1.38.0-202612020109", "./js/landmap.js": "./js/landmap.js?v=1.38.0-202612020109", "./js/text.js": "./js/text.js?v=1.38.0-202612020109"}}</script>
+<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.39.0-202612020134", "./js/view.js": "./js/view.js?v=1.39.0-202612020134", "./js/sim.js": "./js/sim.js?v=1.39.0-202612020134",
+  "./js/data.js": "./js/data.js?v=1.39.0-202612020134", "./js/veg.js": "./js/veg.js?v=1.39.0-202612020134", "./js/models.js": "./js/models.js?v=1.39.0-202612020134", "./js/goals.js": "./js/goals.js?v=1.39.0-202612020134", "./js/dev.js": "./js/dev.js?v=1.39.0-202612020134", "./js/audio.js": "./js/audio.js?v=1.39.0-202612020134", "./js/font.js": "./js/font.js?v=1.39.0-202612020134",
+  "./js/arcade.js": "./js/arcade.js?v=1.39.0-202612020134", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.39.0-202612020134", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.39.0-202612020134", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.39.0-202612020134", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.39.0-202612020134", "./js/frame_clock.js": "./js/frame_clock.js?v=1.39.0-202612020134",
+  "./js/battle.js": "./js/battle.js?v=1.39.0-202612020134", "./js/battle-data.js": "./js/battle-data.js?v=1.39.0-202612020134", "./js/battle-ui.js": "./js/battle-ui.js?v=1.39.0-202612020134", "./js/arena.js": "./js/arena.js?v=1.39.0-202612020134",
+  "./js/voyage.js": "./js/voyage.js?v=1.39.0-202612020134", "./js/guide.js": "./js/guide.js?v=1.39.0-202612020134", "./js/guide-data.js": "./js/guide-data.js?v=1.39.0-202612020134", "./js/route-ui.js": "./js/route-ui.js?v=1.39.0-202612020134", "./js/route.js": "./js/route.js?v=1.39.0-202612020134", "./js/route-data.js": "./js/route-data.js?v=1.39.0-202612020134", "./js/changelog.js": "./js/changelog.js?v=1.39.0-202612020134", "./js/landmap.js": "./js/landmap.js?v=1.39.0-202612020134", "./js/text.js": "./js/text.js?v=1.39.0-202612020134"}}</script>
 <script type="module">import './js/main.js';</script>
 </body>
 </html>

@@ -6,7 +6,7 @@ import {cropById, buyableChunks, ownsChunk, ghBuyable, ghOwns, ghBounds, chunkLa
 import {measure, drawText} from './font.js';
 import {t as txt} from './text.js';
 import {CLIFF, CLIFF_W, cliffAtlas, cliffLayerCanvas, vegAtlas, VW, VH, VB, tree as vegTree, bush as vegBush, crossed as vegCrossed, rock as vegRock, smallCard as vegSmall, REG, edgeTuft as vegTuft, IVY_LEN} from './veg.js';
-import {buildModel, buildScaffold, buildLanterns, emitAtlas, LIGHT_OFF, modelHeight, setOpacity, setClip, disposeModel, WIND, WIND_GLSL, LANTERN, SWING_GLSL} from './models.js';
+import {buildModel, buildScaffold, buildLanterns, buildForageSpot, emitAtlas, LIGHT_OFF, modelHeight, setOpacity, setClip, disposeModel, WIND, WIND_GLSL, LANTERN, SWING_GLSL} from './models.js';
 
 // THE PIXEL RULE (CLAUDE.md, Rule 1: crisp, consistent pixels): art pixels come in a fixed set of sizes, nothing in between.
 //   PX   = 1/8 of a grid cell: world art (a ground tile is 8x8 px, an 8x8 sprite is one cell wide)
@@ -98,20 +98,11 @@ const PET_ACC_CELLS = [
   ['...oo...', '..oyyo..', '.oooooo.', 'oroyyoro', 'oroyyoro', 'oroyyoro', '.oooooo.', '........'],
   // 6: fetch ball
   ['..oooo..', '.orwwro.', 'orrwwrro', 'owwrrwwo', 'owwrrwwo', '.orwwro.', '..oooo..', '........'],
-  // 7: coin sparkle
-  ['...oo...', '..oyyo..', '.oywwyo.', 'oywwwwyo', '.oywwyo.', '..oyyo..', '...oo...', '........'],
-  // 8: wild berry
-  ['..oooo..', '.oeEEeo.', '..orro..', '.orRrrro', '.orrrrro', '..orro..', '...oo...', '........'],
-  // 9: rain dew
-  ['...oo...', '..obbo..', '.obwbbo.', 'obbwbbbo', 'obbbbbbo', '.obbbbo.', '..oooo..', '........'],
-  // 10: wild sprout
-  ['.oo..oo.', 'oeeooeeo', 'oeEooEeo', '.ooEEoo.', '...EE...', '..oEEo..', '..oooo..', '........'],
 ];
 const PET_ACC_ROWS = Array.from({length: 8}, (_, y) => PET_ACC_CELLS.map(c => c[y]).join(''));
-const PET_ACC_PAL = {'.': 'rgba(0,0,0,0)', o: '#1b2440', r: '#e8456a', R: '#ff8fa8', w: '#fff8ec', s: '#f0cc74', y: '#ffd23f', Y: '#c27a14', p: '#f06aa0', e: '#9be36f', E: '#3fa34d', b: '#52a8ff'};
+const PET_ACC_PAL = {'.': 'rgba(0,0,0,0)', o: '#1b2440', r: '#e8456a', R: '#ff8fa8', w: '#fff8ec', s: '#f0cc74', y: '#ffd23f', Y: '#c27a14', p: '#f06aa0', e: '#9be36f', E: '#3fa34d'};
 const PET_HAT_ART = {ribbon: ['petacc8', 8, 0, 0], straw: ['petacc8', 8, 1, 0], scarf: ['petacc8', 8, 2, 0], flower: ['petacc8', 8, 3, 0], crown: ['petacc8', 8, 4, 0]};
 const PET_GIFT_ART = ['petacc8', 8, 5, 0], PET_BALL_ART = ['petacc8', 8, 6, 0];
-const SPOT_ART = {coin: ['petacc8', 8, 7, 0], berry: ['petacc8', 8, 8, 0], dew: ['petacc8', 8, 9, 0], xp: ['petacc8', 8, 10, 0]};
 const imgs = {};
 const ASSET_V = new URL(import.meta.url).search;   // the ?v= tag index.html gave this file, so sprites refresh with each release
 const OPTIONAL_SHEETS = ['trade8', 'fauna8'];   // the Mastery & Workshops art (trade8.png) and the wild critters (fauna8.png): the game still starts without them
@@ -3482,30 +3473,77 @@ vec4 cropFx() {
     v.glow.material.opacity = op; v.light.position.copy(v.glow.position); v.light.material.opacity = op * 0.8;
   }
   const critSeen = new Set(), spotV = new Map(), spotSeen = new Set();
+  const spotShaderTime = {value: 0};
+  const SPOT_COL = {coin: new THREE.Color('#ffd859'), berry: new THREE.Color('#ff7aa2'), dew: new THREE.Color('#6bd4ff'), xp: new THREE.Color('#a8f56c')};
+  const SPOT_SPARKLE_GEO = new THREE.PlaneGeometry(1.15, 1.15);
+  const SPOT_SPARKLE_VS = `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      vec4 mv = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+      mv.xy += position.xy;
+      gl_Position = projectionMatrix * mv;
+    }`;
+  const SPOT_SPARKLE_FS = `
+    uniform float uTime;
+    uniform float uSeed;
+    uniform vec3 uColor;
+    varying vec2 vUv;
+    float star4(vec2 p, vec2 c, float r, float t, float ph) {
+      float tw = pow(0.5 + 0.5 * sin(t + ph), 2.0);
+      vec2 d = (p - c) / max(0.001, r * (0.4 + 0.6 * tw));
+      float crossS = max(0.0, 1.0 - (abs(d.x) * 3.0 + abs(d.y) * 0.8)) + max(0.0, 1.0 - (abs(d.y) * 3.0 + abs(d.x) * 0.8));
+      float core = exp(-dot(d, d) * 4.0);
+      return (clamp(crossS, 0.0, 1.25) * 0.85 + core * 0.9) * tw;
+    }
+    void main() {
+      vec2 p = vUv * 2.0 - 1.0;
+      float t = uTime * 2.8 + uSeed;
+      float s1 = star4(p, vec2(-0.36 + 0.08 * sin(t * 0.5), 0.34 + 0.08 * cos(t * 0.6)), 0.34, t, 0.0);
+      float s2 = star4(p, vec2(0.38 + 0.06 * cos(t * 0.45), 0.14 + 0.08 * sin(t * 0.55)), 0.28, t * 1.15, 2.1);
+      float s3 = star4(p, vec2(0.04 + 0.1 * sin(t * 0.4), -0.18 + 0.08 * cos(t * 0.5)), 0.24, t * 0.9, 4.2);
+      float pulse = 0.55 + 0.45 * sin(t * 0.75);
+      float halo = exp(-dot(p, p) * 3.6) * 0.22 * pulse;
+      float stars = s1 + s2 + s3;
+      vec3 col = mix(uColor, vec3(1.0, 0.99, 0.93), clamp(stars * 0.75, 0.0, 1.0));
+      float alpha = clamp(stars + halo, 0.0, 1.0);
+      if (alpha < 0.02) discard;
+      gl_FragColor = vec4(col * alpha, alpha);
+    }`;
+  function makeSpotSparkle(kind, seed) {
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {uTime: spotShaderTime, uSeed: {value: seed}, uColor: {value: SPOT_COL[kind] || SPOT_COL.coin}},
+      vertexShader: SPOT_SPARKLE_VS, fragmentShader: SPOT_SPARKLE_FS,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    const m = new THREE.Mesh(SPOT_SPARKLE_GEO, mat);
+    m.renderOrder = 12;
+    return m;
+  }
   function syncSpots(s, now) {
     spotSeen.clear();
+    spotShaderTime.value = now * 0.001;
     const list = s.spots || [];
     for (let i = 0; i < list.length; i++) {
       const q = list[i]; spotSeen.add(q.id);
       let v = spotV.get(q.id);
-      const art = SPOT_ART[q.kind] || SPOT_ART.coin;
       if (!v) {
-        const sp = makeSprite(art, undefined, true), sh = makeShadow(art);
-        sp.userData.k = 0.85; setArt(sp, art, art[2]); sh.scale.multiplyScalar(0.7);
-        sp.renderOrder = 10; root.add(sp, sh); appear(sp); appear(sh);
-        v = {sp, sh, dustT: 0}; spotV.set(q.id, v);
-      }
-      const bob = 0.08 + Math.sin(now / 300 + q.id) * 0.05;
-      v.sp.position.set(q.x, bob, q.z);
-      v.sh.position.set(q.x, 0.012, q.z);
-      if (now - v.dustT > 950) {
-        v.dustT = now;
-        const col = q.kind === 'dew' ? '#78c4ff' : q.kind === 'berry' ? '#ff8fa8' : q.kind === 'xp' ? '#9be36f' : '#ffd23f';
-        burst(q.x, 0.14, q.z, [col, '#fff8ec'], 2, {up: 0.7, spread: 0.25, life: 0.4, grav: 0.8});
+        const mesh = buildForageSpot(q.kind);
+        mesh.position.set(q.x, 0, q.z);
+        mesh.rotation.y = (q.id * 1.618) % 6.283;
+        const sh = makeShadow(['petacc8', 8, 6, 0]);
+        sh.scale.set(0.75, 0.75, 1); sh.position.set(q.x, 0.012, q.z);
+        const spk = makeSpotSparkle(q.kind, (q.id * 2.37) % 6.283);
+        spk.position.set(q.x, 0.26, q.z);
+        root.add(mesh, sh, spk); appear(mesh); appear(sh);
+        v = {mesh, sh, spk}; spotV.set(q.id, v);
       }
     }
     for (const [id, v] of spotV) if (!spotSeen.has(id)) {
-      spotV.delete(id); vanish(v.sp, () => root.remove(v.sp)); vanish(v.sh, () => root.remove(v.sh));
+      spotV.delete(id);
+      vanish(v.mesh, () => root.remove(v.mesh));
+      vanish(v.sh, () => root.remove(v.sh));
+      root.remove(v.spk); v.spk.material.dispose();
     }
   }
   function syncCritters(s, now, dt) {

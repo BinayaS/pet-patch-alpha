@@ -2,7 +2,7 @@
 // The world is a grid of cells grouped in 10x10 chunks; you own some chunks and buy more next to them.
 // Buildings stand on cells and build themselves over time; workers walk the grid around them.
 // Saves are versioned (SAVE_VERSION): old saves walk up through MIGRATIONS, then normalize() repairs anything odd.
-import {CHUNK, PET_ZONE, HOE_COST, HOE_GROW, HOE_OFF, BUILDINGS, CROPS, ORCHARD, FISH, ITEMS, RECIPES, SKILLS, SKILL_ORDER, PERKS, MAX_LEVEL, xpToNext, PET_XP, WET_FOR,
+import {CHUNK, PET_ZONE, HOE_COST, HOE_GROW, HOE_OFF, BUILDINGS, CROPS, ORCHARD, FISH, ITEMS, ITEM_GROUPS, itemHasKind, RECIPES, SKILLS, SKILL_ORDER, PERKS, MAX_LEVEL, xpToNext, PET_XP, WET_FOR,
   TREES, TREE_MAX_PTS, PET_FAV_SNACK, BOND, PETS, PET_AFFINITY, WORKS, WORK_SUBS, FARMER_WORKS, EGG_GROWTH, HATCH_TIME, BABY_TRIPS, BABY_SPEED, REST_TIME, TRAIN, FARMER, START, PET_NAMES,
   FOOD_PRICE, UPGRADES, FISHING, SELL_RATE, LANDS, SCATTER, NEEDS, QUARRY, BUSH_PLANT, SAPLING_COST, FEATURES, TREE_STAGE, TREE_YIELD, BUSHES, ORES,
   ROCK_STONE, TOOL_ORDER, TIERS, STATIONS, recipesFor, USES, ORDERS, EXPEDITIONS, MAX_CREW, PET_LV, HIT_TIME, CHARM, HIVE,
@@ -1554,11 +1554,23 @@ export function recipePick(s, r) {
   const left = {...s.items}, out = [];
   for (const q of r.needs) {
     if (q.id) {
-      if ((left[q.id] || 0) < q.n) return null;
-      left[q.id] -= q.n; for (let k = 0; k < q.n; k++) out.push(q.id);
+      const grp = ITEM_GROUPS[q.id];
+      if (!grp) {
+        if ((left[q.id] || 0) < q.n) return null;
+        left[q.id] -= q.n; for (let k = 0; k < q.n; k++) out.push(q.id);
+        continue;
+      }
+      // Generic group id (berry, honey, mushroom): prefer exact id first, then cheapest non-rare item sharing the tag
+      const alts = Object.keys(left).filter(id => id !== q.id && itemHasKind(id, grp) && !ITEMS[id].rare && left[id] > 0)
+        .sort((a, b) => ITEMS[a].value - ITEMS[b].value || left[b] - left[a]);
+      const pool = (left[q.id] || 0) > 0 ? [q.id, ...alts] : alts;
+      for (let k = 0; k < q.n; k++) {
+        const id = pool.find(i => (left[i] || 0) > 0); if (!id) return null;
+        left[id]--; out.push(id);
+      }
       continue;
     }
-    const ids = Object.keys(left).filter(id => ITEMS[id] && ITEMS[id].kind === q.kind && !ITEMS[id].rare && left[id] > 0)
+    const ids = Object.keys(left).filter(id => itemHasKind(id, q.kind) && !ITEMS[id].rare && left[id] > 0)
       .sort((a, b) => ITEMS[a].value - ITEMS[b].value || left[b] - left[a]);
     if (r.mixed) {   // pet food: the most plentiful kinds first; 3 different kinds when each has 2+ stored (the mixed bonus)
       ids.sort((a, b) => left[b] - left[a] || ITEMS[a].value - ITEMS[b].value);

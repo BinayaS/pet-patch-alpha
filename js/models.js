@@ -311,6 +311,9 @@ def('pane', 6, 6, c => {   // greenhouse glass: a white frame on the left and to
   c.px(2, 3, '#d4f0ff'); c.px(3, 2, '#d4f0ff'); c.px(2, 4, '#c0e6fa'); c.px(4, 2, '#c0e6fa');
 }, {local: true});
 solid('frameW', '#e6ecf2');
+solid('berryR', '#e03c5a');
+solid('dewB', '#58b4ff');
+solid('sproutG', '#7ed957');
 def('flowers', 32, 32, c => foliage(c, RAMP.leaf, {n: 12, flowers: ['#e8454a', '#ffd438', '#f4f0f0', '#fb75ac']}));
 def('fbox', 3, 1, c => { c.px(0, 0, '#e8454a'); c.px(1, 0, '#ffd438'); c.px(2, 0, '#fb75ac'); }, {local: true});
 def('dirt', 32, 32, c => {
@@ -1303,5 +1306,69 @@ export function setClip(grp, plane) {
   grp.traverse(o => { if (o.isMesh) { o.material.clippingPlanes = plane ? [plane] : null; o.material.side = plane ? THREE.DoubleSide : THREE.FrontSide; o.material.needsUpdate = true; } });
 }
 export function disposeModel(grp) { grp.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } }); }
+// Grounded 3D forage spots on open grass (coin, berry, dew, xp): built with Kit so they match the world's pixel scale, lighting & ground AO.
+const SPOT_CACHE = new Map();
+export function buildForageSpot(kind) {
+  let cached = SPOT_CACHE.get(kind);
+  if (!cached) {
+    const k = new Kit(); k.noAO = true;
+    const addBox = (tex, w, h, d, x, y, z, rx = 0, ry = 0, rz = 0) => {
+      const g = new THREE.BoxGeometry(w * S8, h * S8, d * S8);
+      if (rx) g.rotateX(rx); if (ry) g.rotateY(ry); if (rz) g.rotateZ(rz);
+      g.translate(x * S8, y * S8, z * S8);
+      k.add(tex, g);
+    };
+    const addCyl = (tex, rt, rb, h, x, y, z, rx = 0, ry = 0, rz = 0, seg = 8) => {
+      const g = new THREE.CylinderGeometry(rt * S8, rb * S8, h * S8, seg);
+      if (rx) g.rotateX(rx); if (ry) g.rotateY(ry); if (rz) g.rotateZ(rz);
+      g.translate(x * S8, y * S8, z * S8);
+      k.add(tex, g);
+    };
+    if (kind === 'coin') {
+      // Grounded dirt mound + pebble + 3 half-buried tilted gold coins
+      k.box('dirt', -2.4, 0, -2.1, 4.8, 0.9, 4.2);
+      k.box('dirt', -1.7, 0.9, -1.5, 3.4, 0.7, 3.0);
+      addBox('rock', 1.3, 1.0, 1.2, -2.2, 0.5, 1.1, 0, 0.4, 0);
+      addCyl('goldM', 1.25, 1.25, 0.45, -0.2, 1.75, -0.1, 1.22, 0.25, 0.18);
+      addCyl('goldM', 1.05, 1.05, 0.42, 1.3, 1.35, 0.5, 0.95, -0.5, -0.35);
+      addCyl('goldM', 1.0, 1.0, 0.4, -1.0, 1.1, -0.9, 0.45, 0.3, 0.45);
+    } else if (kind === 'berry') {
+      // Grounded wild berry bramble tuft: overlapping dark/bright leaves + 5 plump 3D berries
+      k.box('leavesM', -2.0, 0, -1.8, 4.0, 0.8, 3.6);
+      for (let i = 0; i < 5; i++) {
+        const a = i * 1.256 + 0.2;
+        addBox(i % 2 ? 'leaves' : 'leavesM', 2.4, 0.55, 1.6, Math.cos(a) * 1.4, 1.1 + (i % 2) * 0.25, Math.sin(a) * 1.4, 0, -a, 0.38);
+      }
+      addBox('leaves', 2.2, 1.1, 2.2, 0, 1.25, 0, 0, 0.6, 0);
+      addBox('berryR', 1.15, 1.15, 1.15, -0.7, 2.05, 0.4, 0.2, 0.4, 0.15);
+      addBox('berryR', 1.05, 1.05, 1.05, 0.75, 1.95, -0.35, -0.15, 0.2, -0.2);
+      addBox('berryR', 1.0, 1.0, 1.0, 0.15, 2.35, 0.1, 0.1, 0.7, 0.1);
+      addBox('berryR', 0.95, 0.95, 0.95, -1.1, 1.45, -0.8, 0.2, 0.1, 0.3);
+      addBox('berryR', 0.95, 0.95, 0.95, 1.05, 1.4, 0.85, -0.2, 0.5, 0.1);
+    } else if (kind === 'dew') {
+      // Grounded wide clover/lily leaf pad + glossy 3D raindrop + 2 side droplets
+      k.box('leavesM', -1.5, 0, -1.5, 3.0, 0.55, 3.0);
+      addBox('leaves', 3.4, 0.5, 2.6, -0.8, 0.65, -0.5, 0.12, 0.35, -0.1);
+      addBox('leaves', 3.2, 0.5, 2.5, 0.9, 0.65, 0.6, -0.1, -0.45, 0.12);
+      addBox('leavesM', 2.8, 0.45, 2.4, 0.4, 0.6, -1.0, 0.14, 1.1, -0.08);
+      addCyl('water', 1.25, 1.55, 1.15, 0, 1.4, 0, 0, 0, 0, 8);
+      addCyl('dewB', 0.55, 1.2, 0.75, 0, 2.3, 0, 0, 0, 0, 8);
+      addBox('frameW', 0.45, 0.45, 0.45, -0.35, 2.25, 0.45, 0, 0.4, 0);
+      addBox('dewB', 0.65, 0.55, 0.65, 1.4, 1.05, 0.9, 0, 0.3, 0);
+      addBox('dewB', 0.55, 0.5, 0.55, -1.35, 1.0, -0.85, 0, 0.6, 0);
+    } else {
+      // Wild glowing sprout: rich dirt clod + sturdy curved stem + 2 bright tilted leaves + golden bud
+      k.box('dirt', -1.9, 0, -1.9, 3.8, 0.85, 3.8);
+      k.box('dirt', -1.2, 0.85, -1.2, 2.4, 0.55, 2.4);
+      addBox('leaves', 0.95, 2.2, 0.95, 0, 2.1, 0, 0, 0.2, 0.08);
+      addBox('sproutG', 2.5, 0.55, 1.55, -1.3, 3.15, 0.1, 0.12, 0.2, 0.42);
+      addBox('sproutG', 2.4, 0.55, 1.5, 1.3, 3.1, -0.1, -0.1, -0.25, -0.42);
+      addBox('goldM', 0.85, 0.95, 0.85, 0, 3.45, 0, 0, 0.78, 0);
+    }
+    cached = k.build({ao: 'ground'});
+    SPOT_CACHE.set(kind, cached);
+  }
+  return cached.clone();
+}
 // what the model textures cost: atlas + colour table + the volumes built so far (bytes), for ?stats
 export function modelStats() { const a = atlas(); let v = 0; for (const x of VOLS.values()) if (x) v += x.bytes; return {atlas: a.bytes, volumes: v, volumeCount: VOLS.size, tiles: Object.keys(TILES).length, colours: PALX.length}; }

@@ -1051,13 +1051,27 @@ const GOODS = [
   // held items: the ids are the HELD table of battle-data.js (a held crop is the crop item itself)
   ...Object.entries(HELD).filter(([id]) => !['plum', 'berry'].includes(id)).map(([id, h]) => [id, 'gear', h.charm ? 70 : 90, 0, BATTLE_CELL[id] ? GB(id) : G(h.charm ? 3 : 4, 1)]),
 ];
+// Cross-category item tags: lets recipes treat grown mushrooms, berries and orchard honeys the same as their foraged/base counterparts.
+const BERRY_IDS = new Set(['berry', 'fizzberry', 'frostberry', 'dewberry']);
+export const ITEM_GROUPS = {berry: 'berry', honey: 'honey', mushroom: 'fungus'};
+export const itemHasKind = (id, kind) => { const it = ITEMS[id]; return !!it && (it.kind === kind || (!!it.tags && it.tags.includes(kind))); };
 export const ITEMS = Object.fromEntries([
-  ...CROPS.map(c => [c.id, {id: c.id, name: c.name, kind: 'crop', value: c.sell, food: c.food, rare: !!c.rare, art: ['crops8', 8, 4, c.art[3]]}]),
+  ...CROPS.map(c => {
+    const tags = [];
+    if (c.family === 'cap') tags.push('fungus');
+    if (BERRY_IDS.has(c.id)) tags.push('berry');
+    return [c.id, {id: c.id, name: c.name, kind: 'crop', tags, value: c.sell, food: c.food, rare: !!c.rare, art: ['crops8', 8, 4, c.art[3]]}];
+  }),
   // orchard fruit (item id = plant id, art orchard8 col 0) and the 7 new honeys (kind 'bee', art orchard8 col 1; `honey` itself is tier 1 and keeps its goods8 icon)
-  ...ORCHARD.map(c => [c.id, {id: c.id, name: c.fruit, kind: 'crop', value: c.sell, food: c.food, rare: false, art: ['orchard8', 8, 0, c.art[3]]}]),
-  ...ORCHARD.slice(1).map(c => [c.honey, {id: c.honey, name: c.honeyName, kind: 'bee', value: c.honeyValue, food: 2, art: ['orchard8', 8, 1, c.art[3]]}]),
+  ...ORCHARD.map(c => [c.id, {id: c.id, name: c.fruit, kind: 'crop', tags: BERRY_IDS.has(c.id) ? ['berry'] : [], value: c.sell, food: c.food, rare: false, art: ['orchard8', 8, 0, c.art[3]]}]),
+  ...ORCHARD.slice(1).map(c => [c.honey, {id: c.honey, name: c.honeyName, kind: 'bee', tags: ['honey'], value: c.honeyValue, food: 2, art: ['orchard8', 8, 1, c.art[3]]}]),
   ...FISH.map(f => [f.id, {id: f.id, name: f.name, kind: 'fish', value: f.value, food: f.food, art: f.art}]),
-  ...GOODS.map(([id, kind, value, food, art]) => [id, {id, name: HELD[id] ? HELD[id].name : t(`data.item.${id}.name`), kind, value, food, art}]),
+  ...GOODS.map(([id, kind, value, food, art]) => {
+    const tags = [];
+    if (BERRY_IDS.has(id)) tags.push('berry');
+    if (id === 'honey') tags.push('honey');
+    return [id, {id, name: HELD[id] ? HELD[id].name : t(`data.item.${id}.name`), kind, tags, value, food, art}];
+  }),
   ...TRADE.map(g => [g.id, {id: g.id, name: g.name, kind: 'trade', value: g.value, food: 0, art: g.art}]),
 ]);
 // Storage drawer tabs: every ITEMS kind maps to one (a sim test fails if a kind has none); orchard fruit is kind 'crop' but sits with the honey.

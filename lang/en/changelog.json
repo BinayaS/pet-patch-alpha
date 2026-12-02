@@ -1,4 +1,8 @@
 {
+  "changelog.1_39_0.title": "3D forage spots, recipe groups and smooth scrolling",
+  "changelog.1_39_0.1": "Forage spots on the grass are now grounded 3D objects (buried gold coins, wild berry tufts, rain dew leaves and wild sprouts) with twinkling shader sparkles.",
+  "changelog.1_39_0.2": "Grown mushrooms, grown berries and orchard honeys now work in mushroom, berry and honey recipes alongside foraged ones.",
+  "changelog.1_39_0.3": "Menu grids, detail panes and task lists now scroll smoothly without mid-scroll jumps or hover spam.",
   "changelog.1_38_0.title": "Smoother motion, camera keys and a faster start",
   "changelog.1_38_0.1": "Everything moves more smoothly: screens and pop-ups fade and pop in, coin and food numbers count up, and the build preview glides, turns and goes red where you can't build.",
   "changelog.1_38_0.2": "New camera keys: Q and E turn the view, and C or Home brings the camera back. Movement and number keys work on any keyboard layout, and Esc closes the Sky Route map.",
