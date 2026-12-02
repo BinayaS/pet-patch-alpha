@@ -1,4 +1,11 @@
 {
+  "changelog.1_39_1.title": "Faster first crops and a clearer seed menu",
+  "changelog.1_39_1.1": "Early crops grow about a third faster, and the first new seeds need fewer harvests to open.",
+  "changelog.1_39_1.2": "Shop seeds no longer need a Farming level. New kinds of plants (shade, bloom and glass plants, trees and orchards) still open with levels.",
+  "changelog.1_39_1.3": "The menu button on an item now says PLANT, USE or PLACE IT, and the menu tucks away so you can use it at once.",
+  "changelog.1_39_1.4": "Forage spots now pop in and out, and a building placed on a spot picks it up for you. Tapping a growing crop no longer waters it.",
+  "changelog.1_39_1.5": "Cooking and the cooking pot now open together with the pets, at Farming level 3.",
+  "changelog.1_39_1.6": "Fixed: overlapping panels and pop-ups on the welcome card, WHAT'S NEW, toasts and the phone menu, and a water drop marker on pets carrying water.",
   "changelog.1_39_0.title": "3D forage spots, recipe groups and smooth scrolling",
   "changelog.1_39_0.1": "Forage spots on the grass are now grounded 3D objects (buried gold coins, wild berry tufts, rain dew leaves and wild sprouts) with twinkling shader sparkles.",
   "changelog.1_39_0.2": "Grown mushrooms, grown berries and orchard honeys now work in mushroom, berry and honey recipes alongside foraged ones.",

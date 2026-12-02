@@ -32,7 +32,7 @@ const TEST = (q => q.has('dev') && q.has('test'))(new URLSearchParams(location.s
 let vclock = 0;   // virtual seconds, TEST only
 if (TEST) { const p0 = performance.now(), d0 = Date.now(); performance.now = () => p0 + vclock * 1000; Date.now = () => d0 + vclock * 1000; }
 
-const VERSION = 'v1.39.0';
+const VERSION = 'v1.39.1';
 const VER_LABEL = t('ui.ver', {v: VERSION});   // what the player sees (HUD and title); VERSION itself stays a plain version string
 // the title menu shows on page load, never for the agent tools (?dev or ?test); ?title forces it
 const ss = {get(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }, del(k) { try { sessionStorage.removeItem(k); } catch (e) {} }};
@@ -360,10 +360,16 @@ function toast(msg, ms = 2600, pri = 0) {
     return;
   }
   const t = $('toast'), same = t.textContent === say(msg); if (!same) A.ui('toast');
-  t.textContent = say(msg); showUI(t, true, !same); clearTimeout(toastT);
+  t.textContent = say(msg); showUI(t, true, !same); placeToast(t); clearTimeout(toastT);
   t.classList.toggle('gold', pri >= 2); if (pri >= 2 && !same) replay(t, 'a-glint');   // level-ups and milestones: a gold frame snaps in
   ms = Math.max(1800, Math.min(ms, 1500 + t.textContent.length * 40));   // reading time: about 25 characters a second, never longer than the caller asked
   toastPri = pri; toastUntil = Date.now() + ms; toastT = setTimeout(() => showUI(t, false), ms);
+}
+// the toast never covers an open panel (Binaya, 2026-12-01: "There's a bunch of ui issues where things overlap"): it takes the first free spot
+function placeToast(t) {
+  const r0 = el => el && el.checkVisibility() ? el.getBoundingClientRect() : null;
+  const hit = () => { const r = t.getBoundingClientRect(); return ['menu', 'info', 'help', 'lvl', 'wnew', 'toolchip', 'bottom'].some(id => { const q = r0($(id)); return q && q.width && r.left < q.right && r.right > q.left && r.top < q.bottom && r.bottom > q.top; }); };
+  t.classList.remove('alt'); if (hit()) { t.classList.add('alt'); if (hit()) t.classList.remove('alt'); }
 }
 $('toast').addEventListener('click', () => { clearTimeout(toastT); toastUntil = 0; toastPri = 0; showUI($('toast'), false); });   // a tap puts it away
 
@@ -632,7 +638,7 @@ function cropReqs(c) {
     const G = S.cropById[g.id], seen = plantSeen(g.id), ic = seen ? ico(produceArt(G), 16) : silIco(produceArt(G), 16);
     out.push({lbl: `<span class="rq">${ic}${t('ui.info.reqPick', {name: seen ? G.name.toUpperCase() : t('ui.unknown')})}</span>`, top: `<span class="rq">${ic}${t('ui.info.reqPick', {name: seen ? G.name.toUpperCase() : t('ui.unknown')})}</span>`, bot: `${g.have}/${g.n}`, card: `<span class="rq">${ico(UI.lock, 16, false, '')}${ic}${g.have}/${g.n}</span>`, prog: `${g.have}/${g.n}`, done: g.done});
   }
-  if (!c.rare && !c.orchard) lvReq('farming', c.lvl);
+  if (S.cropTypeLv(c)) lvReq('farming', S.cropTypeLv(c));   // only a plant type has a level (shade, bloom, glass); a shop seed opens by its picks
   return out;
 }
 // the next locked thing a tab hides: among the ids `test` accepts whose skill is open, the one fewest levels away
@@ -989,7 +995,7 @@ function unlocksOf(k) {
   const star = UI.star, out = PERKS[k].map(([L, text]) => [L, text.split(':')[0], 'perk', text, star]);
   for (const u of S.skillUnlocks(k)) { if (u.kind !== 'unlock') continue; const i = unlockInfo(u.id); out.push([u.lvl, i.name, 'unlock', t('ui.perk.unlock', {name: i.name}), i.art]); }   // what UNLOCKS (data.js) opens at each level
   if (k === 'petcare') for (const id of EXPEDITION_ORDER) out.push([EXPEDITIONS[id].fl, EXPEDITIONS[id].name, 'unlock', t('ui.perk.expedition', {name: EXPEDITIONS[id].name}), ICON.star]);
-  if (k === 'farming') for (const c of CROPS) if (c.lvl > 1 && !c.rare) out.push([c.lvl, c.name, 'crop', t('ui.perk.crop', {name: c.name}), produceArt(c)]);
+  if (k === 'farming') for (const u of S.skillUnlocks('farming')) if (u.kind === 'crop') { const c = S.cropById[u.id.slice(5)], n = td('ui.perk.type_', c.group); out.push([u.lvl, n, 'crop', t('ui.perk.cropType', {name: n}), produceArt(c)]); }   // plant types, not single seeds
   if (k === 'beekeeping') for (const c of ORCHARD) if (c.bk > 1) out.push([c.bk, c.name, 'crop', t('ui.perk.orchard', {name: c.name}), produceArt(c)]);
   if (k === 'fishing') for (const f of FISH) if (f.lvl > 1) out.push([f.lvl, f.name, 'fish', t('ui.perk.fish', {name: f.name}), f.art]);
   if (k === 'foraging') { for (const B of Object.values(BUSHES)) { if (B.lvl > 1) out.push([B.lvl, ITEMS[B.item].name, 'item', t('ui.perk.pick', {name: ITEMS[B.item].name.toLowerCase()}), ITEMS[B.item].art]); if (B.rare) out.push([B.rare.lvl, ITEMS[B.rare.item].name, 'item', t('ui.perk.rare', {name: ITEMS[B.rare.item].name}), ITEMS[B.rare.item].art]); } }
@@ -1499,7 +1505,7 @@ function orchardInfo(key, tl) {
     <div class="stl"><span>${itemIco(C.honey, 18)}${t('ui.info.honey')}</span><b>${ITEMS[C.honey].name.toUpperCase()}</b><span>${ico(produceArt(C), 18)}${t('ui.info.pickGives')}</span><b>${t('ui.tool.count', {n: PLOT_YIELD})}</b><span>${coinI()}${t('ui.plot.fruitSells')}</span><b>${t('ui.info.each', {n: C.sell})}</b></div>
     <div class="itext small">${t('ui.plot.orchardNote', {n: HIVE.reach})}</div>`;
 }
-// a tap on a planted plot (no tool in hand) hand-picks ripe crops, waters/nudges growing crops & opens its panel; empty plot quick-replants; grass tap collects sparkle spots
+// a tap on a planted plot (no tool in hand) opens its panel (inside the greenhouse it picks a ripe plant); an empty plot quick-replants; a grass tap collects a sparkle spot
 function plotTap(e) {
   const {tile} = view.pick(e.clientX, e.clientY);
   if (!tile) return false;
@@ -1511,9 +1517,8 @@ function plotTap(e) {
     return false;
   }
   const key = p.x + ',' + p.z;
-  if (S.cropRipe(p.crop) && (view.place === 'gh' ? S.harvestPlot(s, p) : (selP === key && S.handPick(s, p)))) { A.ui('buy'); selP = null; infoKey = ''; renderInfo(); save(); return true; }
+  if (view.place === 'gh' && S.cropRipe(p.crop) && S.harvestPlot(s, p)) { A.ui('buy'); selP = null; infoKey = ''; renderInfo(); save(); return true; }
   if (menuOpen) openMenu(false);
-  if (!S.cropRipe(p.crop) && S.nudgeCrop(s, p)) A.ui('pick');
   selP = key; selB = null; selected = null; A.ui('select'); infoKey = ''; renderInfo(); return true;
 }
 // ---------- Ledger tab: Fields (every planted plot) and Almanac (every crop), one pixel table each ----------
@@ -1663,14 +1668,23 @@ function patchTasks(a) {
   if (cover) { el.style.top = ''; el.style.minHeight = inf.offsetHeight + 'px'; }
   else { el.style.minHeight = ''; el.style.top = g2(Math.max(0, Math.min(inf.offsetTop, inf.offsetTop + inf.offsetHeight - el.offsetHeight))) + 'px'; }
 }
-// the action button under a selected card (the card click does the same; this one also works on a touch screen)
+// the action button under a selected card: it names what the held thing does (PLANT, USE, PLACE IT), picks it up and tucks the drawer
+// away so the player can act on the world (Binaya, 2026-12-01: "That should instead be something like plant or use or place and should
+// minimize the menu"). Putting a tool down stays with Esc, right-click and the pill's X.
+// the tool a card's action button holds (null: the button buys or hatches instead)
+function holdOf(id) {
+  const [kind, ...rest] = id.split(':'), v = rest.join(':');
+  if (kind === 'crop') return v; if (kind === 'tool') return v; if (kind === 'use' || kind === 'build') return kind + ':' + v;
+  if (kind === 'tree') return v === 'sapling' ? 'sapling' : 'bush:' + v;
+  return null;
+}
 function actionFor(id) {
   const [kind, ...rest] = id.split(':'), v = rest.join(':'), go = (label, cost, can = true, dis = false) => `<button class="tbtn go${can ? '' : ' no'}" data-do="${id}" ${dis ? 'disabled' : ''}><span>${label}</span><span class="c">${cost || ''}</span></button>`;
-  if (kind === 'tree') { if (v === 'sapling') return go(tool === 'sapling' ? t('ui.act.putAway') : t('ui.act.plantTrees')); return s.cuts.includes(v) ? go(tool === 'bush:' + v ? t('ui.act.putAway') : t('ui.act.plantBushes')) : go(t('ui.act.buyCutting'), costHtml({coins: BUSHES[v].cut}, true), S.canPay(s, {coins: BUSHES[v].cut})); }
-  if (kind === 'crop') { const c = S.cropById[v]; if (s.crops.includes(v)) return go(tool === v ? t('ui.act.putAway') : t('ui.act.useSeed')); if (S.cropAvailable(s, c).reason) return ''; return go(t('ui.act.unlockSeeds'), costHtml({coins: c.unlock}, true), S.canPay(s, {coins: c.unlock})); }
+  if (kind === 'tree') { if (v === 'sapling') return go(t('ui.act.plantTrees')); return s.cuts.includes(v) ? go(t('ui.act.plantBushes')) : go(t('ui.act.buyCutting'), costHtml({coins: BUSHES[v].cut}, true), S.canPay(s, {coins: BUSHES[v].cut})); }
+  if (kind === 'crop') { const c = S.cropById[v]; if (s.crops.includes(v)) return go(t('ui.act.plant')); if (S.cropAvailable(s, c).reason) return ''; return go(t('ui.act.unlockSeeds'), costHtml({coins: c.unlock}, true), S.canPay(s, {coins: c.unlock})); }
   if (kind === 'item') { const n = storeN(v); return v === 'food' || ITEMS[v] ?`<div class="jobs"><div class="sellrow" data-sellrow="${v}"><button class="tbtn stp" data-step="-1" aria-label="${t('ui.act.less')}" ${n ? '' : 'disabled'}><span>-</span></button><input class="sin sellin" type="text" inputmode="numeric" autocomplete="off" maxlength="9" value="1" aria-label="${t('ui.act.amount')}" ${n ? '' : 'disabled'}><button class="tbtn stp" data-step="1" aria-label="${t('ui.act.more')}" ${n ? '' : 'disabled'}><span>+</span></button></div>${bbtn(`data-sell="${v}" data-n="sel"`, `<span>${t('ui.act.sell')}<span class="sn">1</span></span><span class="c">${coinI()}<span class="st">${S.sellPrice(v)}</span></span>`, false, !n)}${bbtn(`data-sell="${v}" data-n="all"`, `<span>${t('ui.act.sellAll')}</span><span class="c">${coinI()}${fmt(S.sellPrice(v) * n)}</span>`, false, !n)}</div>` : ''; }
-  if (kind === 'tool' || kind === 'use') return go((kind === 'tool' ? tool === v : tool === 'use:' + v) ? t('ui.act.putAway') : t('ui.act.use'));
-  if (kind === 'build') { const d = BUILDINGS[v], max = S.atBuildMax(s, v), c = S.buildCost(s, v); return go(tool === 'build:' + v ? t('ui.act.putAway') : t('ui.act.place'), max ? t('ui.max') : costHtml(c, true), S.canPay(s, c), max); }
+  if (kind === 'tool' || kind === 'use') return go(t('ui.act.use'));
+  if (kind === 'build') { const d = BUILDINGS[v], max = S.atBuildMax(s, v), c = S.buildCost(s, v); return go(t('ui.act.place'), max ? t('ui.max') : costHtml(c, true), S.canPay(s, c), max); }
   if (kind === 'egg') { if (S.eggLocked(s, v)) return ''; const c = S.eggCost(s, v); return go(t('ui.act.hatch'), costHtml(c, true), S.canPay(s, c) && !S.eggProblem(s, v)); }
   if (kind === 'pet') {   // letting a pet go is for good: RELEASE turns into a small question (YES / NO)
     const a = s.agents.find(a => a.id === +v); if (!a) return '';
@@ -2161,7 +2175,7 @@ function panelClick(e) {
   else if (d.closeinfo) { selB = null; selP = null; if (!(menuOpen && tab === 'pets')) selected = null; A.ui('click'); }
   else if (d.tasks) { tasksPop = d.tasks === 'tog' ? !tasksPop : false; pref.set('tasks', tasksPop ? '1' : ''); A.ui('click'); }
   else if (d.soil) { if (S.buySoil(s)) { const sl = S.soilLevel(s); toast(`${soilTier(sl).name} · ${t('ui.toast.soilLevel', {n: sl})}`); A.ui('buy'); } else { toast(t('ui.toast.noCoinsShort')); A.ui('deny'); } }
-  else if (d.do) { pickSlot(d.do, true); }
+  else if (d.do) { const want = holdOf(d.do); if (!want || tool !== want) pickSlot(d.do, true); if (want && tool === want && menuOpen) { stow = {tab, sc: $('grid').scrollTop}; openMenu(false, undefined, true); } }
   else if (d.tree) { if (a) TUI.open(a.id); }
   else if (d.petact && a) {
     let ok = false;

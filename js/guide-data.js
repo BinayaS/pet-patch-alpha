@@ -10,7 +10,7 @@
 // ALL TEXT lives in lang/<lang>/guide.json: guide.<entry id>.title, .cap.N (picture captions), .pN (paragraphs), .hN (headings), .factN.label / .value,
 // .rowN.name / .text, .tip. Shared words (coins, minutes, skill level, ...) are guide.* keys near the top of the json.
 // No control hints in any text (CLAUDE.md): say what things do, not which key or button to press.
-import {CROPS, ORCHARD, FISH, PETS, ICON, produceArt, cropStage, EGG_COL, BUILDINGS, BUILD_ORDER, DECOR_ORDER, UNLOCKS, unlockReq, ITEMS, SKILLS, SKILL_ORDER, PERKS, RECIPES, RECIPE_ORDER,
+import {cropTypeLv, CROPS, ORCHARD, FISH, PETS, ICON, produceArt, cropStage, EGG_COL, BUILDINGS, BUILD_ORDER, DECOR_ORDER, UNLOCKS, unlockReq, ITEMS, SKILLS, SKILL_ORDER, PERKS, RECIPES, RECIPE_ORDER,
   STATIONS, WORKS, WORK_LABELS, FARMER, TOOLS, TOOL_ORDER, TIERS, toolArt, USES, EXPEDITIONS, EXPEDITION_ORDER, MAX_CREW, PET_LV, ORES, ROCK_STONE, BUSHES,
   CRITTERS, CRITTER_ORDER, CATCH, CHARM, HIVE, FLOWER_COST, GRADES, MUTATIONS, MUTATION_ORDER, MUTATION, SOIL, MOOD, STATS, STAT_ORDER, TRAITS, TRAIN, PLAY,
   PLOT_YIELD, CHUNK, ROAD, HOE_COST, HOE_OFF, WET_FOR, REGROW_HARVESTS, REGROW_G, NIGHT_GROW, DAY_GROW, BEE_PER, BEE_MAX, LUCKY_MUL, MAX_LEVEL, PET_XP, FOOD_PRICE, SELL_RATE, START,
@@ -132,7 +132,7 @@ E({id: 'conditions', ch: 'plants', title: t('guide.conditions.title'), art: prod
   body: g => [t('guide.conditions.p1'),
     {rows: Object.values(NEEDS).map(x => ({art: x === NEEDS.shade ? ITEMS.sapling.art : ITEMS.honey.art, name: t('guide.conditions.rowname', {name: x.name}), text: t('guide.conditions.rowtext', {text: x.text})}))},
     t('guide.conditions.p2'),
-    {h: t('guide.conditions.h1')}, {rows: CROPS.filter(c => c.need).map(c => ({art: produceArt(c), name: g.lv('farming') >= c.lvl ? c.name : '???', text: (g.lv('farming') >= c.lvl ? NEEDS[c.need].name + ' · ' : '') + t('guide.lv.farming', {n: c.lvl})}))},
+    {h: t('guide.conditions.h1')}, {rows: CROPS.filter(c => c.need).map(c => ({art: produceArt(c), name: g.lv('farming') >= cropTypeLv(c) ? c.name : '???', text: (g.lv('farming') >= cropTypeLv(c) ? NEEDS[c.need].name + ' · ' : '') + t('guide.lv.farming', {n: cropTypeLv(c)})}))},
     {tip: t('guide.conditions.tip')}]});
 E({id: 'water', ch: 'plants', title: t('guide.water.title'), art: ICON.drop, pics: [{sp: [ICON.drop, ...growth(CROPS[1]).slice(0, 4)], cap: t('guide.water.cap.1')}],
   body: g => [t('guide.water.p1', {pct: pct(WET_FOR), n: Math.ceil(1 / WET_FOR)}), t('guide.water.p2'), t('guide.water.p3'),

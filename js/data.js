@@ -214,7 +214,8 @@ export const buildCat = k => BUILD_CAT[k] || BUILD_TABS[0][0];
 export const UNLOCKS = {
   // farming
   'skill:catching': ['farming', 2], 'build:land': ['farming', 2], 'skill:building': ['farming', 3], 'skill:petcare': ['farming', 3], 'tab:ledger': ['farming', 5], 'build:well': ['farming', 5], 'sys:grades': ['farming', 5],
-  'skill:foraging': ['farming', 5], 'skill:cooking': ['farming', 7], 'sys:soil': ['farming', 13], 'sys:mutations': ['farming', 15],
+  'skill:foraging': ['farming', 5], 'skill:cooking': ['farming', 3],   // cooking (and its pot) opens with the pets, who eat its food (Binaya, 2026-12-01)
+  'sys:soil': ['farming', 13], 'sys:mutations': ['farming', 15],
   'build:shed': ['farming', 16], 'skill:fishing': ['farming', 19], 'build:greenhouse': ['farming', 21],
   'sys:mastery': ['farming', 21], 'build:sprinkler': ['farming', 31],
   'build:wagon': ['farming', 48], 'sys:prizes': ['farming', 50, 'petcare', 34], 'sys:gold': ['farming', 50, 'petcare', 37],
@@ -265,7 +266,7 @@ const KIND_ORDER = {unlock: 0, crop: 1, orchard: 1, fish: 1, ore: 1, bush: 1, cr
 export function skillUnlocks(skill) {
   const out = [], add = (id, lvl, kind) => { if (lvl >= 1) out.push({id, lvl, kind}); };
   for (const id of Object.keys(UNLOCKS)) if (UNLOCKS[id][0] === skill) add(id, UNLOCKS[id][1], 'unlock');
-  if (skill === 'farming') for (const c of CROPS) if (!c.orchard && !c.rare) add('crop:' + c.id, c.lvl, 'crop');
+  if (skill === 'farming') for (const [g, L] of Object.entries(CROP_TYPE_LV)) add('crop:' + CROPS.filter(c => c.group === g && !c.rare && !c.orchard).sort((a, b) => a.lvl - b.lvl)[0].id, L, 'crop');   // a plant type opens (shop seeds have no level)
   if (skill === 'fishing') for (const f of FISH) add('fish:' + f.id, f.lvl, 'fish');
   if (skill === 'mining') for (const o of ORES) add('ore:' + o.id, o.lvl, 'ore');
   if (skill === 'foraging') for (const k of Object.keys(BUSHES)) { add('bush:' + k, BUSHES[k].lvl, 'bush'); if (BUSHES[k].rare) add('bush:' + k + ':rare', BUSHES[k].rare.lvl, 'bush'); }
@@ -445,11 +446,14 @@ const CROP_LABELS = {   // the first 8 keep their numbers; these labels change n
   coral: {group: 'shop', family: 'root', trait: 'classic', arg: null}, glowbud: {group: 'shop', family: 'bud', trait: 'classic', arg: null},
   moonmelon: {group: 'rare', family: 'gourd', trait: 'classic', arg: null}, skyplum: {group: 'rare', family: 'vine', trait: 'classic', arg: null},
 };
+// The first four crops grow about 30% faster than the old 22/30/38/50 s (Binaya, 2026-12-01: "Make super early plants grow faster").
+// Their sell price went down with the time, so coins per second stay at or just under the old values: a higher
+// net here would make the 1.06x guarantee below raise the price of every later crop (a balance run showed 20 crops and the whole economy inflate).
 export const CROPS = [
-  {id: 'turnip',   seed: 0, sell: 5, grow: 22, food: 1, unlock: 0,    lvl: 1,  xp: 3,  art: ['crops8', 8, 3, 0]},
-  {id: 'fern',     seed: 4, sell: 7, grow: 30, food: 1, unlock: 20,   lvl: 1,  xp: 3,  art: ['crops8', 8, 3, 1]},
-  {id: 'sunbell',  seed: 6, sell: 10, grow: 38, food: 1, unlock: 40,  lvl: 2,  xp: 4,  art: ['crops8', 8, 3, 2]},
-  {id: 'plum',     seed: 12, sell: 20, grow: 50, food: 2, unlock: 500,  lvl: 4,  xp: 10, art: ['crops8', 8, 3, 3]},
+  {id: 'turnip',   seed: 0, sell: 3, grow: 14, food: 1, unlock: 0,    lvl: 1,  xp: 3,  art: ['crops8', 8, 3, 0]},
+  {id: 'fern',     seed: 4, sell: 6, grow: 21, food: 1, unlock: 20,   lvl: 1,  xp: 3,  art: ['crops8', 8, 3, 1]},
+  {id: 'sunbell',  seed: 6, sell: 10, grow: 27, food: 1, unlock: 40,  lvl: 2,  xp: 4,  art: ['crops8', 8, 3, 2]},
+  {id: 'plum',     seed: 12, sell: 20, grow: 35, food: 2, unlock: 500,  lvl: 4,  xp: 10, art: ['crops8', 8, 3, 3]},
   {id: 'coral',    seed: 24, sell: 38, grow: 70, food: 3, unlock: 2500,  lvl: 7,  xp: 16, art: ['crops8', 8, 3, 4]},
   {id: 'glowbud',  seed: 50, sell: 80, grow: 100, food: 4, unlock: 8000, lvl: 10, xp: 19, art: ['crops8', 8, 3, 5]},
   // rare: their seeds can't be bought, only found on expeditions (`rare`), then they plant like the others
@@ -549,8 +553,11 @@ const GLASS = [
 ].map((r, i) => cropRow({...r, row: 50 + i}));
 // Classic crops (the first 6; Redcap, Curlfern, Moonmelon and Skyplum stay as they were): Sunbell, Plumcap and Coralroot are retuned to the curve
 // (sell only); every classic but Redcap takes its XP from the rate.
-for (const [id, sell] of [['sunbell', 12], ['plum', 21], ['coral', 41]]) CROPS.find(c => c.id === id).sell = sell;
+for (const [id, sell] of [['sunbell', 10], ['plum', 17], ['coral', 41]]) CROPS.find(c => c.id === id).sell = sell;   // sunbell 12 and plum 21 before they grew faster
 for (const id of ['fern', 'sunbell', 'plum', 'coral', 'glowbud']) { const c = CROPS.find(x => x.id === id); c.xp = xpFor(c.lvl, c.grow, null); }
+// The first four keep their XP per pick from before they grew faster, so early levels come sooner (a balance run with XP per second kept flat
+// was slower: more picks and waterings per minute left the workers less time for the rest). XP does not feed the coin guarantee below.
+for (const [id, xp] of [['fern', 3], ['sunbell', 4], ['plum', 5.5]]) CROPS.find(c => c.id === id).xp = xp;
 // Guarantee: each non-rare crop nets at least 1.06x the best net of every lower level; if not, raise its gross (seed and sell together;
 // a classic keeps its seed and only its sell rises) until it does. Same-level crops may tie.
 export const cropNet = c => c.regrow ? (c.sell * pickN(c) * c.regrow - c.seed) / (c.grow * (1 + 0.4 * (c.regrow - 1))) : (c.sell * pickN(c) - c.seed) / c.grow;
@@ -591,6 +598,15 @@ export const GOAL_PLANTS = {
   frostberry: ['starbean', 'fizzberry'], kingcap: ['velvetcap', 'snowcap'],
 };
 for (const c of CROPS) if (GOAL_PLANTS[c.id]) c.goal = GOAL_PLANTS[c.id].map(id => [id, goalCount(c.lvl)]);
+// Plant types open by level, single plants do not (Binaya, 2026-12-01: "get rid of the level unlocks for plants ... keep level locks for
+// different types of plants like trees, orchard stuff. And other types of plants."): a shop seed has no Farming level lock (the seed chain's
+// picks and its harvest goals open it); the woods, flower and glass plants open as a type at the Farming level of the first plant of that type,
+// then follow the chain like the rest. Orchard plants keep the Beehive and their Beekeeping level; bushes and trees keep their Foraging level.
+// c.lvl stays the plant's tier (its price, XP, goals and drawer order).
+export const CROP_TYPE_LV = {};
+for (const c of CROPS) if (!c.orchard && !c.rare && c.group !== 'shop') CROP_TYPE_LV[c.group] = Math.min(CROP_TYPE_LV[c.group] ?? 1e9, c.lvl);
+if (CROP_TYPE_LV.glass && UNLOCKS['build:greenhouse'][0] === 'farming') CROP_TYPE_LV.glass = Math.max(CROP_TYPE_LV.glass, UNLOCKS['build:greenhouse'][1]);   // glass plants open with the Greenhouse they grow in
+export const cropTypeLv = c => (!c.orchard && !c.rare && CROP_TYPE_LV[c.group]) || 0;
 // ---- the orchard (Binaya, 2026-11-28; plan: claude_BEES_PLAN.md): 8 fruit bushes and trees that feed the beehives ----
 // They are planted on a tilled plot like crops (unlock + sapling cost), never need water and are never removed by a harvest.
 // A plant grows `grow` s to mature (blossoms: it feeds hives), then ripens fruit every `fruitEvery` s; a pick gives PLOT_YIELD fruit

@@ -3287,20 +3287,20 @@ vec4 cropFx() {
       if (!v) {
         const art = artFor(a), bk = a.baby ? BABY_K : 1, sp = makeSprite(art); sp.userData.k = bk; setArt(sp, art); sp.userData.agent = a.id; root.add(sp);
         const sh = makeShadow(art); sh.scale.multiplyScalar(bk); sh.userData.k = bk;
-        const carry = makeSprite(produceArt(CROPS[0]), undefined, true), drop = makeSprite(STATUS.drop, undefined, true, UI);
+        const carry = makeSprite(produceArt(CROPS[0]), undefined, true);   // no water drop over a pet that carries water: it read as "this needs water" (Binaya, 2026-12-01)
         const zz = makeText(txt('view.status.sleep'), '#fff', null), hungry = makeText(txt('view.status.hungry'), '#ffb36b', null);
         const ring = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.42, 32), new THREE.MeshBasicMaterial({color: 0xffd166, transparent: true, opacity: 0.95, depthWrite: false}));
         ring.rotation.x = -Math.PI / 2; ring.renderOrder = 2;
         const heart = makeSprite(STATUS.heart, undefined, true, UI), cloud = makeSprite(STATUS.cloud, undefined, true, UI);   // mood: Joyful / Glum
         const hat = makeSprite(PET_HAT_ART.ribbon, undefined, true), want = makeSprite(PET_GIFT_ART, undefined, true, UI);
         hat.renderOrder = 9; want.renderOrder = 14;
-        root.add(sh, carry, drop, zz, hungry, ring, heart, cloud, hat, want);
+        root.add(sh, carry, zz, hungry, ring, heart, cloud, hat, want);
         const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()]),
           new THREE.LineBasicMaterial({color: 0xf4f0e8, transparent: true, opacity: 0.8}));
         line.frustumCulled = false; const bob = makeSprite(['fish8', 8, 6, 0]);
         root.add(line, bob);
-        for (const o of [carry, drop, zz, hungry, ring, line, bob, heart, cloud, hat, want]) o.visible = false;   // markers pop in when needed
-        v = {bk: a.baby, gt: 0, sp, sh, carry, drop, zz, hungry, ring, line, bob, heart, cloud, hat, want}; agV.set(a.id, v); appear(sp); appear(sh);   // a pet hatching pops in
+        for (const o of [carry, zz, hungry, ring, line, bob, heart, cloud, hat, want]) o.visible = false;   // markers pop in when needed
+        v = {bk: a.baby, gt: 0, sp, sh, carry, zz, hungry, ring, line, bob, heart, cloud, hat, want}; agV.set(a.id, v); appear(sp); appear(sh);   // a pet hatching pops in
       }
       // which way the sprite faces on screen: while walking, the way it moves as seen from the camera (at any turn);
       // otherwise the sim's facing (east or west). Nearly straight up or down the screen keeps the last look.
@@ -3383,7 +3383,6 @@ vec4 cropFx() {
       // status markers float over the head on screen at any camera tilt and turn (world up is into the screen from above)
       const lift = items.length > 1 ? up - (overhead ? (spriteTop(art) - PX) * bf : headY) - Math.ceil(ITEMS[items[items.length - 1]].art[1] * 0.55) * PX : 0;   // markers sit above a carried stack
       const at = (o, up, right = 0) => { o.position.set(a.x, y0, a.z).addScaledVector(camUp, up + lift); o.material.userData.off.value.x = right; };   // right: art pixels on screen
-      show(v.drop, a.water > 0 && !cid && a.kind !== 'farmer'); at(v.drop, headY + (a.mode === 'hungry' ? 0.45 : 0));
       show(v.zz, a.mode === 'rest'); at(v.zz, headY + 0.1 + Math.sin(now / 400 + a.id * 2) * 0.06, 10);   // sleepers side by side bob out of step
       show(v.hungry, a.mode === 'hungry'); at(v.hungry, headY + 0.1);
       show(v.heart, a._mt === 'joyful'); at(v.heart, headY + 0.08 + Math.sin(now / 500 + a.id) * 0.03, -10);   // only the two extremes get a marker
@@ -3432,7 +3431,7 @@ vec4 cropFx() {
     dcList.length = 0; dcPlaced.length = 0; dcHid.length = 0;
     for (const b of pinBoxes) dcPlaced.push({kind: 'station', x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1});   // station stacks (icons, out item, jar, bar) are placed first: pet markers next to a station move clear of them
     const add = (sp, pr, kind) => { if (sp && sp.visible && sp.parent) dcList.push({sp, pr, kind}); };
-    for (const v of agV.values()) { add(v.hungry, 0, 'hungry'); add(v.drop, 0, 'water'); add(v.zz, 4, 'zz'); add(v.heart, 4, 'heart'); add(v.cloud, 4, 'cloud'); }
+    for (const v of agV.values()) { add(v.hungry, 0, 'hungry'); add(v.zz, 4, 'zz'); add(v.heart, 4, 'heart'); add(v.cloud, 4, 'cloud'); }
     for (const sp of dropSp.values()) add(sp, 1, 'cropdrop');
     for (const sp of needSp.values()) add(sp, 1, 'cropdrop');
     for (const sp of markSp.values()) add(sp, 2, 'mark');
@@ -3520,6 +3519,24 @@ vec4 cropFx() {
     m.renderOrder = 12;
     return m;
   }
+  // Forage spots never just appear or vanish (Binaya, 2026-12-01: "Forage spot 3d models just appear instead of having an animation").
+  // in: the spot pushes up out of the grass (y -0.22 -> 0, ease-out) with a small pop (scale 0.55 -> 1, back-out, done by 0.29 s) and a puff;
+  // pick (a 'spot' event: tapped, or a building placed on it): a quick swell, then it hops up and shrinks away into the reward burst;
+  // out (it timed out): it sinks back into the grass and the shadow fades. At rest: y 0, scale exactly 1. Reduced motion: no motion.
+  const SPOT_MS = {in: 420, pick: 300, out: 450}, spotPicked = new Set(), spotGoing = [];
+  function spotPose(v, now) {
+    const p = Math.min(1, (now - v.t0) / SPOT_MS[v.mode]);
+    let y = 0, k = 1, ks = 1, o = 1;
+    if (v.mode === 'in') { y = -0.22 * (1 - easeOut(p)); k = 0.55 + 0.45 * backOut(Math.min(1, p / 0.7)); ks = o = smooth01(p); }
+    else if (v.mode === 'pick') { y = 0.42 * easeOut(p); k = p < 0.25 ? 1 + 0.2 * smooth01(p / 0.25) : 1.2 * (1 - smooth01((p - 0.25) / 0.75)); ks = o = 1 - smooth01(p); }
+    else if (v.mode === 'out') { const e = smooth01(p); y = -0.3 * e; k = 1 - 0.35 * e; ks = 1 - 0.5 * e; o = 1 - e; }
+    v.mesh.position.y = y; v.mesh.scale.setScalar(k);
+    v.spk.position.y = 0.26 + y; v.spk.scale.setScalar(k);
+    v.sh.scale.set(0.75 * ks, 0.75 * ks, 1); v.sh.material.opacity = o;
+    return p >= 1;
+  }
+  function spotRest(v) { v.mode = 'idle'; v.mesh.position.y = 0; v.mesh.scale.setScalar(1); v.spk.position.y = 0.26; v.spk.scale.setScalar(1); v.sh.scale.set(0.75, 0.75, 1); v.sh.material.opacity = 1; }
+  function spotDrop(v) { root.remove(v.mesh, v.sh, v.spk); v.spk.material.dispose(); v.sh.material.dispose(); }
   function syncSpots(s, now) {
     spotSeen.clear();
     spotShaderTime.value = now * 0.001;
@@ -3535,16 +3552,18 @@ vec4 cropFx() {
         sh.scale.set(0.75, 0.75, 1); sh.position.set(q.x, 0.012, q.z);
         const spk = makeSpotSparkle(q.kind, (q.id * 2.37) % 6.283);
         spk.position.set(q.x, 0.26, q.z);
-        root.add(mesh, sh, spk); appear(mesh); appear(sh);
-        v = {mesh, sh, spk}; spotV.set(q.id, v);
-      }
+        root.add(mesh, sh, spk);
+        v = {mesh, sh, spk, mode: 'in', t0: now}; spotV.set(q.id, v);
+        if (still()) spotRest(v); else { spotPose(v, now); burst(q.x, 0.05, q.z, DUST, 6, {up: 0.9, spread: 0.35, life: 0.4}); }
+      } else if (v.mode === 'in' && spotPose(v, now)) spotRest(v);
     }
     for (const [id, v] of spotV) if (!spotSeen.has(id)) {
       spotV.delete(id);
-      vanish(v.mesh, () => root.remove(v.mesh));
-      vanish(v.sh, () => root.remove(v.sh));
-      root.remove(v.spk); v.spk.material.dispose();
+      if (still()) { spotDrop(v); continue; }
+      v.mode = spotPicked.has(id) ? 'pick' : 'out'; v.t0 = now; spotGoing.push(v);
     }
+    spotPicked.clear();
+    for (let i = spotGoing.length - 1; i >= 0; i--) if (spotPose(spotGoing[i], now)) { spotDrop(spotGoing[i]); spotGoing.splice(i, 1); }
   }
   function syncCritters(s, now, dt) {
     syncSpots(s, now);
@@ -3989,6 +4008,7 @@ vec4 cropFx() {
     } else if (e.type === 'toy') {
       burst(e.x, 0.25, e.z, ['#ff595e', '#ffca3a', '#ffffff'], 8, {up: 1.4, spread: 0.6, life: 0.45});
     } else if (e.type === 'spot') {
+      spotPicked.add(e.id);
       const cols = e.kind === 'dew' ? ['#78c4ff', '#cfe8ff', '#ffffff'] : e.kind === 'berry' ? ['#e8456a', '#ff8fa8', '#9be36f'] : e.kind === 'xp' ? ['#9be36f', '#3fa34d', '#fff8ec'] : ['#ffd23f', '#fff2b0', '#ffffff'];
       burst(e.x, 0.28, e.z, cols, 12, {up: 1.9, spread: 0.75, life: 0.55});
     }

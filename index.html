@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title data-t="ui.page.title">Pet Patch</title>
-<link rel="preload" href="fonts/bramble.woff2?v=1.39.0-202612020134" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/bramble-small.woff2?v=1.39.0-202612020134" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/bramble.woff2?v=1.39.1-202612020446" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/bramble-small.woff2?v=1.39.1-202612020446" as="font" type="font/woff2" crossorigin>
 <style>
 /* loading screen (Binaya, 2026-11-30: "a loading screen while stuff is loading in the background"): plain HTML + CSS, on the
    first paint, over everything. The title menu's logo, a sprout that grows in 3 drawn frames (4 CSS px per art px, a hero
@@ -29,8 +29,8 @@ html.mq-land #bName{font-size:32px;line-height:36px}html.mq-land #bName span{dis
 #bTxt{font:16px/16px var(--f-small);color:var(--paper);text-shadow:2px 0 #000,-2px 0 #000,0 2px #000,0 -2px #000}
 /* THE PIXEL RULE (UI): one UI pixel = 2 CSS px. Icons draw at 2 CSS px per art pixel, our Bramble fonts (art/font) at 16px
    (one font pixel = 2 CSS px), borders and outlines in 2px steps. Bramble = mixed-case text, Bramble Small = caps labels. */
-@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.39.0-202612020134) format('woff2');font-display:block}
-@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.39.0-202612020134) format('woff2');font-display:block}
+@font-face{font-family:Bramble;src:url(fonts/bramble.woff2?v=1.39.1-202612020446) format('woff2');font-display:block}
+@font-face{font-family:'Bramble Small';src:url(fonts/bramble-small.woff2?v=1.39.1-202612020446) format('woff2');font-display:block}
 /* UI look (v1.4): the farm's own palette and shape language (Hades: UI drawn in the world's art) as a Stardew-style
    hotbar. Cream paper, wood edges, a dark brown outline, leaf green = can afford / done, soft red = can't. */
 :root{--u:2px;--hb:110px;
@@ -133,7 +133,7 @@ html.mq-land #title{padding:8px}
 
 /* the "desktop" the farm sits on */
 #desk{position:fixed;inset:0;background:linear-gradient(#121117,#17151f 55%,#221d30)}
-#help{display:none;position:fixed;z-index:4;--ay:-8px;left:16px;top:16px;width:min(340px,calc(100% - 32px));padding:12px 16px 14px;max-height:calc(100% - 32px);overflow:hidden}
+#help{display:none;position:fixed;z-index:4;--ay:-8px;left:16px;top:112px;width:min(340px,calc(100% - 32px));padding:12px 16px 14px;max-height:calc(100% - 112px - var(--hb) - 16px);overflow:hidden}   /* under the coins plate, never over it (Binaya, 2026-12-01: "ui issues where things overlap") */
 #help h2{margin:0 0 6px;text-align:center;color:var(--warn);font:16px/16px var(--f-small)}
 #help p{margin:6px 0}
 #help .x{position:absolute;right:6px;top:6px}
@@ -141,7 +141,9 @@ html.mq-land #title{padding:8px}
 #help .tbtn{flex:none;justify-content:center;min-height:44px;margin-top:10px}   /* always in reach, however far the text scrolls */
 #help h2{padding:0 32px}
 /* WHAT'S NEW: a centred panel over everything (title menu and drawer too); the list scrolls with the game's own bar */
-#wnew{display:none;position:fixed;z-index:7;--ay:-8px;left:50%;top:50%;translate:-50% -50%;width:min(420px,calc(100% - 32px));max-height:calc(100% - 32px);flex-direction:column;padding:12px 16px 14px}
+#wnew{display:none;position:fixed;z-index:7;--ay:-8px;left:50%;top:112px;translate:-50% 0;width:min(420px,calc(100% - 32px));max-height:calc(100% - 112px - var(--hb) - 16px);flex-direction:column;padding:12px 16px 14px}
+html.mq-land #wnew{top:64px;max-height:calc(100% - 64px - var(--hb) - 16px)}
+html:has(#wnew.on) #menu{visibility:hidden}   /* WHAT'S NEW sits between the HUD and the hotbar, and the Settings drawer it came from steps away until it closes */
 #wnew.on{display:flex}
 #wnew h2{margin:0 0 8px;padding:0 32px;text-align:center;color:var(--warn);font:16px/16px var(--f-small);flex:none}
 #wnew .x{position:absolute;right:6px;top:6px}
@@ -172,6 +174,7 @@ html.mq-land #title{padding:8px}
 /* the node tooltip (hover): dark card, 2px rim, the title gold, the state in the colour of the node's state */
 #trTip{position:absolute;left:0;top:0;display:none;flex-direction:column;gap:2px;max-width:260px;padding:6px 8px;background:#14173a;box-shadow:0 0 0 2px #5d64a8;pointer-events:none;z-index:2}
 #trTip.on{display:flex}#trTip b{color:#ffd166;font:16px/20px var(--f-small);font-weight:normal}#trTip span{color:#f1e6cc;font:16px/20px var(--f-body)}
+html.mq-narrow #trTip{display:none!important}   /* phones: the bar under the tree already shows the node, so no floating tip covers the nodes */
 #trTip[data-st=learned]{box-shadow:0 0 0 2px #a8741a}#trTip[data-st=ready]{box-shadow:0 0 0 2px #bcd2ff}
 #trInfo{flex:none;display:flex;align-items:center;gap:16px;padding:10px 12px;background:#14173a;box-shadow:inset 0 2px 0 #343968;min-height:84px}
 #trText{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
@@ -811,7 +814,7 @@ html.mq-narrow .tbtn.tgl{justify-self:start;min-width:152px}
 /* the skill level-up card: centred, never pauses the game */
 #lvl{--lw:min(420px,calc(var(--W) - 24px));position:fixed;z-index:7;left:calc((var(--W) - var(--lw)) / 2);top:50%;translate:0 -50%;width:var(--lw);max-height:round(down,calc(var(--H) - 16px),2px);padding:12px 14px 14px;text-align:center;display:none}
 #lvl .lk0{font:16px/16px var(--f-small);color:var(--warn);letter-spacing:2px}
-#lvl .lh{display:flex;justify-content:center;align-items:center;gap:12px;text-align:center;font:32px/32px var(--f-body);color:var(--head);margin:4px 0 12px}
+#lvl .lh{display:flex;justify-content:center;align-items:center;gap:12px;text-align:center;font:32px/32px var(--f-body);color:var(--head);margin:6px 0 12px}
 #lvl.a-in .lh>span{animation:lPop .3s cubic-bezier(.3,1.6,.5,1)}@keyframes lPop{from{scale:.6}}   /* juice: ends at scale 1 */
 #lvl>*{flex:none}   /* a long list scrolls inside the card, and the whole card always fits the screen (Binaya, 2026-11-29) */
 #lvl .ll{flex:0 1 auto;min-height:0;text-align:left;display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;padding:2px 4px 4px}
@@ -857,7 +860,7 @@ html.mq-narrow .hrow.sm .tab,html.mq-narrow .hrow.sm .tab.gear{width:36px;min-wi
 html.mq-narrow #bottom{scrollbar-width:none}html.mq-narrow #bottom::-webkit-scrollbar{display:none}   /* tabs keep their 40px: a bar that does not fit scrolls sideways, no bar shown */
 html.mq-narrow .tab::before,html.mq-land .tab::before{content:'';position:absolute;inset:-4px -6px}
 html.mq-narrow .tab .tl{display:none}
-html.mq-narrow #menu{--mw:calc(var(--W) - 12px);max-height:none;bottom:calc(var(--hb) + 12px);height:auto;max-height:max(300px,round(down,calc(var(--H) * .5),2px));grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto auto}
+html.mq-narrow #menu{--mw:calc(var(--W) - 12px);max-height:none;bottom:calc(var(--hb) + 12px);height:max(300px,round(down,calc(var(--H) * .5),2px));max-height:max(300px,round(down,calc(var(--H) * .5),2px));grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto auto}   /* a fixed height: a taller detail pane takes room from the grid, so the drawer and the card under the pointer never move (an auto height made hover flicker every frame) */
 html.mq-narrow #detail{grid-column:1;grid-row:3;max-height:130px;box-shadow:inset 0 2px 0 var(--wood)}
 html.mq-narrow #menu.picked #detail{max-height:max(130px,round(down,calc(var(--H) * .26),2px))}   /* a picked card (a pet, an item) gets room for its buttons */
 html.mq-narrow #grid{--gmin:112px;grid-template-columns:repeat(auto-fill,minmax(var(--gmin),1fr));gap:8px 6px;padding:8px}
@@ -924,6 +927,7 @@ html.mq-land #info{width:240px;bottom:calc(var(--hb) + 10px);max-height:calc(var
 .tab.on{animation:pick .2s ease-out}
 .a-hop{animation:hop .24s ease-out}
 @keyframes hop{0%{translate:0 0}30%{translate:0 -4px}100%{translate:0 0}}
+html:not(.mq-narrow):not(.mq-land) #toast.alt{top:auto;left:auto;bottom:12px;right:16px;max-width:min(340px,calc(50% - 190px));--ax:16px}   /* when a panel fills the usual spot: bottom right, beside the hotbar */
 #toast.gold{box-shadow:0 0 0 2px #ffd166}
 #toast.a-glint{animation:glint .24s ease-out}#toast.a-glint.a-in{animation:aIn .2s cubic-bezier(.2,.8,.3,1),glint .24s ease-out}#toast.a-glint.a-out{animation:aOut .15s cubic-bezier(.5,0,.8,.4) forwards}
 @keyframes glint{from{box-shadow:0 0 0 6px #ffd166}}
@@ -1056,11 +1060,11 @@ bootP(0.06);
 <div id="err" data-t="ui.err.lib">The 3D library did not load. Reload the page to try again.</div>
 <script src="vendor/three.min.js" onload="bootP(0.3)"></script>
 <!-- the version tag on every game file: bump it on each release so browsers fetch fresh copies (sprites follow it too) -->
-<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.39.0-202612020134", "./js/view.js": "./js/view.js?v=1.39.0-202612020134", "./js/sim.js": "./js/sim.js?v=1.39.0-202612020134",
-  "./js/data.js": "./js/data.js?v=1.39.0-202612020134", "./js/veg.js": "./js/veg.js?v=1.39.0-202612020134", "./js/models.js": "./js/models.js?v=1.39.0-202612020134", "./js/goals.js": "./js/goals.js?v=1.39.0-202612020134", "./js/dev.js": "./js/dev.js?v=1.39.0-202612020134", "./js/audio.js": "./js/audio.js?v=1.39.0-202612020134", "./js/font.js": "./js/font.js?v=1.39.0-202612020134",
-  "./js/arcade.js": "./js/arcade.js?v=1.39.0-202612020134", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.39.0-202612020134", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.39.0-202612020134", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.39.0-202612020134", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.39.0-202612020134", "./js/frame_clock.js": "./js/frame_clock.js?v=1.39.0-202612020134",
-  "./js/battle.js": "./js/battle.js?v=1.39.0-202612020134", "./js/battle-data.js": "./js/battle-data.js?v=1.39.0-202612020134", "./js/battle-ui.js": "./js/battle-ui.js?v=1.39.0-202612020134", "./js/arena.js": "./js/arena.js?v=1.39.0-202612020134",
-  "./js/voyage.js": "./js/voyage.js?v=1.39.0-202612020134", "./js/guide.js": "./js/guide.js?v=1.39.0-202612020134", "./js/guide-data.js": "./js/guide-data.js?v=1.39.0-202612020134", "./js/route-ui.js": "./js/route-ui.js?v=1.39.0-202612020134", "./js/route.js": "./js/route.js?v=1.39.0-202612020134", "./js/route-data.js": "./js/route-data.js?v=1.39.0-202612020134", "./js/changelog.js": "./js/changelog.js?v=1.39.0-202612020134", "./js/landmap.js": "./js/landmap.js?v=1.39.0-202612020134", "./js/text.js": "./js/text.js?v=1.39.0-202612020134"}}</script>
+<script type="importmap">{"imports": {"./js/main.js": "./js/main.js?v=1.39.1-202612020446", "./js/view.js": "./js/view.js?v=1.39.1-202612020446", "./js/sim.js": "./js/sim.js?v=1.39.1-202612020446",
+  "./js/data.js": "./js/data.js?v=1.39.1-202612020446", "./js/veg.js": "./js/veg.js?v=1.39.1-202612020446", "./js/models.js": "./js/models.js?v=1.39.1-202612020446", "./js/goals.js": "./js/goals.js?v=1.39.1-202612020446", "./js/dev.js": "./js/dev.js?v=1.39.1-202612020446", "./js/audio.js": "./js/audio.js?v=1.39.1-202612020446", "./js/font.js": "./js/font.js?v=1.39.1-202612020446",
+  "./js/arcade.js": "./js/arcade.js?v=1.39.1-202612020446", "./js/arcade-ui.js": "./js/arcade-ui.js?v=1.39.1-202612020446", "./js/arcade-peg.js": "./js/arcade-peg.js?v=1.39.1-202612020446", "./js/arcade-reels.js": "./js/arcade-reels.js?v=1.39.1-202612020446", "./js/arcade-cards.js": "./js/arcade-cards.js?v=1.39.1-202612020446", "./js/frame_clock.js": "./js/frame_clock.js?v=1.39.1-202612020446",
+  "./js/battle.js": "./js/battle.js?v=1.39.1-202612020446", "./js/battle-data.js": "./js/battle-data.js?v=1.39.1-202612020446", "./js/battle-ui.js": "./js/battle-ui.js?v=1.39.1-202612020446", "./js/arena.js": "./js/arena.js?v=1.39.1-202612020446",
+  "./js/voyage.js": "./js/voyage.js?v=1.39.1-202612020446", "./js/guide.js": "./js/guide.js?v=1.39.1-202612020446", "./js/guide-data.js": "./js/guide-data.js?v=1.39.1-202612020446", "./js/route-ui.js": "./js/route-ui.js?v=1.39.1-202612020446", "./js/route.js": "./js/route.js?v=1.39.1-202612020446", "./js/route-data.js": "./js/route-data.js?v=1.39.1-202612020446", "./js/changelog.js": "./js/changelog.js?v=1.39.1-202612020446", "./js/landmap.js": "./js/landmap.js?v=1.39.1-202612020446", "./js/text.js": "./js/text.js?v=1.39.1-202612020446"}}</script>
 <script type="module">import './js/main.js';</script>
 </body>
 </html>

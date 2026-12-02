@@ -2,7 +2,7 @@
 // The world is a grid of cells grouped in 10x10 chunks; you own some chunks and buy more next to them.
 // Buildings stand on cells and build themselves over time; workers walk the grid around them.
 // Saves are versioned (SAVE_VERSION): old saves walk up through MIGRATIONS, then normalize() repairs anything odd.
-import {CHUNK, PET_ZONE, HOE_COST, HOE_GROW, HOE_OFF, BUILDINGS, CROPS, ORCHARD, FISH, ITEMS, ITEM_GROUPS, itemHasKind, RECIPES, SKILLS, SKILL_ORDER, PERKS, MAX_LEVEL, xpToNext, PET_XP, WET_FOR,
+import {cropTypeLv, CHUNK, PET_ZONE, HOE_COST, HOE_GROW, HOE_OFF, BUILDINGS, CROPS, ORCHARD, FISH, ITEMS, ITEM_GROUPS, itemHasKind, RECIPES, SKILLS, SKILL_ORDER, PERKS, MAX_LEVEL, xpToNext, PET_XP, WET_FOR,
   TREES, TREE_MAX_PTS, PET_FAV_SNACK, BOND, PETS, PET_AFFINITY, WORKS, WORK_SUBS, FARMER_WORKS, EGG_GROWTH, HATCH_TIME, BABY_TRIPS, BABY_SPEED, REST_TIME, TRAIN, FARMER, START, PET_NAMES,
   FOOD_PRICE, UPGRADES, FISHING, SELL_RATE, LANDS, SCATTER, NEEDS, QUARRY, BUSH_PLANT, SAPLING_COST, FEATURES, TREE_STAGE, TREE_YIELD, BUSHES, ORES,
   ROCK_STONE, TOOL_ORDER, TIERS, STATIONS, recipesFor, USES, ORDERS, EXPEDITIONS, MAX_CREW, PET_LV, HIT_TIME, CHARM, HIVE,
@@ -19,7 +19,7 @@ import {FONT} from './font.js';
 import {mods as badgeMods, newBattleSave, normalizeBattleSave, validMoves} from './voyage.js';   // voyage.js also imports sim.js: only functions, used after both have loaded
 
 export const SAVE_VERSION = 43;
-export {unlockReq, skillUnlocks};
+export {unlockReq, skillUnlocks, cropTypeLv};
 // The tutorial steps (s.tut, saved): hoe the first plot (0), pick and plant the first seed (1), mark a wild thing to clear (3), buy the first new land (4), done (5). 2 is unused (the old hoe step).
 export const TUT = {HOE: 0, SEED: 1, CLEAR: 3, LAND: 4, DONE: 5};
 export const cropById = Object.fromEntries([...CROPS, ...ORCHARD].map(c => [c.id, c]));   // plants of both kinds; CROPS alone is the 50 plants of the seed list and the Journal
@@ -1357,7 +1357,7 @@ export function buyUpgrade(s, id) {
   const u = UPGRADES[id]; if (!u || s.upgrades[id] || !pay(s, u.cost)) return false;
   s.upgrades[id] = true; return true;
 }
-export const cropLocked = (s, c) => c.orchard ? !isUnlocked(s, 'build:hive') : levelOf(s, 'farming') < c.lvl;   // an orchard plant needs the Beehive, then its own Beekeeping level (c.bk)
+export const cropLocked = (s, c) => c.orchard ? !isUnlocked(s, 'build:hive') : levelOf(s, 'farming') < cropTypeLv(c);   // an orchard plant needs the Beehive, then its own Beekeeping level (c.bk)
 // a rare seed in the bag that cannot be planted yet: the normal crop that holds it back (data.js c.after) is not owned
 export const rareHeld = (s, c) => !!(c.rare && c.after && !s.crops.includes(c.after));
 // lifetime items picked of one crop (the Almanac's PICKED count; a Twin counts 2)
@@ -1376,7 +1376,9 @@ for (const g of Object.values(SEED_CHAIN)) g.forEach((c, i) => { SEED_IDX[c.id] 
 for (const g of SEED_CHAIN.glass || []) if (!SEED_PREV[g.id]) SEED_PREV[g.id] = SEED_CHAIN.main.filter(c => SEED_ALL.indexOf(c) < SEED_ALL.indexOf(g)).at(-1);
 // Counts x4 (Binaya, 2026-11-30: "The amount of plants you need to pick in order to unlock a new plant is waaaaaay to low"): 40 at the start (20 plot harvests), +6 a level, 300 at most, in steps of 5
 // The first unlock needs only 30 picks of the first crop (Binaya, 2026-12-01: "The first unlock crop should require less amount of the redcap. Like around 30").
-export const seedPicks = prev => prev === SEED_CHAIN.main[0] ? 30 : Math.min(600, Math.max(80, 5 * Math.round((60 + 12 * prev.lvl) / 5)));   // x2 (Binaya, 2026-11-30: "unlocking stuff just happens so quickly")
+// The first four steps of the main line need fewer picks (Binaya, 2026-12-01: "make super early game plants require less crop harvests to unlock"; crop taps are gone).
+const EARLY_PICKS = [25, 40, 55, 80];
+export const seedPicks = prev => seedLine(prev) === 'main' && SEED_IDX[prev.id] < EARLY_PICKS.length ? EARLY_PICKS[SEED_IDX[prev.id]] : Math.min(600, Math.max(80, 5 * Math.round((60 + 12 * prev.lvl) / 5)));   // x2 (Binaya, 2026-11-30: "unlocking stuff just happens so quickly")
 // the chain step of a crop: {id, n} (the previous seed and the picks it needs), or null (first of its group, orchard, rare, or a later seed of its group is owned)
 export function seedStep(s, c) {
   const p = SEED_PREV[c.id]; if (!p) return null;
@@ -2170,25 +2172,7 @@ export function harvestPlot(s, t) {
   if (!p || !inGh(p.x) || !p.crop || !cropRipe(p.crop)) return false;
   pickPlot(s, p, null); return true;
 }
-// Early active verb: tapping a growing crop waters it if dry and nudges its growth (+8%, 0.5 s per-plot cooldown).
-export function nudgeCrop(s, tl) {
-  const p = tl && tl.soil ? plotAt(s, tl.x, tl.z) : null;
-  if (!p || !p.crop || cropRipe(p.crop) || cropById[p.crop.id].orchard) return false;
-  if (p._nt !== undefined && s.time - p._nt < 0.5) return false;
-  p._nt = s.time;
-  const C = cropById[p.crop.id], dry = !inGh(p.x) && !C.dry && p.crop.wet <= 0;
-  if (dry) p.crop.wet = wetFor(p.crop, s);
-  p.crop.g = Math.min(1, p.crop.g + 0.08);
-  ev(s, {type: 'tile', x: p.x, z: p.z, what: 'water'});
-  ev(s, {type: 'float', x: p.x + 1, z: p.z + 1, text: t(dry ? 'sim.float.waterGrow' : 'sim.float.grow', {n: 8}), color: dry ? '#78c4ff' : '#9ef0b0'});
-  return true;
-}
-// Direct 1-tap hand-harvest on any ripe farm plot (keeps harvestPlot's greenhouse-only contract intact).
-export function handPick(s, t) {
-  const p = t && t.soil ? plotAt(s, t.x, t.z) : null;
-  if (!p || !p.crop || !cropRipe(p.crop)) return false;
-  pickPlot(s, p, null); return true;
-}
+// (Crop taps, a growth nudge and a hand-pick on the farm, were removed: Binaya, 2026-12-01: "Let's get rid of the being able to tap plants thing.")
 // Sparkling forage spots on open grass: gives active players coins, berries, XP or Rain Dew while crops grow.
 export function tapSpot(s, id) {
   if (!s.spots || !s.spots.length) return false;
@@ -2212,7 +2196,7 @@ export function tapSpot(s, id) {
     addXP(s, 'farming', 8, null);
     ev(s, {type: 'float', x: sp.x, z: sp.z, text: t('sim.float.sprout', {n: 8}), color: '#9ef0b0'});
   }
-  ev(s, {type: 'spot', kind: sp.kind, x: sp.x, z: sp.z});
+  ev(s, {type: 'spot', id: sp.id, kind: sp.kind, x: sp.x, z: sp.z});
   return true;
 }
 export function tapSpotAt(s, tx, tz) {
@@ -2223,8 +2207,12 @@ export function tapSpotAt(s, tx, tz) {
 function stepSpots(s, dt) {
   if (!s.spots) s.spots = [];
   for (let i = s.spots.length - 1; i >= 0; i--) {
-    s.spots[i].t -= dt;
-    if (s.spots[i].t <= 0) s.spots.splice(i, 1);
+    const sp = s.spots[i], tl = tileAt(s, Math.floor(sp.x), Math.floor(sp.z));
+    // something placed on the spot (a building, a nest, a road, tilled soil): nobody can reach it, so the player gets it now
+    // (Binaya, 2026-12-01: "Forage spots that are inside of a building can't be reached so they should be picked up if a building gets placed on them")
+    if (tl && (tl.soil || tl.b || tl.n || tl.road)) { tapSpot(s, sp.id); continue; }
+    sp.t -= dt;
+    if (sp.t <= 0) s.spots.splice(i, 1);
   }
   if (s.spots.length >= 3) return;
   s._spotCd = (s._spotCd ?? 4) - dt;

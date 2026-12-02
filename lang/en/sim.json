@@ -30,8 +30,6 @@
   "sim.float.gift": "Gift!",
   "sim.float.sprout": "+{n} XP",
   "sim.float.dew": "Rain dew!",
-  "sim.float.grow": "+{n}% growth",
-  "sim.float.waterGrow": "Watered! +{n}% growth",
   "sim.float.food_cost": "-{n} food",
   "sim.hatched": "{name} hatched!",
   "sim.luck.farming": "Farming {n}",
