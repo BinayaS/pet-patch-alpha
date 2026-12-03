@@ -1,7 +1,1 @@
-{
-  "view.status.sleep": "Z z",
-  "view.status.hungry": "HUNGRY",
-  "view.float.skill_level": "{skill} {lv}!",
-  "view.float.new_tool": "NEW TOOL!",
-  "view.float.missed": "missed!"
-}
+{"view.status.sleep":"Z z","view.status.hungry":"HUNGRY","view.float.skill_level":"{skill} {lv}!","view.float.new_tool":"NEW TOOL!","view.float.missed":"missed!"}
