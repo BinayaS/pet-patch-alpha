@@ -1,0 +1,1 @@
+import{normLook as i}from"../look.js";function k(o,n){const t=i({...o.look,...n}),r=JSON.stringify(t)===JSON.stringify(o.look);return o.look=t,!r}export{k as setLook};

@@ -1,0 +1,1 @@
+function n(e){let r=e|0;return()=>{let t=r=r+1831565813|0;return t=Math.imul(t^t>>>15,t|1),t^=t+Math.imul(t^t>>>7,t|61),((t^t>>>14)>>>0)/4294967296}}let u=n(1);function f(){return u()}function o(e){u=n(e)}function a(){const e=new Uint32Array(1);return crypto.getRandomValues(e),e[0]&2147483647}export{n as mulberry32,a as newSeed,o as reseed,f as rnd};
