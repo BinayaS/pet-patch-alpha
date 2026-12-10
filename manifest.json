@@ -1,0 +1,25 @@
+{
+  "name": "Pet Patch",
+  "short_name": "Pet Patch",
+  "description": "A cozy sky island farm. Grow crops, raise pets and light the Great Beacon.",
+  "lang": "en",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#160f22",
+  "theme_color": "#160f22",
+  "categories": ["games"],
+  "launch_handler": {"client_mode": "focus-existing"},
+  "icons": [
+    {"src": "app/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "app/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "app/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable"},
+    {"src": "app/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ],
+  "screenshots": [
+    {"src": "app/shot-farm.webp", "sizes": "780x1688", "type": "image/webp", "form_factor": "narrow", "label": "Your farm on a sky island"},
+    {"src": "app/shot-evening.webp", "sizes": "780x1688", "type": "image/webp", "form_factor": "narrow", "label": "An evening at home"},
+    {"src": "app/shot-wide.webp", "sizes": "1280x800", "type": "image/webp", "form_factor": "wide", "label": "Your farm on a sky island"}
+  ]
+}
