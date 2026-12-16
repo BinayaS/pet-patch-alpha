@@ -44,7 +44,11 @@ mediump vec3 seSnowCol(mediump float l) { return mix(mix(vec3(0.72, 0.81, 0.93),
       wl = mix(wl, vec3(0.35, 0.28, 0.22) * (0.8 + l), mix(step(fract(h * 7.3), 0.28), 0.28, lodK));
       o += uSea.w * (pine ? col * vec3(0.72, 0.8, 0.82) : leaf ? wl : mix(col, vec3(0.82, 0.88, 0.86) * (0.75 + 0.5 * l), 0.55));
     }
-    if (uSea.x > 0.0 && leaf && !pine) { float hb = seH(floor(tx * 0.5) + vFoot * 9.3 + 3.1); o = mix(o, fract(hb * 91.7) < 0.6 ? vec3(0.99, 0.78, 0.88) : vec3(1.0, 0.97, 0.96), mix(clamp((uSea.x * 0.25 - hb) * 30.0, 0.0, 1.0) * step(h, 0.55), uSea.x * 0.12, lodK)); }
+    if (uSea.x > 0.0 && leaf && !pine) {
+      vec2 bc = floor(tx * 0.25), bd = abs(tx - bc * 4.0 - 1.0); float hb = seH(bc + vFoot * 9.3 + 3.1), bs = bd.x + bd.y;
+      vec3 bp = bs < 0.5 ? vec3(1.0, 0.86, 0.5) : fract(hb * 91.7) < 0.7 ? vec3(0.98, 0.74, 0.85) : vec3(1.0, 0.95, 0.95);
+      o = mix(o, bp, mix(clamp((uSea.x * 0.24 - hb) * 30.0, 0.0, 1.0) * step(bs, 1.5), uSea.x * 0.08, lodK));
+    }
     if (uSea.w > 0.0 && leaf) {
       float top = clamp((vShade.g - 0.7) / 0.26, 0.0, 1.0) * 0.7 + clamp(vLift / 3.2, 0.0, 1.0) * 0.35, cov = smoothstep(0.5, 1.0, top);
       sK = mix(clamp((uSea.w * cov * 0.97 - seH(tx * 1.7 + vFoot * 5.1 + 7.7)) / 0.2, 0.0, 1.0), clamp(uSea.w * cov * 0.9, 0.0, 1.0), lodK) * gwT;
