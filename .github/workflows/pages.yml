@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 concurrency:
@@ -23,5 +24,15 @@ jobs:
         with:
           path: .
           retention-days: 1
+      - name: Wait until the upload is listed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 30); do
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '[.artifacts[]|select(.name=="github-pages")]|length' || echo 0)
+            echo "listed: $n"
+            [ "$n" -ge 1 ] && break
+            sleep 4
+          done
       - id: deployment
         uses: actions/deploy-pages@v4
