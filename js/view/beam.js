@@ -1,0 +1,12 @@
+const P=6.875,O=34,b=.42,N=13,K=22,W=.42,w=[["#7bc96f","#d8ffcf"],["#f0a24a","#ffe3b8"],["#5ad8ff","#dff7ff"],["#ffd166","#fff3b0"],["#ff8fb0","#ffe0ea"],["#c79bff","#efe2ff"]];function C({THREE:r,root:g,burst:L,still:h,night:S,ground:M,rnd:x}){let f=null,d=-1,l=0,t=null,u=0;const p={uT:{value:0},uK:{value:0},uLamp:{value:new r.Vector3}};function B(){const e=new r.BufferGeometry,i=[],a=[],o=12;for(let v=0;v<2;v++){const m=i.length/3;for(let s=0;s<=o;s++)for(const n of[-1,1])i.push(s/o,n,v);for(let s=0;s<o;s++){const n=m+s*2;a.push(n,n+1,n+2,n+1,n+3,n+2)}}e.setAttribute("position",new r.BufferAttribute(new Float32Array(i),3)),e.setIndex(a);const c=new r.ShaderMaterial({uniforms:p,transparent:!0,depthWrite:!1,side:r.DoubleSide,blending:r.AdditiveBlending,vertexShader:`uniform float uT; uniform vec3 uLamp; varying vec2 vB;
+        void main() {
+          float a = uT * ${.42} + position.z * 3.14159;
+          vec3 d = normalize(vec3(cos(a), 0.1, sin(a))), p = uLamp + d * (0.35 + position.x * 34.0);
+          vec3 s = normalize(cross(d, normalize(cameraPosition - p)));
+          vB = position.xy; p += s * position.y * (0.28 + position.x * 3.4);
+          gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+        }`,fragmentShader:`uniform float uK; varying vec2 vB;
+        void main() {
+          float e = 1.0 - vB.y * vB.y, f = pow(1.0 - vB.x, 1.7) * e * e;
+          gl_FragColor = vec4(vec3(1.0, 0.9, 0.66) * f * uK, 1.0);
+        }`});f=new r.Mesh(e,c),f.name="fx:beam",f.frustumCulled=!1,f.raycast=()=>{},f.renderOrder=9,f.visible=!1,g.add(f)}function y(e){d=e/1e3,l=0}function z(){const e=w[l%w.length],i=l*2.39996,a=2+x()*3.5,o=t.x+t.fw/2+Math.cos(i)*a,c=t.z+t.fd/2+Math.sin(i)*a;L(o,6.875+1+x()*3.2,c,[e[0],e[1],"#ffffff"],30,{up:2.4,spread:3.4,life:1.5,grav:1.8,size:2})}function A(e,i,a){if(!e){f&&(f.visible=!1),t=null,u=0;return}t&&t!==e&&(d=-1),t=e,p.uLamp.value.set(e.x+e.fw/2,M(e.x+e.fw/2,e.z+e.fd/2)+6.875,e.z+e.fd/2);const o=i/1e3,c=d<0?13:o-d,v=c<13;if(v&&!h())for(;l<22&&c>.5+l*.42;)z(),l++;const m=Math.max(v?.75:0,.34*S());u+=(m-u)*(a>0?1-Math.exp(-1.6*a):1),u>.004&&!f&&B(),f&&(f.visible=u>.004),p.uK.value=u,p.uT.value=h()?.8:o%1e3}return{step:A,fire:y}}export{C as createBeamView};
